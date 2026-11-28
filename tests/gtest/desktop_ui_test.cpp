@@ -784,6 +784,11 @@ TEST(DesktopLanguage, EnglishCoversLiveStatusTrayPairedDevicesDiagnosticsAndDial
     // 新核心给名字（含转义的空格），不再按 enc= 查表：老表里没有的 QSV 也显示得出来
     client->consume("@ui stats fps=60.0 lat_ms=5.2 rtt_ms=0.4 mbps=0.11 loss=0.0 path=direct enc=6 cap=4 perms=255 state=16 encoder=QSV codec=HEVC\\s4:4:4\n");
     EXPECT_EQ(control<QLabel>(window, "clientStats")->text(), "60.0 fps · 0.11 Mb/s · RTT 0.4 ms · loss 0.0% · QSV · HEVC 4:4:4 · Test pattern");
+    // 解码后端（decoder=，引擎的 docs/音视频管线架构.md §6）：认识的换成产品名，不认识的原样显示；dec_err= 不进这一行
+    client->consume("@ui stats fps=59.0 lat_ms=3.3 rtt_ms=0.1 mbps=0.20 loss=0.0 path=direct enc=1 cap=4 perms=255 state=16 encoder=NVENC codec=H.264 decoder=openh264 dec_err=injected\n");
+    EXPECT_EQ(control<QLabel>(window, "clientStats")->text(), "59.0 fps · 0.20 Mb/s · RTT 0.1 ms · loss 0.0% · NVENC · H.264 · OpenH264 · Test pattern");
+    client->consume("@ui stats fps=59.0 lat_ms=3.3 rtt_ms=0.1 mbps=0.20 loss=0.0 path=direct enc=1 cap=4 perms=255 state=16 encoder=NVENC codec=HEVC decoder=vaapi\n");
+    EXPECT_EQ(control<QLabel>(window, "clientStats")->text(), "59.0 fps · 0.20 Mb/s · RTT 0.1 ms · loss 0.0% · NVENC · HEVC · vaapi · Test pattern");
 
     auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
     for (const char *report : {"@ui phase=listening\n", "@ui phase=negotiate\n",
