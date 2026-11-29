@@ -14,5 +14,8 @@ License (licenses/vdisplay, licenses/vaudio).
 Third-party components:
 - Qt 6 (LGPL-3.0), linked dynamically. https://www.qt.io/licensing
 - OpenSSL 3.5 (Apache-2.0), used by the updater. third_party/openssl/LICENSE.txt
+- FFmpeg 8.1 libavcodec / libavutil (LGPL-2.1-or-later) with dav1d (BSD-2-Clause), used by the engine's client
+  for software video decoding. Unmodified upstream source, linked dynamically (avcodec-62.dll, avutil-60.dll);
+  where to get the source and how they were built: licenses/ffmpeg in the release package.
 - GoogleTest (BSD-3-Clause), tests only. third_party/googletest/LICENSE
 - OpenH264 (BSD-2-Clause, Cisco binary license), downloaded at install time, not redistributed.
