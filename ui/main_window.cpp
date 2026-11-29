@@ -1546,6 +1546,9 @@ void MainWindow::hostMessage(const CoreMessage &message) {
     } else if (message.topic == "need" && message.value("admin") == "vdisplay") {
         // 驱动在，是主机没有管理员权限：再装一遍也没用，只说明原因
         this->message(tr("虚拟屏要以管理员身份运行 AshDesk 才能使用"));
+    } else if (message.topic == "need" && message.value("reboot") == "vdisplay") {
+        // 驱动装了但设备没启动（更新驱动包后待重启、被禁用）：不是没装，别弹重装，只说明原因
+        this->message(tr("虚拟屏驱动已安装，但设备还没启动（可能需要重启电脑）。启动后会自动用上，不用重新安装"));
     } else if (message.topic == "need" && message.value("screen") == "1") {
         // 主机随后就退出：不说的话连接页上只是没有号码，看不出为什么
         this->message(tr("这个会话里采不到屏幕，本机没有上线。远程桌面会话里会这样；主机由系统服务运行时不受影响"));

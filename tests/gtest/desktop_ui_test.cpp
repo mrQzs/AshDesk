@@ -3064,6 +3064,11 @@ TEST(DesktopDrivers, MissingDriverIsOfferedOncePerHostRunAndWithoutAnInstallScri
     QTest::qWait(150);
     EXPECT_EQ(prompts.seen.size(), 1);
     EXPECT_TRUE(message->text().contains(QStringLiteral("管理员"))) << message->text().toStdString();
+    // 驱动装了但设备没启动（更新后待重启）：不是没装，不弹重装，只说明原因
+    host->consume("@ui need reboot=vdisplay\n");
+    QTest::qWait(150);
+    EXPECT_EQ(prompts.seen.size(), 1);
+    EXPECT_TRUE(message->text().contains(QStringLiteral("不用重新安装"))) << message->text().toStdString();
 
     // 再启动主机是新的一次运行，又问。点安装：测试环境里没有 install.ps1，界面不提权，只说要跑哪条命令
     start->click();
