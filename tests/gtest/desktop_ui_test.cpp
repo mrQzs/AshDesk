@@ -371,6 +371,9 @@ TEST(DesktopSettings, LosslessTextSwitchRestartsTheHostAndReachesItsCommandLine)
     control<QCheckBox>(window, "textTiles")->setChecked(true);
     ASSERT_TRUE(waitUntil([&] { return cores.calls().size() >= 3; }));
     EXPECT_FALSE(cores.calls().last().contains("--no-text-tiles"));
+    /* 先停主机再关窗：没托盘的桌面（Linux offscreen）上主机还在跑时关窗会弹模态确认框，exec() 把测试卡死 */
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !control<ashdesk::CoreProcess>(window, "hostCore")->busy(); }));
     window.close();
 }
 
