@@ -450,6 +450,22 @@
         <translation>Client data saver</translation>
     </message>
     <message>
+        <source>设置已保存；系统服务的主机按安装时的设置运行，文字无损清晰开关要重装系统服务后才对它生效</source>
+        <translation>Settings saved; the host run by the system service uses the settings from installation, so the lossless text clarity switch only affects it after you reinstall the service</translation>
+    </message>
+    <message>
+        <source>文字无损清晰开关要重启主机才生效，重启会结束当前会话，现在重启？</source>
+        <translation>The lossless text clarity switch takes effect after the host restarts, which ends the current session. Restart now?</translation>
+    </message>
+    <message>
+        <source>文字无损清晰</source>
+        <translation>Lossless text clarity</translation>
+    </message>
+    <message>
+        <source>画面照旧用视频编码，看着像文字的小块再用无损编码随帧发一份，文字边缘不发虚</source>
+        <translation>The picture is still video-encoded; small blocks that look like text are also sent losslessly with each frame, so text edges stay sharp</translation>
+    </message>
+    <message>
         <location filename="../ui/main_window.cpp" line="843"/>
         <source>音频</source>
         <translation>Audio</translation>
