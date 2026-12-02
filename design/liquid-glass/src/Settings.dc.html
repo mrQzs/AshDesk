@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 基础设置</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad win win-main" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="AshDesk">
+  <div class="backdrop" aria-hidden="true"><i class="bk b1"></i><i class="bk b2"></i><i class="bk b3"></i><i class="bk b4"></i><i class="bk b5"></i></div>
+
+  <div class="caps">
+    <button class="cap cap-min" aria-label="最小化"><svg class="ic" viewBox="0 0 10 10"><path d="M0 5h10"></path></svg></button>
+    <button class="cap cap-max" aria-label="最大化"><svg class="ic" viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9" rx="1"></rect></svg></button>
+    <button class="cap cap-close" aria-label="关闭"><svg class="ic" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0 0 10"></path></svg></button>
+  </div>
+
+  <nav class="rail glass" data-role="nav" aria-label="主导航">
+    <div class="logo" role="img" aria-label="AshDesk 极帧">
+      <svg viewBox="0 0 32 32" aria-hidden="true">
+        <defs><linearGradient id="g-silver" x1="0" y1="1" x2=".55" y2="0"><stop offset="0" style="stop-color: var(--logo-s0)"></stop><stop offset=".6" style="stop-color: var(--logo-s1)"></stop><stop offset="1" style="stop-color: var(--logo-s2)"></stop></linearGradient></defs>
+        <path d="M2.5 29 13 3h6.2L8.8 29Z" fill="url(#g-silver)"></path>
+        <path d="M19.2 3 29.5 29h-6.3L16.1 10.7Z" style="fill: var(--logo-slate)"></path>
+        <path d="M7.6 19.4H25.4l-1.7 4.2H5.9Z" fill="#0A9BFF"></path>
+      </svg>
+    </div>
+    <a class="rail-btn" href="Main.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 10.5 12 3.5l8.5 7V19a1.5 1.5 0 0 1-1.5 1.5h-4v-6h-6v6H5A1.5 1.5 0 0 1 3.5 19Z"></path></svg><span>主页</span></a>
+    <a class="rail-btn" href="Devices.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="13" height="10" rx="1.5"></rect><path d="M6 18.5h6M9 14v4.5"></path><rect x="17.5" y="8" width="4" height="11" rx="1"></rect></svg><span>设备列表</span></a>
+    <a class="rail-btn" href="Settings.dc.html" aria-current="page"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h9M18 6h2M4 12h3M11 12h9M4 18h11M19 18h1"></path><circle cx="15.5" cy="6" r="2.2"></circle><circle cx="9" cy="12" r="2.2"></circle><circle cx="17" cy="18" r="2.2"></circle></svg><span>基础设置</span></a>
+    <a class="rail-btn" href="AdvancedSettings.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><circle cx="12" cy="12" r="3"></circle></svg><span>高级设置</span></a>
+    <span class="grow"></span>
+    <a class="rail-btn" href="Account.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"></path></svg><span>账号</span></a>
+    <span class="rail-st" role="status"><i class="presence" aria-hidden="true"></i>就绪</span>
+  </nav>
+
+  <div class="pages">
+    <section class="page" aria-labelledby="set-h">
+      <header class="page-head"><h1 id="set-h">基础设置</h1></header>
+      <div class="set-wrap">
+        <div class="subnav glass" data-role="action" role="tablist" aria-orientation="vertical" aria-label="基础设置分类">
+          <button role="tab" aria-selected="{{sel.quality}}" onClick="{{go.quality}}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17a8 8 0 1 1 16 0"></path><path d="m12 17 4-5"></path></svg>画质</button>
+          <button role="tab" aria-selected="{{sel.audio}}" onClick="{{go.audio}}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4Z"></path><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"></path></svg>音频</button>
+          <button role="tab" aria-selected="{{sel.look}}" onClick="{{go.look}}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.8 0-1.3-1.3-1.7-1.3-2.9 0-1 .8-1.6 1.8-1.6h2.2A4.5 4.5 0 0 0 21 10.3C21 6.2 17 3 12 3Z"></path><path d="M7.5 11h.01M10 7.5h.01M14.5 7.5h.01"></path></svg>外观</button>
+        </div>
+
+        <div class="panel content scroll" role="tabpanel">
+          <sc-if value="{{is.quality}}" hint-placeholder-val="{{ true }}">
+            <section aria-label="画质">
+              <h2 class="sg-title">被控时（别人连我）</h2>
+              <div class="srow"><span>帧率上限</span><div class="seg flat" role="radiogroup" aria-label="帧率上限"><button role="radio" aria-checked="false">60</button><button role="radio" aria-checked="true">120</button><button role="radio" aria-checked="false">144</button></div></div>
+              <div class="srow"><label for="br">码率上限</label><span class="range"><input id="br" type="range" min="5" max="80" value="40"><output for="br">40 Mb/s</output></span></div>
+              <div class="srow"><span class="srow-l"><span id="tt-l">文字无损清晰</span><small>文字单独走无损编码，代码、表格、网页上的字不发虚</small></span><button class="switch" role="switch" aria-checked="{{textTilesAttr}}" aria-labelledby="tt-l" onClick="{{toggleTextTiles}}"></button></div>
+              <div class="srow"><span class="srow-l"><span>画面来源</span><small>默认用虚拟屏；这台电脑接着显示器时改用真实屏幕</small></span><span class="st-chip"><i class="dot ok" aria-hidden="true"></i>现在：真实屏幕</span></div>
+              <div class="srow"><span class="srow-l"><span id="vdf-l">允许对方强制用虚拟屏</span><small>开着时，对方能在会话里改用虚拟屏，即使这台电脑接着显示器</small></span><button class="switch" role="switch" aria-checked="true" aria-labelledby="vdf-l"></button></div>
+              <p class="sg-note">被控时的设置在下次启动主机时生效；有人连着时修改会先询问</p>
+              <h2 class="sg-title">控制别人时</h2>
+              <div class="srow"><span>画质预设</span><div class="seg flat" role="radiogroup" aria-label="画质预设"><button role="radio" aria-checked="false">清晰</button><button role="radio" aria-checked="true">均衡</button><button role="radio" aria-checked="false">流畅</button></div></div>
+              <div class="srow"><span class="srow-l"><span id="mt-l">省流</span><small>用手机热点时降低码率</small></span><button class="switch" role="switch" aria-checked="false" aria-labelledby="mt-l"></button></div>
+            </section>
+          </sc-if>
+          <sc-if value="{{is.audio}}" hint-placeholder-val="{{ false }}">
+            <section aria-label="音频">
+              <h2 class="sg-title">被控时（别人连我）</h2>
+              <div class="srow"><span>传输系统声音</span><button class="switch" role="switch" aria-checked="true" aria-label="传输系统声音"></button></div>
+              <h2 class="sg-title">控制别人时</h2>
+              <div class="srow"><span class="srow-l"><span id="mic-l">发送本机麦克风</span><small>对方需要安装虚拟声卡驱动才能放出来</small></span><button class="switch" role="switch" aria-checked="false" aria-labelledby="mic-l"></button></div>
+              <div class="srow"><label for="aout">播放设备</label><select id="aout"><option>跟随系统</option><option>扬声器 (Realtek)</option><option>耳机 (USB)</option></select></div>
+            </section>
+          </sc-if>
+          <sc-if value="{{is.look}}" hint-placeholder-val="{{ false }}">
+            <section aria-label="外观">
+              <div class="srow"><span id="th-l">主题</span>
+                <div class="seg flat" role="radiogroup" aria-labelledby="th-l">
+                  <sc-for list="{{themes}}" as="o" hint-placeholder-count="3"><button role="radio" aria-checked="{{o.checked}}" onClick="{{o.pick}}">{{o.label}}</button></sc-for>
+                </div>
+              </div>
+              <div class="srow"><span id="mat-l">材质</span>
+                <div class="seg flat" role="radiogroup" aria-labelledby="mat-l">
+                  <sc-for list="{{mats}}" as="o" hint-placeholder-count="4"><button role="radio" aria-checked="{{o.checked}}" onClick="{{o.pick}}">{{o.label}}</button></sc-for>
+                </div>
+              </div>
+              <div class="srow"><label for="lang">语言</label><select id="lang"><option>跟随系统</option><option>中文</option><option>English</option></select></div>
+              <div class="srow"><span class="srow-l"><span id="rt-l">降低透明度</span><small>系统开了高对比度时会自动改用实色</small></span><button class="switch" role="switch" aria-checked="{{rtAttr}}" aria-labelledby="rt-l" onClick="{{toggleRt}}"></button></div>
+              <div class="srow"><span>减少动态效果</span><button class="switch" role="switch" aria-checked="false" aria-label="减少动态效果"></button></div>
+            </section>
+          </sc-if>
+        </div>
+      </div>
+    </section>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["solid","frost","glass","dispersion"],"default":"glass","section":"外观"},"$preview":{"width":1120,"height":740}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    const set = (patch) => this.setState(patch);
+    const sec = s.sec ?? 'quality';
+    // 跟随系统 renders as light in the canvas; the app follows the OS setting.
+    const themeChoice = s.themeChoice ?? ((this.props.dark ?? false) ? 'dark' : 'auto');
+    const mat = s.mat ?? (this.props.material ?? 'glass');
+    const rt = !!s.rt;
+    const textTiles = s.textTiles ?? true;
+    const sel = {}, is = {}, go = {};
+    for (const k of ['quality', 'audio', 'look']) {
+      sel[k] = String(k === sec);
+      is[k] = k === sec;
+      go[k] = () => set({ sec: k });
+    }
+    const pick = (key, cur, options) => options.map(([id, label]) => ({ label, checked: String(id === cur), pick: () => set({ [key]: id }) }));
+    return {
+      theme: themeChoice === 'dark' ? 'dark' : 'light',
+      // 降低透明度 renders the same solid material as 实色.
+      mat: rt ? 'solid' : mat,
+      sel, is, go,
+      themes: pick('themeChoice', themeChoice, [['auto', '跟随系统'], ['light', '浅色'], ['dark', '深色']]),
+      mats: pick('mat', mat, [['solid', '实色'], ['frost', '磨砂'], ['glass', '液态玻璃'], ['dispersion', '色散']]),
+      rtAttr: String(rt),
+      toggleRt: () => set({ rt: !rt }),
+      textTilesAttr: String(textTiles),
+      toggleTextTiles: () => set({ textTiles: !textTiles }),
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 远程会话</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad sv" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="远程会话">
+  <header class="sv-bar">
+    <div class="sv-tabs" role="tablist" aria-label="会话">
+      <div class="sv-tab on">
+        <a class="sv-tab-a" href="Session.dc.html" role="tab" aria-selected="true"><i class="dot {{q.dot}}" aria-hidden="true"></i><span class="nm">设计部-工作站</span></a>
+        <button class="x" aria-label="关闭 设计部-工作站 的会话"><svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"></path></svg></button>
+      </div>
+      <div class="sv-tab">
+        <a class="sv-tab-a" href="SessionReconnect.dc.html" role="tab" aria-selected="false"><i class="dot warn" aria-hidden="true"></i><span class="nm">家里的游戏PC</span></a>
+        <button class="x" aria-label="关闭 家里的游戏PC 的会话"><svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"></path></svg></button>
+      </div>
+      <a class="sv-new" href="Main.dc.html" aria-label="新建连接"><svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"></path></svg></a>
+    </div>
+
+    <div class="sv-tools" role="toolbar" aria-label="会话工具">
+      <button class="tb q" aria-haspopup="dialog" aria-expanded="{{exp.quality}}" aria-label="连接质量{{q.status}}，延迟 {{q.ms}}" onClick="{{pop.quality}}"><i class="dot {{q.dot}}" aria-hidden="true"></i>{{q.ms}}</button>
+      <div class="mon-seg" role="radiogroup" aria-label="显示器">
+        <sc-for list="{{mons}}" as="m" hint-placeholder-count="2">
+          <button role="radio" aria-checked="{{m.checked}}" aria-label="{{m.aria}}" title="{{m.tip}}" onClick="{{m.pick}}">{{m.n}}</button>
+        </sc-for>
+      </div>
+      <button class="tb" aria-pressed="{{keyRemoteAttr}}" aria-label="{{keyAria}}" title="右 Ctrl 切换" onClick="{{toggleKeys}}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2"></rect><path d="M6 10h.01M9 10h.01M12 10h.01M15 10h.01M18 10h.01M7 14h10"></path></svg>{{keyLabel}}</button>
+      <span class="sv-sep" aria-hidden="true"></span>
+      <button class="tb" aria-haspopup="dialog" aria-expanded="{{exp.display}}" onClick="{{pop.display}}">显示<svg class="ic chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
+      <button class="tb" aria-haspopup="dialog" aria-expanded="{{exp.input}}" onClick="{{pop.input}}">输入<svg class="ic chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
+      <button class="tb" aria-haspopup="menu" aria-expanded="{{exp.actions}}" onClick="{{pop.actions}}">操作<svg class="ic chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
+      <button class="tb" aria-pressed="{{filesAttr}}" onClick="{{toggleFiles}}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"></path></svg>文件</button>
+      <button class="tb" aria-pressed="{{chatAttr}}" aria-label="聊天和语音" title="聊天和语音" onClick="{{toggleChat}}"><svg class="ic" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4Z"></path></svg></button>
+      <button class="tb" aria-pressed="{{clipAttr}}" aria-label="剪贴板同步" title="剪贴板同步" onClick="{{toggleClip}}"><svg class="ic" viewBox="0 0 24 24"><rect x="7" y="4" width="10" height="4" rx="1"></rect><path d="M9 6H7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-2"></path></svg></button>
+      <a class="tb" href="SessionFullscreen.dc.html" aria-label="全屏" title="全屏 · Ctrl+Alt+F"><svg class="ic" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"></path></svg></a>
+      <span class="sv-sep" aria-hidden="true"></span>
+      <sc-if value="{{transferring}}" hint-placeholder-val="{{ true }}">
+        <button class="sv-end" onClick="{{askEnd}}">断开</button>
+      </sc-if>
+      <sc-if value="{{notTransferring}}" hint-placeholder-val="{{ false }}">
+        <a class="sv-end" href="Main.dc.html">断开</a>
+      </sc-if>
+    </div>
+
+    <div class="caps">
+      <button class="cap cap-min" aria-label="最小化"><svg class="ic" viewBox="0 0 10 10"><path d="M0 5h10"></path></svg></button>
+      <button class="cap cap-max" aria-label="最大化"><svg class="ic" viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9" rx="1"></rect></svg></button>
+      <button class="cap cap-close" aria-label="关闭"><svg class="ic" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0 0 10"></path></svg></button>
+    </div>
+  </header>
+
+  <div class="sv-body">
+    <div class="vp" aria-label="远程画面">
+      <div class="frame {{scaleCls}}">
+        <div class="rd" aria-hidden="true">
+          <div class="rd-win editor">
+            <div class="rd-tb"><i></i><i></i><i></i><span>adrd_send.c</span></div>
+            <div style="padding: 14px 18px; color: #D4D4D4; font: 13px/1.62 'Cascadia Mono', 'SF Mono', ui-monospace, Consolas, monospace; white-space: nowrap">
+              <div><span style="color: #569CD6">static int</span> <span style="color: #DCDCAA">adrd_send_frame</span>(adrd_conn *c, <span style="color: #569CD6">const</span> frame *f)</div>
+              <div>{</div>
+              <div style="padding-left: 4ch">uint64_t t0 = <span style="color: #DCDCAA">clock_us</span>();</div>
+              <div style="padding-left: 4ch"><span style="color: #569CD6">if</span> (!c-&gt;dtls_ready)</div>
+              <div style="padding-left: 8ch"><span style="color: #569CD6">return</span> ADRD_EAGAIN;</div>
+              <div style="padding-left: 4ch"><span style="color: #569CD6">for</span> (size_t i = <span style="color: #B5CEA8">0</span>; i &lt; f-&gt;slices; ++i) {</div>
+              <div style="padding-left: 8ch"><span style="color: #569CD6">int</span> rc = <span style="color: #DCDCAA">fec_encode</span>(&amp;c-&gt;fec, f-&gt;slice[i]);</div>
+              <div style="padding-left: 8ch"><span style="color: #569CD6">if</span> (rc &lt; <span style="color: #B5CEA8">0</span>)</div>
+              <div style="padding-left: 12ch"><span style="color: #569CD6">return</span> rc;</div>
+              <div style="padding-left: 4ch">}</div>
+              <div style="padding-left: 4ch">c-&gt;stats.enc_us = <span style="color: #DCDCAA">clock_us</span>() - t0;</div>
+              <div style="padding-left: 4ch"><span style="color: #569CD6">return</span> <span style="color: #DCDCAA">pacer_push</span>(&amp;c-&gt;pacer, f);</div>
+              <div>}</div>
+            </div>
+          </div>
+          <div class="rd-win photo"><div class="rd-tb light"><i></i><i></i><i></i><span>海边.jpg</span></div><div class="ph"><i class="sun"></i><i class="m1"></i><i class="m2"></i></div></div>
+          <div class="rd-task"><i></i><i></i><i></i><i></i><i></i></div>
+        </div>
+      </div>
+    </div>
+
+    <sc-if value="{{hud}}" hint-placeholder-val="{{ false }}">
+      <dl class="hud" aria-label="性能信息" style="right: {{hudRight}}">
+        <sc-for list="{{q.stats}}" as="st" hint-placeholder-count="6">
+          <dt>{{st.k}}</dt><dd>{{st.v}}</dd>
+        </sc-for>
+      </dl>
+    </sc-if>
+
+    <sc-if value="{{files}}" hint-placeholder-val="{{ false }}">
+      <aside class="fp" aria-labelledby="fp-h">
+        <div class="pop-h" style="padding: 0"><span id="fp-h">文件传输</span><button class="icon-btn" aria-label="关闭文件传输" onClick="{{toggleFiles}}"><svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></div>
+        <button class="drop"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"></path></svg>拖到这里或画面上，发给对方</button>
+        <div class="fp-dest"><span>保存到</span><b>对方的桌面</b><span class="grow"></span><button class="btn sm">更改</button></div>
+        <sc-if value="{{transferring}}" hint-placeholder-val="{{ true }}">
+          <div class="xfer"><span>设计稿_v3.fig</span><span class="xs" style="display: inline-flex; align-items: center; gap: 4px">64% · 剩 6 秒<button class="icon-btn" style="width: 24px; height: 24px" aria-label="取消传输 设计稿_v3.fig" onClick="{{cancelTransfer}}"><svg class="ic sm" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></span><progress max="100" value="64" aria-label="设计稿_v3.fig 进度"></progress></div>
+        </sc-if>
+        <sc-if value="{{notTransferring}}" hint-placeholder-val="{{ false }}">
+          <div class="xfer"><span>设计稿_v3.fig</span><span class="xs">已取消</span></div>
+        </sc-if>
+        <div class="xfer"><span>日志.zip</span><span class="xs ok-t"><svg class="ic sm" viewBox="0 0 24 24" role="img" aria-label="完成"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg></span><progress max="100" value="100" aria-label="日志.zip 进度"></progress></div>
+        <span class="grow"></span>
+        <button class="btn"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"></path></svg>从对方电脑取文件…</button>
+      </aside>
+    </sc-if>
+
+    <sc-if value="{{chat}}" hint-placeholder-val="{{ false }}">
+      <aside class="fp" aria-labelledby="ch-h">
+        <div class="pop-h" style="padding: 0"><span id="ch-h">与 设计部-工作站 沟通</span><button class="icon-btn" aria-label="关闭聊天" onClick="{{toggleChat}}"><svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></div>
+        <div class="call-row"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A16 16 0 0 1 4 5a1 1 0 0 1 1-1Z"></path></svg><span class="grow">{{callText}}</span><button class="btn sm {{callBtnCls}}" onClick="{{toggleCall}}">{{callBtn}}</button></div>
+        <div class="msgs" aria-live="polite">
+          <span class="msg-time">14:02</span>
+          <div class="msg me">我先帮你把打印机驱动装上</div>
+          <div class="msg">好的，安装包在桌面</div>
+          <div class="msg me">看到了，大概两分钟</div>
+        </div>
+        <form class="msg-in" aria-label="发送消息" style="margin: 0">
+          <input class="f-in" aria-label="消息" placeholder="输入消息">
+          <button type="button" class="btn primary" style="height: 36px">发送</button>
+        </form>
+      </aside>
+    </sc-if>
+  </div>
+
+  <sc-if value="{{is.quality}}" hint-placeholder-val="{{ false }}">
+    <div class="sv-pop glass" data-role="pop" role="dialog" aria-label="连接质量" style="left: 462px; width: 340px">
+      <div class="pop-h"><span>连接质量</span><span class="q-badge {{q.dot}}">{{q.status}}</span></div>
+      <p class="pop-sub">{{q.path}}</p>
+      <div class="stats">
+        <sc-for list="{{q.stats}}" as="st" hint-placeholder-count="6">
+          <div class="stat"><span>{{st.k}}</span><b>{{st.v}}</b></div>
+        </sc-for>
+      </div>
+      <sc-for list="{{q.details}}" as="d" hint-placeholder-count="4">
+        <div class="prow" style="min-height: 28px; font-size: 13px"><span class="muted">{{d.k}}</span><span>{{d.v}}</span></div>
+      </sc-for>
+      <sc-if value="{{q.good}}" hint-placeholder-val="{{ true }}">
+        <p class="diag good"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg>画面流畅，没有发现问题</p>
+      </sc-if>
+      <sc-if value="{{q.bad}}" hint-placeholder-val="{{ false }}">
+        <p class="diag warn"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.8 20h18.4Z"></path><path d="M12 10v4.5M12 17.5h.01"></path></svg>卡顿主要来自网络：丢包 3.2%，已自动把码率降到 12 Mb/s</p>
+        <sc-if value="{{canGoSmooth}}" hint-placeholder-val="{{ true }}">
+          <button class="btn sm" style="align-self: flex-start" onClick="{{goSmooth}}">改用流畅画质</button>
+        </sc-if>
+      </sc-if>
+      <div class="prow"><span id="hud-l">在画面角落常驻显示</span><button class="switch" role="switch" aria-checked="{{hudAttr}}" aria-labelledby="hud-l" onClick="{{toggleHud}}"></button></div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{is.display}}" hint-placeholder-val="{{ false }}">
+    <div class="sv-pop glass" data-role="pop" role="dialog" aria-label="显示" style="right: 533px">
+      <span class="pop-label" id="sc-l">缩放</span>
+      <div class="seg flat full" role="radiogroup" aria-labelledby="sc-l">
+        <sc-for list="{{scales}}" as="o" hint-placeholder-count="3"><button role="radio" aria-checked="{{o.checked}}" onClick="{{o.pick}}">{{o.label}}</button></sc-for>
+      </div>
+      <span class="pop-label" id="pr-l">画质</span>
+      <div class="seg flat full" role="radiogroup" aria-labelledby="pr-l">
+        <sc-for list="{{presets}}" as="o" hint-placeholder-count="3"><button role="radio" aria-checked="{{o.checked}}" onClick="{{o.pick}}">{{o.label}}</button></sc-for>
+      </div>
+      <div class="msep"></div>
+      <sc-for list="{{displaySwitches}}" as="o" hint-placeholder-count="3">
+        <div class="prow"><span>{{o.label}}</span><button class="switch" role="switch" aria-checked="{{o.on}}" aria-label="{{o.label}}" onClick="{{o.toggle}}"></button></div>
+      </sc-for>
+      <p class="pop-foot">这些设置按设备记住</p>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{is.input}}" hint-placeholder-val="{{ false }}">
+    <div class="sv-pop glass" data-role="pop" role="dialog" aria-label="输入" style="right: 467px; width: 320px">
+      <div class="prow"><span id="kr-l">按键发给</span>
+        <div class="seg flat" role="radiogroup" aria-labelledby="kr-l">
+          <sc-for list="{{keyRoutes}}" as="o" hint-placeholder-count="2"><button role="radio" aria-checked="{{o.checked}}" onClick="{{o.pick}}">{{o.label}}</button></sc-for>
+        </div>
+      </div>
+      <p class="pop-foot">随时按 <kbd class="kbd">右 Ctrl</kbd> 切换，这个键不会发给对方</p>
+      <div class="prow"><span id="km-l">键盘模式</span>
+        <div class="seg flat" role="radiogroup" aria-labelledby="km-l">
+          <sc-for list="{{kbModes}}" as="o" hint-placeholder-count="2"><button role="radio" aria-checked="{{o.checked}}" onClick="{{o.pick}}">{{o.label}}</button></sc-for>
+        </div>
+      </div>
+      <p class="pop-foot">{{kbModeNote}}</p>
+      <div class="prow"><span id="ime-l">输入法</span>
+        <div class="seg flat" role="radiogroup" aria-labelledby="ime-l">
+          <sc-for list="{{imes}}" as="o" hint-placeholder-count="2"><button role="radio" aria-checked="{{o.checked}}" onClick="{{o.pick}}">{{o.label}}</button></sc-for>
+        </div>
+      </div>
+      <div class="msep"></div>
+      <button class="mi">发送 Ctrl+Alt+Del<kbd class="kbd">Ctrl+Alt+End</kbd></button>
+      <button class="mi">发送 Win 键</button>
+      <button class="mi">释放所有按键<span class="tid">切走时自动释放</span></button>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{is.actions}}" hint-placeholder-val="{{ false }}">
+    <div class="sv-pop menu glass" data-role="pop" role="menu" aria-label="操作" style="right: 401px">
+      <sc-for list="{{toggles}}" as="o" hint-placeholder-count="3">
+        <button class="mi" role="menuitemcheckbox" aria-checked="{{o.on}}" onClick="{{o.toggle}}">{{o.label}}<svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg></button>
+      </sc-for>
+      <div class="msep"></div>
+      <button class="mi" role="menuitem" onClick="{{askElevate}}">请求管理员权限</button>
+      <button class="mi" role="menuitem" onClick="{{askPerm}}">申请文件权限</button>
+      <button class="mi" role="menuitem">交换控制方向</button>
+      <div class="msep"></div>
+      <button class="mi" role="menuitem">截图</button>
+      <button class="mi" role="menuitem">开始录制</button>
+      <div class="msep"></div>
+      <button class="mi" role="menuitem">锁定对方电脑</button>
+      <a class="mi" role="menuitem" href="SessionReconnect.dc.html" style="color: var(--text); text-decoration: none">重启对方电脑<span class="tid">重启后自动重连</span></a>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{toast}}" hint-placeholder-val="{{ false }}">
+    <div class="sv-toast glass" data-role="pop" role="status"><span class="spin" aria-hidden="true"></span><span>{{toastText}}</span><button class="btn sm" onClick="{{closeToast}}">知道了</button></div>
+  </sc-if>
+
+  <sc-if value="{{endAsk}}" hint-placeholder-val="{{ false }}">
+    <div class="overlay">
+      <div class="sheet glass" data-role="pop" role="alertdialog" aria-modal="true" aria-labelledby="end-h" aria-describedby="end-d">
+        <h2 id="end-h" class="cf-title">还有文件在传输</h2>
+        <p id="end-d" class="cf-body">断开后「设计稿_v3.fig」的传输会中断。</p>
+        <div class="sheet-actions">
+          <button class="btn" onClick="{{cancelEnd}}">继续传输</button>
+          <a class="btn danger" href="Main.dc.html" style="text-decoration: none">仍然断开</a>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["glass","solid"],"default":"glass","section":"外观"},"network":{"editor":"enum","options":["good","poor"],"default":"good","section":"演示"},"open":{"editor":"enum","options":["none","quality","display","input","actions","files","chat"],"default":"none","section":"演示"},"$preview":{"width":1280,"height":800}}'>
+const NET = {
+  good: {
+    dot: 'ok', good: true, bad: false, status: '良好', ms: '4 ms', path: '直连 · UDP · 端到端加密',
+    stats: [['延迟', '4 ms'], ['帧率', '120'], ['码率', '38.2 Mb/s'], ['解码', '1.1 ms'], ['丢包', '0.0 %'], ['抖动', '1 ms']],
+  },
+  poor: {
+    dot: 'warn', good: false, bad: true, status: '较差', ms: '86 ms', path: '中转 · TCP · 端到端加密',
+    stats: [['延迟', '86 ms'], ['帧率', '42'], ['码率', '12.0 Mb/s'], ['解码', '1.3 ms'], ['丢包', '3.2 %'], ['抖动', '18 ms']],
+  },
+};
+// The session stats line already reports encoder, codec, decoder and capture (encoder= / codec= / decoder=).
+const DETAILS = [['编码器', 'NVENC · HEVC'], ['解码器', 'D3D11VA 硬件解码'], ['采集', 'DXGI 桌面复制'], ['文字无损', '对方已开启']];
+
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    const set = (patch) => this.setState(patch);
+    const initial = this.props.open ?? 'none';
+    const open = s.open !== undefined ? s.open : (['none', 'files', 'chat'].includes(initial) ? null : initial);
+    // Files and chat share the right-hand panel slot, so only one is open at a time.
+    const side = s.side !== undefined ? s.side : (initial === 'files' || initial === 'chat' ? initial : null);
+    const files = side === 'files';
+    const chat = side === 'chat';
+    const net = NET[this.props.network ?? 'good'] ?? NET.good;
+    const pick = (key, cur, options) => options.map(([id, label]) => ({
+      label, checked: String(id === cur), pick: () => set({ [key]: id }),
+    }));
+    const flag = (key, def) => (s[key] ?? def);
+
+    const exp = {}, is = {}, pop = {};
+    for (const k of ['quality', 'display', 'input', 'actions']) {
+      exp[k] = String(open === k);
+      is[k] = open === k;
+      pop[k] = () => set({ open: open === k ? null : k });
+    }
+    const keyRemote = flag('keyRemote', true);
+    const mon = flag('mon', 1);
+    const preset = flag('preset', 'balanced');
+    const kbMode = flag('kbMode', 'char');
+
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      mat: this.props.material ?? 'glass',
+      q: { ...net, stats: net.stats.map(([k, v]) => ({ k, v })), details: DETAILS.map(([k, v]) => ({ k, v })) },
+      exp, is, pop,
+      mons: [1, 2].map((n) => ({
+        n, checked: String(n === mon), aria: '显示器 ' + n, tip: '显示器 ' + n + ' · Ctrl+Alt+' + n, pick: () => set({ mon: n }),
+      })),
+      keyRemoteAttr: String(keyRemote),
+      keyLabel: keyRemote ? '远端' : '本机',
+      keyAria: keyRemote ? '按键发给对方，右 Ctrl 切回本机' : '按键留在本机，右 Ctrl 发给对方',
+      toggleKeys: () => set({ keyRemote: !keyRemote }),
+      filesAttr: String(files),
+      files,
+      toggleFiles: () => set({ side: files ? null : 'files' }),
+      chat,
+      chatAttr: String(chat),
+      toggleChat: () => set({ side: chat ? null : 'chat' }),
+      callText: flag('call', false) ? '语音通话中 · 00:42' : '语音通话',
+      callBtn: flag('call', false) ? '挂断' : '呼叫',
+      callBtnCls: flag('call', false) ? 'danger' : '',
+      toggleCall: () => set({ call: !flag('call', false) }),
+      toast: !!s.toast,
+      toastText: s.toast ?? '',
+      closeToast: () => set({ toast: null }),
+      askElevate: () => set({ open: null, toast: '已请求管理员权限，等对方在授权窗口里点「是」' }),
+      askPerm: () => set({ open: null, toast: '已向对方申请文件权限，等对方同意' }),
+      clipAttr: String(flag('clip', true)),
+      toggleClip: () => set({ clip: !flag('clip', true) }),
+      hud: flag('hud', false),
+      hudAttr: String(flag('hud', false)),
+      toggleHud: () => set({ hud: !flag('hud', false) }),
+      hudRight: side ? '332px' : '12px',
+      // Disconnect asks first only while a transfer would be cut off; otherwise it ends at once.
+      transferring: flag('transfer', true),
+      notTransferring: !flag('transfer', true),
+      cancelTransfer: () => set({ transfer: false }),
+      endAsk: !!s.endAsk,
+      askEnd: () => set({ endAsk: true, open: null }),
+      cancelEnd: () => set({ endAsk: false }),
+      canGoSmooth: preset !== 'smooth',
+      goSmooth: () => set({ preset: 'smooth' }),
+      scaleCls: { fit: '', orig: 'orig', stretch: 'stretch' }[flag('scale', 'fit')],
+      scales: pick('scale', flag('scale', 'fit'), [['fit', '适应窗口'], ['orig', '原始大小'], ['stretch', '拉伸']]),
+      presets: pick('preset', preset, [['clear', '清晰'], ['balanced', '均衡'], ['smooth', '流畅']]),
+      displaySwitches: [['forceVd', '强制用虚拟屏', false], ['followRes', '对方分辨率跟随窗口', false], ['restoreRes', '结束后恢复对方分辨率', true], ['cursor', '显示对方光标', true]].map(([key, label, def]) => ({
+        label, on: String(flag(key, def)), toggle: () => set({ [key]: !flag(key, def) }),
+      })),
+      keyRoutes: pick('keyRemote', keyRemote, [[true, '对方'], [false, '本机']]),
+      kbModes: pick('kbMode', kbMode, [['char', '按字符'], ['key', '按键位']]),
+      kbModeNote: kbMode === 'char' ? '打字用：两边键盘布局不同也能输入正确的字符' : '游戏和快捷键用：按下的物理键原样发过去',
+      imes: pick('ime', flag('ime', 'local'), [['local', '本机'], ['remote', '对方']]),
+      toggles: [['viewOnly', '仅查看'], ['blockInput', '屏蔽对方的键鼠'], ['privacy', '隐私屏'], ['lockAfter', '结束后锁定对方电脑']].map(([key, label]) => ({
+        label, on: String(flag(key, false)), toggle: () => set({ [key]: !flag(key, false) }),
+      })),
+    };
+  }
+}
+</script>
+</body>
+</html>

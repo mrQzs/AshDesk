@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 配对</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad win win-main" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="AshDesk">
+  <div class="backdrop" aria-hidden="true"><i class="bk b1"></i><i class="bk b2"></i><i class="bk b3"></i><i class="bk b4"></i><i class="bk b5"></i></div>
+
+  <div class="caps">
+    <button class="cap cap-min" aria-label="最小化"><svg class="ic" viewBox="0 0 10 10"><path d="M0 5h10"></path></svg></button>
+    <button class="cap cap-max" aria-label="最大化"><svg class="ic" viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9" rx="1"></rect></svg></button>
+    <button class="cap cap-close" aria-label="关闭"><svg class="ic" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0 0 10"></path></svg></button>
+  </div>
+
+  <nav class="rail glass" data-role="nav" aria-label="主导航">
+    <div class="logo" role="img" aria-label="AshDesk 极帧">
+      <svg viewBox="0 0 32 32" aria-hidden="true">
+        <defs><linearGradient id="g-silver" x1="0" y1="1" x2=".55" y2="0"><stop offset="0" style="stop-color: var(--logo-s0)"></stop><stop offset=".6" style="stop-color: var(--logo-s1)"></stop><stop offset="1" style="stop-color: var(--logo-s2)"></stop></linearGradient></defs>
+        <path d="M2.5 29 13 3h6.2L8.8 29Z" fill="url(#g-silver)"></path>
+        <path d="M19.2 3 29.5 29h-6.3L16.1 10.7Z" style="fill: var(--logo-slate)"></path>
+        <path d="M7.6 19.4H25.4l-1.7 4.2H5.9Z" fill="#0A9BFF"></path>
+      </svg>
+    </div>
+    <a class="rail-btn" href="Main.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 10.5 12 3.5l8.5 7V19a1.5 1.5 0 0 1-1.5 1.5h-4v-6h-6v6H5A1.5 1.5 0 0 1 3.5 19Z"></path></svg><span>主页</span></a>
+    <a class="rail-btn" href="Devices.dc.html" aria-current="page"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="13" height="10" rx="1.5"></rect><path d="M6 18.5h6M9 14v4.5"></path><rect x="17.5" y="8" width="4" height="11" rx="1"></rect></svg><span>设备列表</span></a>
+    <a class="rail-btn" href="Settings.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h9M18 6h2M4 12h3M11 12h9M4 18h11M19 18h1"></path><circle cx="15.5" cy="6" r="2.2"></circle><circle cx="9" cy="12" r="2.2"></circle><circle cx="17" cy="18" r="2.2"></circle></svg><span>基础设置</span></a>
+    <a class="rail-btn" href="AdvancedSettings.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><circle cx="12" cy="12" r="3"></circle></svg><span>高级设置</span></a>
+    <span class="grow"></span>
+    <a class="rail-btn" href="Account.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"></path></svg><span>账号</span></a>
+    <span class="rail-st" role="status"><i class="presence" aria-hidden="true"></i>就绪</span>
+  </nav>
+
+  <div class="pages" aria-hidden="true">
+    <section class="page">
+      <header class="page-head">
+        <h1>设备列表</h1>
+        <div class="head-actions"><span class="btn">添加设备</span><span class="btn primary"><svg class="ic sm" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"></path></svg>配对</span></div>
+      </header>
+      <div class="ab-head">
+        <div class="seg glass" data-role="action"><button aria-selected="true">全部</button><button>收藏</button><button>已配对</button><button>局域网</button></div>
+        <span class="grow"></span>
+        <span class="search"><svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"></circle><path d="m16 16 4.5 4.5"></path></svg><span>搜索名称、代码或地址</span></span>
+      </div>
+      <div class="scroll">
+        <ul class="dl content">
+          <li class="dl-row dv-row"><span class="thumb mini t1"></span><div class="dl-name"><b>设计部-工作站</b><span class="tid">482 113 905</span></div><span class="dl-st"><i class="dot ok"></i>在线 · 直连</span><div class="perms"><span class="chip-t" aria-pressed="true" style="display: inline-flex; align-items: center">控制</span><span class="chip-t" aria-pressed="true" style="display: inline-flex; align-items: center">文件</span><span class="chip-t" aria-pressed="true" style="display: inline-flex; align-items: center">剪贴板</span><span class="chip-t" style="display: inline-flex; align-items: center">声音</span></div><div class="dl-act"><span class="btn sm">连接</span></div></li>
+          <li class="dl-row dv-row"><span class="thumb mini t2"></span><div class="dl-name"><b>家里的游戏PC</b><span class="tid">771 204 368</span></div><span class="dl-st"><i class="dot ok"></i>在线 · 中转</span><div class="perms"><span class="chip-t" aria-pressed="true" style="display: inline-flex; align-items: center">控制</span><span class="chip-t" style="display: inline-flex; align-items: center">文件</span><span class="chip-t" aria-pressed="true" style="display: inline-flex; align-items: center">剪贴板</span><span class="chip-t" aria-pressed="true" style="display: inline-flex; align-items: center">声音</span></div><div class="dl-act"><span class="btn sm">连接</span></div></li>
+          <li class="dl-row dv-row"><span class="thumb mini t3"></span><div class="dl-name"><b>MacBook-Pro</b><span class="tid">305 662 019</span></div><span class="dl-st"><i class="dot ok"></i>在线 · 直连</span><div class="perms"><span class="chip-t" aria-pressed="true" style="display: inline-flex; align-items: center">控制</span><span class="chip-t" aria-pressed="true" style="display: inline-flex; align-items: center">文件</span><span class="chip-t" aria-pressed="true" style="display: inline-flex; align-items: center">剪贴板</span><span class="chip-t" aria-pressed="true" style="display: inline-flex; align-items: center">声音</span></div><div class="dl-act"><span class="btn sm">连接</span></div></li>
+          <li class="dl-row dv-row"><span class="thumb mini t4 off"></span><div class="dl-name"><b>渲染节点-02</b><span class="tid">129 840 233</span></div><span class="dl-st muted"><i class="dot off"></i>离线 · 3 天前</span><div class="perms"><span class="chip-t" aria-pressed="true" style="display: inline-flex; align-items: center">控制</span><span class="chip-t" aria-pressed="true" style="display: inline-flex; align-items: center">文件</span><span class="chip-t" style="display: inline-flex; align-items: center">剪贴板</span><span class="chip-t" style="display: inline-flex; align-items: center">声音</span></div><div class="dl-act"><span class="btn sm">唤醒</span></div></li>
+          <li class="dl-row dv-row"><span class="thumb mini t5"></span><div class="dl-name"><b>会议室-大屏</b><span class="tid">560 117 482</span></div><span class="dl-st"><i class="dot ok"></i>在线 · 直连</span><div class="perms"><span class="muted">未配对</span></div><div class="dl-act"><span class="btn sm">连接</span></div></li>
+        </ul>
+      </div>
+    </section>
+  </div>
+
+  <div class="overlay">
+    <div class="sheet glass" data-role="pop" role="dialog" aria-modal="true" aria-label="配对新设备">
+      <div class="seg flat full" role="tablist" aria-label="配对方式">
+        <button role="tab" aria-selected="{{showSel}}" onClick="{{toShow}}">展示配对码</button>
+        <button role="tab" aria-selected="{{enterSel}}" onClick="{{toEnter}}">输入配对码</button>
+      </div>
+      <sc-if value="{{isShow}}" hint-placeholder-val="{{ true }}">
+        <div>
+          <div class="code-row">
+            <span class="code">381 904</span>
+            <span class="ring" aria-hidden="true"><svg viewBox="0 0 36 36"><circle class="ring-bg" cx="18" cy="18" r="15"></circle><circle class="ring-fg" cx="18" cy="18" r="15" style="stroke-dashoffset: 26"></circle></svg><span>43</span></span>
+          </div>
+          <p class="hint" style="margin-top: 12px">在另一台设备输入此码</p>
+        </div>
+      </sc-if>
+      <sc-if value="{{isEnter}}" hint-placeholder-val="{{ false }}">
+        <div class="otp" role="group" aria-label="6 位配对码">
+          <input inputmode="numeric" maxlength="1" aria-label="第 1 位"><input inputmode="numeric" maxlength="1" aria-label="第 2 位"><input inputmode="numeric" maxlength="1" aria-label="第 3 位"><input inputmode="numeric" maxlength="1" aria-label="第 4 位"><input inputmode="numeric" maxlength="1" aria-label="第 5 位"><input inputmode="numeric" maxlength="1" aria-label="第 6 位">
+        </div>
+      </sc-if>
+      <label class="chk"><input type="checkbox">只配这一次（一次性配对码，用过即失效）</label>
+      <div class="sheet-actions">
+        <a class="btn" href="Devices.dc.html" style="text-decoration: none">取消</a>
+        <sc-if value="{{isEnter}}" hint-placeholder-val="{{ false }}">
+          <button class="btn primary" disabled>配对</button>
+        </sc-if>
+      </div>
+    </div>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["solid","frost","glass","dispersion"],"default":"glass","section":"外观"},"$preview":{"width":1120,"height":740}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    const mode = s.mode ?? 'show';
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      mat: this.props.material ?? 'glass',
+      isShow: mode === 'show',
+      isEnter: mode === 'enter',
+      showSel: String(mode === 'show'),
+      enterSel: String(mode === 'enter'),
+      toShow: () => this.setState({ mode: 'show' }),
+      toEnter: () => this.setState({ mode: 'enter' }),
+    };
+  }
+}
+</script>
+</body>
+</html>

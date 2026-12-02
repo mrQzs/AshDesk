@@ -1,0 +1,32 @@
+{
+  "v": 3,
+  "createdOnFiles": {"v": 1, "at": "2026-12-02T09:00:00Z"},
+  "title": "AshDesk Liquid Glass",
+  "launch": {"view": "canvas", "page": "home"},
+  "pages": [
+    {"id": "home", "name": "主页"},
+    {"id": "devices", "name": "设备列表"},
+    {"id": "basic", "name": "基础设置"},
+    {"id": "advanced", "name": "高级设置"},
+    {"id": "account", "name": "账号"},
+    {"id": "session", "name": "会话"}
+  ],
+  "boards": {
+    "Main.dc.html": {"x": 0, "y": 0, "w": 1120, "h": 740, "title": "主页", "page": "home", "is_interactive": true, "radius": 8},
+    "HostRequest.dc.html": {"x": 1200, "y": 0, "w": 1280, "h": 800, "title": "主页 · 来访请求", "page": "home", "is_interactive": true, "radius": 8},
+    "HostActive.dc.html": {"x": 2560, "y": 0, "w": 1280, "h": 800, "title": "主页 · 被控中", "page": "home", "is_interactive": true, "radius": 8},
+    "Tray.dc.html": {"x": 3920, "y": 0, "w": 440, "h": 600, "title": "托盘菜单", "page": "home", "is_interactive": true, "radius": 8},
+    "Devices.dc.html": {"x": 0, "y": 0, "w": 1120, "h": 740, "title": "设备列表", "page": "devices", "is_interactive": true, "radius": 8},
+    "Pairing.dc.html": {"x": 1200, "y": 0, "w": 1120, "h": 740, "title": "设备列表 · 配对", "page": "devices", "is_interactive": true, "radius": 8},
+    "Settings.dc.html": {"x": 0, "y": 0, "w": 1120, "h": 740, "title": "基础设置", "page": "basic", "is_interactive": true, "radius": 8},
+    "AdvancedSettings.dc.html": {"x": 0, "y": 0, "w": 1120, "h": 740, "title": "高级设置", "page": "advanced", "is_interactive": true, "radius": 8},
+    "Account.dc.html": {"x": 0, "y": 0, "w": 1120, "h": 740, "title": "账号 · 未登录", "page": "account", "is_interactive": true, "radius": 8},
+    "AccountSync.dc.html": {"x": 1200, "y": 0, "w": 1120, "h": 740, "title": "账号 · 配置同步", "page": "account", "is_interactive": true, "radius": 8},
+    "Session.dc.html": {"x": 0, "y": 0, "w": 1280, "h": 800, "title": "会话 · 窗口", "page": "session", "is_interactive": true, "radius": 8},
+    "SessionFullscreen.dc.html": {"x": 1360, "y": 0, "w": 1280, "h": 800, "title": "会话 · 全屏", "page": "session", "is_interactive": true},
+    "SessionReconnect.dc.html": {"x": 2720, "y": 0, "w": 1280, "h": 800, "title": "会话 · 连接中断", "page": "session", "is_interactive": true, "radius": 8}
+  },
+  "order": ["Main.dc.html", "HostRequest.dc.html", "HostActive.dc.html", "Tray.dc.html", "Devices.dc.html", "Pairing.dc.html", "Settings.dc.html", "AdvancedSettings.dc.html", "Account.dc.html", "AccountSync.dc.html", "Session.dc.html", "SessionFullscreen.dc.html", "SessionReconnect.dc.html"],
+  "notes": {},
+  "designSystems": []
+}
