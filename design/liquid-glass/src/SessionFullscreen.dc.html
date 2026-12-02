@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 远程会话 · 全屏</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad sv" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="远程会话（全屏）" style="border-radius: 0">
+  <div class="sv-body">
+    <div class="vp" aria-label="远程画面">
+      <div class="frame {{scaleCls}}">
+        <div class="rd" aria-hidden="true">
+          <div class="rd-win editor">
+            <div class="rd-tb"><i></i><i></i><i></i><span>adrd_send.c</span></div>
+            <div style="padding: 14px 18px; color: #D4D4D4; font: 13px/1.62 'Cascadia Mono', 'SF Mono', ui-monospace, Consolas, monospace; white-space: nowrap">
+              <div><span style="color: #569CD6">static int</span> <span style="color: #DCDCAA">adrd_send_frame</span>(adrd_conn *c, <span style="color: #569CD6">const</span> frame *f)</div>
+              <div>{</div>
+              <div style="padding-left: 4ch">uint64_t t0 = <span style="color: #DCDCAA">clock_us</span>();</div>
+              <div style="padding-left: 4ch"><span style="color: #569CD6">if</span> (!c-&gt;dtls_ready)</div>
+              <div style="padding-left: 8ch"><span style="color: #569CD6">return</span> ADRD_EAGAIN;</div>
+              <div style="padding-left: 4ch"><span style="color: #569CD6">for</span> (size_t i = <span style="color: #B5CEA8">0</span>; i &lt; f-&gt;slices; ++i) {</div>
+              <div style="padding-left: 8ch"><span style="color: #569CD6">int</span> rc = <span style="color: #DCDCAA">fec_encode</span>(&amp;c-&gt;fec, f-&gt;slice[i]);</div>
+              <div style="padding-left: 8ch"><span style="color: #569CD6">if</span> (rc &lt; <span style="color: #B5CEA8">0</span>)</div>
+              <div style="padding-left: 12ch"><span style="color: #569CD6">return</span> rc;</div>
+              <div style="padding-left: 4ch">}</div>
+              <div style="padding-left: 4ch"><span style="color: #569CD6">return</span> <span style="color: #DCDCAA">pacer_push</span>(&amp;c-&gt;pacer, f);</div>
+              <div>}</div>
+            </div>
+          </div>
+          <div class="rd-win photo"><div class="rd-tb light"><i></i><i></i><i></i><span>海边.jpg</span></div><div class="ph"><i class="sun"></i><i class="m1"></i><i class="m2"></i></div></div>
+          <div class="rd-task"><i></i><i></i><i></i><i></i><i></i></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <sc-if value="{{shown}}" hint-placeholder-val="{{ true }}">
+    <div class="fs-bar glass" data-role="action" role="toolbar" aria-label="会话工具">
+      <span class="grip" title="拖到屏幕任意一边" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><path d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01"></path></svg></span>
+      <button class="tb q" aria-label="连接质量良好，延迟 4 ms"><i class="dot ok" aria-hidden="true"></i>4 ms</button>
+      <div class="mon-seg" role="radiogroup" aria-label="显示器">
+        <sc-for list="{{mons}}" as="m" hint-placeholder-count="2">
+          <button role="radio" aria-checked="{{m.checked}}" aria-label="{{m.aria}}" title="{{m.tip}}" onClick="{{m.pick}}">{{m.n}}</button>
+        </sc-for>
+      </div>
+      <button class="tb" aria-pressed="{{keyRemoteAttr}}" aria-label="{{keyAria}}" title="右 Ctrl 切换" onClick="{{toggleKeys}}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2"></rect><path d="M6 10h.01M9 10h.01M12 10h.01M15 10h.01M18 10h.01M7 14h10"></path></svg>{{keyLabel}}</button>
+
+      <sc-if value="{{expanded}}" hint-placeholder-val="{{ false }}">
+        <span class="sv-sep" aria-hidden="true"></span>
+        <button class="tb" aria-haspopup="dialog" aria-expanded="{{exp.display}}" onClick="{{pop.display}}">显示<svg class="ic chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
+        <button class="tb" aria-haspopup="dialog" aria-expanded="{{exp.input}}" onClick="{{pop.input}}">输入<svg class="ic chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
+        <button class="tb" aria-haspopup="menu" aria-expanded="{{exp.actions}}" onClick="{{pop.actions}}">操作<svg class="ic chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
+        <button class="tb" aria-pressed="{{clipAttr}}" aria-label="剪贴板同步" title="剪贴板同步" onClick="{{toggleClip}}"><svg class="ic" viewBox="0 0 24 24"><rect x="7" y="4" width="10" height="4" rx="1"></rect><path d="M9 6H7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-2"></path></svg></button>
+        <button class="tb" aria-pressed="{{pinAttr}}" aria-label="固定工具栏" title="固定后不再自动收起" onClick="{{togglePin}}"><svg class="ic" viewBox="0 0 24 24"><path d="M9 4h6l-1 6 4 3H6l4-3Z"></path><path d="M12 13v7"></path></svg></button>
+      </sc-if>
+
+      <span class="sv-sep" aria-hidden="true"></span>
+      <button class="tb" aria-expanded="{{expandedAttr}}" aria-label="{{expandLabel}}" onClick="{{toggleExpand}}">
+        <sc-if value="{{expanded}}" hint-placeholder-val="{{ false }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"></path></svg></sc-if>
+        <sc-if value="{{collapsed}}" hint-placeholder-val="{{ true }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></sc-if>
+      </button>
+      <button class="tb" aria-label="隐藏工具栏" title="隐藏工具栏 · Ctrl+Alt+H" onClick="{{hideBar}}"><svg class="ic" viewBox="0 0 24 24"><path d="M10.6 5.6c.5-.1.9-.1 1.4-.1 6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.6 3.4M6.6 6.6C3.9 8.4 2.5 12 2.5 12S6 18.5 12 18.5c1.9 0 3.5-.6 4.9-1.5M3 3l18 18M9.9 9.9a3 3 0 0 0 4.2 4.2"></path></svg></button>
+      <button class="tb" aria-label="最小化"><svg class="ic" viewBox="0 0 24 24"><path d="M5 12h14"></path></svg></button>
+      <a class="tb" href="Session.dc.html" aria-label="退出全屏" title="退出全屏 · Ctrl+Alt+F"><svg class="ic" viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"></path></svg></a>
+      <sc-if value="{{expanded}}" hint-placeholder-val="{{ false }}">
+        <a class="sv-end" href="Main.dc.html" style="margin-left: 4px">断开</a>
+      </sc-if>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{hidden}}" hint-placeholder-val="{{ false }}">
+    <button class="fs-peek glass" data-role="action" aria-label="显示工具栏" title="显示工具栏 · Ctrl+Alt+H" onClick="{{showBar}}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
+  </sc-if>
+
+  <sc-if value="{{showHint}}" hint-placeholder-val="{{ true }}">
+    <div class="fs-hint glass" data-role="pop" role="status">
+      <span>工具栏可拖到屏幕任意一边</span>
+      <span aria-hidden="true" style="width: 1px; height: 16px; background: var(--line-2)"></span>
+      <span><kbd class="kbd">右 Ctrl</kbd> 把按键交回本机</span>
+      <span aria-hidden="true" style="width: 1px; height: 16px; background: var(--line-2)"></span>
+      <span><kbd class="kbd">Ctrl+Alt+F</kbd> 退出全屏</span>
+      <button class="btn sm" onClick="{{dismissHint}}">知道了</button>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{showHiddenNote}}" hint-placeholder-val="{{ false }}">
+    <div class="fs-hint glass" data-role="pop" role="status" style="top: 34px">
+      <span>工具栏已隐藏，点顶端的小把手或按 <kbd class="kbd">Ctrl+Alt+H</kbd> 找回</span>
+      <button class="btn sm" onClick="{{dismissHiddenNote}}">知道了</button>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{is.display}}" hint-placeholder-val="{{ false }}">
+    <div class="sv-pop glass" data-role="pop" role="dialog" aria-label="显示" style="top: 62px; left: calc(50% - 175px)">
+      <span class="pop-label" id="sc-l">缩放</span>
+      <div class="seg flat full" role="radiogroup" aria-labelledby="sc-l">
+        <sc-for list="{{scales}}" as="o" hint-placeholder-count="3"><button role="radio" aria-checked="{{o.checked}}" onClick="{{o.pick}}">{{o.label}}</button></sc-for>
+      </div>
+      <span class="pop-label" id="pr-l">画质</span>
+      <div class="seg flat full" role="radiogroup" aria-labelledby="pr-l">
+        <sc-for list="{{presets}}" as="o" hint-placeholder-count="3"><button role="radio" aria-checked="{{o.checked}}" onClick="{{o.pick}}">{{o.label}}</button></sc-for>
+      </div>
+      <div class="msep"></div>
+      <sc-for list="{{displaySwitches}}" as="o" hint-placeholder-count="3">
+        <div class="prow"><span>{{o.label}}</span><button class="switch" role="switch" aria-checked="{{o.on}}" aria-label="{{o.label}}" onClick="{{o.toggle}}"></button></div>
+      </sc-for>
+      <p class="pop-foot">这些设置按设备记住</p>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{is.input}}" hint-placeholder-val="{{ false }}">
+    <div class="sv-pop glass" data-role="pop" role="dialog" aria-label="输入" style="top: 62px; left: calc(50% - 111px); width: 320px">
+      <div class="prow"><span id="kr-l">按键发给</span>
+        <div class="seg flat" role="radiogroup" aria-labelledby="kr-l">
+          <sc-for list="{{keyRoutes}}" as="o" hint-placeholder-count="2"><button role="radio" aria-checked="{{o.checked}}" onClick="{{o.pick}}">{{o.label}}</button></sc-for>
+        </div>
+      </div>
+      <p class="pop-foot">随时按 <kbd class="kbd">右 Ctrl</kbd> 切换，这个键不会发给对方</p>
+      <div class="prow"><span id="km-l">键盘模式</span>
+        <div class="seg flat" role="radiogroup" aria-labelledby="km-l">
+          <sc-for list="{{kbModes}}" as="o" hint-placeholder-count="2"><button role="radio" aria-checked="{{o.checked}}" onClick="{{o.pick}}">{{o.label}}</button></sc-for>
+        </div>
+      </div>
+      <p class="pop-foot">{{kbModeNote}}</p>
+      <div class="prow"><span id="ime-l">输入法</span>
+        <div class="seg flat" role="radiogroup" aria-labelledby="ime-l">
+          <sc-for list="{{imes}}" as="o" hint-placeholder-count="2"><button role="radio" aria-checked="{{o.checked}}" onClick="{{o.pick}}">{{o.label}}</button></sc-for>
+        </div>
+      </div>
+      <div class="msep"></div>
+      <button class="mi">发送 Ctrl+Alt+Del<kbd class="kbd">Ctrl+Alt+End</kbd></button>
+      <button class="mi">发送 Win 键</button>
+      <button class="mi">释放所有按键<span class="tid">切走时自动释放</span></button>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{is.actions}}" hint-placeholder-val="{{ false }}">
+    <div class="sv-pop menu glass" data-role="pop" role="menu" aria-label="操作" style="top: 62px; left: calc(50% - 47px)">
+      <sc-for list="{{toggles}}" as="o" hint-placeholder-count="3">
+        <button class="mi" role="menuitemcheckbox" aria-checked="{{o.on}}" onClick="{{o.toggle}}">{{o.label}}<svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg></button>
+      </sc-for>
+      <div class="msep"></div>
+      <button class="mi" role="menuitem">截图</button>
+      <button class="mi" role="menuitem">开始录制</button>
+      <div class="msep"></div>
+      <button class="mi" role="menuitem">锁定对方电脑</button>
+      <button class="mi" role="menuitem">重启对方电脑…</button>
+    </div>
+  </sc-if>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["glass","solid"],"default":"glass","section":"外观"},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    const set = (patch) => this.setState(patch);
+    const flag = (key, def) => (s[key] ?? def);
+    const pick = (key, cur, options) => options.map(([id, label]) => ({
+      label, checked: String(id === cur), pick: () => set({ [key]: id }),
+    }));
+
+    const hidden = !!s.hidden;
+    const expanded = !hidden && !!s.expanded;
+    // Menus only exist on the expanded bar; collapsing or hiding it closes them.
+    const open = expanded ? (s.open ?? null) : null;
+    const exp = {}, is = {}, pop = {};
+    for (const k of ['display', 'input', 'actions']) {
+      exp[k] = String(open === k);
+      is[k] = open === k;
+      pop[k] = () => set({ open: open === k ? null : k });
+    }
+    const keyRemote = flag('keyRemote', true);
+    const mon = flag('mon', 1);
+    const kbMode = flag('kbMode', 'char');
+
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      mat: this.props.material ?? 'glass',
+      shown: !hidden,
+      hidden,
+      hideBar: () => set({ hidden: true, hiddenNote: true, hint: false, open: null }),
+      showBar: () => set({ hidden: false, hiddenNote: false }),
+      showHint: !hidden && !open && flag('hint', true),
+      dismissHint: () => set({ hint: false }),
+      showHiddenNote: hidden && flag('hiddenNote', false),
+      dismissHiddenNote: () => set({ hiddenNote: false }),
+      exp, is, pop,
+      mons: [1, 2].map((n) => ({
+        n, checked: String(n === mon), aria: '显示器 ' + n, tip: '显示器 ' + n + ' · Ctrl+Alt+' + n, pick: () => set({ mon: n }),
+      })),
+      keyRemoteAttr: String(keyRemote),
+      keyLabel: keyRemote ? '远端' : '本机',
+      keyAria: keyRemote ? '按键发给对方，右 Ctrl 切回本机' : '按键留在本机，右 Ctrl 发给对方',
+      toggleKeys: () => set({ keyRemote: !keyRemote }),
+      expanded,
+      collapsed: !expanded,
+      expandedAttr: String(expanded),
+      expandLabel: expanded ? '收起工具栏' : '展开工具栏',
+      toggleExpand: () => set({ expanded: !expanded, open: null }),
+      pinAttr: String(flag('pin', false)),
+      togglePin: () => set({ pin: !flag('pin', false) }),
+      clipAttr: String(flag('clip', true)),
+      toggleClip: () => set({ clip: !flag('clip', true) }),
+      scaleCls: { fit: '', orig: 'orig', stretch: 'stretch' }[flag('scale', 'fit')],
+      scales: pick('scale', flag('scale', 'fit'), [['fit', '适应屏幕'], ['orig', '原始大小'], ['stretch', '拉伸']]),
+      presets: pick('preset', flag('preset', 'balanced'), [['clear', '清晰'], ['balanced', '均衡'], ['smooth', '流畅']]),
+      displaySwitches: [['forceVd', '强制用虚拟屏', false], ['followRes', '对方分辨率跟随屏幕', false], ['restoreRes', '结束后恢复对方分辨率', true], ['cursor', '显示对方光标', true]].map(([key, label, def]) => ({
+        label, on: String(flag(key, def)), toggle: () => set({ [key]: !flag(key, def) }),
+      })),
+      keyRoutes: pick('keyRemote', keyRemote, [[true, '对方'], [false, '本机']]),
+      kbModes: pick('kbMode', kbMode, [['char', '按字符'], ['key', '按键位']]),
+      kbModeNote: kbMode === 'char' ? '打字用：两边键盘布局不同也能输入正确的字符' : '游戏和快捷键用：按下的物理键原样发过去',
+      imes: pick('ime', flag('ime', 'local'), [['local', '本机'], ['remote', '对方']]),
+      toggles: [['viewOnly', '仅查看'], ['blockInput', '屏蔽对方的键鼠'], ['privacy', '隐私屏']].map(([key, label]) => ({
+        label, on: String(flag(key, false)), toggle: () => set({ [key]: !flag(key, false) }),
+      })),
+    };
+  }
+}
+</script>
+</body>
+</html>

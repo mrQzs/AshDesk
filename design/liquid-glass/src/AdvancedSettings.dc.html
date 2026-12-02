@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 高级设置</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad win win-main" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="AshDesk">
+  <div class="backdrop" aria-hidden="true"><i class="bk b1"></i><i class="bk b2"></i><i class="bk b3"></i><i class="bk b4"></i><i class="bk b5"></i></div>
+
+  <div class="caps">
+    <button class="cap cap-min" aria-label="最小化"><svg class="ic" viewBox="0 0 10 10"><path d="M0 5h10"></path></svg></button>
+    <button class="cap cap-max" aria-label="最大化"><svg class="ic" viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9" rx="1"></rect></svg></button>
+    <button class="cap cap-close" aria-label="关闭"><svg class="ic" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0 0 10"></path></svg></button>
+  </div>
+
+  <nav class="rail glass" data-role="nav" aria-label="主导航">
+    <div class="logo" role="img" aria-label="AshDesk 极帧">
+      <svg viewBox="0 0 32 32" aria-hidden="true">
+        <defs><linearGradient id="g-silver" x1="0" y1="1" x2=".55" y2="0"><stop offset="0" style="stop-color: var(--logo-s0)"></stop><stop offset=".6" style="stop-color: var(--logo-s1)"></stop><stop offset="1" style="stop-color: var(--logo-s2)"></stop></linearGradient></defs>
+        <path d="M2.5 29 13 3h6.2L8.8 29Z" fill="url(#g-silver)"></path>
+        <path d="M19.2 3 29.5 29h-6.3L16.1 10.7Z" style="fill: var(--logo-slate)"></path>
+        <path d="M7.6 19.4H25.4l-1.7 4.2H5.9Z" fill="#0A9BFF"></path>
+      </svg>
+    </div>
+    <a class="rail-btn" href="Main.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 10.5 12 3.5l8.5 7V19a1.5 1.5 0 0 1-1.5 1.5h-4v-6h-6v6H5A1.5 1.5 0 0 1 3.5 19Z"></path></svg><span>主页</span></a>
+    <a class="rail-btn" href="Devices.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="13" height="10" rx="1.5"></rect><path d="M6 18.5h6M9 14v4.5"></path><rect x="17.5" y="8" width="4" height="11" rx="1"></rect></svg><span>设备列表</span></a>
+    <a class="rail-btn" href="Settings.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h9M18 6h2M4 12h3M11 12h9M4 18h11M19 18h1"></path><circle cx="15.5" cy="6" r="2.2"></circle><circle cx="9" cy="12" r="2.2"></circle><circle cx="17" cy="18" r="2.2"></circle></svg><span>基础设置</span></a>
+    <a class="rail-btn" href="AdvancedSettings.dc.html" aria-current="page"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.730l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><circle cx="12" cy="12" r="3"></circle></svg><span>高级设置</span></a>
+    <span class="grow"></span>
+    <a class="rail-btn" href="Account.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"></path></svg><span>账号</span></a>
+    <span class="rail-st" role="status"><i class="presence" aria-hidden="true"></i>就绪</span>
+  </nav>
+
+  <div class="pages">
+    <section class="page" aria-labelledby="adv-h">
+      <header class="page-head"><h1 id="adv-h">高级设置</h1></header>
+      <div class="set-wrap">
+        <div class="subnav glass" data-role="action" role="tablist" aria-orientation="vertical" aria-label="高级设置分类">
+          <button role="tab" aria-selected="{{sel.net}}" onClick="{{go.net}}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.6 16a5 5 0 0 1 6.8 0M12 19.5h.01"></path></svg>网络</button>
+          <button role="tab" aria-selected="{{sel.xport}}" onClick="{{go.xport}}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h13l-3-3M20 16H7l3 3"></path></svg>传输</button>
+          <button role="tab" aria-selected="{{sel.fwd}}" onClick="{{go.fwd}}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h12M12 7l5 5-5 5"></path><path d="M20 5v14"></path></svg>端口转发</button>
+          <button role="tab" aria-selected="{{sel.sec}}" onClick="{{go.sec}}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6Z"></path></svg>安全</button>
+          <button role="tab" aria-selected="{{sel.perm}}" onClick="{{go.perm}}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3"></path></svg>权限</button>
+          <button role="tab" aria-selected="{{sel.log}}" onClick="{{go.log}}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12"></path><circle cx="4" cy="6" r=".6"></circle><circle cx="4" cy="12" r=".6"></circle><circle cx="4" cy="18" r=".6"></circle></svg>连接记录</button>
+          <button role="tab" aria-selected="{{sel.diag}}" onClick="{{go.diag}}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-5 4 10 2-5h6"></path></svg>诊断</button>
+        </div>
+
+        <div class="panel content scroll" role="tabpanel">
+          <sc-if value="{{is.net}}" hint-placeholder-val="{{ true }}">
+            <section aria-label="网络">
+              <h2 class="sg-title">服务器</h2>
+              <div class="srow"><label for="rv">信令服务器</label><input id="rv" class="field wide" value="rv.ashdesk.example:21116" spellcheck="false"></div>
+              <div class="srow"><label for="relay">中继服务器</label><input id="relay" class="field wide" placeholder="自动（跟随信令服务器）" spellcheck="false"></div>
+              <div class="srow"><label for="srv-key">服务器公钥</label><input id="srv-key" class="field wide" placeholder="自建服务器时填写，信令和中继共用" value="{{srvKey}}" onChange="{{onKey}}" spellcheck="false" autocomplete="off" style="font-family: 'Cascadia Mono', 'SF Mono', ui-monospace, Consolas, monospace"></div>
+              <sc-if value="{{keyMissing}}" hint-placeholder-val="{{ true }}">
+                <p class="srow-note"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.8 20h18.4Z"></path><path d="M12 10v4.5M12 17.5h.01"></path></svg>未填写公钥，不校验信令和中继服务器的身份</p>
+              </sc-if>
+              <div class="srow"><label for="api">账号服务器</label><input id="api" class="field wide" placeholder="默认" spellcheck="false"></div>
+              <h2 class="sg-title">代理</h2>
+              <div class="srow"><span id="px-l">代理类型</span>
+                <div class="seg flat" role="radiogroup" aria-labelledby="px-l">
+                  <sc-for list="{{proxyTypes}}" as="p" hint-placeholder-count="3"><button role="radio" aria-checked="{{p.checked}}" onClick="{{p.pick}}">{{p.label}}</button></sc-for>
+                </div>
+              </div>
+              <div class="srow"><label for="px-addr">代理地址</label><input id="px-addr" class="field wide" placeholder="{{proxyPlaceholder}}" disabled="{{proxyOff}}" spellcheck="false"></div>
+              <div class="srow"><span id="px-auth">认证</span>
+                <div class="pair-fields" role="group" aria-labelledby="px-auth">
+                  <input class="field" aria-label="代理用户名" placeholder="用户名（可选）" disabled="{{proxyOff}}" autocomplete="off" spellcheck="false">
+                  <input class="field" type="password" aria-label="代理密码" placeholder="密码" disabled="{{proxyOff}}" autocomplete="off">
+                </div>
+              </div>
+            </section>
+          </sc-if>
+
+          <sc-if value="{{is.xport}}" hint-placeholder-val="{{ false }}">
+            <section aria-label="传输">
+              <h2 class="sg-title">连接方式</h2>
+              <div class="srow"><span id="ws-l">使用 WebSocket</span><button class="switch" role="switch" aria-checked="{{wsAttr}}" aria-labelledby="ws-l" onClick="{{toggleWs}}"></button></div>
+              <div class="srow"><span id="udp-l">禁用 UDP</span><button class="switch" role="switch" aria-checked="{{udpAttr}}" aria-labelledby="udp-l" onClick="{{toggleUdp}}"></button></div>
+              <sc-if value="{{tcpOnly}}" hint-placeholder-val="{{ false }}">
+                <p class="srow-note info"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 11v5M12 8h.01"></path></svg>{{tcpNote}}</p>
+              </sc-if>
+              <div class="srow"><span id="tls-l">允许回退到不安全的 TLS 连接</span><button class="switch" role="switch" aria-checked="{{tlsAttr}}" aria-labelledby="tls-l" onClick="{{toggleTls}}"></button></div>
+              <sc-if value="{{tls}}" hint-placeholder-val="{{ false }}">
+                <p class="srow-note"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.8 20h18.4Z"></path><path d="M12 10v4.5M12 17.5h.01"></path></svg>证书校验失败时仍会连接，连接可能被窃听或篡改</p>
+              </sc-if>
+              <div class="srow"><label for="udp-port">默认 UDP 端口</label><input id="udp-port" class="field narrow" placeholder="自动" inputmode="numeric"></div>
+              <h2 class="sg-title">局域网</h2>
+              <div class="srow"><span>局域网发现</span><button class="switch" role="switch" aria-checked="true" aria-label="局域网发现"></button></div>
+              <div class="srow"><span class="srow-l"><span id="wol-l">允许网络唤醒本机</span><small>同一局域网里有一台开着的设备时，可以把这台电脑叫醒</small></span><button class="switch" role="switch" aria-checked="true" aria-labelledby="wol-l"></button></div>
+            </section>
+          </sc-if>
+
+          <sc-if value="{{is.fwd}}" hint-placeholder-val="{{ false }}">
+            <section aria-label="端口转发">
+              <h2 class="sg-title">控制别人时：把对方的端口接到本机</h2>
+              <sc-for list="{{fwdRules}}" as="r" hint-placeholder-count="2">
+                <div class="fwd-row">
+                  <input class="field narrow" aria-label="本机端口" value="{{r.local}}" inputmode="numeric">
+                  <svg class="ic sm arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14M13 7l5 5-5 5"></path></svg>
+                  <input class="field" aria-label="对方的主机和端口" value="{{r.remote}}" spellcheck="false" style="flex: 1">
+                  <button class="icon-btn" aria-label="{{r.delLabel}}" onClick="{{r.del}}"><svg class="ic" viewBox="0 0 24 24"><path d="M4 7h16M10 7V4.5h4V7M6.5 7l1 13h9l1-13"></path></svg></button>
+                </div>
+              </sc-for>
+              <button class="btn sm" style="margin: 6px 0 10px" onClick="{{addRule}}"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>添加规则</button>
+              <div class="srow"><span class="srow-l"><label for="socks">SOCKS5 端口</label><small>本机开一个代理端口，经对方的网络上网</small></span><input id="socks" class="field narrow" placeholder="关" inputmode="numeric"></div>
+              <h2 class="sg-title">被控时：允许对方转发到</h2>
+              <div class="srow"><span class="srow-l"><label for="allow">允许的目标</label><small>留空则不允许任何转发</small></span><input id="allow" class="field wide" placeholder="主机:端口，逗号分隔" value="127.0.0.1:3389" spellcheck="false"></div>
+            </section>
+          </sc-if>
+
+          <sc-if value="{{is.sec}}" hint-placeholder-val="{{ false }}">
+            <section aria-label="安全">
+              <h2 class="sg-title">有人来连时</h2>
+              <div class="srow"><label for="confirm">确认方式</label><select id="confirm"><option selected>密码对了就直接连</option><option>电脑前有人时询问</option><option>每次都询问</option></select></div>
+              <div class="srow"><span class="srow-l"><label for="totp">二次验证</label><small>用验证器 App 的 6 位动态码</small></span><span class="row-btns"><select id="totp" style="min-width: 150px"><option>关</option><option selected>配对时</option><option>配对和每次会话</option></select><button class="btn sm">生成密钥</button></span></div>
+              <h2 class="sg-title">密码</h2>
+              <div class="srow"><span class="srow-l"><span>固定密码</span><small>{{fixedNote}}</small></span><span class="row-btns"><button class="btn sm" onClick="{{setFixed}}">{{fixedBtn}}</button><sc-if value="{{hasFixed}}" hint-placeholder-val="{{ true }}"><button class="btn sm" onClick="{{clearFixed}}">清除</button></sc-if></span></div>
+              <div class="srow"><span id="tk-l">临时密码用过以后不换</span><button class="switch" role="switch" aria-checked="false" aria-labelledby="tk-l"></button></div>
+              <h2 class="sg-title">共享密钥</h2>
+              <div class="srow"><span id="cred-l">来源</span>
+                <div class="seg flat" role="radiogroup" aria-labelledby="cred-l">
+                  <sc-for list="{{creds}}" as="o" hint-placeholder-count="2"><button role="radio" aria-checked="{{o.checked}}" onClick="{{o.pick}}">{{o.label}}</button></sc-for>
+                </div>
+              </div>
+              <div class="srow"><label for="keyfile">密钥文件</label><span class="row-btns"><input id="keyfile" class="field" placeholder="十六进制密钥文件路径" disabled="{{keyFileOff}}" spellcheck="false"><button class="btn sm" disabled="{{keyFileOff}}">选择…</button></span></div>
+              <h2 class="sg-title">身份</h2>
+              <div class="srow"><span class="srow-l"><span>换电脑或重装系统时带走</span><small>本机号码、设备表和密钥，用口令加密</small></span><span class="row-btns"><button class="btn sm">导出…</button><button class="btn sm">导入…</button></span></div>
+            </section>
+          </sc-if>
+
+          <sc-if value="{{is.perm}}" hint-placeholder-val="{{ false }}">
+            <section aria-label="权限">
+              <h2 class="sg-title">被控时（别人连我）</h2>
+              <div class="srow"><span class="srow-l"><span>新设备的默认权限</span><small>每台设备还能在设备列表里单独改</small></span><div class="perms" role="group" aria-label="默认权限"><button class="chip-t" aria-pressed="true">控制</button><button class="chip-t" aria-pressed="false">文件</button><button class="chip-t" aria-pressed="true">剪贴板</button><button class="chip-t" aria-pressed="true">声音</button></div></div>
+              <div class="srow"><span>允许用设备代码连接</span><button class="switch" role="switch" aria-checked="true" aria-label="允许用设备代码连接"></button></div>
+              <div class="srow"><span>同步文本剪贴板</span><button class="switch" role="switch" aria-checked="true" aria-label="同步文本剪贴板"></button></div>
+              <div class="srow"><span>允许文件复制粘贴</span><button class="switch" role="switch" aria-checked="true" aria-label="允许文件复制粘贴"></button></div>
+              <div class="srow"><span>允许对方开隐私屏</span><button class="switch" role="switch" aria-checked="false" aria-label="允许对方开隐私屏"></button></div>
+              <div class="srow"><span>会话结束后锁定这台电脑</span><button class="switch" role="switch" aria-checked="false" aria-label="会话结束后锁定这台电脑"></button></div>
+              <h2 class="sg-title">控制别人时</h2>
+              <div class="srow"><span>默认仅查看</span><button class="switch" role="switch" aria-checked="false" aria-label="默认仅查看"></button></div>
+            </section>
+          </sc-if>
+
+          <sc-if value="{{is.log}}" hint-placeholder-val="{{ false }}">
+            <section aria-label="连接记录">
+              <div class="srow" style="min-height: 52px">
+                <div class="seg flat" role="radiogroup" aria-label="记录类型">
+                  <sc-for list="{{logTabs}}" as="o" hint-placeholder-count="3"><button role="radio" aria-checked="{{o.checked}}" onClick="{{o.pick}}">{{o.label}}</button></sc-for>
+                </div>
+                <button class="btn sm">导出</button>
+              </div>
+              <div class="log-row head" aria-hidden="true"><span>时间</span><span>方向</span><span>设备</span><span>时长</span><span>结果</span></div>
+              <sc-for list="{{logs}}" as="l" hint-placeholder-count="6">
+                <div class="log-row">
+                  <span class="tid">{{l.time}}</span>
+                  <span>{{l.dir}}</span>
+                  <span style="display: flex; flex-direction: column; min-width: 0"><b>{{l.name}}</b><span class="tid">{{l.id}}</span></span>
+                  <span class="tid">{{l.dur}}</span>
+                  <span class="{{l.cls}}">{{l.result}}</span>
+                </div>
+              </sc-for>
+            </section>
+          </sc-if>
+
+          <sc-if value="{{is.diag}}" hint-placeholder-val="{{ false }}">
+            <section aria-label="诊断">
+              <div class="srow"><span class="srow-l"><span>网络诊断</span><small>{{diagNote}}</small></span><button class="btn" onClick="{{runDiag}}">{{diagBtn}}</button></div>
+              <sc-for list="{{diags}}" as="d" hint-placeholder-count="8">
+                <div class="dg-row">
+                  <sc-if value="{{d.ok}}" hint-placeholder-val="{{ true }}"><svg class="ic sm ok-c" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg></sc-if>
+                  <sc-if value="{{d.bad}}" hint-placeholder-val="{{ false }}"><svg class="ic sm warn-c" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.8 20h18.4Z"></path><path d="M12 10v4.5M12 17.5h.01"></path></svg></sc-if>
+                  <sc-if value="{{d.none}}" hint-placeholder-val="{{ false }}"><svg class="ic sm off-c" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"></path></svg></sc-if>
+                  <span>{{d.label}}</span>
+                  <span class="dg-st">{{d.value}}<sc-if value="{{d.install}}" hint-placeholder-val="{{ false }}"><button class="btn sm">安装</button></sc-if></span>
+                </div>
+              </sc-for>
+              <div class="srow" style="margin-top: 6px"><span class="srow-l"><span>打包诊断</span><small>日志里的密钥和 IP 地址已去掉；崩溃转储、主机名和设备名仍在，不要公开发布</small></span><button class="btn">打包…</button></div>
+              <div class="srow"><label for="core">核心目录</label><input id="core" class="field wide" placeholder="默认" spellcheck="false"></div>
+            </section>
+          </sc-if>
+        </div>
+      </div>
+    </section>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["solid","frost","glass","dispersion"],"default":"glass","section":"外观"},"$preview":{"width":1120,"height":740}}'>
+const LOGS = [
+  { time: '今天 14:02', dir: '来访', name: 'MacBook-Pro', id: '305 662 019', dur: '进行中', result: '已接受', kind: 'in' },
+  { time: '今天 09:41', dir: '发起', name: '设计部-工作站', id: '482 113 905', dur: '1 小时 12 分', result: '正常结束', kind: 'out' },
+  { time: '昨天 21:17', dir: '来访', name: '未知设备', id: '118 402 776', dur: '—', result: '已拒绝', kind: 'in', warn: true },
+  { time: '昨天 21:16', dir: '来访', name: '未知设备', id: '118 402 776', dur: '—', result: '密码错误', kind: 'in', warn: true },
+  { time: '昨天 18:30', dir: '发起', name: '家里的游戏PC', id: '771 204 368', dur: '2 小时 5 分', result: '网络中断', kind: 'out', warn: true },
+  { time: '11 月 30 日', dir: '来访', name: '爸妈的电脑', id: '903 551 760', dur: '24 分', result: '正常结束', kind: 'in' },
+];
+const DIAGS = [
+  ['信令服务器', 'ok', '已连接 · 32 ms'],
+  ['中继服务器', 'ok', '可用 · 48 ms'],
+  ['UDP 打洞', 'ok', '可用'],
+  ['NAT 类型', 'ok', '锥形 NAT'],
+  ['IPv6', 'none', '不可用'],
+  ['系统服务', 'ok', '运行中'],
+  ['虚拟屏驱动', 'install', '未安装'],
+  ['虚拟声卡驱动', 'install', '未安装'],
+];
+
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    const set = (patch) => this.setState(patch);
+    const pick = (key, cur, options) => options.map(([id, label]) => ({ label, checked: String(id === cur), pick: () => set({ [key]: id }) }));
+    const sec = s.sec ?? 'net';
+    const proxy = s.proxy ?? 'socks5';
+    const ws = !!s.ws;
+    const udpOff = !!s.udpOff;
+    const tls = !!s.tls;
+    const cred = s.cred ?? 'stored';
+    const hasFixed = s.hasFixed ?? true;
+    const rules = s.rules ?? [{ local: '13389', remote: '127.0.0.1:3389' }, { local: '18080', remote: '192.168.1.20:80' }];
+    const logTab = s.logTab ?? 'all';
+    const diagRun = !!s.diagRun;
+    const sel = {}, is = {}, go = {};
+    for (const k of ['net', 'xport', 'fwd', 'sec', 'perm', 'log', 'diag']) {
+      sel[k] = String(k === sec);
+      is[k] = k === sec;
+      go[k] = () => set({ sec: k });
+    }
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      mat: this.props.material ?? 'glass',
+      sel, is, go,
+      srvKey: s.srvKey ?? '',
+      onKey: (e) => set({ srvKey: e.target.value }),
+      keyMissing: !(s.srvKey ?? '').trim(),
+      proxyTypes: pick('proxy', proxy, [['none', '不使用'], ['socks5', 'SOCKS5'], ['https', 'HTTPS']]),
+      proxyOff: proxy === 'none',
+      proxyPlaceholder: proxy === 'https' ? '主机:端口，如 127.0.0.1:8080' : '主机:端口，如 127.0.0.1:1080',
+      wsAttr: String(ws),
+      toggleWs: () => set({ ws: !ws }),
+      udpAttr: String(udpOff),
+      toggleUdp: () => set({ udpOff: !udpOff }),
+      // Both options take the UDP hole-punching path away, so sessions go through TCP / the relay.
+      tcpOnly: ws || udpOff,
+      tcpNote: ws ? '经 WebSocket 走中继，无法建立 P2P 直连，延迟可能升高' : '无法 UDP 打洞，直连成功率下降，更多连接会走中继',
+      tls,
+      tlsAttr: String(tls),
+      toggleTls: () => set({ tls: !tls }),
+      fwdRules: rules.map((r, i) => ({
+        ...r,
+        delLabel: '删除规则 ' + r.local + ' 到 ' + r.remote,
+        del: () => set({ rules: rules.filter((_, j) => j !== i) }),
+      })),
+      addRule: () => set({ rules: [...rules, { local: '', remote: '' }] }),
+      creds: pick('cred', cred, [['stored', '系统已存密钥'], ['file', '密钥文件']]),
+      keyFileOff: cred !== 'file',
+      hasFixed,
+      fixedNote: hasFixed ? '已设置，主页可以显示' : '未设置，只能用临时密码',
+      fixedBtn: hasFixed ? '修改…' : '设置…',
+      setFixed: () => set({ hasFixed: true }),
+      clearFixed: () => set({ hasFixed: false }),
+      logTabs: pick('logTab', logTab, [['all', '全部'], ['in', '来访'], ['out', '发起']]),
+      logs: LOGS.filter((l) => logTab === 'all' || l.kind === logTab).map((l) => ({ ...l, cls: l.warn ? 'warn' : '' })),
+      diagNote: diagRun ? '刚刚检查完' : '检查服务器、打洞和驱动',
+      diagBtn: diagRun ? '重新诊断' : '开始诊断',
+      runDiag: () => set({ diagRun: true }),
+      diags: DIAGS.map(([label, st, value]) => ({
+        label,
+        value: diagRun || st === 'install' ? value : '未检查',
+        ok: diagRun && st === 'ok',
+        bad: diagRun && st === 'bad',
+        none: !diagRun || st === 'none' || st === 'install',
+        install: st === 'install',
+      })),
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 账号 · 登录</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad win win-main" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="AshDesk">
+  <div class="backdrop" aria-hidden="true"><i class="bk b1"></i><i class="bk b2"></i><i class="bk b3"></i><i class="bk b4"></i><i class="bk b5"></i></div>
+
+  <div class="caps">
+    <button class="cap cap-min" aria-label="最小化"><svg class="ic" viewBox="0 0 10 10"><path d="M0 5h10"></path></svg></button>
+    <button class="cap cap-max" aria-label="最大化"><svg class="ic" viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9" rx="1"></rect></svg></button>
+    <button class="cap cap-close" aria-label="关闭"><svg class="ic" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0 0 10"></path></svg></button>
+  </div>
+
+  <nav class="rail glass" data-role="nav" aria-label="主导航">
+    <div class="logo" role="img" aria-label="AshDesk 极帧">
+      <svg viewBox="0 0 32 32" aria-hidden="true">
+        <defs><linearGradient id="g-silver" x1="0" y1="1" x2=".55" y2="0"><stop offset="0" style="stop-color: var(--logo-s0)"></stop><stop offset=".6" style="stop-color: var(--logo-s1)"></stop><stop offset="1" style="stop-color: var(--logo-s2)"></stop></linearGradient></defs>
+        <path d="M2.5 29 13 3h6.2L8.8 29Z" fill="url(#g-silver)"></path>
+        <path d="M19.2 3 29.5 29h-6.3L16.1 10.7Z" style="fill: var(--logo-slate)"></path>
+        <path d="M7.6 19.4H25.4l-1.7 4.2H5.9Z" fill="#0A9BFF"></path>
+      </svg>
+    </div>
+    <a class="rail-btn" href="Main.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 10.5 12 3.5l8.5 7V19a1.5 1.5 0 0 1-1.5 1.5h-4v-6h-6v6H5A1.5 1.5 0 0 1 3.5 19Z"></path></svg><span>主页</span></a>
+    <a class="rail-btn" href="Devices.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="13" height="10" rx="1.5"></rect><path d="M6 18.5h6M9 14v4.5"></path><rect x="17.5" y="8" width="4" height="11" rx="1"></rect></svg><span>设备列表</span></a>
+    <a class="rail-btn" href="Settings.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h9M18 6h2M4 12h3M11 12h9M4 18h11M19 18h1"></path><circle cx="15.5" cy="6" r="2.2"></circle><circle cx="9" cy="12" r="2.2"></circle><circle cx="17" cy="18" r="2.2"></circle></svg><span>基础设置</span></a>
+    <a class="rail-btn" href="AdvancedSettings.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><circle cx="12" cy="12" r="3"></circle></svg><span>高级设置</span></a>
+    <span class="grow"></span>
+    <a class="rail-btn" href="Account.dc.html" aria-current="page"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"></path></svg><span>账号</span></a>
+    <span class="rail-st" role="status"><i class="presence" aria-hidden="true"></i>就绪</span>
+  </nav>
+
+  <div class="pages">
+    <section class="page" aria-labelledby="acc-h">
+      <header class="page-head"><h1 id="acc-h">账号</h1></header>
+      <div class="auth">
+        <div class="auth-card glass" data-role="pop">
+          <div class="seg flat full" role="tablist" aria-label="登录或注册">
+            <button role="tab" aria-selected="{{loginSel}}" onClick="{{toLogin}}">登录</button>
+            <button role="tab" aria-selected="{{regSel}}" onClick="{{toReg}}">注册</button>
+          </div>
+
+          <sc-if value="{{isLogin}}" hint-placeholder-val="{{ true }}">
+            <form class="f" style="gap: 14px; margin: 0" aria-label="登录">
+              <div class="f"><label for="li-user">邮箱或手机号</label><input id="li-user" class="f-in" autocomplete="username" spellcheck="false"></div>
+              <div class="f"><label for="li-pw">密码</label><input id="li-pw" class="f-in" type="password" autocomplete="current-password"></div>
+              <div class="f-line">
+                <label class="chk"><input type="checkbox" checked>保持登录</label>
+                <a href="#">忘记密码？</a>
+              </div>
+              <a class="btn primary" href="AccountSync.dc.html">登录</a>
+            </form>
+          </sc-if>
+
+          <sc-if value="{{isReg}}" hint-placeholder-val="{{ false }}">
+            <form class="f" style="gap: 14px; margin: 0" aria-label="注册">
+              <div class="f"><label for="rg-user">邮箱或手机号</label><input id="rg-user" class="f-in" autocomplete="username" spellcheck="false"></div>
+              <div class="f"><label for="rg-code">验证码</label>
+                <div class="f-row">
+                  <input id="rg-code" class="f-in" inputmode="numeric" maxlength="6" autocomplete="one-time-code">
+                  <button type="button" class="btn" disabled="{{codeSent}}" onClick="{{sendCode}}">{{codeLabel}}</button>
+                </div>
+              </div>
+              <div class="f"><label for="rg-pw">设置密码</label><input id="rg-pw" class="f-in" type="password" placeholder="至少 8 位" autocomplete="new-password"></div>
+              <label class="chk"><input type="checkbox" checked="{{agreed}}" onChange="{{toggleAgree}}">我已阅读并同意<a href="#">用户协议</a>和<a href="#">隐私政策</a></label>
+              <sc-if value="{{agreed}}" hint-placeholder-val="{{ false }}">
+                <a class="btn primary" href="AccountSync.dc.html">注册并登录</a>
+              </sc-if>
+              <sc-if value="{{notAgreed}}" hint-placeholder-val="{{ true }}">
+                <button type="button" class="btn primary" disabled style="height: 42px; font-size: 15px">注册并登录</button>
+              </sc-if>
+            </form>
+          </sc-if>
+
+          <p class="auth-foot">登录后在多台设备间同步设备列表和设置</p>
+        </div>
+      </div>
+    </section>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["glass","solid"],"default":"glass","section":"外观"},"$preview":{"width":1120,"height":740}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    const mode = s.mode ?? 'login';
+    const agreed = !!s.agreed;
+    const codeSent = !!s.codeSent;
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      mat: this.props.material ?? 'glass',
+      isLogin: mode === 'login',
+      isReg: mode === 'reg',
+      loginSel: String(mode === 'login'),
+      regSel: String(mode === 'reg'),
+      toLogin: () => this.setState({ mode: 'login' }),
+      toReg: () => this.setState({ mode: 'reg' }),
+      agreed,
+      notAgreed: !agreed,
+      toggleAgree: () => this.setState({ agreed: !agreed }),
+      codeSent,
+      codeLabel: codeSent ? '60 秒后重发' : '获取验证码',
+      sendCode: () => this.setState({ codeSent: true }),
+    };
+  }
+}
+</script>
+</body>
+</html>

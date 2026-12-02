@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 被控中</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad hs ctl-glow" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="本机桌面（被控中）">
+  <div class="hs-win" aria-hidden="true"><i></i><i></i><i></i><i class="short"></i><i></i><i class="short"></i></div>
+  <div class="hs-task" aria-hidden="true"></div>
+
+  <div class="hbar crit" role="status" aria-label="被控提示">
+    <i class="pulse" aria-hidden="true"></i>
+    <span>MacBook-Pro 正在控制</span>
+    <span class="timer">12:04</span>
+    <span class="sv-sep" aria-hidden="true"></span>
+    <button class="icon-btn" aria-pressed="{{pausedAttr}}" aria-label="{{pauseLabel}}" title="{{pauseLabel}}" onClick="{{togglePause}}"><svg class="ic" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"></path></svg></button>
+    <button class="icon-btn" aria-pressed="{{chatAttr}}" aria-label="聊天" title="聊天" onClick="{{toggleChat}}"><svg class="ic" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4Z"></path></svg></button>
+    <button class="icon-btn" aria-label="查看对方的权限" title="对方的权限"><svg class="ic" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3"></path></svg></button>
+    <a class="btn danger sm" href="Main.dc.html" style="text-decoration: none">断开</a>
+  </div>
+
+  <sc-if value="{{paused}}" hint-placeholder-val="{{ false }}">
+    <div class="sv-toast crit" role="status" style="top: 72px; bottom: auto">已暂停对方的键盘和鼠标，对方只能看</div>
+  </sc-if>
+
+  <sc-if value="{{asking}}" hint-placeholder-val="{{ true }}">
+    <div class="ask crit" role="alertdialog" aria-labelledby="ask-h">
+      <p id="ask-h"><b>MacBook-Pro</b> 申请<b>文件</b>权限，用来往这台电脑传文件</p>
+      <div class="hreq-actions">
+        <button class="btn sm" onClick="{{deny}}">拒绝</button>
+        <button class="btn sm" onClick="{{allowOnce}}">仅这次</button>
+        <button class="btn primary sm" onClick="{{allowAlways}}">一直允许</button>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{chat}}" hint-placeholder-val="{{ false }}">
+    <div class="chatbox glass" data-role="pop" role="dialog" aria-labelledby="chat-h">
+      <div class="pop-h" style="padding: 0"><span id="chat-h">与 MacBook-Pro 聊天</span><button class="icon-btn" aria-label="关闭聊天" onClick="{{toggleChat}}"><svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></div>
+      <div class="call-row"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A16 16 0 0 1 4 5a1 1 0 0 1 1-1Z"></path></svg><span class="grow">语音通话</span><button class="btn sm">接通</button></div>
+      <div class="msgs" aria-live="polite">
+        <span class="msg-time">14:02</span>
+        <div class="msg">我先帮你把打印机驱动装上</div>
+        <div class="msg me">好的，安装包在桌面</div>
+        <div class="msg">看到了，大概两分钟</div>
+      </div>
+      <form class="msg-in" aria-label="发送消息" style="margin: 0">
+        <input class="f-in" aria-label="消息" placeholder="输入消息">
+        <button type="button" class="btn primary" style="height: 36px">发送</button>
+      </form>
+    </div>
+  </sc-if>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["solid","frost","glass","dispersion"],"default":"glass","section":"外观"},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    const paused = !!s.paused;
+    const chat = !!s.chat;
+    const answered = !!s.answered;
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      mat: this.props.material ?? 'glass',
+      paused,
+      pausedAttr: String(paused),
+      pauseLabel: paused ? '恢复对方的键鼠' : '暂停对方的键鼠',
+      togglePause: () => this.setState({ paused: !paused }),
+      chat,
+      chatAttr: String(chat),
+      // The chat box and the permission request share the bottom-right corner; chat wins.
+      toggleChat: () => this.setState({ chat: !chat }),
+      asking: !answered && !chat,
+      deny: () => this.setState({ answered: true }),
+      allowOnce: () => this.setState({ answered: true }),
+      allowAlways: () => this.setState({ answered: true }),
+    };
+  }
+}
+</script>
+</body>
+</html>

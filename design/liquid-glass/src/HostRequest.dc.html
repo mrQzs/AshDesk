@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 来访请求</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad hs" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="本机桌面">
+  <div class="hs-win" aria-hidden="true"><i></i><i></i><i></i><i class="short"></i><i></i><i class="short"></i></div>
+  <div class="hs-task" aria-hidden="true"></div>
+
+  <sc-if value="{{pending}}" hint-placeholder-val="{{ true }}">
+    <div class="hreq crit" role="alertdialog" aria-modal="true" aria-labelledby="rq-h" aria-describedby="rq-w">
+      <div class="hreq-head">
+        <span class="hreq-av" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="10" rx="1.5"></rect><path d="M2 19h20"></path></svg></span>
+        <div>
+          <h2 id="rq-h">MacBook-Pro 请求控制这台电脑</h2>
+          <p class="hreq-meta"><span>305 662 019</span><span aria-hidden="true">·</span><span>中转 · 203.0.113.24</span><span class="chip-warn">第一次连接</span></p>
+        </div>
+      </div>
+      <div class="f">
+        <span class="kv-label">允许对方</span>
+        <div class="perms" role="group" aria-label="授予的权限">
+          <sc-for list="{{perms}}" as="p" hint-placeholder-count="4">
+            <button class="chip-t" aria-pressed="{{p.on}}" onClick="{{p.toggle}}">{{p.label}}</button>
+          </sc-for>
+        </div>
+      </div>
+      <p class="fraud" id="rq-w"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.8 20h18.4Z"></path><path d="M12 10v4.5M12 17.5h.01"></path></svg>对方自称客服、银行、公安，或让你转账、退款时，请直接拒绝。正规机构不会要求远程控制你的电脑。</p>
+      <label class="chk"><input type="checkbox">信任这台设备，以后按这些权限直接连</label>
+      <div class="hreq-actions">
+        <button class="btn" onClick="{{reject}}">拒绝 <span class="count">30</span></button>
+        <a class="btn primary" href="HostActive.dc.html" style="text-decoration: none">接受</a>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{rejected}}" hint-placeholder-val="{{ false }}">
+    <div class="sv-toast crit" role="status" style="bottom: 68px">
+      <span>已拒绝 MacBook-Pro 的请求，已记入连接记录</span>
+      <button class="btn sm" onClick="{{undo}}">返回</button>
+    </div>
+  </sc-if>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["solid","frost","glass","dispersion"],"default":"glass","section":"外观"},"$preview":{"width":1280,"height":800}}'>
+const PERMS = [['ctl', '控制'], ['file', '文件'], ['clip', '剪贴板'], ['snd', '声音']];
+
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    // A first-time device gets the cautious defaults: control and clipboard, no files.
+    const granted = s.granted ?? { ctl: true, file: false, clip: true, snd: true };
+    const rejected = !!s.rejected;
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      mat: this.props.material ?? 'glass',
+      pending: !rejected,
+      rejected,
+      reject: () => this.setState({ rejected: true }),
+      undo: () => this.setState({ rejected: false }),
+      perms: PERMS.map(([k, label]) => ({
+        label, on: String(!!granted[k]), toggle: () => this.setState({ granted: { ...granted, [k]: !granted[k] } }),
+      })),
+    };
+  }
+}
+</script>
+</body>
+</html>
