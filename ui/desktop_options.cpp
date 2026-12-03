@@ -34,6 +34,7 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     options.files = settings.value("security/files", true).toBool();
     options.viewOnly = settings.value("security/viewOnly", false).toBool();
     options.metered = settings.value("quality/metered", false).toBool();
+    options.textTiles = settings.value("quality/textTiles", true).toBool();
     options.hostControl = settings.value("security/hostControl", false).toBool();
     options.virtualDisplay = settings.value("host/virtualDisplay", false).toBool();
     options.language = std::clamp(settings.value("appearance/language", 0).toInt(), 0, 2);
@@ -64,6 +65,7 @@ void DesktopOptions::save(QSettings &settings) const {
     settings.setValue("security/files", files);
     settings.setValue("security/viewOnly", viewOnly);
     settings.setValue("quality/metered", metered);
+    settings.setValue("quality/textTiles", textTiles);
     settings.setValue("security/hostControl", hostControl);
     settings.setValue("host/virtualDisplay", virtualDisplay);
     settings.setValue("appearance/language", language);
@@ -279,6 +281,8 @@ QStringList hostArguments(const DesktopOptions &options, Pairing pairing, const 
     if (options.virtualDisplay) arguments << "--capture" << "idd";
     arguments << "--fps" << QString::number(options.fps);
     arguments << "--bitrate" << QString::number(options.bitrate);
+    // 混合模式默认开（核心自己的默认就是开），只在用户关掉时带选项
+    if (!options.textTiles) arguments << "--no-text-tiles";
     arguments << "--audio" << (options.audio ? "auto" : "off");
     arguments << "--clip" << (options.clipboard ? "text" : "off");
     arguments << "--files" << (options.files ? "both" : "off");

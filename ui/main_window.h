@@ -245,6 +245,7 @@ private:
     QCheckBox *files_ = nullptr;
     QCheckBox *viewOnly_ = nullptr;
     QCheckBox *metered_ = nullptr;
+    QCheckBox *textTiles_ = nullptr;
     QCheckBox *hostControl_ = nullptr;
     QCheckBox *numberHost_ = nullptr;
     QCheckBox *virtualDisplay_ = nullptr;

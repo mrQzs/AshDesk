@@ -843,8 +843,11 @@ QWidget *MainWindow::buildSettings() {
     row(quality, tr("主机码率上限"), bitrate_);
     virtualDisplay_ = toggle("virtualDisplay", tr("主机使用虚拟屏"), options_.virtualDisplay);
     metered_ = toggle("metered", tr("客户端省流"), options_.metered);
+    textTiles_ = toggle("textTiles", tr("文字无损清晰"), options_.textTiles);
+    textTiles_->setToolTip(tr("画面照旧用视频编码，看着像文字的小块再用无损编码随帧发一份，文字边缘不发虚"));
     quality->addWidget(virtualDisplay_);
     quality->addWidget(metered_);
+    quality->addWidget(textTiles_);
     quality->addStretch();
     auto *audio = category(tr("音频"));
     audio_ = toggle("audio", tr("传输系统声音"), options_.audio);
@@ -1075,7 +1078,7 @@ void MainWindow::bindSettings() {
         connect(control, &QComboBox::currentIndexChanged, this, [this] { saveOptions(); });
     for (auto *control : {fps_, bitrate_, port_, socks5_})
         connect(control, &QSpinBox::valueChanged, this, [this] { saveOptions(); });
-    for (auto *control : {audio_, microphone_, clipboard_, files_, viewOnly_, metered_, hostControl_, numberHost_, virtualDisplay_})
+    for (auto *control : {audio_, microphone_, clipboard_, files_, viewOnly_, metered_, textTiles_, hostControl_, numberHost_, virtualDisplay_})
         connect(control, &QCheckBox::toggled, this, [this] { saveOptions(); });
     for (auto *control : {keyFile_, rendezvous_, forwardAllow_, forward_})
         connect(control, &QLineEdit::textChanged, this, [this] { saveOptions(); });
@@ -1085,6 +1088,7 @@ void MainWindow::bindSettings() {
 void MainWindow::saveOptions() {
     const bool prevFiles = options_.files;
     const bool prevClipboard = options_.clipboard;
+    const bool prevTextTiles = options_.textTiles;
     const bool languageChanged = options_.language != language_->currentIndex();
     options_.theme = theme_->currentIndex();
     options_.material = material_->currentIndex();
@@ -1100,6 +1104,7 @@ void MainWindow::saveOptions() {
     options_.files = files_->isChecked();
     options_.viewOnly = viewOnly_->isChecked();
     options_.metered = metered_->isChecked();
+    options_.textTiles = textTiles_->isChecked();
     options_.hostControl = hostControl_->isChecked();
     options_.numberHost = numberHost_->isChecked();
     options_.virtualDisplay = virtualDisplay_->isChecked();
@@ -1121,6 +1126,15 @@ void MainWindow::saveOptions() {
         if (host_.attached()) {
             message(tr("设置已保存；系统服务的主机按安装时的设置运行，文件和剪贴板开关要重装系统服务后才对它生效"));
         } else if (host_.busy() && (hostPhase_ != "stream" || confirm(this, tr("设置"), tr("文件和剪贴板开关要重启主机才生效，重启会结束当前会话，现在重启？")))) {
+            hostRestart_ = hostPairing_;
+            host_.stop();
+        }
+    }
+    /* 文字无损清晰也是主机的启动参数（--no-text-tiles），同上：不重启就不生效，不能默默存下了事 */
+    if (options_.textTiles != prevTextTiles) {
+        if (host_.attached()) {
+            message(tr("设置已保存；系统服务的主机按安装时的设置运行，文字无损清晰开关要重装系统服务后才对它生效"));
+        } else if (host_.busy() && (hostPhase_ != "stream" || confirm(this, tr("设置"), tr("文字无损清晰开关要重启主机才生效，重启会结束当前会话，现在重启？")))) {
             hostRestart_ = hostPairing_;
             host_.stop();
         }

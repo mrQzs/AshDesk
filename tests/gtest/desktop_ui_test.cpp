@@ -321,6 +321,21 @@ TEST(DesktopArguments, SettingsReachTheCoreWithoutPlaintextSecretsOrShellExpansi
     EXPECT_EQ(host[host.indexOf("--fps") + 1], "120");
     options.hostControl = true;
     EXPECT_TRUE(ashdesk::hostArguments(options).contains("--inject"));
+    // 混合模式（文字无损清楚）默认开：不带选项（核心自己的默认就是开）；关掉才带 --no-text-tiles。
+    // 客户端不参与这个开关（收到就贴），服务里那个主机跟界面走同一个开关
+    EXPECT_TRUE(options.textTiles);
+    EXPECT_FALSE(host.contains("--no-text-tiles"));
+    EXPECT_FALSE(client.contains("--no-text-tiles"));
+    options.textTiles = false;
+    EXPECT_TRUE(ashdesk::hostArguments(options).contains("--no-text-tiles"));
+    EXPECT_FALSE(ashdesk::clientArguments({"192.0.2.1", 44201}, options).contains("--no-text-tiles"));
+    const auto serviceOff = ashdesk::serviceHostArguments(options, directory.path());
+    ASSERT_TRUE(serviceOff.has_value());
+    EXPECT_TRUE(serviceOff->contains("--no-text-tiles"));
+    options.textTiles = true;
+    const auto serviceOn = ashdesk::serviceHostArguments(options, directory.path());
+    ASSERT_TRUE(serviceOn.has_value());
+    EXPECT_FALSE(serviceOn->contains("--no-text-tiles"));
     // 端口转发默认不开：没填就不带这几个选项
     for (const char *off : {"--forward", "--socks5"}) EXPECT_FALSE(client.contains(off)) << off;
     EXPECT_FALSE(host.contains("--forward-allow"));
@@ -338,6 +353,28 @@ TEST(DesktopArguments, SettingsReachTheCoreWithoutPlaintextSecretsOrShellExpansi
     options.language = 2;
     const QStringList englishClient = ashdesk::clientArguments({"192.0.2.1", 44201}, options);
     EXPECT_EQ(englishClient[englishClient.indexOf("--lang") + 1], "en");
+}
+
+// 文字无损清晰是主机的启动参数：拨一下不能只存进 ini，要真的重启主机并把 --no-text-tiles 带给它（同文件/剪贴板开关）
+TEST(DesktopSettings, LosslessTextSwitchRestartsTheHostAndReachesItsCommandLine) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !cores.calls().isEmpty(); }));
+    EXPECT_FALSE(cores.calls().last().contains("--no-text-tiles"));   /* 默认开：不带选项 */
+    control<QCheckBox>(window, "textTiles")->setChecked(false);
+    ASSERT_TRUE(waitUntil([&] { return cores.calls().size() >= 2; }));
+    EXPECT_TRUE(cores.calls().last().contains("--no-text-tiles"));
+    EXPECT_FALSE(ashdesk::DesktopOptions::load(settings).textTiles);
+    control<QCheckBox>(window, "textTiles")->setChecked(true);
+    ASSERT_TRUE(waitUntil([&] { return cores.calls().size() >= 3; }));
+    EXPECT_FALSE(cores.calls().last().contains("--no-text-tiles"));
+    /* 先停主机再关窗：没托盘的桌面（Linux offscreen）上主机还在跑时关窗会弹模态确认框，exec() 把测试卡死 */
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !control<ashdesk::CoreProcess>(window, "hostCore")->busy(); }));
+    window.close();
 }
 
 TEST(DesktopWidgets, AllPagesRemainReachableWithoutACore) {
@@ -392,6 +429,8 @@ TEST(DesktopWidgets, PreferencesSurviveReopeningAndThemeAppliesImmediately) {
         control<QSpinBox>(window, "fps")->setValue(120);
         control<QCheckBox>(window, "hostControl")->setChecked(true);
         control<QCheckBox>(window, "files")->setChecked(true);
+        EXPECT_TRUE(control<QCheckBox>(window, "textTiles")->isChecked());   /* 默认开 */
+        control<QCheckBox>(window, "textTiles")->setChecked(false);
         control<QLineEdit>(window, "forwardAllow")->setText(" 192.168.1.10:3389, nas.local:445 ");
         control<QSpinBox>(window, "socks5")->setValue(1080);
         EXPECT_TRUE(window.property("darkTheme").toBool());
@@ -407,6 +446,8 @@ TEST(DesktopWidgets, PreferencesSurviveReopeningAndThemeAppliesImmediately) {
     EXPECT_EQ(control<QSpinBox>(reopened, "fps")->value(), 120);
     EXPECT_TRUE(control<QCheckBox>(reopened, "hostControl")->isChecked());
     EXPECT_TRUE(control<QCheckBox>(reopened, "files")->isChecked());
+    EXPECT_FALSE(control<QCheckBox>(reopened, "textTiles")->isChecked());
+    EXPECT_FALSE(ashdesk::DesktopOptions::load(restored).textTiles);
     EXPECT_TRUE(reopened.property("darkTheme").toBool());
 }
 
