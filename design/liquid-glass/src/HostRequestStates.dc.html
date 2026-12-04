@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 主页 · 来访请求 · 状态</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad spec" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="来访请求的状态" style="width: 1840px; height: 1390px">
+  <div class="backdrop" aria-hidden="true"><i class="bk b1"></i><i class="bk b2"></i><i class="bk b3"></i><i class="bk b4"></i><i class="bk b5"></i></div>
+  <div class="spec-grid" style="grid-template-columns: repeat(3, 560px)">
+    <div>
+      <p class="spec-cap">第一次连接 · 「接受」锁 5 秒（秒数待定）· 焦点在「拒绝」</p>
+      <div class="stage " style="width: 560px; padding: 28px 28px 64px; display: grid; place-items: center"><div class="hreq crit inl" role="alertdialog" aria-modal="true" aria-label="MacBook-Pro 请求控制这台电脑">
+        <div class="hreq-head">
+          <span class="hreq-av" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="10" rx="1.5"></rect><path d="M2 19h20"></path></svg></span>
+          <div>
+            <h2>MacBook-Pro 请求控制这台电脑</h2>
+            <p class="hreq-meta"><span>305 662 019</span><span aria-hidden="true">·</span><span>中转 · 203.0.113.24</span><span class="chip-warn">第一次连接</span></p>
+          </div>
+        </div>
+        
+        <div class="f">
+          <span class="kv-label">允许对方</span>
+          <div class="seg flat full" role="radiogroup" aria-label="权限预设"><button role="radio" aria-checked="false">完全访问</button><button role="radio" aria-checked="false">仅看画面</button><button role="radio" aria-checked="true">自定义</button></div>
+          <button class="xp" aria-expanded="false">控制、剪贴板、声音 · 展开 8 项<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
+          
+        </div>
+        <p class="fraud"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.8 20h18.4Z"></path><path d="M12 10v4.5M12 17.5h.01"></path></svg>对方自称客服、银行、公安，或让你转账、退款时，请直接拒绝。正规机构不会要求远程控制你的电脑。</p>
+        <label class="chk"><input type="checkbox">信任这台设备，以后不用输密码，按这些权限连</label>
+        <div class="hreq-actions"><button class="btn" style="box-shadow: 0 0 0 2px var(--accent)">拒绝 <span class="count">28</span></button><button class="btn primary" disabled aria-label="接受，5 秒后可点">接受 <span class="lock">(5)</span></button></div>
+      </div><div class="hs-task" aria-hidden="true"></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">展开「自定义」· 8 项 · 锁定结束</p>
+      <div class="stage " style="width: 560px; padding: 28px 28px 64px; display: grid; place-items: center"><div class="hreq crit inl" role="alertdialog" aria-modal="true" aria-label="MacBook-Pro 请求控制这台电脑">
+        <div class="hreq-head">
+          <span class="hreq-av" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="10" rx="1.5"></rect><path d="M2 19h20"></path></svg></span>
+          <div>
+            <h2>MacBook-Pro 请求控制这台电脑</h2>
+            <p class="hreq-meta"><span>305 662 019</span><span aria-hidden="true">·</span><span>中转 · 203.0.113.24</span><span class="chip-warn">第一次连接</span></p>
+          </div>
+        </div>
+        
+        <div class="f">
+          <span class="kv-label">允许对方</span>
+          <div class="seg flat full" role="radiogroup" aria-label="权限预设"><button role="radio" aria-checked="false">完全访问</button><button role="radio" aria-checked="false">仅看画面</button><button role="radio" aria-checked="true">自定义</button></div>
+          <button class="xp" aria-expanded="true">控制、剪贴板、声音 · 收起<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
+          <div class="perm-grid" role="group" aria-label="权限"><label><input type="checkbox" checked>控制</label><label><input type="checkbox">传文件</label><label><input type="checkbox" checked>剪贴板</label><label><input type="checkbox" checked>声音</label><label><input type="checkbox">麦克风</label><label><input type="checkbox">隐私幕布</label><label><input type="checkbox">端口转发</label><label><input type="checkbox">重启</label></div>
+        </div>
+        <p class="fraud"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.8 20h18.4Z"></path><path d="M12 10v4.5M12 17.5h.01"></path></svg>对方自称客服、银行、公安，或让你转账、退款时，请直接拒绝。正规机构不会要求远程控制你的电脑。</p>
+        <label class="chk"><input type="checkbox">信任这台设备，以后不用输密码，按这些权限连</label>
+        <div class="hreq-actions"><button class="btn" style="box-shadow: 0 0 0 2px var(--accent)">拒绝 <span class="count">24</span></button><button class="btn primary">接受</button></div>
+      </div><div class="hs-task" aria-hidden="true"></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">已信任的设备 · 不锁「接受」· 不显示「信任」勾选</p>
+      <div class="stage " style="width: 560px; padding: 28px 28px 64px; display: grid; place-items: center"><div class="hreq crit inl" role="alertdialog" aria-modal="true" aria-label="设计部-工作站 请求控制这台电脑">
+        <div class="hreq-head">
+          <span class="hreq-av" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="10" rx="1.5"></rect><path d="M2 19h20"></path></svg></span>
+          <div>
+            <h2>设计部-工作站 请求控制这台电脑</h2>
+            <p class="hreq-meta"><span>482 113 905</span><span aria-hidden="true">·</span><span>直连 · 192.168.1.20</span></p>
+          </div>
+        </div>
+        
+        <div class="f">
+          <span class="kv-label">允许对方</span>
+          <div class="seg flat full" role="radiogroup" aria-label="权限预设"><button role="radio" aria-checked="true">完全访问</button><button role="radio" aria-checked="false">仅看画面</button><button role="radio" aria-checked="false">自定义</button></div>
+          <button class="xp" aria-expanded="false">8 项全开 · 展开 8 项<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
+          
+        </div>
+        <p class="fraud"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.8 20h18.4Z"></path><path d="M12 10v4.5M12 17.5h.01"></path></svg>对方自称客服、银行、公安，或让你转账、退款时，请直接拒绝。正规机构不会要求远程控制你的电脑。</p>
+        
+        <div class="hreq-actions"><button class="btn" style="box-shadow: 0 0 0 2px var(--accent)">拒绝 <span class="count">30</span></button><button class="btn primary">接受</button></div>
+      </div><div class="hs-task" aria-hidden="true"></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">已被控时又来请求（同一时间只能一个会话）</p>
+      <div class="stage " style="width: 560px; padding: 28px 28px 64px; display: grid; place-items: center"><div class="hreq crit inl" role="alertdialog" aria-modal="true" aria-label="iPad-Air 请求控制这台电脑">
+        <div class="hreq-head">
+          <span class="hreq-av" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="10" rx="1.5"></rect><path d="M2 19h20"></path></svg></span>
+          <div>
+            <h2>iPad-Air 请求控制这台电脑</h2>
+            <p class="hreq-meta"><span>615 038 297</span><span aria-hidden="true">·</span><span>直连 · 192.168.1.36</span></p>
+          </div>
+        </div>
+        <p class="srow-note" style="margin: 0"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.8 20h18.4Z"></path><path d="M12 10v4.5M12 17.5h.01"></path></svg>MacBook-Pro 正在控制这台电脑，接受后会断开 MacBook-Pro</p>
+        <div class="f">
+          <span class="kv-label">允许对方</span>
+          <div class="seg flat full" role="radiogroup" aria-label="权限预设"><button role="radio" aria-checked="false">完全访问</button><button role="radio" aria-checked="true">仅看画面</button><button role="radio" aria-checked="false">自定义</button></div>
+          <button class="xp" aria-expanded="false">只看画面 · 展开 8 项<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
+          
+        </div>
+        <p class="fraud"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.8 20h18.4Z"></path><path d="M12 10v4.5M12 17.5h.01"></path></svg>对方自称客服、银行、公安，或让你转账、退款时，请直接拒绝。正规机构不会要求远程控制你的电脑。</p>
+        <label class="chk"><input type="checkbox">信任这台设备，以后不用输密码，按这些权限连</label>
+        <div class="hreq-actions"><button class="btn" style="box-shadow: 0 0 0 2px var(--accent)">拒绝 <span class="count">30</span></button><button class="btn primary">接受并断开</button></div>
+      </div><div class="hs-task" aria-hidden="true"></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">30 秒没人点 · 自动拒绝</p>
+      <div class="stage " style="width: 560px; height: 300px; padding: 28px 28px 64px; display: grid; place-items: center"><div class="sv-toast crit inl" role="status"><span>30 秒没有回应，已自动拒绝 MacBook-Pro 的请求</span><button class="btn sm">知道了</button></div><div class="hs-task" aria-hidden="true"></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">被挤掉的控制端 · 会话 · 连接中断 · 不自动重连</p>
+      <div class="stage remote" style="width: 560px; height: 300px; padding: 28px 28px 28px; display: grid; place-items: center"><div class="rc glass" data-role="pop" role="alertdialog" aria-label="会话已断开">
+        <div class="rc-head"><span class="rc-ic" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"></path></svg></span><div><b>会话已断开</b><span class="tid">设计部-工作站 · 482 113 905</span></div></div>
+        <p>另一台设备连上了对方电脑，这次会话已断开</p>
+        <div class="sheet-actions"><button class="btn">关闭会话</button><button class="btn primary">重新连接</button></div>
+      </div></div>
+    </div>
+    <div>
+      <p class="spec-cap">控制端 · 连「正在被控」的设备前</p>
+      <div class="dlg glass" data-role="pop" role="alertdialog" aria-label="对方正在被控制">
+        <div class="dlg-head"><span class="dlg-ic warn" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.8 20h18.4Z"></path><path d="M12 10v4.5M12 17.5h.01"></path></svg></span><div><b>设计部-工作站 正在被控制，连上后会断开那边的会话</b></div></div>
+        <div class="sheet-actions"><button class="btn">取消</button><button class="btn primary">连接</button></div>
+      </div>
+    </div>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["glass","solid"],"default":"glass","section":"外观"},"$preview":{"width":1840,"height":1390}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      mat: this.props.material ?? 'glass',
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 侧栏连接状态</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad spec win-main" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="侧栏连接状态" style="width: 560px; height: 680px; display: block">
+  <div class="backdrop" aria-hidden="true"><i class="bk b1"></i><i class="bk b2"></i><i class="bk b3"></i><i class="bk b4"></i><i class="bk b5"></i></div>
+  <div class="spec-grid" style="grid-template-columns: 80px minmax(0, 1fr); column-gap: 20px; row-gap: 26px; align-items: center">
+    <sc-for list="{{states}}" as="s" hint-placeholder-count="5">
+      <div class="rail glass" data-role="nav" style="margin: 0; width: 80px; padding: 12px 0; border-radius: 20px">
+        <span class="rail-st" role="status" aria-label="{{s.full}}"><i class="presence {{s.dot}}" aria-hidden="true"></i><span class="st-t">{{s.short}}</span></span>
+      </div>
+      <span class="tip" role="tooltip">{{s.full}}</span>
+    </sc-for>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["solid","frost","glass","dispersion"],"default":"glass","section":"外观"},"$preview":{"width":560,"height":680}}'>
+// The rail is 80px wide, so each state gets a 2–4 character label; the full sentence is the hover tooltip.
+const STATES = [
+  ['', '就绪', '已连上信令服务器，别人可以用设备代码连你'],
+  ['err', '未连上', '没连上信令服务器，别人暂时用不了本机的设备代码'],
+  ['warn', '重连中', '正在重新连接信令服务器…'],
+  // Remote control off is the user's own choice; a stopped host is abnormal because the host is meant to run all the time.
+  ['off', '已关闭', '已关闭远程控制，别人连不进来'],
+  ['err', '已停止', '主机没在运行，别人连不进来'],
+  ['', '服务运行', '主机由系统服务运行，锁屏和重启后也能连'],
+];
+
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      mat: this.props.material ?? 'glass',
+      states: STATES.map(([dot, short, full]) => ({ dot, short, full })),
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 远程会话 · 重启确认</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad sv" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="远程会话">
+  <header class="sv-bar">
+    <div class="sv-tabs" role="tablist" aria-label="会话">
+      <div class="sv-tab on">
+        <a class="sv-tab-a" href="Session.dc.html" role="tab" aria-selected="true"><i class="dot ok" aria-hidden="true"></i><span class="nm">设计部-工作站</span></a>
+        <button class="x" aria-label="关闭 设计部-工作站 的会话"><svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"></path></svg></button>
+      </div>
+      <div class="sv-tab">
+        <a class="sv-tab-a" href="SessionReconnect.dc.html" role="tab" aria-selected="false"><i class="dot warn" aria-hidden="true"></i><span class="nm">家里的游戏PC</span></a>
+        <button class="x" aria-label="关闭 家里的游戏PC 的会话"><svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"></path></svg></button>
+      </div>
+      <a class="sv-new" href="Main.dc.html" aria-label="新建连接"><svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"></path></svg></a>
+    </div>
+    <div class="sv-tools" role="toolbar" aria-label="会话工具">
+      <button class="tb q" aria-label="连接质量良好，延迟 4 ms"><i class="dot ok" aria-hidden="true"></i>4 ms</button>
+      <div class="mon-seg" role="radiogroup" aria-label="显示器"><button role="radio" aria-checked="true">1</button><button role="radio" aria-checked="false">2</button></div>
+      <button class="tb" aria-pressed="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2"></rect><path d="M6 10h.01M9 10h.01M12 10h.01M15 10h.01M18 10h.01M7 14h10"></path></svg>远端</button>
+      <span class="sv-sep" aria-hidden="true"></span>
+      <button class="tb">显示<svg class="ic chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
+      <button class="tb">输入<svg class="ic chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
+      <button class="tb" aria-haspopup="menu" aria-expanded="{{menuAttr}}">操作<svg class="ic chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
+      <button class="tb"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"></path></svg>文件</button>
+      <button class="tb" aria-label="聊天和语音"><svg class="ic" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4Z"></path></svg></button>
+      <button class="tb" aria-pressed="true" aria-label="剪贴板同步"><svg class="ic" viewBox="0 0 24 24"><rect x="7" y="4" width="10" height="4" rx="1"></rect><path d="M9 6H7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-2"></path></svg></button>
+      <button class="tb" aria-label="全屏"><svg class="ic" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"></path></svg></button>
+      <span class="sv-sep" aria-hidden="true"></span>
+      <a class="sv-end" href="Main.dc.html">断开</a>
+    </div>
+    <div class="caps">
+      <button class="cap cap-min" aria-label="最小化"><svg class="ic" viewBox="0 0 10 10"><path d="M0 5h10"></path></svg></button>
+      <button class="cap cap-max" aria-label="最大化"><svg class="ic" viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9" rx="1"></rect></svg></button>
+      <button class="cap cap-close" aria-label="关闭"><svg class="ic" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0 0 10"></path></svg></button>
+    </div>
+  </header>
+
+  <div class="sv-body">
+    <div class="vp" aria-label="远程画面">
+      <div class="frame">
+        <div class="rd" aria-hidden="true">
+          <div class="rd-win photo" style="left: 8%; top: 8%; width: 50%; height: 62%"><div class="rd-tb light"><i></i><i></i><i></i><span>海边.jpg</span></div><div class="ph"><i class="sun"></i><i class="m1"></i><i class="m2"></i></div></div>
+          <div class="rd-task"><i></i><i></i><i></i><i></i><i></i></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <sc-if value="{{noPerm}}" hint-placeholder-val="{{ false }}">
+    <div class="sv-pop menu glass" data-role="pop" role="menu" aria-label="操作" style="right: 401px">
+      <button class="mi" role="menuitemcheckbox" aria-checked="false">仅查看<svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg></button>
+      <button class="mi" role="menuitemcheckbox" aria-checked="false">屏蔽对方的键鼠<svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg></button>
+      <button class="mi" role="menuitemcheckbox" aria-checked="false">隐私幕布<svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg></button>
+      <button class="mi" role="menuitemcheckbox" aria-checked="false">结束后锁定对方电脑<svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg></button>
+      <div class="msep"></div>
+      <button class="mi" role="menuitem">请求管理员权限</button>
+      <button class="mi" role="menuitem">申请传文件权限</button>
+      <button class="mi" role="menuitem">交换控制方向</button>
+      <div class="msep"></div>
+      <button class="mi" role="menuitem">截图</button>
+      <button class="mi" role="menuitem">开始录制</button>
+      <div class="msep"></div>
+      <button class="mi" role="menuitem">锁定对方电脑</button>
+      <span class="mi" role="menuitem" aria-disabled="true" title="对方没给你重启权限">重启对方电脑<span class="tid">重启后自动重连</span></span>
+    </div>
+    <span class="tip" role="tooltip" style="position: absolute; z-index: 25; right: 637px; top: 448px">对方没给你重启权限</span>
+  </sc-if>
+
+  <sc-if value="{{confirm}}" hint-placeholder-val="{{ true }}">
+    <div class="overlay">
+      <div class="sheet glass" data-role="pop" role="alertdialog" aria-modal="true" aria-labelledby="rs-h" aria-describedby="rs-d">
+        <h2 id="rs-h" class="cf-title">重启对方电脑？</h2>
+        <p id="rs-d" class="cf-body">alex@DESIGN-WS01 · 482 113 905</p>
+        <div class="f" role="radiogroup" aria-label="重启方式" style="gap: 8px">
+          <sc-for list="{{modes}}" as="m" hint-placeholder-count="2">
+            <label class="rcard {{m.cls}}"><input type="radio" name="rs-mode" checked="{{m.on}}" onChange="{{m.pick}}"><span><b>{{m.label}}</b><small>{{m.sub}}</small></span></label>
+          </sc-for>
+        </div>
+        <div class="sheet-actions">
+          <a class="btn" href="Session.dc.html">取消</a>
+          <a class="btn danger" href="SessionReconnect.dc.html">重启</a>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["solid","frost","glass"],"default":"glass","section":"外观"},"view":{"editor":"enum","options":["confirm","noPerm"],"default":"confirm","section":"演示"},"safeMode":{"editor":"boolean","default":true,"section":"演示"},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    const view = this.props.view ?? 'confirm';
+    // Safe mode depends on the platform (待定：安全模式); platforms without it show only the normal restart.
+    const safeOk = this.props.safeMode ?? true;
+    const mode = s.mode ?? 'normal';
+    const modes = [['normal', '普通重启', '开机进到系统后自动重连']];
+    if (safeOk) modes.push(['safe', '重启到安全模式', '带网络的安全模式，进入后自动重连']);
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      mat: this.props.material ?? 'glass',
+      confirm: view === 'confirm',
+      noPerm: view === 'noPerm',
+      menuAttr: String(view === 'noPerm'),
+      modes: modes.map(([id, label, sub]) => ({
+        label, sub, on: id === mode, cls: id === mode ? 'on' : '', pick: () => this.setState({ mode: id }),
+      })),
+    };
+  }
+}
+</script>
+</body>
+</html>

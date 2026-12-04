@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <title>AshDesk 托盘菜单</title>
 <script src="./support.js"></script>
+<script src="./store.js"></script>
 <link rel="stylesheet" href="./glass.css">
 </head>
 <body>
@@ -49,8 +50,8 @@ a{color:#0063C7}a:hover{color:#0A74DA}
       <div class="msep"></div>
       <div class="tray-sec"><i class="pulse" aria-hidden="true" style="width: 8px; height: 8px"></i>MacBook-Pro 正在控制 · 12:04</div>
       <a class="mi" role="menuitem" href="HostActive.dc.html">查看会话</a>
-      <button class="mi" role="menuitem">信任这台设备</button>
-      <button class="mi" role="menuitem">收回权限…</button>
+      <a class="mi" role="menuitem" href="HostActive.dc.html#trust">信任这台设备…</a>
+      <a class="mi" role="menuitem" href="HostActive.dc.html#perms">收回权限…</a>
       <button class="mi" role="menuitem" style="color: var(--danger)" onClick="{{endSession}}">断开当前会话</button>
     </sc-if>
 
@@ -66,19 +67,26 @@ a{color:#0063C7}a:hover{color:#0A74DA}
 </x-dc>
 <script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["solid","frost","glass","dispersion"],"default":"glass","section":"外观"},"controlled":{"editor":"boolean","default":true,"section":"演示"},"update":{"editor":"boolean","default":true,"section":"演示"},"$preview":{"width":440,"height":600}}'>
 class Component extends DCLogic {
+  componentDidMount() {
+    this.unsubscribe = window.AshDeskStore.subscribe(() => this.forceUpdate());
+  }
+  componentWillUnmount() {
+    if (this.unsubscribe) this.unsubscribe();
+  }
   renderVals() {
     const s = this.state || {};
-    const allow = s.allow ?? true;
+    // One switch with 主页 · 本设备: the host keeps running, this only decides whether visitors get in.
+    const allow = window.AshDeskStore.read().allow;
     const controlled = (this.props.controlled ?? true) && !s.ended && allow;
     return {
       theme: (this.props.dark ?? false) ? 'dark' : 'light',
       mat: this.props.material ?? 'glass',
       hostDot: allow ? 'ok' : 'off',
-      hostText: allow ? '主机运行中 · 482 913 557' : '已停止，别人连不进来',
+      hostText: allow ? '主机运行中 · 482 913 557' : '已关闭远程控制，别人连不进来',
       controlled,
       endSession: () => this.setState({ ended: true }),
       allowAttr: String(allow),
-      toggleAllow: () => this.setState({ allow: !allow }),
+      toggleAllow: () => window.AshDeskStore.write({ allow: !allow }),
       update: this.props.update ?? true,
     };
   }

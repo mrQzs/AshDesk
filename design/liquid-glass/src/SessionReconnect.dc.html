@@ -68,31 +68,49 @@ a{color:#0063C7}a:hover{color:#0A74DA}
           <div><b id="rc-h">{{title}}</b><span class="tid">家里的游戏PC · 771 204 368</span></div>
         </div>
         <p id="rc-d">{{reasonText}}</p>
-        <div class="rc-st" role="status">
-          <span class="spin" aria-hidden="true"></span>
-          <span>{{statusText}}</span>
-        </div>
+        <sc-if value="{{hasStatus}}" hint-placeholder-val="{{ true }}">
+          <div class="rc-st" role="status">
+            <span class="spin" aria-hidden="true"></span>
+            <span>{{statusText}}</span>
+          </div>
+        </sc-if>
         <div class="sheet-actions">
           <a class="btn" href="Main.dc.html">关闭会话</a>
-          <button class="btn primary" disabled="{{retrying}}" onClick="{{retryNow}}">立即重连</button>
+          <sc-if value="{{hasPrimary}}" hint-placeholder-val="{{ true }}">
+            <button class="btn primary" disabled="{{primaryOff}}" onClick="{{retryNow}}">{{primaryLabel}}</button>
+          </sc-if>
         </div>
       </div>
     </div>
   </div>
 </section>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["glass","solid"],"default":"glass","section":"外观"},"reason":{"editor":"enum","options":["network","reboot"],"default":"network","section":"演示"},"$preview":{"width":1280,"height":800}}'>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["glass","solid"],"default":"glass","section":"外观"},"reason":{"editor":"enum","options":["network","reboot","failed","peerEnded","peerRejected","localNet","replaced"],"default":"network","section":"演示"},"$preview":{"width":1280,"height":800}}'>
 class Component extends DCLogic {
   renderVals() {
     const retrying = !!(this.state || {}).retrying;
-    const reboot = (this.props.reason ?? 'network') === 'reboot';
+    // status = an automatic retry is running; primary = the second button, absent when retrying makes no sense.
+    const R = {
+      network: { title: '连接中断', text: '对方 8 秒没有回应，可能是网络断了，画面停在最后一帧。', status: '3 秒后自动重连 · 第 2 次，共 5 次', primary: '立即重连' },
+      reboot: { title: '对方电脑正在重启', text: '你让对方电脑重启了。开机进到系统后会自动连回来，不用再输密码。', status: '等待对方开机 · 已等 0:42', primary: '立即重连' },
+      failed: { title: '没能重新连上', text: '试了 5 次都没有连上。', primary: '再试一次' },
+      peerEnded: { title: '对方结束了会话', text: '对方断开了这次连接。', primary: '重新连接' },
+      peerRejected: { title: '对方拒绝了重连', text: '重连时对方点了拒绝。' },
+      localNet: { title: '本机网络断了', text: '这台电脑现在没有网络，联网后会自动重连。', status: '等待网络恢复…', primary: '立即重连', primaryOff: true },
+      // Another device took over the peer; reconnecting would kick that device off, so it never retries on its own.
+      replaced: { title: '会话已断开', text: '另一台设备连上了对方电脑，这次会话已断开', primary: '重新连接' },
+    };
+    const r = R[this.props.reason ?? 'network'] ?? R.network;
     return {
       theme: (this.props.dark ?? false) ? 'dark' : 'light',
       mat: this.props.material ?? 'glass',
-      retrying,
-      title: reboot ? '对方电脑正在重启' : '连接中断',
-      reasonText: reboot ? '你让对方电脑重启了。开机进到系统后会自动连回来，不用再输密码。' : '对方 8 秒没有回应，可能是网络断了，画面停在最后一帧。',
-      statusText: retrying ? '正在重连…' : reboot ? '等待对方开机 · 已等 0:42' : '3 秒后自动重连 · 第 2 次，共 5 次',
+      title: r.title,
+      reasonText: r.text,
+      hasStatus: retrying || !!r.status,
+      statusText: retrying ? '正在重连…' : (r.status ?? ''),
+      hasPrimary: !!r.primary,
+      primaryLabel: r.primary ?? '',
+      primaryOff: retrying || !!r.primaryOff,
       retryNow: () => this.setState({ retrying: true }),
     };
   }

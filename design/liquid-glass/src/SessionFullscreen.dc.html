@@ -16,24 +16,26 @@ a{color:#0063C7}a:hover{color:#0A74DA}
 </style>
 </helmet>
 <section class="ad sv" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="远程会话（全屏）" style="border-radius: 0">
+
   <div class="sv-body">
     <div class="vp" aria-label="远程画面">
       <div class="frame {{scaleCls}}">
         <div class="rd" aria-hidden="true">
           <div class="rd-win editor">
-            <div class="rd-tb"><i></i><i></i><i></i><span>adrd_send.c</span></div>
+            <div class="rd-tb"><i></i><i></i><i></i><span>notes.js</span></div>
             <div style="padding: 14px 18px; color: #D4D4D4; font: 13px/1.62 'Cascadia Mono', 'SF Mono', ui-monospace, Consolas, monospace; white-space: nowrap">
-              <div><span style="color: #569CD6">static int</span> <span style="color: #DCDCAA">adrd_send_frame</span>(adrd_conn *c, <span style="color: #569CD6">const</span> frame *f)</div>
-              <div>{</div>
-              <div style="padding-left: 4ch">uint64_t t0 = <span style="color: #DCDCAA">clock_us</span>();</div>
-              <div style="padding-left: 4ch"><span style="color: #569CD6">if</span> (!c-&gt;dtls_ready)</div>
-              <div style="padding-left: 8ch"><span style="color: #569CD6">return</span> ADRD_EAGAIN;</div>
-              <div style="padding-left: 4ch"><span style="color: #569CD6">for</span> (size_t i = <span style="color: #B5CEA8">0</span>; i &lt; f-&gt;slices; ++i) {</div>
-              <div style="padding-left: 8ch"><span style="color: #569CD6">int</span> rc = <span style="color: #DCDCAA">fec_encode</span>(&amp;c-&gt;fec, f-&gt;slice[i]);</div>
-              <div style="padding-left: 8ch"><span style="color: #569CD6">if</span> (rc &lt; <span style="color: #B5CEA8">0</span>)</div>
-              <div style="padding-left: 12ch"><span style="color: #569CD6">return</span> rc;</div>
+              <div><span style="color: #569CD6">function</span> <span style="color: #DCDCAA">groupByDay</span>(notes) {</div>
+              <div style="padding-left: 4ch"><span style="color: #569CD6">const</span> days = <span style="color: #569CD6">new</span> <span style="color: #DCDCAA">Map</span>();</div>
+              <div style="padding-left: 4ch"><span style="color: #569CD6">for</span> (<span style="color: #569CD6">const</span> n <span style="color: #569CD6">of</span> notes) {</div>
+              <div style="padding-left: 8ch"><span style="color: #569CD6">const</span> key = n.date.<span style="color: #DCDCAA">slice</span>(<span style="color: #B5CEA8">0</span>, <span style="color: #B5CEA8">10</span>);</div>
+              <div style="padding-left: 8ch"><span style="color: #569CD6">if</span> (!days.<span style="color: #DCDCAA">has</span>(key))</div>
+              <div style="padding-left: 12ch">days.<span style="color: #DCDCAA">set</span>(key, []);</div>
+              <div style="padding-left: 8ch">days.<span style="color: #DCDCAA">get</span>(key).<span style="color: #DCDCAA">push</span>(n);</div>
               <div style="padding-left: 4ch">}</div>
-              <div style="padding-left: 4ch"><span style="color: #569CD6">return</span> <span style="color: #DCDCAA">pacer_push</span>(&amp;c-&gt;pacer, f);</div>
+              <div style="padding-left: 4ch"><span style="color: #569CD6">for</span> (<span style="color: #569CD6">const</span> list <span style="color: #569CD6">of</span> days.<span style="color: #DCDCAA">values</span>())</div>
+              <div style="padding-left: 8ch">list.<span style="color: #DCDCAA">sort</span>((a, b) =&gt; b.time - a.time);</div>
+              <div style="padding-left: 4ch"><span style="color: #569CD6">if</span> (days.size === <span style="color: #B5CEA8">0</span>) console.<span style="color: #DCDCAA">log</span>(<span style="color: #CE9178">&#39;还没有笔记&#39;</span>);</div>
+              <div style="padding-left: 4ch"><span style="color: #569CD6">return</span> [...days.<span style="color: #DCDCAA">entries</span>()];</div>
               <div>}</div>
             </div>
           </div>
@@ -42,12 +44,54 @@ a{color:#0063C7}a:hover{color:#0A74DA}
         </div>
       </div>
     </div>
+
+    <sc-if value="{{hud}}" hint-placeholder-val="{{ false }}">
+      <dl class="hud" aria-label="性能信息" style="right: {{hudRight}}">
+        <sc-for list="{{q.stats}}" as="st" hint-placeholder-count="6">
+          <dt>{{st.k}}</dt><dd>{{st.v}}</dd>
+        </sc-for>
+      </dl>
+    </sc-if>
+
+    <sc-if value="{{files}}" hint-placeholder-val="{{ false }}">
+      <aside class="fp glass" data-role="pop" style="position: absolute; z-index: 8; right: 10px; top: 64px; bottom: 10px; border-radius: 16px; border: 0" aria-labelledby="fp-h">
+        <div class="pop-h" style="padding: 0"><span id="fp-h">文件传输</span><button class="icon-btn" aria-label="关闭文件传输" onClick="{{toggleFiles}}"><svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></div>
+        <button class="drop"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"></path></svg>拖到这里或画面上，发给对方</button>
+        <div class="fp-dest"><span>保存到</span><b>对方的桌面</b><span class="grow"></span><button class="btn sm">更改</button></div>
+        <sc-if value="{{transferring}}" hint-placeholder-val="{{ true }}">
+          <div class="xfer"><span>设计稿_v3.fig</span><span class="xs" style="display: inline-flex; align-items: center; gap: 4px">64% · 剩 6 秒<button class="icon-btn" style="width: 24px; height: 24px" aria-label="取消传输 设计稿_v3.fig" onClick="{{cancelTransfer}}"><svg class="ic sm" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></span><progress max="100" value="64" aria-label="设计稿_v3.fig 进度"></progress></div>
+        </sc-if>
+        <sc-if value="{{notTransferring}}" hint-placeholder-val="{{ false }}">
+          <div class="xfer"><span>设计稿_v3.fig</span><span class="xs">已取消</span></div>
+        </sc-if>
+        <div class="xfer"><span>日志.zip</span><span class="xs ok-t"><svg class="ic sm" viewBox="0 0 24 24" role="img" aria-label="完成"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg></span><progress max="100" value="100" aria-label="日志.zip 进度"></progress></div>
+        <span class="grow"></span>
+        <button class="btn"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"></path></svg>从对方电脑取文件…</button>
+      </aside>
+    </sc-if>
+
+    <sc-if value="{{chat}}" hint-placeholder-val="{{ false }}">
+      <aside class="fp glass" data-role="pop" style="position: absolute; z-index: 8; right: 10px; top: 64px; bottom: 10px; border-radius: 16px; border: 0" aria-labelledby="ch-h">
+        <div class="pop-h" style="padding: 0"><span id="ch-h">与 设计部-工作站 沟通</span><button class="icon-btn" aria-label="关闭聊天" onClick="{{toggleChat}}"><svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></div>
+        <div class="call-row"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A16 16 0 0 1 4 5a1 1 0 0 1 1-1Z"></path></svg><span class="grow">{{callText}}</span><button class="btn sm {{callBtnCls}}" onClick="{{toggleCall}}">{{callBtn}}</button></div>
+        <div class="msgs" aria-live="polite">
+          <span class="msg-time">14:02</span>
+          <div class="msg me">我先帮你把打印机驱动装上</div>
+          <div class="msg">好的，安装包在桌面</div>
+          <div class="msg me">看到了，大概两分钟</div>
+        </div>
+        <form class="msg-in" aria-label="发送消息" style="margin: 0">
+          <input class="f-in" aria-label="消息" placeholder="输入消息">
+          <button type="button" class="btn primary" style="height: 36px">发送</button>
+        </form>
+      </aside>
+    </sc-if>
   </div>
 
   <sc-if value="{{shown}}" hint-placeholder-val="{{ true }}">
     <div class="fs-bar glass" data-role="action" role="toolbar" aria-label="会话工具">
       <span class="grip" title="拖到屏幕任意一边" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><path d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01"></path></svg></span>
-      <button class="tb q" aria-label="连接质量良好，延迟 4 ms"><i class="dot ok" aria-hidden="true"></i>4 ms</button>
+      <button class="tb q" aria-haspopup="dialog" aria-expanded="{{exp.quality}}" aria-label="连接质量{{q.status}}，延迟 {{q.ms}}" onClick="{{pop.quality}}"><i class="dot {{q.dot}}" aria-hidden="true"></i>{{q.ms}}</button>
       <div class="mon-seg" role="radiogroup" aria-label="显示器">
         <sc-for list="{{mons}}" as="m" hint-placeholder-count="2">
           <button role="radio" aria-checked="{{m.checked}}" aria-label="{{m.aria}}" title="{{m.tip}}" onClick="{{m.pick}}">{{m.n}}</button>
@@ -60,8 +104,10 @@ a{color:#0063C7}a:hover{color:#0A74DA}
         <button class="tb" aria-haspopup="dialog" aria-expanded="{{exp.display}}" onClick="{{pop.display}}">显示<svg class="ic chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
         <button class="tb" aria-haspopup="dialog" aria-expanded="{{exp.input}}" onClick="{{pop.input}}">输入<svg class="ic chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
         <button class="tb" aria-haspopup="menu" aria-expanded="{{exp.actions}}" onClick="{{pop.actions}}">操作<svg class="ic chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
-        <button class="tb" aria-pressed="{{clipAttr}}" aria-label="剪贴板同步" title="剪贴板同步" onClick="{{toggleClip}}"><svg class="ic" viewBox="0 0 24 24"><rect x="7" y="4" width="10" height="4" rx="1"></rect><path d="M9 6H7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-2"></path></svg></button>
-        <button class="tb" aria-pressed="{{pinAttr}}" aria-label="固定工具栏" title="固定后不再自动收起" onClick="{{togglePin}}"><svg class="ic" viewBox="0 0 24 24"><path d="M9 4h6l-1 6 4 3H6l4-3Z"></path><path d="M12 13v7"></path></svg></button>
+          <button class="tb" aria-pressed="{{filesAttr}}" onClick="{{toggleFiles}}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"></path></svg>文件</button>
+          <button class="tb" aria-pressed="{{chatAttr}}" aria-label="聊天和语音" title="聊天和语音" onClick="{{toggleChat}}"><svg class="ic" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4Z"></path></svg></button>
+          <button class="tb" aria-pressed="{{clipAttr}}" aria-label="剪贴板同步" title="剪贴板同步" onClick="{{toggleClip}}"><svg class="ic" viewBox="0 0 24 24"><rect x="7" y="4" width="10" height="4" rx="1"></rect><path d="M9 6H7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-2"></path></svg></button>
+          <button class="tb" aria-pressed="{{pinAttr}}" aria-label="固定工具栏" title="固定后不再自动收起" onClick="{{togglePin}}"><svg class="ic" viewBox="0 0 24 24"><path d="M9 4h6l-1 6 4 3H6l4-3Z"></path><path d="M12 13v7"></path></svg></button>
       </sc-if>
 
       <span class="sv-sep" aria-hidden="true"></span>
@@ -70,11 +116,16 @@ a{color:#0063C7}a:hover{color:#0A74DA}
         <sc-if value="{{collapsed}}" hint-placeholder-val="{{ true }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></sc-if>
       </button>
       <button class="tb" aria-label="隐藏工具栏" title="隐藏工具栏 · Ctrl+Alt+H" onClick="{{hideBar}}"><svg class="ic" viewBox="0 0 24 24"><path d="M10.6 5.6c.5-.1.9-.1 1.4-.1 6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.6 3.4M6.6 6.6C3.9 8.4 2.5 12 2.5 12S6 18.5 12 18.5c1.9 0 3.5-.6 4.9-1.5M3 3l18 18M9.9 9.9a3 3 0 0 0 4.2 4.2"></path></svg></button>
-      <button class="tb" aria-label="最小化"><svg class="ic" viewBox="0 0 24 24"><path d="M5 12h14"></path></svg></button>
+      <button class="tb" aria-label="最小化" title="最小化"><svg class="ic" viewBox="0 0 24 24"><path d="M5 12h14"></path></svg></button>
       <a class="tb" href="Session.dc.html" aria-label="退出全屏" title="退出全屏 · Ctrl+Alt+F"><svg class="ic" viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"></path></svg></a>
       <sc-if value="{{expanded}}" hint-placeholder-val="{{ false }}">
-        <a class="sv-end" href="Main.dc.html" style="margin-left: 4px">断开</a>
-      </sc-if>
+        <sc-if value="{{transferring}}" hint-placeholder-val="{{ true }}">
+          <button class="sv-end" onClick="{{askEnd}}">断开</button>
+        </sc-if>
+        <sc-if value="{{notTransferring}}" hint-placeholder-val="{{ false }}">
+          <a class="sv-end" href="Main.dc.html">断开</a>
+        </sc-if>
+        </sc-if>
     </div>
   </sc-if>
 
@@ -100,20 +151,78 @@ a{color:#0063C7}a:hover{color:#0A74DA}
     </div>
   </sc-if>
 
+  <sc-if value="{{is.quality}}" hint-placeholder-val="{{ false }}">
+    <div class="sv-pop glass tall" data-role="pop" role="dialog" aria-label="连接质量" style="top: 62px; left: {{qLeft}}; width: 340px">
+      <div class="pop-h"><span>连接质量</span><span class="q-badge {{q.dot}}">{{q.status}}</span></div>
+      <div class="stats">
+        <sc-for list="{{q.stats}}" as="st" hint-placeholder-count="6">
+          <div class="stat"><span>{{st.k}}</span><b>{{st.v}}</b></div>
+        </sc-for>
+      </div>
+      <p class="pop-foot">总延迟：从对方采到画面，到本机显示出来</p>
+      <sc-for list="{{q.details}}" as="d" hint-placeholder-count="6">
+        <div class="prow" style="min-height: 28px; font-size: 13px"><span class="muted">{{d.k}}</span><span>{{d.v}}</span></div>
+      </sc-for>
+      <div class="e2e"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3"></path></svg><span>端到端加密<small>两台电脑之间加密，中转服务器解不开</small></span></div>
+      <sc-if value="{{q.showGood}}" hint-placeholder-val="{{ true }}">
+        <p class="diag good"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg>{{q.goodText}}</p>
+      </sc-if>
+      <sc-if value="{{q.showBad}}" hint-placeholder-val="{{ false }}">
+        <p class="diag warn"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.8 20h18.4Z"></path><path d="M12 10v4.5M12 17.5h.01"></path></svg>{{q.diag}}</p>
+        <button class="btn sm" style="align-self: flex-start" onClick="{{q.doFix}}">{{q.fix}}</button>
+      </sc-if>
+      <div class="prow"><span id="hud-l">在画面角落常驻显示</span><button class="switch" role="switch" aria-checked="{{hudAttr}}" aria-labelledby="hud-l" onClick="{{toggleHud}}"></button></div>
+    </div>
+  </sc-if>
+
   <sc-if value="{{is.display}}" hint-placeholder-val="{{ false }}">
-    <div class="sv-pop glass" data-role="pop" role="dialog" aria-label="显示" style="top: 62px; left: calc(50% - 175px)">
+    <div class="sv-pop glass tall" data-role="pop" role="dialog" aria-label="显示" style="top: 62px; left: calc(50% - 175px); width: 340px">
       <span class="pop-label" id="sc-l">缩放</span>
       <div class="seg flat full" role="radiogroup" aria-labelledby="sc-l">
         <sc-for list="{{scales}}" as="o" hint-placeholder-count="3"><button role="radio" aria-checked="{{o.checked}}" onClick="{{o.pick}}">{{o.label}}</button></sc-for>
       </div>
+      <div class="prow"><span id="zm-l">自定义比例</span>
+        <select class="field sm" aria-labelledby="zm-l" value="{{zoom}}" onChange="{{onZoom}}">
+          <option value="">不用</option><option value="50">50%</option><option value="75">75%</option><option value="100">100%</option><option value="125">125%</option><option value="150">150%</option><option value="200">200%</option>
+        </select>
+      </div>
+      <span class="pop-label" id="mn-l">显示器 <kbd class="kbd">Ctrl+Alt+1…9</kbd></span>
+      <div class="seg flat full" role="radiogroup" aria-labelledby="mn-l">
+        <sc-for list="{{monOpts}}" as="o" hint-placeholder-count="3"><button role="radio" aria-checked="{{o.checked}}" onClick="{{o.pick}}">{{o.label}}</button></sc-for>
+      </div>
+      <sc-if value="{{perWinOk}}" hint-placeholder-val="{{ false }}">
+        <button class="mi">每块屏一个窗口<span class="tid">最多 4 个</span></button>
+      </sc-if>
+      <sc-if value="{{perWinNo}}" hint-placeholder-val="{{ true }}">
+        <span class="mi no-perm" aria-disabled="true">每块屏一个窗口<span class="tid">按地址连接时才能用</span></span>
+      </sc-if>
       <span class="pop-label" id="pr-l">画质</span>
       <div class="seg flat full" role="radiogroup" aria-labelledby="pr-l">
         <sc-for list="{{presets}}" as="o" hint-placeholder-count="3"><button role="radio" aria-checked="{{o.checked}}" onClick="{{o.pick}}">{{o.label}}</button></sc-for>
       </div>
+      <div class="prow"><span id="cd-l">编码格式</span>
+        <select class="field sm" aria-labelledby="cd-l" value="{{codec}}" onChange="{{onCodec}}">
+          <option value="auto">{{codecAuto}}</option><option value="h264">H.264</option><option value="h265">H.265</option>
+        </select>
+      </div>
+      <div class="prow"><span id="rs-l">对方分辨率</span>
+        <span style="display: inline-flex; gap: 6px">
+          <select class="field sm" style="width: 128px" aria-labelledby="rs-l" value="{{res}}" onChange="{{onRes}}">
+            <option value="2160">2160p</option><option value="1440">1440p</option><option value="1080">1080p</option><option value="720">720p</option><option value="480">480p</option><option value="local">适应本机分辨率</option><option value="custom">自定义分辨率…</option>
+          </select>
+          <button class="btn sm" disabled="{{resSame}}" onClick="{{resetRes}}">还原</button>
+        </span>
+      </div>
       <div class="msep"></div>
-      <sc-for list="{{displaySwitches}}" as="o" hint-placeholder-count="3">
-        <div class="prow"><span>{{o.label}}</span><button class="switch" role="switch" aria-checked="{{o.on}}" aria-label="{{o.label}}" onClick="{{o.toggle}}"></button></div>
-      </sc-for>
+      <div class="prow"><span class="srow-l"><span id="span-l">铺满本机所有显示器</span><small>对方的几块屏分别铺到本机的几块屏上</small></span><button class="switch" role="switch" aria-checked="{{spanAttr}}" aria-labelledby="span-l" onClick="{{toggleSpan}}"></button></div>
+      <div class="prow"><span id="sv-l">省流</span><button class="switch" role="switch" aria-checked="{{saverAttr}}" aria-labelledby="sv-l" onClick="{{toggleSaver}}"></button></div>
+      <div class="prow"><span id="snd-l">声音</span><button class="switch" role="switch" aria-checked="{{soundAttr}}" aria-labelledby="snd-l" onClick="{{toggleSound}}"></button></div>
+      <button class="mi" aria-expanded="{{moreAttr}}" onClick="{{toggleMore}}">更多<svg class="ic sm xp-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
+      <sc-if value="{{moreOpen}}" hint-placeholder-val="{{ false }}">
+        <sc-for list="{{displaySwitches}}" as="o" hint-placeholder-count="4">
+          <div class="prow"><span>{{o.label}}</span><button class="switch" role="switch" aria-checked="{{o.on}}" aria-label="{{o.label}}" onClick="{{o.toggle}}"></button></div>
+        </sc-for>
+      </sc-if>
       <p class="pop-foot">这些设置按设备记住</p>
     </div>
   </sc-if>
@@ -138,6 +247,10 @@ a{color:#0063C7}a:hover{color:#0A74DA}
         </div>
       </div>
       <div class="msep"></div>
+      <sc-for list="{{mouseOpts}}" as="o" hint-placeholder-count="3">
+        <button class="mi" role="menuitemcheckbox" aria-checked="{{o.on}}" onClick="{{o.toggle}}">{{o.label}}<svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg></button>
+      </sc-for>
+      <div class="msep"></div>
       <button class="mi">发送 Ctrl+Alt+Del<kbd class="kbd">Ctrl+Alt+End</kbd></button>
       <button class="mi">发送 Win 键</button>
       <button class="mi">释放所有按键<span class="tid">切走时自动释放</span></button>
@@ -145,55 +258,142 @@ a{color:#0063C7}a:hover{color:#0A74DA}
   </sc-if>
 
   <sc-if value="{{is.actions}}" hint-placeholder-val="{{ false }}">
-    <div class="sv-pop menu glass" data-role="pop" role="menu" aria-label="操作" style="top: 62px; left: calc(50% - 47px)">
-      <sc-for list="{{toggles}}" as="o" hint-placeholder-count="3">
-        <button class="mi" role="menuitemcheckbox" aria-checked="{{o.on}}" onClick="{{o.toggle}}">{{o.label}}<svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg></button>
+    <div class="sv-pop menu glass tall" data-role="pop" role="menu" aria-label="操作" style="top: 62px; left: calc(50% - 47px); width: 268px">
+      <sc-for list="{{toggles}}" as="o" hint-placeholder-count="4">
+        <sc-if value="{{o.ok}}" hint-placeholder-val="{{ true }}">
+          <button class="mi" role="menuitemcheckbox" aria-checked="{{o.on}}" onClick="{{o.toggle}}">{{o.label}}<svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg></button>
+        </sc-if>
+        <sc-if value="{{o.no}}" hint-placeholder-val="{{ false }}">
+          <span class="mi no-perm" role="menuitem" aria-disabled="true" title="{{o.why}}">{{o.label}}<button class="ask-link" aria-label="申请{{o.label}}权限" onClick="{{o.ask}}">申请</button></span>
+        </sc-if>
       </sc-for>
       <div class="msep"></div>
-      <button class="mi" role="menuitem">截图</button>
-      <button class="mi" role="menuitem">开始录制</button>
+      <button class="mi" role="menuitem" onClick="{{refresh}}">刷新画面</button>
+      <button class="mi" role="menuitem" onClick="{{typeClip}}">把剪贴板里的文字键入对方电脑</button>
+      <div class="msep"></div>
+      <sc-if value="{{showElevate}}" hint-placeholder-val="{{ true }}">
+        <button class="mi" role="menuitem" onClick="{{askElevate}}">请求管理员权限</button>
+      </sc-if>
+      <button class="mi" role="menuitem" onClick="{{askPerm}}">申请传文件权限</button>
+      <button class="mi" role="menuitem" onClick="{{swapDir}}">交换控制方向</button>
+      <div class="msep"></div>
+      <button class="mi" role="menuitem" onClick="{{shot}}">截图</button>
+      <button class="mi" role="menuitem" onClick="{{record}}">开始录制</button>
       <div class="msep"></div>
       <button class="mi" role="menuitem">锁定对方电脑</button>
-      <button class="mi" role="menuitem">重启对方电脑…</button>
+      <sc-if value="{{canReboot}}" hint-placeholder-val="{{ true }}">
+        <a class="mi" role="menuitem" href="SessionReconnect.dc.html" style="color: var(--text); text-decoration: none">重启对方电脑<span class="tid">重启后自动重连</span></a>
+      </sc-if>
+      <sc-if value="{{noReboot}}" hint-placeholder-val="{{ false }}">
+        <span class="mi no-perm" role="menuitem" aria-disabled="true" title="对方没给你重启权限">重启对方电脑<button class="ask-link" aria-label="申请重启权限" onClick="{{askReboot}}">申请</button></span>
+      </sc-if>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{toast}}" hint-placeholder-val="{{ false }}">
+    <div class="sv-toast glass" data-role="pop" role="status"><sc-if value="{{toastSpin}}" hint-placeholder-val="{{ true }}"><span class="spin" aria-hidden="true"></span></sc-if><span>{{toastText}}</span><button class="btn sm" onClick="{{closeToast}}">{{toastBtn}}</button></div>
+  </sc-if>
+
+  <sc-if value="{{endAsk}}" hint-placeholder-val="{{ false }}">
+    <div class="overlay">
+      <div class="sheet glass" data-role="pop" role="alertdialog" aria-modal="true" aria-labelledby="end-h" aria-describedby="end-d">
+        <h2 id="end-h" class="cf-title">还有文件在传输</h2>
+        <p id="end-d" class="cf-body">断开后「设计稿_v3.fig」的传输会中断。</p>
+        <div class="sheet-actions">
+          <button class="btn" onClick="{{cancelEnd}}">继续传输</button>
+          <a class="btn danger" href="Main.dc.html" style="text-decoration: none">仍然断开</a>
+        </div>
+      </div>
     </div>
   </sc-if>
 </section>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["glass","solid"],"default":"glass","section":"外观"},"$preview":{"width":1280,"height":800}}'>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["glass","solid"],"default":"glass","section":"外观"},"network":{"editor":"enum","options":["good","poor","decode","encode","softdec"],"default":"good","section":"演示"},"via":{"editor":"enum","options":["code","addr"],"default":"code","section":"演示"},"perms":{"editor":"enum","options":["full","limited"],"default":"full","section":"演示"},"peerService":{"editor":"boolean","default":false,"section":"演示"},"$preview":{"width":1280,"height":800}}'>
+// Values are what the session stats line reports: encoder= / codec= / decoder= / capture= / path=.
+const NET = {
+  good: {
+    dot: 'ok', status: '良好', ms: '4 ms',
+    stats: [['延迟', '4 ms'], ['帧率', '120'], ['码率', '38.2 Mb/s'], ['解码', '1.1 ms'], ['丢包', '0.0 %'], ['总延迟', '18 ms']],
+    details: ['NVENC', 'H.265', 'NVDEC', 'DXGI 桌面复制', '直连', '对方已开启'],
+  },
+  poor: {
+    dot: 'warn', status: '较差', ms: '86 ms',
+    stats: [['延迟', '86 ms'], ['帧率', '42'], ['码率', '12.0 Mb/s'], ['解码', '1.3 ms'], ['丢包', '3.2 %'], ['总延迟', '131 ms']],
+    details: ['QSV', 'H.264', 'D3D11VA', 'DXGI 桌面复制', '中转', '对方未开启'],
+    diag: '卡顿主要来自网络：丢包 3.2%，已自动把码率降到 12 Mb/s', fix: '改用流畅画质',
+  },
+  decode: {
+    dot: 'warn', status: '较差', ms: '6 ms',
+    stats: [['延迟', '6 ms'], ['帧率', '58'], ['码率', '41.0 Mb/s'], ['解码', '21.4 ms'], ['丢包', '0.0 %'], ['总延迟', '64 ms']],
+    details: ['NVENC', 'H.265', 'D3D11VA', 'DXGI 桌面复制', '直连', '对方已开启'],
+    diag: '卡顿来自本机解码：每帧要 21 ms，跟不上对方的 120 帧', fix: '把对方分辨率降到 1080p',
+  },
+  encode: {
+    dot: 'warn', status: '较差', ms: '12 ms',
+    stats: [['延迟', '12 ms'], ['帧率', '35'], ['码率', '9.6 Mb/s'], ['解码', '0.9 ms'], ['丢包', '0.1 %'], ['总延迟', '78 ms']],
+    details: ['x264', 'H.264', 'OpenH264', 'GDI', 'TCP 中转', '对方未开启'],
+    diag: '卡顿来自对方编码：对方没有显卡编码，用 CPU 编得慢', fix: '改用流畅画质',
+  },
+  softdec: {
+    dot: 'warn', status: '一般', ms: '5 ms',
+    stats: [['延迟', '5 ms'], ['帧率', '60'], ['码率', '30.5 Mb/s'], ['解码', '14.8 ms'], ['丢包', '0.0 %'], ['总延迟', '52 ms']],
+    details: ['NVENC', 'H.265', 'FFmpeg（软件解码）', '虚拟屏', '直连', '对方已开启'],
+    diag: '本机在用软件解码：显卡解不了 H.265，又慢又耗电', fix: '改用 H.264',
+  },
+};
+const DETAIL_KEYS = ['编码器', '编码格式', '解码器', '采集', '线路', '文字无损'];
+const RES_NOW = '1440';
+
 class Component extends DCLogic {
   renderVals() {
     const s = this.state || {};
     const set = (patch) => this.setState(patch);
-    const flag = (key, def) => (s[key] ?? def);
+    const initial = this.props.open ?? 'none';
+    const hidden = !!s.hidden;
+    const expanded = !hidden && !!s.expanded;
+    // The collapsed bar keeps only the quality button; collapsing or hiding closes the other menus.
+    const want = s.open !== undefined ? s.open : (['none', 'files', 'chat'].includes(initial) ? null : initial);
+    const open = hidden ? null : (expanded || want === 'quality' ? want : null);
+    // Files and chat share the right-hand panel slot, so only one is open at a time.
+    const side = s.side !== undefined ? s.side : (initial === 'files' || initial === 'chat' ? initial : null);
+    const files = side === 'files';
+    const chat = side === 'chat';
+    const net = NET[this.props.network ?? 'good'] ?? NET.good;
     const pick = (key, cur, options) => options.map(([id, label]) => ({
       label, checked: String(id === cur), pick: () => set({ [key]: id }),
     }));
+    const flag = (key, def) => (s[key] ?? def);
 
-    const hidden = !!s.hidden;
-    const expanded = !hidden && !!s.expanded;
-    // Menus only exist on the expanded bar; collapsing or hiding it closes them.
-    const open = expanded ? (s.open ?? null) : null;
     const exp = {}, is = {}, pop = {};
-    for (const k of ['display', 'input', 'actions']) {
+    for (const k of ['quality', 'display', 'input', 'actions']) {
       exp[k] = String(open === k);
       is[k] = open === k;
       pop[k] = () => set({ open: open === k ? null : k });
     }
     const keyRemote = flag('keyRemote', true);
     const mon = flag('mon', 1);
+    const preset = flag('preset', 'balanced');
     const kbMode = flag('kbMode', 'char');
+    const fixed = flag('fixed', false);
+    const say = (text, spin = false, btn = '知道了') => set({ open: null, toast: { text, spin, btn } });
+    const limited = (this.props.perms ?? 'full') === 'limited';
+    const byAddr = (this.props.via ?? 'code') === 'addr';
+    const scale = flag('scale', 'fit');
+    const res = flag('res', RES_NOW);
+    const more = flag('more', false);
 
     return {
       theme: (this.props.dark ?? false) ? 'dark' : 'light',
       mat: this.props.material ?? 'glass',
-      shown: !hidden,
-      hidden,
-      hideBar: () => set({ hidden: true, hiddenNote: true, hint: false, open: null }),
-      showBar: () => set({ hidden: false, hiddenNote: false }),
-      showHint: !hidden && !open && flag('hint', true),
-      dismissHint: () => set({ hint: false }),
-      showHiddenNote: hidden && flag('hiddenNote', false),
-      dismissHiddenNote: () => set({ hiddenNote: false }),
+      q: {
+        dot: net.dot, status: net.status, ms: net.ms,
+        stats: net.stats.map(([k, v]) => ({ k, v })),
+        details: DETAIL_KEYS.map((k, i) => ({ k, v: net.details[i] })),
+        showGood: !net.diag || fixed, showBad: !!net.diag && !fixed,
+        goodText: fixed ? '已' + net.fix + '，几秒后看效果' : '画面流畅，没有发现问题',
+        diag: net.diag ?? '', fix: net.fix ?? '',
+        doFix: () => set({ fixed: true, ...(net.fix === '改用流畅画质' ? { preset: 'smooth' } : {}) }),
+      },
       exp, is, pop,
       mons: [1, 2].map((n) => ({
         n, checked: String(n === mon), aria: '显示器 ' + n, tip: '显示器 ' + n + ' · Ctrl+Alt+' + n, pick: () => set({ mon: n }),
@@ -202,6 +402,47 @@ class Component extends DCLogic {
       keyLabel: keyRemote ? '远端' : '本机',
       keyAria: keyRemote ? '按键发给对方，右 Ctrl 切回本机' : '按键留在本机，右 Ctrl 发给对方',
       toggleKeys: () => set({ keyRemote: !keyRemote }),
+      filesAttr: String(files),
+      files,
+      toggleFiles: () => set({ side: files ? null : 'files' }),
+      chat,
+      chatAttr: String(chat),
+      toggleChat: () => set({ side: chat ? null : 'chat' }),
+      callText: flag('call', false) ? '语音通话中 · 00:42' : '语音通话',
+      callBtn: flag('call', false) ? '挂断' : '呼叫',
+      callBtnCls: flag('call', false) ? 'danger' : '',
+      toggleCall: () => set({ call: !flag('call', false) }),
+      toast: !!s.toast,
+      toastText: s.toast?.text ?? '',
+      toastSpin: s.toast?.spin ?? false,
+      toastBtn: s.toast?.btn ?? '知道了',
+      closeToast: () => set({ toast: null }),
+      askElevate: () => say('已请求管理员权限，等对方在授权窗口里点「是」', true),
+      askPerm: () => say('已向对方申请传文件权限，等对方同意', true),
+      // A peer running as a system service already has admin rights, so the item is hidden.
+      showElevate: !(this.props.peerService ?? false),
+      refresh: () => say('已请对方重发一张完整画面'),
+      typeClip: () => say('正在把剪贴板里的 128 个字键入对方电脑…', true, '停止'),
+      swapDir: () => say('等对方同意交换控制方向…', true, '取消'),
+      shot: () => say('截图已保存到「图片\\AshDesk」', false, '打开文件夹'),
+      record: () => say('等对方同意录制…', true, '取消'),
+      canReboot: !limited,
+      noReboot: limited,
+      askReboot: () => say('已向对方申请重启权限，等对方同意', true),
+      clipAttr: String(flag('clip', true)),
+      toggleClip: () => set({ clip: !flag('clip', true) }),
+      hud: flag('hud', false),
+      hudAttr: String(flag('hud', false)),
+      toggleHud: () => set({ hud: !flag('hud', false) }),
+      hudRight: side ? '332px' : '12px',
+      shown: !hidden,
+      hidden,
+      hideBar: () => set({ hidden: true, hiddenNote: true, hint: false, open: null }),
+      showBar: () => set({ hidden: false, hiddenNote: false }),
+      showHint: !hidden && !open && !side && flag('hint', true),
+      dismissHint: () => set({ hint: false }),
+      showHiddenNote: hidden && flag('hiddenNote', false),
+      dismissHiddenNote: () => set({ hiddenNote: false }),
       expanded,
       collapsed: !expanded,
       expandedAttr: String(expanded),
@@ -209,21 +450,60 @@ class Component extends DCLogic {
       toggleExpand: () => set({ expanded: !expanded, open: null }),
       pinAttr: String(flag('pin', false)),
       togglePin: () => set({ pin: !flag('pin', false) }),
-      clipAttr: String(flag('clip', true)),
-      toggleClip: () => set({ clip: !flag('clip', true) }),
-      scaleCls: { fit: '', orig: 'orig', stretch: 'stretch' }[flag('scale', 'fit')],
-      scales: pick('scale', flag('scale', 'fit'), [['fit', '适应屏幕'], ['orig', '原始大小'], ['stretch', '拉伸']]),
-      presets: pick('preset', flag('preset', 'balanced'), [['clear', '清晰'], ['balanced', '均衡'], ['smooth', '流畅']]),
+      qLeft: expanded ? 'calc(50% - 380px)' : 'calc(50% - 165px)',
+      spanAttr: String(flag('span', false)),
+      toggleSpan: () => set({ span: !flag('span', false) }),
+      // Disconnect asks first only while a transfer would be cut off; otherwise it ends at once.
+      transferring: flag('transfer', true),
+      notTransferring: !flag('transfer', true),
+      cancelTransfer: () => set({ transfer: false }),
+      endAsk: !!s.endAsk,
+      askEnd: () => set({ endAsk: true, open: null }),
+      cancelEnd: () => set({ endAsk: false }),
+      scaleCls: { fit: '', orig: 'orig', stretch: 'stretch', zoom: '' }[scale],
+      scales: pick('scale', scale, [['fit', '适应屏幕'], ['orig', '原始大小'], ['stretch', '拉伸']]),
+      zoom: scale === 'zoom' ? flag('zoom', '') : '',
+      onZoom: (e) => set(e.target.value ? { scale: 'zoom', zoom: e.target.value } : { scale: 'fit' }),
+      monOpts: pick('mon', mon, [[1, '1'], [2, '2'], ['all', '全部']]),
+      perWinOk: byAddr,
+      perWinNo: !byAddr,
+      codec: flag('codec', 'auto'),
+      codecAuto: '自动（在用 ' + net.details[1] + '）',
+      onCodec: (e) => set({ codec: e.target.value }),
+      res,
+      onRes: (e) => set({ res: e.target.value }),
+      resSame: res === RES_NOW,
+      resetRes: () => set({ res: RES_NOW }),
+      saverAttr: String(flag('saver', false)),
+      toggleSaver: () => set({ saver: !flag('saver', false) }),
+      soundAttr: String(flag('sound', true)),
+      toggleSound: () => set({ sound: !flag('sound', true) }),
+      moreOpen: more,
+      moreAttr: String(more),
+      toggleMore: () => set({ more: !more }),
+      mouseOpts: [['swapBtn', '交换鼠标左右键'], ['invertWheel', '反转滚轮方向'], ['relMouse', '游戏模式（相对鼠标）']].map(([key, label]) => ({
+        label, on: String(flag(key, false)), toggle: () => set({ [key]: !flag(key, false) }),
+      })),
+      presets: pick('preset', preset, [['clear', '清晰'], ['balanced', '均衡'], ['smooth', '流畅']]),
       displaySwitches: [['forceVd', '强制用虚拟屏', false], ['followRes', '对方分辨率跟随屏幕', false], ['restoreRes', '结束后恢复对方分辨率', true], ['cursor', '显示对方光标', true]].map(([key, label, def]) => ({
-        label, on: String(flag(key, def)), toggle: () => set({ [key]: !flag(key, def) }),
+        label, on: String(flag(key, def)),
+        toggle: () => (key === 'forceVd' && !flag(key, def)
+          ? set({ forceVd: true, open: null, toast: { text: '等对方同意改用虚拟屏…', spin: true, btn: '取消' } })
+          : set({ [key]: !flag(key, def) })),
       })),
       keyRoutes: pick('keyRemote', keyRemote, [[true, '对方'], [false, '本机']]),
       kbModes: pick('kbMode', kbMode, [['char', '按字符'], ['key', '按键位']]),
       kbModeNote: kbMode === 'char' ? '打字用：两边键盘布局不同也能输入正确的字符' : '游戏和快捷键用：按下的物理键原样发过去',
       imes: pick('ime', flag('ime', 'local'), [['local', '本机'], ['remote', '对方']]),
-      toggles: [['viewOnly', '仅查看'], ['blockInput', '屏蔽对方的键鼠'], ['privacy', '隐私屏']].map(([key, label]) => ({
-        label, on: String(flag(key, false)), toggle: () => set({ [key]: !flag(key, false) }),
-      })),
+      // With limited permissions the privacy curtain is greyed out and offers 申请 (DS-34).
+      toggles: [['viewOnly', '仅查看'], ['blockInput', '屏蔽对方的键鼠'], ['privacy', '隐私幕布'], ['lockAfter', '结束后锁定对方电脑']].map(([key, label]) => {
+        const no = limited && key === 'privacy';
+        return {
+          label, ok: !no, no, why: '对方没给你' + label + '权限',
+          on: String(flag(key, false)), toggle: () => set({ [key]: !flag(key, false) }),
+          ask: () => say('已向对方申请' + label + '权限，等对方同意', true),
+        };
+      }),
     };
   }
 }

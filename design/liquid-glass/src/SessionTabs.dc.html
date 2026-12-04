@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 会话 · 标签页</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad spec" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="会话标签页过多、拖出和快捷键" style="width: 1900px; height: 1450px">
+  <div class="backdrop" aria-hidden="true"><i class="bk b1"></i><i class="bk b2"></i><i class="bk b3"></i><i class="bk b4"></i><i class="bk b5"></i></div>
+  <div class="spec-grid" style="grid-template-columns: repeat(2, 900px)">
+    <div>
+      <p class="spec-cap">标签太多 · 标签缩到 128 px 后两头出现滚动箭头，右边是全部会话的列表按钮</p>
+      <div class="stage remote" style="width: 900px; height: 200px; display: block"><header class="sv-bar" style="width: 900px; border-radius: 10px 10px 0 0">
+          <div class="sv-tabs" role="tablist" aria-label="会话" style="flex: 1; overflow: hidden"><button class="tab-scroll" aria-label="往左滚动标签"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"></path></svg></button><div class="sv-tab  " style="width: 128px"><a class="sv-tab-a" role="tab" aria-selected="false"><i class="dot warn" aria-hidden="true"></i><span class="nm">家里的游戏PC</span></a><button class="x" aria-label="关闭 家里的游戏PC 的会话"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></div><div class="sv-tab  " style="width: 128px"><a class="sv-tab-a" role="tab" aria-selected="false"><i class="dot ok" aria-hidden="true"></i><span class="nm">MacBook-Pro</span></a><button class="x" aria-label="关闭 MacBook-Pro 的会话"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></div><div class="sv-tab on " style="width: 128px"><a class="sv-tab-a" role="tab" aria-selected="true"><i class="dot ok" aria-hidden="true"></i><span class="nm">财务-笔记本</span></a><button class="x" aria-label="关闭 财务-笔记本 的会话"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></div><div class="sv-tab  " style="width: 128px"><a class="sv-tab-a" role="tab" aria-selected="false"><i class="dot ok" aria-hidden="true"></i><span class="nm">机房-跳板机</span></a><button class="x" aria-label="关闭 机房-跳板机 的会话"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></div><div class="sv-tab  " style="width: 128px"><a class="sv-tab-a" role="tab" aria-selected="false"><i class="dot ok" aria-hidden="true"></i><span class="nm">家里的NAS</span></a><button class="x" aria-label="关闭 家里的NAS 的会话"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></div></div>
+          <button class="tab-scroll" aria-label="往右滚动标签"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg></button><button class="sv-count" aria-haspopup="menu" aria-expanded="false" aria-label="全部 8 个会话">8</button><a class="sv-new" aria-label="新建连接"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></a>
+          <div class="sv-tools" style="margin-left: 0"><span class="sv-sep" aria-hidden="true"></span><button class="tb">显示<svg class="ic chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button><span class="sv-end">断开</span></div>
+        </header></div>
+    </div>
+    <div>
+      <p class="spec-cap">点「8」· 列出全部会话，点一个切过去</p>
+      <div class="stage remote" style="width: 900px; height: 470px; display: block"><header class="sv-bar" style="width: 900px; border-radius: 10px 10px 0 0">
+          <div class="sv-tabs" role="tablist" aria-label="会话" style="flex: 1; overflow: hidden"><button class="tab-scroll" aria-label="往左滚动标签"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"></path></svg></button><div class="sv-tab  " style="width: 128px"><a class="sv-tab-a" role="tab" aria-selected="false"><i class="dot warn" aria-hidden="true"></i><span class="nm">家里的游戏PC</span></a><button class="x" aria-label="关闭 家里的游戏PC 的会话"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></div><div class="sv-tab  " style="width: 128px"><a class="sv-tab-a" role="tab" aria-selected="false"><i class="dot ok" aria-hidden="true"></i><span class="nm">MacBook-Pro</span></a><button class="x" aria-label="关闭 MacBook-Pro 的会话"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></div><div class="sv-tab on " style="width: 128px"><a class="sv-tab-a" role="tab" aria-selected="true"><i class="dot ok" aria-hidden="true"></i><span class="nm">财务-笔记本</span></a><button class="x" aria-label="关闭 财务-笔记本 的会话"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></div><div class="sv-tab  " style="width: 128px"><a class="sv-tab-a" role="tab" aria-selected="false"><i class="dot ok" aria-hidden="true"></i><span class="nm">机房-跳板机</span></a><button class="x" aria-label="关闭 机房-跳板机 的会话"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></div><div class="sv-tab  " style="width: 128px"><a class="sv-tab-a" role="tab" aria-selected="false"><i class="dot ok" aria-hidden="true"></i><span class="nm">家里的NAS</span></a><button class="x" aria-label="关闭 家里的NAS 的会话"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></div></div>
+          <button class="tab-scroll" aria-label="往右滚动标签"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg></button><button class="sv-count" aria-haspopup="menu" aria-expanded="true" aria-label="全部 8 个会话">8</button><a class="sv-new" aria-label="新建连接"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></a>
+          <div class="sv-tools" style="margin-left: 0"><span class="sv-sep" aria-hidden="true"></span><button class="tb">显示<svg class="ic chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button><span class="sv-end">断开</span></div>
+        </header><div class="sv-pop menu glass" data-role="pop" role="menu" aria-label="全部会话" style="top: 50px; right: 150px; width: 240px"><button class="mi" role="menuitemradio" aria-checked="false"><span class="mi-l"><i class="dot ok" aria-hidden="true"></i>设计部-工作站</span><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg></button><button class="mi" role="menuitemradio" aria-checked="false"><span class="mi-l"><i class="dot warn" aria-hidden="true"></i>家里的游戏PC</span><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg></button><button class="mi" role="menuitemradio" aria-checked="false"><span class="mi-l"><i class="dot ok" aria-hidden="true"></i>MacBook-Pro</span><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg></button><button class="mi" role="menuitemradio" aria-checked="true"><span class="mi-l"><i class="dot ok" aria-hidden="true"></i>财务-笔记本</span><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg></button><button class="mi" role="menuitemradio" aria-checked="false"><span class="mi-l"><i class="dot ok" aria-hidden="true"></i>机房-跳板机</span><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg></button><button class="mi" role="menuitemradio" aria-checked="false"><span class="mi-l"><i class="dot ok" aria-hidden="true"></i>家里的NAS</span><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg></button><button class="mi" role="menuitemradio" aria-checked="false"><span class="mi-l"><i class="dot ok" aria-hidden="true"></i>测试机-03</span><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg></button><button class="mi" role="menuitemradio" aria-checked="false"><span class="mi-l"><i class="dot ok" aria-hidden="true"></i>爸妈的电脑</span><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg></button><div class="msep"></div><button class="mi" role="menuitem">新建连接</button></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">把标签拖出标签栏 · 松手开成单独的窗口；拖到别的会话窗口的标签栏上就并进去</p>
+      <div class="stage remote" style="width: 900px; height: 260px; display: block"><header class="sv-bar" style="width: 900px; border-radius: 10px 10px 0 0">
+          <div class="sv-tabs" role="tablist" aria-label="会话" style="flex: 1; overflow: hidden"><div class="sv-tab  "><a class="sv-tab-a" role="tab" aria-selected="false"><i class="dot ok" aria-hidden="true"></i><span class="nm">设计部-工作站</span></a><button class="x" aria-label="关闭 设计部-工作站 的会话"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></div><div class="sv-tab gap" style="width: 168px" aria-hidden="true"></div><div class="sv-tab on "><a class="sv-tab-a" role="tab" aria-selected="true"><i class="dot ok" aria-hidden="true"></i><span class="nm">MacBook-Pro</span></a><button class="x" aria-label="关闭 MacBook-Pro 的会话"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></div></div>
+          <a class="sv-new" aria-label="新建连接"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></a>
+          <div class="sv-tools" style="margin-left: 0"><span class="sv-sep" aria-hidden="true"></span><button class="tb">显示<svg class="ic chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button><span class="sv-end">断开</span></div>
+        </header><div style="position: absolute; left: 260px; top: 120px"><div class="sv-tab  ghost"><a class="sv-tab-a" role="tab" aria-selected="false"><i class="dot warn" aria-hidden="true"></i><span class="nm">家里的游戏PC</span></a><button class="x" aria-label="关闭 家里的游戏PC 的会话"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></div></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">拖出后 · 单独的会话窗口（同样 640×480 起）</p>
+      <div class="stage remote" style="width: 900px; height: 260px; display: block"><div style="position: absolute; left: 160px; top: 40px; width: 600px; height: 200px; border-radius: 10px; overflow: hidden; box-shadow: 0 20px 60px rgba(0,0,0,.5)">
+          <header class="sv-bar" style="width: 600px; border-radius: 10px 10px 0 0">
+          <div class="sv-tabs" role="tablist" aria-label="会话" style="flex: 1; overflow: hidden"><div class="sv-tab on "><a class="sv-tab-a" role="tab" aria-selected="true"><i class="dot warn" aria-hidden="true"></i><span class="nm">家里的游戏PC</span></a><button class="x" aria-label="关闭 家里的游戏PC 的会话"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></div></div>
+          <a class="sv-new" aria-label="新建连接"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></a>
+          <div class="sv-tools" style="margin-left: 0"><span class="sv-sep" aria-hidden="true"></span><button class="tb">显示<svg class="ic chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button><span class="sv-end">断开</span></div>
+        </header><div style="height: 154px; background: #0B0F14"></div></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">关标签时还有文件在传 · 用断开的确认（已定）</p>
+      <div class="stage remote" style="width: 900px; height: 260px; display: block"><div style="display: grid; place-items: center; height: 100%"><div class="sheet glass" data-role="pop" role="alertdialog" aria-label="还有文件在传输">
+          <h2 class="cf-title">还有文件在传输</h2>
+          <p class="cf-body">断开后「设计稿_v3.fig」的传输会中断。</p>
+          <div class="sheet-actions"><button class="btn">继续传输</button><button class="btn danger">仍然断开</button></div>
+        </div></div></div>
+    </div>
+    <div style="grid-column: 1 / -1">
+      <p class="spec-cap">切标签的快捷键 · 默认键，用户可以自己改</p>
+      <ul class="kmap" style="width: 900px; background: var(--crit)">
+          <li><b>切标签（默认键）</b><span>Windows：<kbd class="kbd">Ctrl+Alt+PageDown</kbd> 下一个 · <kbd class="kbd">Ctrl+Alt+PageUp</kbd> 上一个　Mac：<kbd class="kbd">⌃⌥PageDown</kbd> / <kbd class="kbd">⌃⌥PageUp</kbd></span></li>
+          <li><span class="muted">不用 Ctrl+Tab</span><span>按键发给对方时，Ctrl+Tab 要留给对方的浏览器和编辑器</span></li>
+          <li><span class="muted">和全部快捷键</span><span>不撞：现有的是 Ctrl+Alt+F / H / D / S / M / T / End、Ctrl+Alt+1…9、Ctrl+Alt+Shift+1 / 2 / 3 / M / V</span></li>
+          <li><span class="muted">和被控端三个键</span><span>不撞：Ctrl+Alt+F12、Ctrl+Alt+P、Ctrl+Alt+F4</span></li>
+          <li><span class="muted">撞了怎么办</span><span>对方软件占用 Ctrl+Alt+PageUp / PageDown，或欧洲键盘布局下 Ctrl+Alt 等于 AltGr 时，用户在 基础设置 → 快捷键 里改</span></li>
+        </ul>
+    </div>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["glass","solid"],"default":"glass","section":"外观"},"$preview":{"width":1900,"height":1450}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      mat: this.props.material ?? 'glass',
+    };
+  }
+}
+</script>
+</body>
+</html>

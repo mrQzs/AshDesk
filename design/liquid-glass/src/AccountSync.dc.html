@@ -74,7 +74,7 @@ a{color:#0063C7}a:hover{color:#0A74DA}
             <sc-for list="{{devices}}" as="d" hint-placeholder-count="3">
               <li class="row" style="padding: 8px 0">
                 <span class="row-ic"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"></rect><path d="M8 20h8M12 16v4"></path></svg></span>
-                <div class="dl-name"><b>{{d.name}}</b><span class="tid">{{d.meta}}</span></div>
+                <div class="dl-name" style="display: flex; flex-direction: column"><b>{{d.name}} <sc-if value="{{d.self}}" hint-placeholder-val="{{ true }}"><span class="ses-type">本机</span></sc-if></b><span class="tid">{{d.meta}}</span></div>
                 <span class="grow"></span>
                 <sc-if value="{{d.removable}}" hint-placeholder-val="{{ true }}">
                   <button class="btn sm" onClick="{{d.remove}}" aria-label="移除 {{d.name}}">移除</button>
@@ -96,9 +96,9 @@ const SYNC_ITEMS = [
   ['secrets', '密码与密钥'],
 ];
 const DEVICES = [
-  { key: 'self', name: '本机', meta: '当前设备 · 482 913 557', removable: false },
-  { key: 'mac', name: 'MacBook-Pro', meta: '305 662 019', removable: true },
-  { key: 'ws', name: '设计部-工作站', meta: '482 113 905', removable: true },
+  { key: 'self', name: '书房-台式机', meta: '482 913 557 · 现在', removable: false, self: true },
+  { key: 'mac', name: 'MacBook-Pro', meta: '305 662 019 · 2 小时前', removable: true, self: false },
+  { key: 'ws', name: '设计部-工作站', meta: '482 113 905 · 昨天', removable: true, self: false },
 ];
 
 class Component extends DCLogic {

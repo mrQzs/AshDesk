@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 远程会话 · 输入菜单</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad sv" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="远程会话 · 输入菜单">
+  <header class="sv-bar">
+    <div class="sv-tabs" role="tablist" aria-label="会话">
+      <div class="sv-tab on">
+        <a class="sv-tab-a" href="Session.dc.html" role="tab" aria-selected="true"><i class="dot ok" aria-hidden="true"></i><span class="nm">{{peerName}}</span></a>
+        <button class="x" aria-label="关闭 {{peerName}} 的会话"><svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"></path></svg></button>
+      </div>
+      <div class="sv-tab">
+        <a class="sv-tab-a" href="SessionReconnect.dc.html" role="tab" aria-selected="false"><i class="dot warn" aria-hidden="true"></i><span class="nm">家里的游戏PC</span></a>
+        <button class="x" aria-label="关闭 家里的游戏PC 的会话"><svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"></path></svg></button>
+      </div>
+      <a class="sv-new" href="Main.dc.html" aria-label="新建连接"><svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"></path></svg></a>
+    </div>
+    <div class="sv-tools" role="toolbar" aria-label="会话工具">
+      <button class="tb q" aria-label="连接质量良好，延迟 4 ms"><i class="dot ok" aria-hidden="true"></i>4 ms</button>
+      <div class="mon-seg" role="radiogroup" aria-label="显示器"><button role="radio" aria-checked="true">1</button><button role="radio" aria-checked="false">2</button></div>
+      <button class="tb" aria-pressed="{{keyRemoteAttr}}" aria-label="{{keyAria}}" title="{{keyTip}}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2"></rect><path d="M6 10h.01M9 10h.01M12 10h.01M15 10h.01M18 10h.01M7 14h10"></path></svg>{{keyLabel}}</button>
+      <span class="sv-sep" aria-hidden="true"></span>
+      <button class="tb">显示<svg class="ic chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
+      <button class="tb" aria-haspopup="dialog" aria-expanded="true">输入<svg class="ic chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
+      <button class="tb" aria-haspopup="menu">操作<svg class="ic chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
+      <button class="tb"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"></path></svg>文件</button>
+      <button class="tb" aria-label="聊天和语音"><svg class="ic" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4Z"></path></svg></button>
+      <button class="tb" aria-pressed="true" aria-label="剪贴板同步"><svg class="ic" viewBox="0 0 24 24"><rect x="7" y="4" width="10" height="4" rx="1"></rect><path d="M9 6H7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-2"></path></svg></button>
+      <button class="tb" aria-label="全屏"><svg class="ic" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"></path></svg></button>
+      <span class="sv-sep" aria-hidden="true"></span>
+      <a class="sv-end" href="Main.dc.html">断开</a>
+    </div>
+    <div class="caps">
+      <button class="cap cap-min" aria-label="最小化"><svg class="ic" viewBox="0 0 10 10"><path d="M0 5h10"></path></svg></button>
+      <button class="cap cap-max" aria-label="最大化"><svg class="ic" viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9" rx="1"></rect></svg></button>
+      <button class="cap cap-close" aria-label="关闭"><svg class="ic" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0 0 10"></path></svg></button>
+    </div>
+  </header>
+
+  <div class="sv-body">
+    <div class="vp" aria-label="远程画面">
+      <div class="frame">
+        <div class="rd" aria-hidden="true">
+          <div class="rd-win photo" style="left: 8%; top: 8%; width: 50%; height: 62%"><div class="rd-tb light"><i></i><i></i><i></i><span>海边.jpg</span></div><div class="ph"><i class="sun"></i><i class="m1"></i><i class="m2"></i></div></div>
+          <div class="rd-task"><i></i><i></i><i></i><i></i><i></i></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="sv-pop glass" data-role="pop" role="dialog" aria-label="输入" style="right: 467px; width: 340px">
+    <span class="pop-h2" id="kr-l">按键发给</span>
+    <div class="seg flat full" role="radiogroup" aria-labelledby="kr-l">
+      <sc-for list="{{routes}}" as="o" hint-placeholder-count="3"><button role="radio" aria-checked="{{o.checked}}" onClick="{{o.pick}}">{{o.label}}</button></sc-for>
+    </div>
+    <p class="pop-foot">随时按 <kbd class="kbd">{{k.toggle}}</kbd> 临时切换，这个键不会发给对方</p>
+    <sc-if value="{{showSwap}}" hint-placeholder-val="{{ true }}">
+      <div class="prow"><span id="sw-l">交换 Ctrl 和 Command</span><button class="switch" role="switch" aria-checked="{{swapAttr}}" aria-labelledby="sw-l" onClick="{{toggleSwap}}"></button></div>
+      <p class="pop-foot">按设备记住</p>
+    </sc-if>
+    <div class="prow"><span id="km-l">键盘模式</span>
+      <div class="seg flat" role="radiogroup" aria-labelledby="km-l">
+        <sc-for list="{{kbModes}}" as="o" hint-placeholder-count="2"><button role="radio" aria-checked="{{o.checked}}" onClick="{{o.pick}}">{{o.label}}</button></sc-for>
+      </div>
+    </div>
+    <div class="prow"><span id="ime-l">输入法</span>
+      <div class="seg flat" role="radiogroup" aria-labelledby="ime-l">
+        <sc-for list="{{imes}}" as="o" hint-placeholder-count="2"><button role="radio" aria-checked="{{o.checked}}" onClick="{{o.pick}}">{{o.label}}</button></sc-for>
+      </div>
+    </div>
+    <div class="msep"></div>
+    <sc-for list="{{mouseOpts}}" as="o" hint-placeholder-count="3">
+      <button class="mi" role="menuitemcheckbox" aria-checked="{{o.on}}" onClick="{{o.toggle}}">{{o.label}}<svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg></button>
+    </sc-for>
+    <div class="msep"></div>
+    <sc-if value="{{peerWin}}" hint-placeholder-val="{{ false }}">
+      <button class="mi">发送 Ctrl+Alt+Del<kbd class="kbd">{{k.cad}}</kbd></button>
+      <button class="mi">发送 Win 键</button>
+    </sc-if>
+    <button class="mi">释放所有按键<span class="tid">切走时自动释放</span></button>
+    <div class="msep"></div>
+    <span class="pop-h2">快捷键</span>
+    <div class="kb-list">
+      <sc-for list="{{keys}}" as="r" hint-placeholder-count="4">
+        <div><span>{{r.label}}</span><kbd class="kbd">{{r.key}}</kbd></div>
+      </sc-for>
+    </div>
+    <button class="mi" aria-haspopup="dialog" onClick="{{openAll}}">全部快捷键…</button>
+  </div>
+
+  <sc-if value="{{allOpen}}" hint-placeholder-val="{{ false }}">
+    <div class="overlay">
+      <div class="sheet glass" data-role="pop" role="dialog" aria-modal="true" aria-labelledby="ak-h" style="width: 460px">
+        <h2 id="ak-h" class="cf-title">快捷键</h2>
+        <sc-for list="{{groups}}" as="g" hint-placeholder-count="5">
+          <div>
+            <span class="pop-h2">{{g.title}}</span>
+            <div class="kb-list">
+              <sc-for list="{{g.rows}}" as="r" hint-placeholder-count="3">
+                <div><span>{{r.label}}</span><kbd class="kbd">{{r.key}}</kbd></div>
+              </sc-for>
+            </div>
+          </div>
+        </sc-for>
+        <div class="sheet-actions"><a class="btn" href="Settings.dc.html#keys" style="text-decoration: none">更改…</a><button class="btn primary" onClick="{{closeAll}}">知道了</button></div>
+      </div>
+    </div>
+  </sc-if>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["solid","frost","glass"],"default":"glass","section":"外观"},"localOs":{"editor":"enum","options":["win","mac"],"default":"win","section":"演示"},"peerOs":{"editor":"enum","options":["win","mac"],"default":"mac","section":"演示"},"allKeys":{"editor":"boolean","default":false,"section":"演示"},"$preview":{"width":1280,"height":800}}'>
+// These are the defaults (DS-41): users reassign every key in 基础设置 → 快捷键, and the app shows
+// their own keys wherever a key is drawn. The program still uses Ctrl+Alt+Enter for full screen until
+// development switches it. Mac defaults use Control + Option + the same key.
+// Quality presets moved off Ctrl+Alt+1/2/3 so those keys stay with the displays.
+// ⌃⌥V exists only on a Mac: it fetches files the peer copied, otherwise the key goes to the peer.
+const KEYS = {
+  win: { toggle: '右 Ctrl', full: 'Ctrl+Alt+F', bar: 'Ctrl+Alt+H', mon: 'Ctrl+Alt+1…9', next: 'Ctrl+Alt+D', stats: 'Ctrl+Alt+S', saver: 'Ctrl+Alt+M', focus: 'Ctrl+Alt+T', cad: 'Ctrl+Alt+End', mouse: 'Ctrl+Alt+Shift+M', mic: 'Ctrl+Alt+Shift+V', preset: 'Ctrl+Alt+Shift+1 / 2 / 3', zoom: 'Ctrl+Alt+滚轮', zoom0: 'Ctrl+Alt+按下滚轮', prevTab: 'Ctrl+Alt+PageUp', nextTab: 'Ctrl+Alt+PageDown' },
+  mac: { toggle: '右 ⌘', full: '⌃⌥F', bar: '⌃⌥H', mon: '⌃⌥1…9', next: '⌃⌥D', stats: '⌃⌥S', saver: '⌃⌥M', focus: '⌃⌥T', cad: '⌃⌥End', mouse: '⌃⌥⇧M', mic: '⌃⌥⇧V', preset: '⌃⌥⇧1 / 2 / 3', files: '⌃⌥V', zoom: '⌃⌥滚轮', zoom0: '⌃⌥按下滚轮', prevTab: '⌃⌥PageUp', nextTab: '⌃⌥PageDown' },
+};
+
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    const set = (patch) => this.setState(patch);
+    const local = this.props.localOs ?? 'win';
+    const peer = this.props.peerOs ?? 'mac';
+    const k = KEYS[local];
+    const route = s.route ?? 'remote';
+    const swap = s.swap ?? true;
+    const kbMode = s.kbMode ?? 'char';
+    const pick = (key, cur, options) => options.map(([id, label]) => ({ label, checked: String(id === cur), pick: () => set({ [key]: id }) }));
+    // In the window, 仅全屏时 keeps keys here; the toolbar button shows where keys go right now.
+    const remoteNow = route === 'remote';
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      mat: this.props.material ?? 'glass',
+      peerName: peer === 'mac' ? 'MacBook-Pro' : '设计部-工作站',
+      keyRemoteAttr: String(remoteNow),
+      keyLabel: remoteNow ? '远端' : '本机',
+      keyAria: remoteNow ? '按键发给对方，' + k.toggle + ' 切回本机' : '按键留在本机，' + k.toggle + ' 发给对方',
+      keyTip: k.toggle + ' 切换',
+      routes: pick('route', route, [['local', '本机'], ['remote', '对方'], ['fullscreen', '仅全屏时给对方']]),
+      k,
+      showSwap: local !== peer,
+      swapAttr: String(swap),
+      toggleSwap: () => set({ swap: !swap }),
+      kbModes: pick('kbMode', kbMode, [['char', '按字符'], ['key', '按键位']]),
+      imes: pick('ime', s.ime ?? 'local', [['local', '本机'], ['remote', '对方']]),
+      peerWin: peer === 'win',
+      mouseOpts: [['swapBtn', '交换鼠标左右键'], ['invertWheel', '反转滚轮方向'], ['relMouse', '游戏模式（相对鼠标）']].map(([key, label]) => ({
+        label, on: String(s[key] ?? false), toggle: () => set({ [key]: !(s[key] ?? false) }),
+      })),
+      keys: [
+        ['全屏', k.full],
+        ['全屏时隐藏或找回工具栏', k.bar],
+        ['切到对方第 N 块显示器', k.mon],
+      ].map(([label, key]) => ({ label, key })),
+      allOpen: s.all ?? (this.props.allKeys ?? false),
+      openAll: () => set({ all: true }),
+      closeAll: () => set({ all: false }),
+      groups: [
+        ['画面', [['全屏', k.full], ['全屏时隐藏或找回工具栏', k.bar], ['显示或隐藏统计浮层', k.stats], ['把焦点移到工具栏（Esc 回到画面）', k.focus], ['画质：清晰 / 均衡 / 流畅', k.preset], ['放大或缩小画面', k.zoom], ['画面恢复原来的大小', k.zoom0]]],
+        ['显示器', [['切到对方第 N 块显示器', k.mon], ['换到对方的下一块显示器', k.next]]],
+        ['标签', [['上一个标签', k.prevTab], ['下一个标签', k.nextTab]]],
+        ['键盘和鼠标', [['切换按键去向', k.toggle], ...(peer === 'win' ? [['发送 Ctrl+Alt+Del', k.cad]] : []), ['游戏模式下放开或锁回鼠标', k.mouse], ...(local === 'mac' ? [['取回对方复制的文件', k.files]] : [])]],
+        ['声音和网络', [['麦克风静音或恢复', k.mic], ['打开或关闭省流', k.saver]]],
+      ].map(([title, rows]) => ({ title, rows: rows.map(([label, key]) => ({ label, key })) })),
+    };
+  }
+}
+</script>
+</body>
+</html>

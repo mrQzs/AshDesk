@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 设备列表 · 配对结果与信任</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad spec" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="配对结果与信任设备" style="width: 1500px; height: 2250px">
+  <div class="backdrop" aria-hidden="true"><i class="bk b1"></i><i class="bk b2"></i><i class="bk b3"></i><i class="bk b4"></i><i class="bk b5"></i></div>
+  <div class="spec-grid" style="grid-template-columns: repeat(3, 420px)">
+
+    <!-- 展示配对码：到点自动换码 -->
+    <div>
+      <p class="spec-cap">展示配对码 · 还剩 3 秒（每码 10 分钟，数值待定）</p>
+      <div class="sheet glass" data-role="pop" role="dialog" aria-label="配对新设备">
+        <div class="seg flat full"><button aria-selected="true">展示配对码</button><button>输入配对码</button></div>
+        <div class="code-row"><span class="code">381 904</span><span class="ring" aria-hidden="true"><svg viewBox="0 0 36 36"><circle class="ring-bg" cx="18" cy="18" r="15"></circle><circle class="ring-fg" cx="18" cy="18" r="15" stroke-dashoffset="93.8"></circle></svg><span style="font-size: 9.5px">0:03</span></span></div>
+        <p class="hint">在另一台设备输入此码</p>
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">展示配对码 · 到 0:00 自动换新码，圈重新走满</p>
+      <div class="sheet glass" data-role="pop" role="dialog" aria-label="配对新设备">
+        <div class="seg flat full"><button aria-selected="true">展示配对码</button><button>输入配对码</button></div>
+        <div class="code-row"><span class="code">526 017</span><span class="ring" aria-hidden="true"><svg viewBox="0 0 36 36"><circle class="ring-bg" cx="18" cy="18" r="15"></circle><circle class="ring-fg" cx="18" cy="18" r="15" stroke-dashoffset="0"></circle></svg><span style="font-size: 9.5px">10:00</span></span></div>
+        <p class="hint">在另一台设备输入此码</p>
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">已信任的设备满了（上限数值待定）</p>
+      <div class="sheet glass" data-role="pop" role="alertdialog" aria-labelledby="full-h">
+        <div class="dlg-head"><span class="dlg-ic warn" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><path d="M12 4 2.8 20h18.4Z"></path><path d="M12 10v4.5M12 17.5h.01"></path></svg></span><div><b id="full-h">已信任的设备满了</b></div></div>
+        <p class="cf-body">最多 64 台。先在「已配对」里撤销不用的设备，再来配对。</p>
+        <div class="sheet-actions"><span class="btn">取消</span><a class="btn primary" href="DevicesTrusted.dc.html" style="text-decoration: none">去已配对</a></div>
+      </div>
+    </div>
+
+    <!-- 输入配对码 -->
+    <div>
+      <p class="spec-cap">输入配对码 · 没填满，「配对」不能点</p>
+      <div class="sheet glass" data-role="pop" role="dialog" aria-label="配对新设备">
+        <div class="seg flat full"><button>展示配对码</button><button aria-selected="true">输入配对码</button></div>
+        <div class="otp"><input value="5" readonly aria-label="第 1 位"><input value="2" readonly aria-label="第 2 位"><input value="6" readonly aria-label="第 3 位"><input value="" readonly aria-label="第 4 位"><input value="" readonly aria-label="第 5 位"><input value="" readonly aria-label="第 6 位"></div>
+        <label class="chk"><input type="checkbox">只配这一次（配上的设备只能连一次，10 分钟内没连也失效）</label>
+        <div class="sheet-actions"><span class="btn">取消</span><button class="btn primary" disabled>配对</button></div>
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">输入配对码 · 填满 6 格，可以点</p>
+      <div class="sheet glass" data-role="pop" role="dialog" aria-label="配对新设备">
+        <div class="seg flat full"><button>展示配对码</button><button aria-selected="true">输入配对码</button></div>
+        <div class="otp"><input value="5" readonly aria-label="第 1 位"><input value="2" readonly aria-label="第 2 位"><input value="6" readonly aria-label="第 3 位"><input value="0" readonly aria-label="第 4 位"><input value="1" readonly aria-label="第 5 位"><input value="7" readonly aria-label="第 6 位"></div>
+        <label class="chk"><input type="checkbox">只配这一次（配上的设备只能连一次，10 分钟内没连也失效）</label>
+        <div class="sheet-actions"><span class="btn">取消</span><span class="btn primary">配对</span></div>
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">正在配对</p>
+      <div class="sheet glass" data-role="pop" role="dialog" aria-label="配对新设备">
+        <div class="seg flat full"><button>展示配对码</button><button aria-selected="true">输入配对码</button></div>
+        <div class="otp"><input value="5" readonly aria-label="第 1 位"><input value="2" readonly aria-label="第 2 位"><input value="6" readonly aria-label="第 3 位"><input value="0" readonly aria-label="第 4 位"><input value="1" readonly aria-label="第 5 位"><input value="7" readonly aria-label="第 6 位"></div>
+        <p class="hint" role="status" style="display: flex; align-items: center; justify-content: center; gap: 8px"><span class="spin" aria-hidden="true"></span>正在配对…</p>
+        <div class="sheet-actions"><span class="btn">取消</span><button class="btn primary" disabled>配对</button></div>
+      </div>
+    </div>
+
+    <!-- 结果 -->
+    <div>
+      <p class="spec-cap">配对码不对</p>
+      <div class="sheet glass" data-role="pop" role="dialog" aria-label="配对新设备">
+        <div class="seg flat full"><button>展示配对码</button><button aria-selected="true">输入配对码</button></div>
+        <div>
+          <div class="otp otp6 err" style="justify-content: center"><input value="5" readonly aria-label="第 1 位"><input value="2" readonly aria-label="第 2 位"><input value="6" readonly aria-label="第 3 位"><input value="0" readonly aria-label="第 4 位"><input value="7" readonly aria-label="第 5 位"><input value="1" readonly aria-label="第 6 位"></div>
+          <p class="field-err" role="alert" style="justify-content: center"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 8v5M12 16h.01"></path></svg>配对码不对</p>
+        </div>
+        <div class="sheet-actions"><span class="btn">取消</span><button class="btn primary" disabled>配对</button></div>
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">配对码过期</p>
+      <div class="sheet glass" data-role="pop" role="dialog" aria-label="配对新设备">
+        <div class="seg flat full"><button>展示配对码</button><button aria-selected="true">输入配对码</button></div>
+        <div>
+          <div class="otp otp6 err" style="justify-content: center"><input value="3" readonly aria-label="第 1 位"><input value="8" readonly aria-label="第 2 位"><input value="1" readonly aria-label="第 3 位"><input value="9" readonly aria-label="第 4 位"><input value="0" readonly aria-label="第 5 位"><input value="4" readonly aria-label="第 6 位"></div>
+          <p class="field-err" role="alert" style="justify-content: center"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 8v5M12 16h.01"></path></svg>这个码已经换掉了，输对方屏幕上的新码</p>
+        </div>
+        <div class="sheet-actions"><span class="btn">取消</span><button class="btn primary" disabled>配对</button></div>
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">配对成功</p>
+      <div class="sheet glass" data-role="pop" role="dialog" aria-labelledby="ok-h">
+        <div class="dlg-head"><span class="dlg-ic" aria-hidden="true" style="background: rgba(31, 178, 107, .14); color: var(--ok-text)"><svg class="ic" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg></span><div><b id="ok-h">已和「STUDIO-PC」配对</b><span class="tid">192.168.1.23</span></div></div>
+        <p class="cf-body">以后它连这台电脑不用输密码。</p>
+        <div class="prow" style="padding: 0"><span>权限</span><span class="pset"><span>控制 · 剪贴板 · 声音</span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></span></div>
+        <div class="sheet-actions"><a class="btn primary" href="DevicesTrusted.dc.html" style="text-decoration: none">完成</a></div>
+      </div>
+    </div>
+
+    <div>
+      <p class="spec-cap">配对成功 · 勾了「只配这一次」</p>
+      <div class="sheet glass" data-role="pop" role="dialog" aria-labelledby="ok2-h">
+        <div class="dlg-head"><span class="dlg-ic" aria-hidden="true" style="background: rgba(31, 178, 107, .14); color: var(--ok-text)"><svg class="ic" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg></span><div><b id="ok2-h">已和「STUDIO-PC」配对</b><span class="tid">只配这一次</span></div></div>
+        <p class="cf-body">它可以连这台电脑一次。连过一次，或 10 分钟内没连，就失效。</p>
+        <div class="prow" style="padding: 0"><span>权限</span><span class="pset"><span>控制 · 剪贴板 · 声音</span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></span></div>
+        <div class="sheet-actions"><a class="btn primary" href="DevicesTrusted.dc.html" style="text-decoration: none">完成</a></div>
+      </div>
+    </div>
+
+    <!-- 信任期限 -->
+    <div>
+      <p class="spec-cap">信任期限 · ⋯ → 信任期限…</p>
+      <div class="sheet glass" data-role="pop" role="dialog" aria-labelledby="tr-h">
+        <div><h2 id="tr-h" class="cf-title">「MacBook-Pro」的信任期限</h2><p class="cf-body"><span class="trust warn" style="font-size: 13px">现在：5 天后到期</span></p></div>
+        <div class="f"><label for="tr-p">信任多久</label><select id="tr-p" style="width: 100%; height: 40px; border-radius: 10px"><option>30 天</option><option selected>90 天</option><option>1 年</option><option>永不过期</option></select><span class="tid">从今天算起，到 2027-03-03</span></div>
+        <div class="prow" style="padding: 0"><span class="srow-l"><span>跳过二次验证</span><small>这台设备连进来不用输动态码</small></span><span class="switch" role="switch" aria-checked="false" aria-label="跳过二次验证"></span></div>
+        <div class="sheet-actions"><span class="btn">取消</span><span class="btn primary">保存</span></div>
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">已配对列表 · 信任状态（状态列第二行）</p>
+      <div class="content" style="border-radius: 16px; padding: 8px 14px; display: flex; flex-direction: column">
+        <sc-for list="{{trusts}}" as="t" hint-placeholder-count="5">
+          <div class="prow" style="min-height: 46px; box-shadow: 0 -1px 0 var(--line)">
+            <span class="dl-st"><i class="dot ok" aria-hidden="true"></i><span class="st2">{{t.status}}<small class="trust {{t.cls}}">{{t.text}}</small></span></span>
+            <span class="tid">{{t.when}}</span>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+
+    <!-- 第二轮修正：输错 3 次、动态码 -->
+    <div>
+      <p class="spec-cap">展示配对码 · 对方输错 3 次（配对码和动态码合计），自动换新码</p>
+      <div class="sheet glass" data-role="pop" role="dialog" aria-label="配对新设备">
+        <div class="seg flat full"><button aria-selected="true">展示配对码</button><button>输入配对码</button></div>
+        <div class="code-row"><span class="code">904 268</span><span class="ring" aria-hidden="true"><svg viewBox="0 0 36 36"><circle class="ring-bg" cx="18" cy="18" r="15"></circle><circle class="ring-fg" cx="18" cy="18" r="15" stroke-dashoffset="0"></circle></svg><span style="font-size: 9.5px">10:00</span></span></div>
+        <p class="srow-note" role="status" style="margin: 0; justify-content: center"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.8 20h18.4Z"></path><path d="M12 10v4.5M12 17.5h.01"></path></svg>输错太多次，已换了新码</p>
+        <p class="hint">在另一台设备输入此码</p>
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">输入配对码 · 对方要求动态码</p>
+      <div class="sheet glass" data-role="pop" role="dialog" aria-label="配对新设备">
+        <div class="seg flat full"><button>展示配对码</button><button aria-selected="true">输入配对码</button></div>
+        <p class="srow-note" role="alert" style="margin: 0"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.8 20h18.4Z"></path><path d="M12 10v4.5M12 17.5h.01"></path></svg>对方开了二次验证，请输入动态码</p>
+        <div class="f"><span class="kv-label">配对码</span><div class="otp"><input value="5" readonly aria-label="配对码第 1 位"><input value="2" readonly aria-label="配对码第 2 位"><input value="6" readonly aria-label="配对码第 3 位"><input value="0" readonly aria-label="配对码第 4 位"><input value="1" readonly aria-label="配对码第 5 位"><input value="7" readonly aria-label="配对码第 6 位"></div></div>
+        <div class="f"><span class="kv-label">动态码</span><div class="otp"><input value="3" readonly aria-label="动态码第 1 位"><input value="1" readonly aria-label="动态码第 2 位"><input value="" readonly aria-label="动态码第 3 位"><input value="" readonly aria-label="动态码第 4 位"><input value="" readonly aria-label="动态码第 5 位"><input value="" readonly aria-label="动态码第 6 位"></div><span class="tid" style="text-align: center">验证器 App 里的 6 位数字</span></div>
+        <div class="sheet-actions"><span class="btn">取消</span><button class="btn primary" disabled>配对</button></div>
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">动态码不对</p>
+      <div class="sheet glass" data-role="pop" role="dialog" aria-label="配对新设备">
+        <div class="seg flat full"><button>展示配对码</button><button aria-selected="true">输入配对码</button></div>
+        <div class="f"><span class="kv-label">配对码</span><div class="otp"><input value="5" readonly aria-label="配对码第 1 位"><input value="2" readonly aria-label="配对码第 2 位"><input value="6" readonly aria-label="配对码第 3 位"><input value="0" readonly aria-label="配对码第 4 位"><input value="1" readonly aria-label="配对码第 5 位"><input value="7" readonly aria-label="配对码第 6 位"></div></div>
+        <div class="f"><span class="kv-label">动态码</span><div class="otp otp6 err" style="justify-content: center"><input value="3" readonly aria-label="动态码第 1 位"><input value="1" readonly aria-label="动态码第 2 位"><input value="8" readonly aria-label="动态码第 3 位"><input value="2" readonly aria-label="动态码第 4 位"><input value="7" readonly aria-label="动态码第 5 位"><input value="4" readonly aria-label="动态码第 6 位"></div>
+          <p class="field-err" role="alert" style="justify-content: center; margin: 0"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 8v5M12 16h.01"></path></svg>动态码不对</p>
+        </div>
+        <div class="sheet-actions"><span class="btn">取消</span><button class="btn primary" disabled>配对</button></div>
+      </div>
+    </div>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["solid","frost","glass","dispersion"],"default":"glass","section":"外观"},"$preview":{"width":1500,"height":2250}}'>
+const TRUSTS = [
+  ['信任到 2027-03-02', '', '还有 7 天以上'],
+  ['5 天后到期', 'warn', '7 天以内（数值待定）'],
+  ['信任已到期，再连要输密码', 'err', '过了到期日'],
+  ['永不过期', '', '选了永不过期'],
+  ['只配这一次 · 连一次或 10 分钟内没连就失效', '', '勾了只配这一次'],
+];
+
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      mat: this.props.material ?? 'glass',
+      trusts: TRUSTS.map(([text, cls, when]) => ({ status: '在线 · 直连', text, cls, when })),
+    };
+  }
+}
+</script>
+</body>
+</html>

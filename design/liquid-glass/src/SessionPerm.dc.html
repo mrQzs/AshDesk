@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 会话 · 申请权限</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad spec" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="会话中申请权限和管理员权限" style="width: 1960px; height: 1590px">
+  <div class="backdrop" aria-hidden="true"><i class="bk b1"></i><i class="bk b2"></i><i class="bk b3"></i><i class="bk b4"></i><i class="bk b5"></i></div>
+  <div class="spec-grid" style="grid-template-columns: repeat(3, 600px)">
+    <div>
+      <p class="spec-cap">被控端 · 右下角申请卡 · 焦点在「拒绝」· 对方的键鼠点不到</p>
+      <div class="stage " style="width: 600px; height: 300px; padding: 20px 20px 64px; display: grid; place-items: end end"><div class="stack" style="align-items: flex-end"><div class="ask crit inl" role="alertdialog" aria-label="MacBook-Pro 申请隐私幕布权限">
+          <span class="tid">第 1 个，共 2 个</span><p><b>MacBook-Pro</b> 申请<b>隐私幕布</b>权限，打开后这台电脑的屏幕会变黑，你看不到对方在做什么</p>
+          <div class="hreq-actions"><button class="btn sm" style="box-shadow: 0 0 0 2px var(--accent)">拒绝</button><button class="btn primary sm">仅这次</button><button class="btn sm">一直允许</button></div>
+        </div></div><div class="hs-task" aria-hidden="true"></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">8 项权限的申请文案（传文件是现有文案）</p>
+      <ul class="chg-list" style="width: 600px; background: var(--crit)"><li><span class="muted">控制</span><span>MacBook-Pro 申请控制权限，用来操作这台电脑的键盘和鼠标</span></li><li><span class="muted">传文件</span><span>MacBook-Pro 申请传文件权限，用来往这台电脑传文件</span></li><li><span class="muted">剪贴板</span><span>MacBook-Pro 申请剪贴板权限，用来和这台电脑互相复制粘贴</span></li><li><span class="muted">声音</span><span>MacBook-Pro 申请声音权限，用来听这台电脑放出的声音</span></li><li><span class="muted">麦克风</span><span>MacBook-Pro 申请麦克风权限，用来把对方麦克风的声音传到这台电脑</span></li><li><span class="muted">隐私幕布</span><span>MacBook-Pro 申请隐私幕布权限，打开后这台电脑的屏幕会变黑，你看不到对方在做什么</span></li><li><span class="muted">端口转发</span><span>MacBook-Pro 申请端口转发权限，用来经这台电脑访问它所在网络里的服务</span></li><li><span class="muted">重启</span><span>MacBook-Pro 申请重启权限，用来重启这台电脑，重启后会自动连回来</span></li></ul>
+    </div>
+    <div>
+      <p class="spec-cap">聊天框开着 · 申请卡排队</p>
+      <div class="stage " style="width: 600px; height: 360px; padding: 20px 20px 64px; display: grid; place-items: end end"><div class="stack" style="align-items: flex-end"><div class="chatbox glass inl" data-role="pop" role="dialog" aria-label="聊天" style="height: 200px">
+          <div class="pop-h" style="padding: 0"><span>与 MacBook-Pro 聊天</span><button class="icon-btn" aria-label="关闭聊天"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></div>
+          <div class="msgs"><div class="msg">我申请一下隐私幕布</div><div class="msg me">好</div></div>
+        </div><div class="sv-toast crit inl" role="status" style="font-size: 12.5px">2 个申请在排队，关掉聊天框后处理</div></div><div class="hs-task" aria-hidden="true"></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">控制端 · 等对方同意（30 秒，数值待定）</p>
+      <div class="stage remote" style="width: 600px; height: 150px; padding: 28px 28px 28px; display: grid; place-items: center"><div class="sv-toast glass inl" data-role="pop" role="status"><span class="spin" aria-hidden="true"></span><span>已向对方申请隐私幕布权限，等对方同意</span><button class="btn sm">取消</button></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">控制端 · 对方点了「仅这次」</p>
+      <div class="stage remote" style="width: 600px; height: 150px; padding: 28px 28px 28px; display: grid; place-items: center"><div class="sv-toast glass inl" data-role="pop" role="status"><svg class="ic sm ok-c" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg><span>对方同意了，这次会话可以用隐私幕布</span><button class="btn sm">知道了</button></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">控制端 · 对方点了「一直允许」</p>
+      <div class="stage remote" style="width: 600px; height: 150px; padding: 28px 28px 28px; display: grid; place-items: center"><div class="sv-toast glass inl" data-role="pop" role="status"><svg class="ic sm ok-c" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg><span>对方同意了，以后连这台电脑都能用隐私幕布</span><button class="btn sm">知道了</button></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">控制端 · 对方拒绝</p>
+      <div class="stage remote" style="width: 600px; height: 150px; padding: 28px 28px 28px; display: grid; place-items: center"><div class="sv-toast glass inl" data-role="pop" role="status"><svg class="ic sm off-c" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5M12 8h.01"></path></svg><span>对方拒绝了隐私幕布权限</span><button class="btn sm">知道了</button></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">控制端 · 对方没有回应</p>
+      <div class="stage remote" style="width: 600px; height: 150px; padding: 28px 28px 28px; display: grid; place-items: center"><div class="sv-toast glass inl" data-role="pop" role="status"><svg class="ic sm off-c" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5M12 8h.01"></path></svg><span>对方 30 秒没有回应，申请已取消</span><button class="btn sm">知道了</button></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">管理员权限 · 对方不是系统服务运行时才有这一项</p>
+      <div class="stage remote" style="width: 600px; height: 220px; padding: 28px 28px 28px; display: grid; place-items: center"><div class="sv-pop menu glass inl" data-role="pop" role="menu" aria-label="操作" style="width: 268px">
+          <button class="mi" role="menuitem">请求管理员权限</button>
+          <button class="mi" role="menuitem">申请传文件权限</button>
+          <button class="mi" role="menuitem">交换控制方向</button>
+        </div></div>
+    </div>
+    <div>
+      <p class="spec-cap">控制端 · 已请求（现有文案）</p>
+      <div class="stage remote" style="width: 600px; height: 150px; padding: 28px 28px 28px; display: grid; place-items: center"><div class="sv-toast glass inl" data-role="pop" role="status"><span class="spin" aria-hidden="true"></span><span>已请求管理员权限，等对方在授权窗口里点「是」</span><button class="btn sm">知道了</button></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">控制端 · 对方点了「否」</p>
+      <div class="stage remote" style="width: 600px; height: 150px; padding: 28px 28px 28px; display: grid; place-items: center"><div class="sv-toast glass inl" data-role="pop" role="status"><svg class="ic sm off-c" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5M12 8h.01"></path></svg><span>对方在授权窗口里点了「否」，没拿到管理员权限</span><button class="btn sm">知道了</button></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">控制端 · 对方没点（2 分钟，数值待定）</p>
+      <div class="stage remote" style="width: 600px; height: 150px; padding: 28px 28px 28px; display: grid; place-items: center"><div class="sv-toast glass inl" data-role="pop" role="status"><svg class="ic sm off-c" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5M12 8h.01"></path></svg><span>对方 2 分钟没在授权窗口里点「是」，没拿到管理员权限</span><button class="btn sm">知道了</button></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">被控端 · 管理员权限提示卡</p>
+      <div class="stage " style="width: 600px; height: 220px; padding: 20px 20px 64px; display: grid; place-items: end end"><div class="stack" style="align-items: flex-end"><div class="ask crit inl" role="alertdialog" aria-label="MacBook-Pro 请求管理员权限">
+          <p><b>MacBook-Pro</b> 请求管理员权限，接下来会弹出系统授权窗口</p>
+          <div class="hreq-actions"><button class="btn sm" style="box-shadow: 0 0 0 2px var(--accent)">拒绝</button><button class="btn primary sm">继续</button></div>
+        </div></div><div class="hs-task" aria-hidden="true"></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">另一种方式 · 控制端输入管理员账号密码（待定，简版）</p>
+      <div class="dlg glass" data-role="pop" role="dialog" aria-label="用管理员账号提权">
+          <div class="dlg-head"><span class="dlg-ic" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6Z"></path></svg></span><div><b>用管理员账号提权</b><span class="tid">设计部-工作站</span></div></div>
+          <div class="f"><label for="ad-u">管理员账号</label><input id="ad-u" class="f-in" value="DESIGN-WS01\admin" spellcheck="false"></div>
+          <div class="f"><label for="ad-p">密码</label><input id="ad-p" class="f-in" type="password" value="password"></div>
+          <p class="cf-body" style="font-size: 13px">对方电脑用这个账号替你提权，不用对方点；密码不保存</p>
+          <div class="sheet-actions"><button class="btn">取消</button><button class="btn primary">提权</button></div>
+        </div>
+    </div>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["glass","solid"],"default":"glass","section":"外观"},"$preview":{"width":1960,"height":1590}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      mat: this.props.material ?? 'glass',
+    };
+  }
+}
+</script>
+</body>
+</html>

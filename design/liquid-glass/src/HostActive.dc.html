@@ -26,7 +26,7 @@ a{color:#0063C7}a:hover{color:#0A74DA}
     <span class="sv-sep" aria-hidden="true"></span>
     <button class="icon-btn" aria-pressed="{{pausedAttr}}" aria-label="{{pauseLabel}}" title="{{pauseLabel}}" onClick="{{togglePause}}"><svg class="ic" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"></path></svg></button>
     <button class="icon-btn" aria-pressed="{{chatAttr}}" aria-label="聊天" title="聊天" onClick="{{toggleChat}}"><svg class="ic" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4Z"></path></svg></button>
-    <button class="icon-btn" aria-label="查看对方的权限" title="对方的权限"><svg class="ic" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3"></path></svg></button>
+    <button class="icon-btn" aria-pressed="{{panelAttr}}" aria-label="查看对方的权限" title="对方的权限" onClick="{{togglePanel}}"><svg class="ic" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3"></path></svg></button>
     <a class="btn danger sm" href="Main.dc.html" style="text-decoration: none">断开</a>
   </div>
 
@@ -34,13 +34,41 @@ a{color:#0063C7}a:hover{color:#0A74DA}
     <div class="sv-toast crit" role="status" style="top: 72px; bottom: auto">已暂停对方的键盘和鼠标，对方只能看</div>
   </sc-if>
 
+  <sc-if value="{{panel}}" hint-placeholder-val="{{ false }}">
+    <div class="perm-panel crit" role="dialog" aria-labelledby="pp-h" style="position: absolute; z-index: 8; top: 70px; left: 0; right: 0; margin-inline: auto">
+      <div class="pop-h"><span id="pp-h">MacBook-Pro 这次会话的权限</span></div>
+      <p class="pop-foot">改了马上生效</p>
+      <sc-for list="{{perms}}" as="p" hint-placeholder-count="8">
+        <div class="prow"><span>{{p.label}}</span><button class="switch" role="switch" aria-checked="{{p.on}}" aria-label="{{p.label}}" onClick="{{p.toggle}}"></button></div>
+      </sc-for>
+      <div class="msep"></div>
+      <div class="prow"><span>暂停对方键鼠</span><button class="switch" role="switch" aria-checked="{{pausedAttr}}" aria-label="暂停对方键鼠" onClick="{{togglePause}}"></button></div>
+      <div class="msep"></div>
+      <button class="mi" style="color: var(--accent-text); font-weight: 600" onClick="{{askTrust}}">信任这台设备…</button>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{trustAsk}}" hint-placeholder-val="{{ false }}">
+    <div class="overlay" style="background: transparent">
+      <div class="dlg crit" role="alertdialog" aria-labelledby="tr-h">
+        <div class="dlg-head"><span class="dlg-ic" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6Z"></path></svg></span><div><b id="tr-h">信任 MacBook-Pro？</b></div></div>
+        <p>以后它按设备代码连接本机不用输密码，可以在设备列表里撤销。</p>
+        <div class="sheet-actions"><button class="btn" onClick="{{cancelTrust}}">取消</button><button class="btn primary" onClick="{{doTrust}}">信任</button></div>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{trusted}}" hint-placeholder-val="{{ false }}">
+    <div class="sv-toast crit" role="status" style="bottom: 68px"><svg class="ic sm ok-c" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg><span>已信任 MacBook-Pro</span><button class="btn sm" onClick="{{closeTrusted}}">知道了</button></div>
+  </sc-if>
+
   <sc-if value="{{asking}}" hint-placeholder-val="{{ true }}">
     <div class="ask crit" role="alertdialog" aria-labelledby="ask-h">
-      <p id="ask-h"><b>MacBook-Pro</b> 申请<b>文件</b>权限，用来往这台电脑传文件</p>
+      <p id="ask-h"><b>MacBook-Pro</b> 申请<b>传文件</b>权限，用来往这台电脑传文件</p>
       <div class="hreq-actions">
         <button class="btn sm" onClick="{{deny}}">拒绝</button>
-        <button class="btn sm" onClick="{{allowOnce}}">仅这次</button>
-        <button class="btn primary sm" onClick="{{allowAlways}}">一直允许</button>
+        <button class="btn primary sm" onClick="{{allowOnce}}">仅这次</button>
+        <button class="btn sm" onClick="{{allowAlways}}">一直允许</button>
       </div>
     </div>
   </sc-if>
@@ -48,7 +76,7 @@ a{color:#0063C7}a:hover{color:#0A74DA}
   <sc-if value="{{chat}}" hint-placeholder-val="{{ false }}">
     <div class="chatbox glass" data-role="pop" role="dialog" aria-labelledby="chat-h">
       <div class="pop-h" style="padding: 0"><span id="chat-h">与 MacBook-Pro 聊天</span><button class="icon-btn" aria-label="关闭聊天" onClick="{{toggleChat}}"><svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></div>
-      <div class="call-row"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A16 16 0 0 1 4 5a1 1 0 0 1 1-1Z"></path></svg><span class="grow">语音通话</span><button class="btn sm">接通</button></div>
+      <div class="call-row"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A16 16 0 0 1 4 5a1 1 0 0 1 1-1Z"></path></svg><span class="grow">语音通话</span><button class="btn sm">呼叫</button></div>
       <div class="msgs" aria-live="polite">
         <span class="msg-time">14:02</span>
         <div class="msg">我先帮你把打印机驱动装上</div>
@@ -63,13 +91,23 @@ a{color:#0063C7}a:hover{color:#0A74DA}
   </sc-if>
 </section>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["solid","frost","glass","dispersion"],"default":"glass","section":"外观"},"$preview":{"width":1280,"height":800}}'>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["solid","frost","glass"],"default":"glass","section":"外观"},"$preview":{"width":1280,"height":800}}'>
+const PERMS = ['控制', '传文件', '剪贴板', '声音', '麦克风', '隐私幕布', '端口转发', '重启'];
+const START = ['控制', '剪贴板', '声音'];
+
 class Component extends DCLogic {
   renderVals() {
     const s = this.state || {};
     const paused = !!s.paused;
     const chat = !!s.chat;
     const answered = !!s.answered;
+    const set = (patch) => this.setState(patch);
+    const on = s.on ?? START;
+    // The tray's 「收回权限…」 and 「信任这台设备…」 land here with the panel or the trust dialog open.
+    const hash = typeof location === 'undefined' ? '' : location.hash;
+    const panel = s.panel ?? hash === '#perms';
+    // Granting the requested permission switches it on in the panel too.
+    const grant = () => set({ answered: true, on: on.includes('传文件') ? on : [...on, '传文件'] });
     return {
       theme: (this.props.dark ?? false) ? 'dark' : 'light',
       mat: this.props.material ?? 'glass',
@@ -83,8 +121,21 @@ class Component extends DCLogic {
       toggleChat: () => this.setState({ chat: !chat }),
       asking: !answered && !chat,
       deny: () => this.setState({ answered: true }),
-      allowOnce: () => this.setState({ answered: true }),
-      allowAlways: () => this.setState({ answered: true }),
+      allowOnce: grant,
+      allowAlways: grant,
+      panel,
+      panelAttr: String(panel),
+      togglePanel: () => set({ panel: !panel }),
+      perms: PERMS.map((label) => ({
+        label, on: String(on.includes(label)),
+        toggle: () => set({ on: on.includes(label) ? on.filter((p) => p !== label) : [...on, label] }),
+      })),
+      askTrust: () => set({ panel: false, trustAsk: true }),
+      trustAsk: s.trustAsk ?? hash === '#trust',
+      cancelTrust: () => set({ trustAsk: false }),
+      doTrust: () => set({ trustAsk: false, trusted: true }),
+      trusted: !!s.trusted,
+      closeTrusted: () => set({ trusted: false }),
     };
   }
 }

@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 高级设置 · 状态与弹窗</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad spec" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="高级设置的状态与弹窗" style="width: 2260px; height: 3300px">
+  <div class="backdrop" aria-hidden="true"><i class="bk b1"></i><i class="bk b2"></i><i class="bk b3"></i><i class="bk b4"></i><i class="bk b5"></i></div>
+  <div class="spec-grid" style="grid-template-columns: repeat(3, 700px)">
+
+    <!-- 端口转发 -->
+    <div>
+      <p class="spec-cap">端口转发 · 逐条校验</p>
+      <div class="panel content" style="padding: 4px 20px 12px">
+        <h2 class="sg-title">控制别人时：把对方的端口接到本机</h2>
+        <sc-for list="{{fwd}}" as="r" hint-placeholder-count="4">
+          <div class="rule">
+            <div class="rule-row">
+              <input class="field port {{r.localCls}}" aria-label="本机端口" value="{{r.local}}" readonly>
+              <svg class="ic sm arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14M13 7l5 5-5 5"></path></svg>
+              <input class="field target {{r.remoteCls}}" aria-label="对方的主机:端口" value="{{r.remote}}" readonly>
+              <span class="icon-btn" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><path d="M4 7h16M10 7V4.5h4V7M6.5 7l1 13h9l1-13"></path></svg></span>
+            </div>
+            <sc-if value="{{r.hasErr}}" hint-placeholder-val="{{ true }}">
+              <p class="field-err"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 8v5M12 16h.01"></path></svg>{{r.err}}</p>
+            </sc-if>
+          </div>
+        </sc-for>
+        <span class="btn sm" style="margin: 6px 0 10px"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>添加规则</span>
+        <div class="srow"><span class="srow-l"><span>经对方上网的 SOCKS5 端口</span><small>给本机别的程序用，流量从对方的网络出去；不是 AshDesk 自己的联网代理</small></span><input class="field narrow" value="1080" readonly></div>
+        <h2 class="sg-title">被控时：允许对方转发到</h2>
+        <div class="rule"><div class="rule-row"><input class="field target" value="127.0.0.1:3389" readonly><span class="icon-btn" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><path d="M4 7h16M10 7V4.5h4V7M6.5 7l1 13h9l1-13"></path></svg></span></div></div>
+        <div class="rule"><div class="rule-row"><input class="field target err" value="192.168.1.20" readonly><span class="icon-btn" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><path d="M4 7h16M10 7V4.5h4V7M6.5 7l1 13h9l1-13"></path></svg></span></div><p class="field-err"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 8v5M12 16h.01"></path></svg>目标写成 主机:端口，IPv6 加方括号</p></div>
+        <p class="spec-cap" style="margin: 14px 0 0">列表为空时</p>
+        <p class="rule-empty">没有允许的目标，对方不能转发</p>
+      </div>
+    </div>
+
+    <!-- 系统服务 -->
+    <div>
+      <p class="spec-cap">系统服务 · 五种状态（安全栏，二次验证下面）</p>
+      <div class="panel content" style="padding: 4px 20px 12px">
+        <sc-for list="{{svc}}" as="v" hint-placeholder-count="5">
+          <div>
+            <div class="svc-row">
+              <span class="srow-l grow"><span>系统服务 <span class="st-chip {{v.chipCls}}">{{v.chip}}</span></span><small>装成系统服务以后，锁屏、重启后也能连</small></span>
+              <span class="row-btns">
+                <sc-for list="{{v.btns}}" as="b" hint-placeholder-count="1">
+                  <span class="btn sm" title="需要管理员授权"><svg class="ic shield" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6Z"></path></svg>{{b}}</span>
+                </sc-for>
+              </span>
+            </div>
+            <sc-if value="{{v.hasNote}}" hint-placeholder-val="{{ false }}">
+              <p class="srow-note {{v.noteCls}}"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 8v5M12 16h.01"></path></svg>{{v.note}}</p>
+            </sc-if>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+
+    <!-- 密码分组 -->
+    <div>
+      <p class="spec-cap">安全 · 密码分组（新增临时密码长度）</p>
+      <div class="panel content" style="padding: 4px 20px 12px">
+        <h2 class="sg-title">密码</h2>
+        <div class="srow"><span class="srow-l"><span>固定密码</span><small>已设置，主页可以显示</small></span><span class="row-btns"><span class="btn sm">修改…</span><span class="btn sm">清除…</span></span></div>
+        <div class="srow"><span>临时密码长度</span><select aria-label="临时密码长度" style="min-width: 150px"><option>6 位</option><option selected>8 位</option><option>10 位</option></select></div>
+        <div class="srow"><span>临时密码用过以后不换</span><span class="switch" role="switch" aria-checked="false" aria-label="临时密码用过以后不换"></span></div>
+        <h2 class="sg-title">有人来连时</h2>
+        <div class="srow"><span class="srow-l"><span>二次验证</span><small>用验证器 App 的 6 位动态码</small></span><span class="row-btns"><select aria-label="二次验证" style="min-width: 150px"><option>关</option><option selected>配对时</option><option>配对和每次会话</option></select><span class="btn sm">换新密钥…</span></span></div>
+      </div>
+    </div>
+
+    <!-- 诊断三种状态 -->
+    <sc-for list="{{diags}}" as="g" hint-placeholder-count="3">
+      <div>
+        <p class="spec-cap">{{g.cap}}</p>
+        <div class="panel content" style="padding: 4px 20px 12px">
+          <div class="srow"><span class="srow-l"><span>网络诊断</span><small>{{g.note}}</small></span><span class="btn">{{g.btn}}</span></div>
+          <sc-if value="{{g.hasConc}}" hint-placeholder-val="{{ false }}">
+            <p class="diag dg-conc {{g.concCls}}"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 11v5M12 8h.01"></path></svg>{{g.conc}}</p>
+          </sc-if>
+          <sc-for list="{{g.rows}}" as="d" hint-placeholder-count="6">
+            <div class="dg-row">
+              <sc-if value="{{d.ok}}" hint-placeholder-val="{{ false }}"><svg class="ic sm ok-c" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg></sc-if>
+              <sc-if value="{{d.bad}}" hint-placeholder-val="{{ false }}"><svg class="ic sm err-c" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></sc-if>
+              <sc-if value="{{d.busy}}" hint-placeholder-val="{{ false }}"><span class="spin" aria-hidden="true"></span></sc-if>
+              <sc-if value="{{d.none}}" hint-placeholder-val="{{ true }}"><svg class="ic sm off-c" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"></path></svg></sc-if>
+              <span>{{d.label}}</span>
+              <span class="dg-st">{{d.value}}</span>
+            </div>
+          </sc-for>
+          <div class="srow" style="margin-top: 6px"><span class="srow-l"><span>打包诊断</span><small>日志里的密钥和 IP 地址已去掉；崩溃转储、主机名和设备名仍在，不要公开发布</small></span><span class="btn">打包…</span></div>
+        </div>
+      </div>
+    </sc-for>
+
+    <!-- 诊断结论：主机给的整句 -->
+    <div>
+      <p class="spec-cap">诊断结论 · 主机给的 6 种整句（结论行要放得下两行）</p>
+      <div class="panel content" style="padding: 12px 20px 14px; display: flex; flex-direction: column; gap: 8px">
+        <sc-for list="{{concs}}" as="c" hint-placeholder-count="6">
+          <p class="diag {{c.cls}}" style="margin: 0"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 11v5M12 8h.01"></path></svg>{{c.text}}</p>
+        </sc-for>
+      </div>
+    </div>
+
+    <!-- 弹窗：二次验证 -->
+    <div>
+      <p class="spec-cap">弹窗 · 已有密钥时先确认</p>
+      <div class="sheet glass" data-role="pop" role="alertdialog" aria-labelledby="k1-h">
+        <h2 id="k1-h" class="cf-title">换成新密钥？</h2>
+        <p class="cf-body">验证器里的旧条目会失效。</p>
+        <div class="sheet-actions"><span class="btn">取消</span><span class="btn primary">换新密钥</span></div>
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">弹窗 · 二次验证密钥</p>
+      <div class="sheet glass" data-role="pop" role="dialog" aria-labelledby="k2-h">
+        <h2 id="k2-h" class="cf-title">二次验证密钥</h2>
+        <p class="cf-body">用验证器 App 扫码，或者手动输入密钥。</p>
+        <div style="display: flex; gap: 16px; align-items: flex-start">
+          <svg class="qr" viewBox="0 0 25 25" role="img" aria-label="二次验证密钥的二维码" shape-rendering="crispEdges">
+            <sc-for list="{{qr}}" as="q" hint-placeholder-count="200"><rect x="{{q.x}}" y="{{q.y}}" width="1" height="1" fill="#111111"></rect></sc-for>
+          </svg>
+          <div style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+            <span class="kv-label">密钥</span>
+            <span class="keytext">JBSW Y3DP EHPK 3PXP A7QK</span>
+            <span class="btn sm" style="align-self: flex-start"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path></svg>复制密钥</span>
+          </div>
+        </div>
+        <div class="sheet-actions"><span class="btn">取消</span><span class="btn primary">完成</span></div>
+      </div>
+    </div>
+
+    <!-- 弹窗：固定密码 -->
+    <div>
+      <p class="spec-cap">弹窗 · 设置固定密码（可以输入试试）</p>
+      <form class="sheet glass" data-role="pop" role="dialog" aria-labelledby="fp-h" style="margin: 0">
+        <h2 id="fp-h" class="cf-title">设置固定密码</h2>
+        <div class="f"><label for="fp1">新的固定密码</label><input id="fp1" class="f-in {{fpCls1}}" type="password" value="{{fp1}}" onChange="{{onFp1}}" autocomplete="new-password"></div>
+        <div class="f"><label for="fp2">再输一次</label><input id="fp2" class="f-in {{fpCls2}}" type="password" value="{{fp2}}" onChange="{{onFp2}}" autocomplete="new-password"></div>
+        <sc-if value="{{fpHasErr}}" hint-placeholder-val="{{ true }}">
+          <p class="field-err" role="alert" style="margin: -6px 0 0"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 8v5M12 16h.01"></path></svg>{{fpErr}}</p>
+        </sc-if>
+        <span class="tid">8～64 个可打印的英文字符，不能只有数字、空格和连字符</span>
+        <div class="sheet-actions"><span class="btn">取消</span><button type="button" class="btn primary" disabled="{{fpBlocked}}">保存</button></div>
+      </form>
+    </div>
+
+    <div>
+      <p class="spec-cap">弹窗 · 清除固定密码（临时密码开着）</p>
+      <div class="sheet glass" data-role="pop" role="alertdialog" aria-labelledby="fc-h">
+        <h2 id="fc-h" class="cf-title">清除固定密码？</h2>
+        <p class="cf-body">清除以后，别人要用临时密码，或者从已信任的设备连进来。</p>
+        <div class="sheet-actions"><span class="btn">取消</span><span class="btn danger">清除</span></div>
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">弹窗 · 清除固定密码（临时密码关着）</p>
+      <div class="sheet glass" data-role="pop" role="alertdialog" aria-labelledby="fc2-h">
+        <h2 id="fc2-h" class="cf-title">清除固定密码？</h2>
+        <p class="cf-body">清除以后，只有已信任的设备能连进来。</p>
+        <div class="sheet-actions"><span class="btn">取消</span><span class="btn danger">清除</span></div>
+      </div>
+    </div>
+
+    <!-- 弹窗：身份 -->
+    <div>
+      <p class="spec-cap">弹窗 · 导出身份</p>
+      <div class="sheet glass" data-role="pop" role="dialog" aria-labelledby="ex-h">
+        <h2 id="ex-h" class="cf-title">导出身份</h2>
+        <p class="cf-body">设备代码、设备表和密钥会用口令加密，存成一个文件。</p>
+        <div class="f"><label for="ex1">口令</label><input id="ex1" class="f-in err" type="password" value="abc123" readonly></div>
+        <div class="f"><label for="ex2">再输一次</label><input id="ex2" class="f-in" type="password" readonly></div>
+        <p class="field-err" style="margin: -6px 0 0"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 8v5M12 16h.01"></path></svg>口令至少 8 个字符</p>
+        <div class="sheet-actions"><span class="btn">取消</span><button type="button" class="btn primary" disabled>导出…</button></div>
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">弹窗 · 导入身份</p>
+      <div class="sheet glass" data-role="pop" role="alertdialog" aria-labelledby="im-h">
+        <h2 id="im-h" class="cf-title">导入身份</h2>
+        <div class="fp-dest" style="margin-top: -4px"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6Z"></path><path d="M14 3v4h4"></path></svg><b>ashdesk-identity.adid</b></div>
+        <div class="f"><label for="im1">口令</label><input id="im1" class="f-in" type="password" value="correct-horse" readonly></div>
+        <p class="srow-note" style="margin: 0"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.8 20h18.4Z"></path><path d="M12 10v4.5M12 17.5h.01"></path></svg>导入以后，这台电脑用导进来的设备代码、设备和密钥，原来的改名留底。两台电脑别同时用这份身份。</p>
+        <div class="sheet-actions"><span class="btn">取消</span><span class="btn primary">导入</span></div>
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">弹窗 · 导入口令不对</p>
+      <div class="sheet glass" data-role="pop" role="alertdialog" aria-labelledby="im2-h">
+        <h2 id="im2-h" class="cf-title">导入身份</h2>
+        <div class="fp-dest" style="margin-top: -4px"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6Z"></path><path d="M14 3v4h4"></path></svg><b>ashdesk-identity.adid</b></div>
+        <div class="f"><label for="im2">口令</label><input id="im2" class="f-in err" type="password" value="wrong-pass" readonly></div>
+        <p class="field-err" style="margin: -6px 0 0"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 8v5M12 16h.01"></path></svg>身份没能导入：口令不对，或者文件被改过</p>
+        <div class="sheet-actions"><span class="btn">取消</span><span class="btn primary">导入</span></div>
+      </div>
+    </div>
+
+    <!-- 弹窗：系统服务 -->
+    <div>
+      <p class="spec-cap">弹窗 · 安装系统服务</p>
+      <div class="sheet glass" data-role="pop" role="alertdialog" aria-labelledby="sv1-h">
+        <h2 id="sv1-h" class="cf-title">装成系统服务？</h2>
+        <p class="cf-body">锁屏、登录界面、重启后没人登录时，别人都能连进来。需要管理员授权一次。</p>
+        <p class="srow-note info" style="margin: 0"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 11v5M12 8h.01"></path></svg>装好以后，本机的设备代码会换成服务的设备代码。</p>
+        <div class="sheet-actions"><span class="btn">取消</span><span class="btn primary"><svg class="ic shield" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6Z"></path></svg>安装</span></div>
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">弹窗 · 卸载系统服务</p>
+      <div class="sheet glass" data-role="pop" role="alertdialog" aria-labelledby="sv2-h">
+        <h2 id="sv2-h" class="cf-title">卸载系统服务？</h2>
+        <p class="cf-body">卸载以后，关掉 AshDesk 或锁屏时，别人就连不进来了。需要管理员授权。</p>
+        <div class="sheet-actions"><span class="btn">取消</span><span class="btn danger"><svg class="ic shield" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6Z"></path></svg>卸载</span></div>
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">弹窗 · 换成这一份</p>
+      <div class="sheet glass" data-role="pop" role="alertdialog" aria-labelledby="sv3-h">
+        <h2 id="sv3-h" class="cf-title">换成这一份 AshDesk？</h2>
+        <p class="cf-body">系统服务现在用的是另一份 AshDesk（D:\Tools\AshDesk\ashdesk.exe）。需要管理员授权。</p>
+        <div class="sheet-actions"><span class="btn">取消</span><span class="btn primary"><svg class="ic shield" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6Z"></path></svg>换成这一份</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["solid","frost","glass","dispersion"],"default":"glass","section":"外观"},"$preview":{"width":2260,"height":3300}}'>
+const FWD = [
+  ['13389', '127.0.0.1:3389', ''],
+  ['8080', '192.168.1.20:80', '本机端口已被占用'],
+  ['13389', '192.168.1.20:22', '本机端口重复'],
+  ['70000', '[2001:db8::5]:80', '端口要在 1～65535 之间'],
+  ['15900', 'nas.local', '目标写成 主机:端口，IPv6 加方括号'],
+];
+const SVC = [
+  { chip: '未安装', chipCls: '', btns: ['安装…'] },
+  { chip: '运行中', chipCls: 'ok', btns: ['卸载…'] },
+  { chip: '用的是另一份 AshDesk', chipCls: 'warn', btns: ['换成这一份…', '卸载…'], note: '系统服务现在用的是 D:\\Tools\\AshDesk\\ashdesk.exe', noteCls: 'info' },
+  { chip: '未安装', chipCls: '', btns: ['安装…'], note: '系统服务读不到你账户里存的共享密钥和二次验证密钥，不能安装。改用设备代码连接或密钥文件，关掉二次验证后再装。', noteCls: 'err' },
+  { chip: '未安装', chipCls: '', btns: ['安装…'], note: '系统服务安装失败（退出码 1603）。在管理员 PowerShell 里运行安装目录的 install.ps1 可以看到原因。', noteCls: 'err' },
+];
+const DIAG = [
+  ['NAT 类型', '锥形 NAT', '对称 NAT', false],
+  ['UDP 出站', '正常', '被拦截', true],
+  ['TCP 出站', '正常', '正常', false],
+  ['中转往返时延', '48 ms', '52 ms', false],
+  ['端口映射', '已开启', '不可用', true],
+  ['防火墙规则', '已放行', '已放行', false],
+];
+
+// The verdict line shows whichever sentence the host sends; 需要经中转连接 / 只能走 TCP 中转 / 无法判断 only when it sends none.
+const CONCS = [
+  ['可以直连：UDP 能出去，NAT 是锥形，经信令打洞就能连上', 'good'],
+  ['多半只能中转：本机在对称型 NAT 后面，对端也是对称型时打不通', 'warn'],
+  ['UDP 能出去，但 NAT 类型没测出来：先按中转算，打得通会自动切直连', 'info'],
+  ['只能 TCP 中转：UDP 出不去，TCP 连得上信令服务', 'warn'],
+  ['信令服务连不上：UDP、TCP 都没有回音，检查地址、端口和防火墙', 'err'],
+  ['没填信令服务器：判断不了能不能直连，只能在同一个局域网里按地址连', 'info'],
+];
+
+// A decorative QR-like pattern: three finder squares plus seeded noise. Not a real code.
+function qrCells() {
+  const on = new Set();
+  const finder = (ox, oy) => {
+    for (let y = 0; y < 7; y++) for (let x = 0; x < 7; x++) {
+      const edge = x === 0 || y === 0 || x === 6 || y === 6;
+      const core = x >= 2 && x <= 4 && y >= 2 && y <= 4;
+      if (edge || core) on.add((ox + x) + ',' + (oy + y));
+    }
+  };
+  finder(0, 0); finder(18, 0); finder(0, 18);
+  let seed = 7;
+  for (let y = 0; y < 25; y++) for (let x = 0; x < 25; x++) {
+    const inFinder = (x < 8 && y < 8) || (x > 16 && y < 8) || (x < 8 && y > 16);
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    if (!inFinder && seed % 100 < 47) on.add(x + ',' + y);
+  }
+  return [...on].map((k) => { const [x, y] = k.split(','); return { x, y }; });
+}
+
+function fixedPwErr(a, b) {
+  if (!a) return '';
+  if (a.length < 8 || a.length > 64) return '长度要在 8～64 个字符之间';
+  if (!/^[\x20-\x7E]+$/.test(a)) return '只能用可打印的英文字符';
+  if (/^[0-9 -]+$/.test(a)) return '不能只有数字、空格和连字符';
+  if (b && a !== b) return '两次输入不一致';
+  return '';
+}
+
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    const fp1 = s.fp1 ?? '12345678';
+    const fp2 = s.fp2 ?? '12345678';
+    const fpErr = fixedPwErr(fp1, fp2);
+    const diagState = (state, cap) => {
+      const runningAt = 3;
+      return {
+        cap,
+        note: state === 'running' ? '正在检查…' : '刚刚检查完',
+        btn: state === 'running' ? '诊断中…' : '重新诊断',
+        hasConc: state !== 'running',
+        conc: state === 'fail' ? CONCS[3][0] : CONCS[0][0],
+        concCls: state === 'fail' ? 'warn' : 'good',
+        rows: DIAG.map(([label, pass, fail, failBad], i) => {
+          const done = state !== 'running' || i < runningAt;
+          const bad = state === 'fail' && failBad;
+          const busy = state === 'running' && i === runningAt;
+          return { label, value: done ? (state === 'fail' ? fail : pass) : busy ? '检查中' : '等待', ok: done && !bad, bad, busy, none: !done && !busy };
+        }),
+      };
+    };
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      mat: this.props.material ?? 'glass',
+      fwd: FWD.map(([local, remote, err]) => {
+        const onTarget = err.startsWith('目标');
+        return { local, remote, err, hasErr: !!err, localCls: err && !onTarget ? 'err' : '', remoteCls: onTarget ? 'err' : '' };
+      }),
+      svc: SVC.map((v) => ({ ...v, hasNote: !!v.note, note: v.note ?? '', noteCls: v.noteCls ?? '' })),
+      diags: [diagState('running', '诊断 · 进行中'), diagState('fail', '诊断 · 有失败'), diagState('pass', '诊断 · 全部通过')],
+      qr: qrCells(),
+      concs: CONCS.map(([text, cls]) => ({ text, cls })),
+      fp1, fp2,
+      onFp1: (e) => this.setState({ fp1: e.target.value }),
+      onFp2: (e) => this.setState({ fp2: e.target.value }),
+      fpErr,
+      fpHasErr: !!fpErr,
+      fpCls1: fpErr && fpErr !== '两次输入不一致' ? 'err' : '',
+      fpCls2: fpErr === '两次输入不一致' ? 'err' : '',
+      fpBlocked: !!fpErr || !fp1 || fp1 !== fp2,
+    };
+  }
+}
+</script>
+</body>
+</html>
