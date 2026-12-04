@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 远程控制 · 输入校验与历史</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad spec win-main" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="远程控制卡片的状态" style="width: 1640px; height: 660px; display: block">
+  <div class="backdrop" aria-hidden="true"><i class="bk b1"></i><i class="bk b2"></i><i class="bk b3"></i><i class="bk b4"></i><i class="bk b5"></i></div>
+  <div class="spec-grid" style="grid-template-columns: repeat(3, 480px)">
+    <sc-for list="{{cards}}" as="c" hint-placeholder-count="3">
+      <div>
+        <p class="spec-cap">{{c.cap}}</p>
+        <section class="card glass" data-role="action" aria-label="远程控制">
+          <div class="card-head"><h2>远程控制</h2></div>
+          <div>
+            <div class="peer">
+              <div class="peer-wrap">
+                <input class="{{c.inputCls}}" aria-label="对方设备代码或 IP 地址" aria-invalid="{{c.invalid}}" placeholder="对方设备代码或 IP 地址" autocomplete="off" spellcheck="false" value="{{c.value}}" onChange="{{c.onInput}}" onFocus="{{c.onFocus}}" onBlur="{{c.onBlur}}" onKeyDown="{{c.onKey}}">
+                <button type="button" class="peer-hist" aria-label="最近连过的设备" aria-haspopup="listbox" aria-expanded="{{c.histAttr}}" onClick="{{c.toggleHist}}"><svg class="ic sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 7.5V12l3 2"></path></svg></button>
+                <sc-if value="{{c.histOpen}}" hint-placeholder-val="{{ false }}">
+                  <div class="hist glass" data-role="pop" role="listbox" aria-label="最近连过的设备">
+                    <span class="hist-cap">最近连过</span>
+                    <sc-for list="{{c.hist}}" as="h" hint-placeholder-count="5">
+                      <button type="button" class="hist-i" role="option" aria-selected="false" onMouseDown="{{h.pick}}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 7.5V12l3 2"></path></svg><b>{{h.name}}</b><span class="tid">{{h.id}}</span></button>
+                    </sc-for>
+                  </div>
+                </sc-if>
+              </div>
+              <sc-if value="{{c.canGo}}" hint-placeholder-val="{{ true }}">
+                <a class="btn primary" href="MainConnecting.dc.html">连接</a>
+              </sc-if>
+              <sc-if value="{{c.cantGo}}" hint-placeholder-val="{{ false }}">
+                <button type="button" class="btn primary" disabled="{{c.blocked}}" onClick="{{c.connect}}">连接</button>
+              </sc-if>
+            </div>
+            <sc-if value="{{c.showErr}}" hint-placeholder-val="{{ false }}">
+              <p class="field-err" role="alert"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 8v5M12 16h.01"></path></svg>{{c.err}}</p>
+            </sc-if>
+          </div>
+          <div class="opt-row">
+            <span>线路</span>
+            <div class="seg flat" role="radiogroup" aria-label="线路"><button role="radio" aria-checked="true">自动</button><button role="radio" aria-checked="false">仅直连</button><button role="radio" aria-checked="false">仅中转</button></div>
+          </div>
+          <div class="opt-row">
+            <span>仅查看</span>
+            <button class="switch" role="switch" aria-checked="{{c.viewAttr}}" aria-label="仅查看" onClick="{{c.toggleView}}"></button>
+          </div>
+        </section>
+      </div>
+    </sc-for>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["solid","frost","glass","dispersion"],"default":"glass","section":"外观"},"$preview":{"width":1640,"height":660}}'>
+const HISTORY = [
+  ['设计部-工作站', '482 113 905'],
+  ['家里的游戏PC', '771 204 368'],
+  ['MacBook-Pro', '305 662 019'],
+  ['STUDIO-PC', '192.168.1.23'],
+  ['测试机', '[2001:db8::1]:21118'],
+];
+
+// A bare IPv6 address is fine (the app adds the brackets); brackets are needed only with a port.
+function isIPv6(a) {
+  if (!/^[0-9A-Fa-f:.]+$/.test(a) || !a.includes(':')) return false;
+  const halves = a.split('::');
+  if (halves.length > 2) return false;
+  let groups = halves.flatMap((h) => (h ? h.split(':') : []));
+  let count = groups.length;
+  const last = groups[groups.length - 1];
+  if (last && last.includes('.')) {
+    if (!/^(\d{1,3}\.){3}\d{1,3}$/.test(last)) return false;
+    groups = groups.slice(0, -1);
+    count += 1;
+  }
+  if (!groups.every((g) => /^[0-9A-Fa-f]{1,4}$/.test(g))) return false;
+  return halves.length === 2 ? count <= 7 : count === 8;
+}
+// Same rules as 添加设备. Returns '' when the text is acceptable.
+function check(raw) {
+  const v = raw.trim();
+  if (!v) return '';
+  const digits = v.replace(/\s+/g, '');
+  const portOk = (p) => !p || (Number(p) >= 1 && Number(p) <= 65535);
+  if (/^\d+$/.test(digits)) return digits.length === 9 ? '' : '设备代码是 9 位数字';
+  if (isIPv6(v)) return '';
+  const m = v.match(/^\[([^\]]+)\](?::(\d{1,5}))?$/) || v.match(/^([A-Za-z0-9.-]+)(?::(\d{1,5}))?$/);
+  if (!m || (v.startsWith('[') && !isIPv6(m[1]))) return '地址写成 主机 或 主机:端口；IPv6 要带端口时加方括号，如 [2001:db8::1]:44100';
+  return portOk(m[2]) ? '' : '端口要在 1～65535 之间';
+}
+
+const INITIAL = [
+  { cap: '历史记录展开', value: '', touched: false, hist: true, view: false },
+  { cap: '格式不对', value: '48211390', touched: true, hist: false, view: false },
+  { cap: 'IPv6 地址 · 仅查看打开', value: '[2001:db8::1]:21118', touched: true, hist: false, view: true },
+];
+
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    const cards = s.cards ?? INITIAL;
+    const update = (i, patch) => this.setState({ cards: cards.map((c, j) => (j === i ? { ...c, ...patch } : c)) });
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      mat: this.props.material ?? 'glass',
+      cards: cards.map((c, i) => {
+        const err = check(c.value);
+        const showErr = c.touched && !!err;
+        const empty = !c.value.trim();
+        return {
+          cap: c.cap,
+          value: c.value,
+          err,
+          showErr,
+          invalid: String(showErr),
+          inputCls: showErr ? 'err' : '',
+          canGo: !empty && !err,
+          cantGo: empty || !!err,
+          blocked: empty || showErr,
+          histOpen: c.hist,
+          histAttr: String(c.hist),
+          viewAttr: String(c.view),
+          // Errors appear only after leaving the field or pressing 连接; once shown they track every keystroke.
+          onInput: (e) => update(i, { value: e.target.value }),
+          onFocus: () => { if (!c.value.trim()) update(i, { hist: true }); },
+          onBlur: () => update(i, { touched: !empty, hist: false }),
+          onKey: (e) => { if (e.key === 'Escape') update(i, { hist: false }); },
+          toggleHist: () => update(i, { hist: !c.hist }),
+          connect: () => update(i, { touched: true }),
+          toggleView: () => update(i, { view: !c.view }),
+          hist: HISTORY.map(([name, id]) => ({ name, id, pick: () => update(i, { value: id, hist: false, touched: false }) })),
+        };
+      }),
+    };
+  }
+}
+</script>
+</body>
+</html>

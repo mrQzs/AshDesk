@@ -1,0 +1,749 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 设备列表 · 网络唤醒</title>
+<script src="./support.js"></script>
+<script src="./store.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad win win-main" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="AshDesk">
+  <div class="backdrop" aria-hidden="true"><i class="bk b1"></i><i class="bk b2"></i><i class="bk b3"></i><i class="bk b4"></i><i class="bk b5"></i></div>
+
+  <div class="caps">
+    <button class="cap cap-min" aria-label="最小化"><svg class="ic" viewBox="0 0 10 10"><path d="M0 5h10"></path></svg></button>
+    <button class="cap cap-max" aria-label="最大化"><svg class="ic" viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9" rx="1"></rect></svg></button>
+    <button class="cap cap-close" aria-label="关闭"><svg class="ic" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0 0 10"></path></svg></button>
+  </div>
+
+  <nav class="rail glass" data-role="nav" aria-label="主导航">
+    <div class="logo" role="img" aria-label="AshDesk 极帧">
+      <svg viewBox="0 0 32 32" aria-hidden="true">
+        <defs><linearGradient id="g-silver" x1="0" y1="1" x2=".55" y2="0"><stop offset="0" style="stop-color: var(--logo-s0)"></stop><stop offset=".6" style="stop-color: var(--logo-s1)"></stop><stop offset="1" style="stop-color: var(--logo-s2)"></stop></linearGradient></defs>
+        <path d="M2.5 29 13 3h6.2L8.8 29Z" fill="url(#g-silver)"></path>
+        <path d="M19.2 3 29.5 29h-6.3L16.1 10.7Z" style="fill: var(--logo-slate)"></path>
+        <path d="M7.6 19.4H25.4l-1.7 4.2H5.9Z" fill="#0A9BFF"></path>
+      </svg>
+    </div>
+    <a class="rail-btn" href="Main.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 10.5 12 3.5l8.5 7V19a1.5 1.5 0 0 1-1.5 1.5h-4v-6h-6v6H5A1.5 1.5 0 0 1 3.5 19Z"></path></svg><span>主页</span></a>
+    <a class="rail-btn" href="Devices.dc.html" aria-current="page"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="13" height="10" rx="1.5"></rect><path d="M6 18.5h6M9 14v4.5"></path><rect x="17.5" y="8" width="4" height="11" rx="1"></rect></svg><span>设备列表</span></a>
+    <a class="rail-btn" href="Settings.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h9M18 6h2M4 12h3M11 12h9M4 18h11M19 18h1"></path><circle cx="15.5" cy="6" r="2.2"></circle><circle cx="9" cy="12" r="2.2"></circle><circle cx="17" cy="18" r="2.2"></circle></svg><span>基础设置</span></a>
+    <a class="rail-btn" href="AdvancedSettings.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><circle cx="12" cy="12" r="3"></circle></svg><span>高级设置</span></a>
+    <span class="grow"></span>
+    <a class="rail-btn" href="Account.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"></path></svg><span>账号</span></a>
+    <span class="rail-st" role="status"><i class="presence" aria-hidden="true"></i>就绪</span>
+  </nav>
+
+  <div class="pages">
+    <section class="page" aria-labelledby="dev-h">
+      <header class="page-head">
+        <h1 id="dev-h">设备列表</h1>
+        <div class="head-actions">
+          <button class="btn" onClick="{{openAdd}}">添加设备</button>
+          <a class="btn primary" href="Pairing.dc.html"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>配对</a>
+        </div>
+      </header>
+
+      <div class="ab-head">
+        <div class="seg glass" data-role="action" role="tablist" aria-label="设备分类">
+          <sc-for list="{{tabs}}" as="t" hint-placeholder-count="4">
+            <button role="tab" aria-selected="{{t.sel}}" onClick="{{t.pick}}">{{t.label}}</button>
+          </sc-for>
+        </div>
+        <sc-if value="{{hasGroups}}" hint-placeholder-val="{{ true }}">
+          <div class="gsel-wrap">
+            <button class="btn gsel" aria-haspopup="menu" aria-expanded="{{gmenuAttr}}" aria-label="分组：{{groupLabel}}" onClick="{{toggleGmenu}}"><span>{{groupLabel}}</span><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
+            <sc-if value="{{gmenuOpen}}" hint-placeholder-val="{{ false }}">
+              <div class="popover menu glass gsel-menu" data-role="pop" role="menu" aria-label="分组">
+                <sc-for list="{{groupFilter}}" as="g" hint-placeholder-count="4">
+                  <button class="mi" role="menuitemradio" aria-checked="{{g.checked}}" onClick="{{g.pick}}">{{g.label}}<svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg></button>
+                </sc-for>
+                <div class="msep"></div>
+                <button class="mi" role="menuitem" onClick="{{openGroups}}">管理分组…</button>
+              </div>
+            </sc-if>
+          </div>
+        </sc-if>
+        <span class="grow"></span>
+        <label class="search">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"></circle><path d="m16 16 4.5 4.5"></path></svg>
+          <input aria-label="搜索设备" placeholder="搜索名称、代码或地址" value="{{q}}" onChange="{{onSearch}}" spellcheck="false">
+        </label>
+        <div class="seg flat icons" role="radiogroup" aria-label="视图">
+          <button role="radio" aria-checked="{{listSel}}" aria-label="列表" onClick="{{toList}}"><svg class="ic" viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"></path></svg></button>
+          <button role="radio" aria-checked="{{gridSel}}" aria-label="卡片" onClick="{{toGrid}}"><svg class="ic" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"></rect><rect x="13" y="4" width="7" height="7" rx="1.5"></rect><rect x="4" y="13" width="7" height="7" rx="1.5"></rect><rect x="13" y="13" width="7" height="7" rx="1.5"></rect></svg></button>
+        </div>
+      </div>
+
+      <div class="scroll" role="tabpanel" aria-label="{{panelLabel}}">
+        <sc-if value="{{showList}}" hint-placeholder-val="{{ true }}">
+          <ul class="dl content">
+            <sc-for list="{{shown}}" as="d" hint-placeholder-count="6">
+              <li class="dl-row dv-row">
+                <span class="thumb mini {{d.thumbCls}}" aria-hidden="true">
+                  <sc-if value="{{d.icMonitor}}" hint-placeholder-val="{{ false }}"><svg class="ic sm" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"></rect><path d="M8 20h8M12 16v4"></path></svg></sc-if>
+                  <sc-if value="{{d.icLaptop}}" hint-placeholder-val="{{ false }}"><svg class="ic sm" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="10" rx="1.5"></rect><path d="M2 19h20"></path></svg></sc-if>
+                  <sc-if value="{{d.icServer}}" hint-placeholder-val="{{ false }}"><svg class="ic sm" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="6" rx="1.5"></rect><rect x="4" y="14" width="16" height="6" rx="1.5"></rect><path d="M8 7h.01M8 17h.01"></path></svg></sc-if>
+                </span>
+                <div class="dl-name"><b>{{d.name}}</b><span class="tid">{{d.id}}</span></div>
+                <span class="dl-st {{d.stCls}}"><i class="dot {{d.dot}}" aria-hidden="true"></i><span class="st2">{{d.status}}<sc-if value="{{d.showTrust}}" hint-placeholder-val="{{ false }}"><small class="trust {{d.trustCls}}">{{d.trustText}}</small></sc-if><sc-if value="{{d.hasSub}}" hint-placeholder-val="{{ false }}"><small class="trust">{{d.sub}}</small></sc-if><sc-if value="{{d.failed}}" hint-placeholder-val="{{ false }}"><button class="sub-link" onClick="{{d.why}}">看原因</button></sc-if></span></span>
+                <div class="perms">
+                  <sc-if value="{{d.paired}}" hint-placeholder-val="{{ true }}">
+                    <button class="pset" aria-haspopup="dialog" aria-label="{{d.permsLabel}}" title="{{d.permsTitle}}" onClick="{{d.editPerms}}"><span>{{d.permSum}}</span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
+                  </sc-if>
+                  <sc-if value="{{d.unpaired}}" hint-placeholder-val="{{ false }}">
+                    <span class="muted">未配对</span>
+                  </sc-if>
+                </div>
+                <div class="dl-act">
+                  <sc-if value="{{d.canAdd}}" hint-placeholder-val="{{ false }}">
+                    <button class="icon-btn add-lan" aria-label="{{d.addLabel}}" title="加入列表" onClick="{{d.addToBook}}"><svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"></path></svg></button>
+                  </sc-if>
+                  <sc-if value="{{d.inBook}}" hint-placeholder-val="{{ true }}">
+                    <button class="icon-btn star" aria-pressed="{{d.favAttr}}" aria-label="{{d.favLabel}}" onClick="{{d.toggleFav}}"><svg class="ic" viewBox="0 0 24 24"><path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9Z"></path></svg></button>
+                  </sc-if>
+                  <sc-if value="{{d.online}}" hint-placeholder-val="{{ true }}">
+                    <a class="btn sm go" href="Session.dc.html">连接</a>
+                  </sc-if>
+                  <sc-if value="{{d.canWake}}" hint-placeholder-val="{{ false }}">
+                    <button class="btn sm" aria-label="{{d.wakeAria}}" onClick="{{d.wake}}"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5 13.5h6L10 21l9-11h-6Z"></path></svg>{{d.wakeLabel}}</button>
+                  </sc-if>
+                  <sc-if value="{{d.waking}}" hint-placeholder-val="{{ false }}">
+                    <button class="btn sm" disabled aria-label="正在唤醒 {{d.name}}"><span class="spin sm" aria-hidden="true"></span></button>
+                  </sc-if>
+                  <sc-if value="{{d.inBook}}" hint-placeholder-val="{{ true }}">
+                    <button class="icon-btn" aria-haspopup="menu" aria-expanded="{{d.menuAttr}}" aria-label="{{d.moreLabel}}" onClick="{{d.toggleMenu}}"><svg class="ic" viewBox="0 0 24 24"><path d="M6 12h.01M12 12h.01M18 12h.01"></path></svg></button>
+                  </sc-if>
+                </div>
+                <sc-if value="{{d.menuOpen}}" hint-placeholder-val="{{ false }}">
+                  <div class="popover menu glass row-menu {{d.menuDir}}" data-role="pop" role="menu" aria-label="{{d.moreLabel}}">
+                    <button class="mi" role="menuitem" onClick="{{d.rename}}">重命名与分组</button>
+                    <sc-if value="{{d.paired}}" hint-placeholder-val="{{ true }}">
+                      <button class="mi narrow-only" role="menuitem" onClick="{{d.editPerms}}">权限…</button>
+                    </sc-if>
+                    <sc-if value="{{d.canTrust}}" hint-placeholder-val="{{ true }}">
+                      <button class="mi" role="menuitem" onClick="{{d.editTrust}}">信任期限…</button>
+                    </sc-if>
+                    <sc-if value="{{d.paired}}" hint-placeholder-val="{{ true }}">
+                      <button class="mi danger" role="menuitem" onClick="{{d.unpair}}">撤销配对</button>
+                    </sc-if>
+                    <button class="mi danger" role="menuitem" onClick="{{d.remove}}">从列表移除</button>
+                  </div>
+                </sc-if>
+              </li>
+            </sc-for>
+          </ul>
+        </sc-if>
+        <sc-if value="{{showGrid}}" hint-placeholder-val="{{ false }}">
+          <div class="tiles">
+            <sc-for list="{{shown}}" as="d" hint-placeholder-count="6">
+              <article class="tile content" aria-label="{{d.name}}">
+                <div class="thumb {{d.thumbCls}}">
+                  <sc-if value="{{d.icMonitor}}" hint-placeholder-val="{{ false }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"></rect><path d="M8 20h8M12 16v4"></path></svg></sc-if>
+                  <sc-if value="{{d.icLaptop}}" hint-placeholder-val="{{ false }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="10" rx="1.5"></rect><path d="M2 19h20"></path></svg></sc-if>
+                  <sc-if value="{{d.icServer}}" hint-placeholder-val="{{ false }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="6" rx="1.5"></rect><rect x="4" y="14" width="16" height="6" rx="1.5"></rect><path d="M8 7h.01M8 17h.01"></path></svg></sc-if>
+                </div>
+                <div class="tile-meta">
+                  <i class="dot {{d.dot}}" aria-hidden="true"></i><b>{{d.name}}</b>
+                  <sc-if value="{{d.online}}" hint-placeholder-val="{{ true }}">
+                    <a class="btn sm go" href="Session.dc.html">连接</a>
+                  </sc-if>
+                  <sc-if value="{{d.canWake}}" hint-placeholder-val="{{ false }}">
+                    <button class="btn sm" aria-label="{{d.wakeAria}}" onClick="{{d.wake}}">{{d.wakeLabel}}</button>
+                  </sc-if>
+                  <sc-if value="{{d.waking}}" hint-placeholder-val="{{ false }}">
+                    <button class="btn sm" disabled aria-label="正在唤醒 {{d.name}}"><span class="spin sm" aria-hidden="true"></span></button>
+                  </sc-if>
+                </div>
+              </article>
+            </sc-for>
+          </div>
+        </sc-if>
+        <sc-if value="{{isEmpty}}" hint-placeholder-val="{{ false }}">
+          <p class="empty">{{emptyText}}</p>
+        </sc-if>
+      </div>
+    </section>
+  </div>
+
+  <sc-if value="{{grpOpen}}" hint-placeholder-val="{{ false }}">
+    <div class="overlay">
+      <div class="sheet glass" data-role="pop" role="dialog" aria-modal="true" aria-labelledby="gm-h">
+        <h2 id="gm-h" class="cf-title">管理分组</h2>
+        <ul class="grp-list">
+          <sc-for list="{{grpRows}}" as="g" hint-placeholder-count="2">
+            <li>
+              <sc-if value="{{g.view}}" hint-placeholder-val="{{ true }}">
+                <div class="grp-line"><span class="grp-name">{{g.name}}</span><span class="tid">{{g.count}}</span>
+                  <button class="icon-btn" aria-label="{{g.renLabel}}" onClick="{{g.startRen}}"><svg class="ic" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16Z"></path><path d="m13.5 6.5 4 4"></path></svg></button>
+                  <button class="icon-btn" aria-label="{{g.delLabel}}" onClick="{{g.del}}"><svg class="ic" viewBox="0 0 24 24"><path d="M4 7h16M10 7V4.5h4V7M6.5 7l1 13h9l1-13"></path></svg></button>
+                </div>
+              </sc-if>
+              <sc-if value="{{g.edit}}" hint-placeholder-val="{{ false }}">
+                <div class="grp-line"><input class="f-in {{g.errCls}}" aria-label="分组名称" aria-invalid="{{g.bad}}" placeholder="分组名称" maxlength="20" value="{{g.draft}}" onChange="{{g.onDraft}}"><button class="btn sm" onClick="{{g.cancel}}">取消</button><button class="btn sm primary" disabled="{{g.saveOff}}" onClick="{{g.save}}">保存</button></div>
+              </sc-if>
+              <sc-if value="{{g.hasErr}}" hint-placeholder-val="{{ false }}"><p class="field-err" role="alert"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 8v5M12 16h.01"></path></svg>{{g.err}}</p></sc-if>
+            </li>
+          </sc-for>
+        </ul>
+        <sc-if value="{{grpEmpty}}" hint-placeholder-val="{{ false }}"><p class="hint">还没有分组</p></sc-if>
+        <div class="sheet-actions" style="justify-content: space-between">
+          <button class="btn" disabled="{{newOff}}" onClick="{{newGroup}}"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>新建分组</button>
+          <button class="btn primary" onClick="{{closeGroups}}">完成</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{wfOpen}}" hint-placeholder-val="{{ false }}">
+    <div class="overlay">
+      <div class="dlg glass" data-role="pop" role="alertdialog" aria-modal="true" aria-labelledby="wf-h" aria-describedby="wf-d">
+        <div class="dlg-head">
+          <span class="dlg-ic warn" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5 13.5h6L10 21l9-11h-6Z"></path></svg></span>
+          <div><b id="wf-h">没能唤醒「{{wf.name}}」</b><span class="tid">{{wf.id}}</span></div>
+        </div>
+        <div id="wf-d">
+          <p>等了 {{wf.waited}}，对方没有上线。可能是：</p>
+          <ul class="why-list">
+            <li>同一局域网里没有开着的 AshDesk 设备可以代发</li>
+            <li>对方没开「允许网络唤醒本机」</li>
+            <li>没有记录对方的网卡地址</li>
+          </ul>
+        </div>
+        <div class="sheet-actions">
+          <button class="btn" onClick="{{closeWf}}">关闭</button>
+          <button class="btn primary" onClick="{{retryWf}}">再试一次</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{confirmOpen}}" hint-placeholder-val="{{ false }}">
+    <div class="overlay">
+      <div class="sheet glass" data-role="pop" role="alertdialog" aria-modal="true" aria-labelledby="cf-h" aria-describedby="cf-d">
+        <h2 id="cf-h" class="cf-title">{{cfTitle}}</h2>
+        <p id="cf-d" class="cf-body">{{cfBody}}</p>
+        <div class="sheet-actions">
+          <button class="btn" onClick="{{cancelConfirm}}">取消</button>
+          <button class="btn danger" onClick="{{doConfirm}}">{{cfAction}}</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{addOpen}}" hint-placeholder-val="{{ false }}">
+    <div class="overlay">
+      <form class="sheet glass" data-role="pop" role="dialog" aria-modal="true" aria-labelledby="add-h" style="margin: 0">
+        <h2 id="add-h" class="cf-title">添加设备</h2>
+        <div class="f"><label for="add-id">设备代码或地址</label><input id="add-id" class="f-in" placeholder="如 482 113 905 或 192.168.1.23" value="{{addId}}" onChange="{{onAddId}}" spellcheck="false" autocomplete="off"></div>
+        <sc-if value="{{addErr}}" hint-placeholder-val="{{ false }}">
+          <p class="srow-note" style="margin: -6px 0 0">{{addErrText}}</p>
+        </sc-if>
+        <div class="f"><label for="add-name">名称</label><input id="add-name" class="f-in" placeholder="可选，默认用设备代码" value="{{addName}}" onChange="{{onAddName}}"></div>
+        <div class="f"><label for="add-group">分组</label>
+          <select id="add-group" style="width: 100%; height: 40px; border-radius: 10px" value="{{addGroup}}" onChange="{{onAddGroup}}">
+            <sc-for list="{{groupPick}}" as="g" hint-placeholder-count="3"><option value="{{g.value}}">{{g.label}}</option></sc-for>
+          </select>
+        </div>
+        <div class="sheet-actions">
+          <button type="button" class="btn" onClick="{{closeAdd}}">取消</button>
+          <button type="button" class="btn primary" disabled="{{addDisabled}}" onClick="{{doAdd}}">添加</button>
+        </div>
+      </form>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{permOpen}}" hint-placeholder-val="{{ false }}">
+    <div class="overlay">
+      <div class="sheet glass" data-role="pop" role="dialog" aria-modal="true" aria-labelledby="pm-h">
+        <div><h2 id="pm-h" class="cf-title">「{{pm.name}}」的权限</h2><p class="cf-body tid">{{pm.id}}</p></div>
+        <div class="seg flat full" role="radiogroup" aria-label="预设">
+          <sc-for list="{{pm.presets}}" as="o" hint-placeholder-count="3"><button role="radio" aria-checked="{{o.checked}}" onClick="{{o.pick}}">{{o.label}}</button></sc-for>
+        </div>
+        <div class="perm-grid" role="group" aria-label="权限">
+          <sc-for list="{{pm.items}}" as="p" hint-placeholder-count="8">
+            <label><input type="checkbox" checked="{{p.on}}" onChange="{{p.toggle}}">{{p.label}}</label>
+          </sc-for>
+        </div>
+        <div class="sheet-actions">
+          <button class="btn" onClick="{{closePerm}}">取消</button>
+          <button class="btn primary" onClick="{{savePerm}}">保存</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{trOpen}}" hint-placeholder-val="{{ false }}">
+    <div class="overlay">
+      <div class="sheet glass" data-role="pop" role="dialog" aria-modal="true" aria-labelledby="tr-h">
+        <div><h2 id="tr-h" class="cf-title">「{{tr.name}}」的信任期限</h2><p class="cf-body"><span class="trust {{tr.nowCls}}" style="font-size: 13px">{{tr.now}}</span></p></div>
+        <div class="f"><label for="tr-p">信任多久</label>
+          <select id="tr-p" style="width: 100%; height: 40px; border-radius: 10px" value="{{tr.period}}" onChange="{{tr.onPeriod}}">
+            <sc-for list="{{tr.periods}}" as="o" hint-placeholder-count="4"><option value="{{o.value}}">{{o.label}}</option></sc-for>
+          </select>
+          <span class="tid">{{tr.until}}</span>
+        </div>
+        <div class="prow" style="padding: 0"><span class="srow-l"><span id="tr-sk">跳过二次验证</span><small>这台设备连进来不用输动态码</small></span><button class="switch" role="switch" aria-checked="{{tr.skipAttr}}" aria-labelledby="tr-sk" onClick="{{tr.toggleSkip}}"></button></div>
+        <div class="sheet-actions">
+          <button class="btn" onClick="{{closeTrust}}">取消</button>
+          <button class="btn primary" onClick="{{saveTrust}}">保存</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{toast}}" hint-placeholder-val="{{ false }}">
+    <div class="sv-toast glass" data-role="pop" role="status"><span>{{toastText}}</span><button class="btn sm" onClick="{{closeToast}}">知道了</button></div>
+  </sc-if>
+
+  <sc-if value="{{renOpen}}" hint-placeholder-val="{{ false }}">
+    <div class="overlay">
+      <form class="sheet glass" data-role="pop" role="dialog" aria-modal="true" aria-labelledby="ren-h" style="margin: 0">
+        <h2 id="ren-h" class="cf-title">重命名与分组</h2>
+        <p class="cf-body">{{renId}}</p>
+        <div class="f"><label for="ren-name">名称</label><input id="ren-name" class="f-in" value="{{renName}}" onChange="{{onRenName}}"></div>
+        <div class="f"><label for="ren-group">分组</label>
+          <select id="ren-group" style="width: 100%; height: 40px; border-radius: 10px" value="{{renGroup}}" onChange="{{onRenGroup}}">
+            <sc-for list="{{groupPick}}" as="g" hint-placeholder-count="3"><option value="{{g.value}}">{{g.label}}</option></sc-for>
+          </select>
+        </div>
+        <div class="sheet-actions">
+          <button type="button" class="btn" onClick="{{closeRen}}">取消</button>
+          <button type="button" class="btn primary" disabled="{{renDisabled}}" onClick="{{doRen}}">保存</button>
+        </div>
+      </form>
+    </div>
+  </sc-if>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["glass","solid"],"default":"glass","section":"外观"},"tab":{"editor":"enum","options":["all","fav","paired","lan"],"default":"all","section":"演示"},"demo":{"editor":"enum","options":["none","perms","trust","groups","wake","add"],"default":"wake","section":"演示"},"wakeResult":{"editor":"enum","options":["online","timeout"],"default":"timeout","section":"演示"},"$preview":{"width":1120,"height":740}}'>
+// Names and order follow the program. 仅看画面 = nothing ticked: seeing the screen is not a permission.
+const PERMS = [['ctl', '控制'], ['file', '传文件'], ['clip', '剪贴板'], ['snd', '声音'], ['mic', '麦克风'], ['privacy', '隐私幕布'], ['fwd', '端口转发'], ['reboot', '重启']];
+const PRESETS = [['full', '完全访问'], ['view', '仅看画面'], ['custom', '自定义']];
+const PERIODS = [['30', '30 天'], ['90', '90 天'], ['365', '1 年'], ['never', '永不过期']];
+const SOON_DAYS = 7;
+
+function presetOf(p) {
+  const on = PERMS.filter(([k]) => p[k]).length;
+  return on === PERMS.length ? 'full' : on === 0 ? 'view' : 'custom';
+}
+function permSummary(p) {
+  const preset = presetOf(p);
+  if (preset !== 'custom') return PRESETS.find(([id]) => id === preset)[1];
+  const on = PERMS.filter(([k]) => p[k]).map(([, l]) => l);
+  return on.slice(0, 3).join(' · ') + (on.length > 3 ? ' +' + (on.length - 3) : '');
+}
+function daysBetween(from, to) {
+  return Math.round((Date.parse(to) - Date.parse(from)) / 864e5);
+}
+function addDays(day, n) {
+  return new Date(Date.parse(day) + n * 864e5).toISOString().slice(0, 10);
+}
+function trustState(t, today) {
+  if (!t) return { text: '', cls: '' };
+  if (t.kind === 'never') return { text: '永不过期', cls: '' };
+  if (t.kind === 'once') return { text: '只配这一次 · 连一次或 10 分钟内没连就失效', cls: '' };
+  const left = daysBetween(today, t.until);
+  if (left < 0) return { text: '信任已到期，再连要输密码', cls: 'err' };
+  if (left <= SOON_DAYS) return { text: left + ' 天后到期', cls: 'warn' };
+  return { text: '信任到 ' + t.until, cls: '' };
+}
+const TABS = [['all', '全部'], ['fav', '收藏'], ['paired', '已配对'], ['lan', '局域网']];
+// Network wake: a couple of seconds to send, then wait for the device to come online (timeout 数值待定).
+const WAKE_SEND = 2;
+const WAKE_TIMEOUT = 120;
+const DEMO_ONLINE_AT = 9;
+const NO_GROUP = '__none';
+function mmss(sec) {
+  return Math.floor(sec / 60) + ':' + String(Math.floor(sec % 60)).padStart(2, '0');
+}
+// A bare IPv6 address is fine (the app adds the brackets); brackets are needed only with a port.
+function isIPv6(a) {
+  if (!/^[0-9A-Fa-f:.]+$/.test(a) || !a.includes(':')) return false;
+  const halves = a.split('::');
+  if (halves.length > 2) return false;
+  let groups = halves.flatMap((h) => (h ? h.split(':') : []));
+  let count = groups.length;
+  const last = groups[groups.length - 1];
+  if (last && last.includes('.')) {
+    if (!/^(\d{1,3}\.){3}\d{1,3}$/.test(last)) return false;
+    groups = groups.slice(0, -1);
+    count += 1;
+  }
+  if (!groups.every((g) => /^[0-9A-Fa-f]{1,4}$/.test(g))) return false;
+  return halves.length === 2 ? count <= 7 : count === 8;
+}
+// 添加设备 accepts a 9-digit device code or an address: host, host:port, IPv6, or [IPv6]:port.
+function addrErr(v) {
+  const digits = v.replace(/\s+/g, '');
+  if (/^\d{9}$/.test(digits) || isIPv6(v)) return '';
+  const m = v.match(/^\[([^\]]+)\](?::(\d{1,5}))?$/) || v.match(/^([A-Za-z0-9.-]+)(?::(\d{1,5}))?$/);
+  if (!m || (v.startsWith('[') && !isIPv6(m[1])) || (!v.startsWith('[') && /^\d+$/.test(digits))) {
+    return '设备代码是 9 位数字；地址写成 主机 或 主机:端口；IPv6 要带端口时加方括号，如 [2001:db8::1]:44100';
+  }
+  if (m[2] !== undefined && !(Number(m[2]) >= 1 && Number(m[2]) <= 65535)) return '端口要在 1～65535 之间';
+  return '';
+}
+
+class Component extends DCLogic {
+  componentDidMount() {
+    this.unsubscribe = window.AshDeskStore.subscribe(() => this.forceUpdate());
+    this.tick = setInterval(() => this.setState({ now: Date.now() }), 1000);
+  }
+  componentWillUnmount() {
+    if (this.unsubscribe) this.unsubscribe();
+    clearTimeout(this.toastTimer);
+    clearInterval(this.tick);
+  }
+  renderVals() {
+    const s = this.state || {};
+    const tab = s.tab ?? (this.props.tab ?? 'all');
+    const demo = this.props.demo ?? 'none';
+    const permFor = s.permFor !== undefined ? s.permFor : (demo === 'perms' ? 'a' : null);
+    const trustFor = s.trustFor !== undefined ? s.trustFor : (demo === 'trust' ? 'c' : null);
+    const view = s.view ?? 'list';
+    const q = s.q ?? '';
+    const menu = s.menu ?? null;
+    const confirm = s.confirm ?? null;
+    const store = window.AshDeskStore;
+    const { favs, removed, perms, trust, groups, groupNames } = store.read();
+    const now = s.now ?? Date.now();
+    this.t0 = this.t0 ?? Date.now();
+    // The 网络唤醒 demo starts 1:50 into the wait so the timeout shows up quickly.
+    const wakes = s.wakes ?? (demo === 'wake' ? { d: this.t0 - 110000 } : {});
+    const wakeResult = this.props.wakeResult ?? 'online';
+    const wakeOf = (key) => {
+      if (wakes[key] === undefined) return null;
+      const el = Math.max(0, (now - wakes[key]) / 1000);
+      if (el < WAKE_SEND) return { phase: 'send', el };
+      if (wakeResult === 'online' && el >= DEMO_ONLINE_AT) return { phase: 'online', el };
+      if (wakeResult === 'timeout' && el >= WAKE_TIMEOUT) return { phase: 'fail', el: WAKE_TIMEOUT };
+      return { phase: 'wait', el };
+    };
+    const startWake = (key) => this.setState({ wakes: { ...wakes, [key]: Date.now() }, now: Date.now(), why: null });
+
+    const book = store.list().filter((d) => !removed[d.key]).map((d) => {
+      const p = perms[d.key];
+      const w = wakeOf(d.key);
+      const online = d.online || (w && w.phase === 'online');
+      // Shown only for an offline device with a recorded network card address whose owner allows network wake.
+      const wakeable = !d.online && !!d.mac && !!d.wakeOk;
+      const st = w && w.phase === 'send' ? ['probe', '正在发送唤醒', '', '']
+        : w && w.phase === 'wait' ? ['probe', '等待上线', '', '已等 ' + mmss(w.el)]
+        : w && w.phase === 'fail' ? ['err', '没能唤醒', '', '']
+        : d.busy ? ['busy', '正在被控', '', '']
+        : online ? ['ok', '在线', '', '']
+        : ['off', '离线 · ' + d.last, 'muted', ''];
+      return {
+        ...d,
+        online,
+        inBook: true,
+        paired: !!p,
+        unpaired: !p,
+        thumbCls: online ? d.thumb : d.thumb + ' off',
+        dot: st[0],
+        status: st[1],
+        stCls: st[2],
+        hasSub: !!st[3],
+        sub: st[3],
+        failed: !!w && w.phase === 'fail',
+        why: () => this.setState({ why: d.key }),
+        canWake: wakeable && (!w || w.phase === 'fail'),
+        waking: !!w && (w.phase === 'send' || w.phase === 'wait'),
+        wakeLabel: w && w.phase === 'fail' ? '重试' : '唤醒',
+        wakeAria: (w && w.phase === 'fail' ? '重新唤醒 ' : '唤醒 ') + d.name,
+        wake: () => startWake(d.key),
+        canAdd: false,
+        permSum: p ? permSummary(p) : '',
+        permsTitle: p ? PERMS.filter(([k]) => p[k]).map(([, l]) => l).join('、') || '仅看画面' : '',
+        permsLabel: d.name + ' 的权限：' + (p ? PERMS.filter(([k]) => p[k]).map(([, l]) => l).join('、') || '仅看画面' : ''),
+        editPerms: () => this.setState({ permFor: d.key, draft: null, menu: null }),
+        showTrust: !!p && tab === 'paired',
+        trustText: trustState(trust[d.key], store.TODAY).text,
+        trustCls: trustState(trust[d.key], store.TODAY).cls,
+        canTrust: !!p && !!trust[d.key] && trust[d.key].kind !== 'once',
+        editTrust: () => this.setState({ trustFor: d.key, trDraft: null, menu: null }),
+        favAttr: String(!!favs[d.key]),
+        favLabel: (favs[d.key] ? '取消收藏 ' : '收藏 ') + d.name,
+        toggleFav: () => store.write({ favs: { ...favs, [d.key]: !favs[d.key] } }),
+        moreLabel: d.name + ' 的更多操作',
+        unpair: () => this.setState({ confirm: { kind: 'unpair', key: d.key }, menu: null }),
+        remove: () => this.setState({ confirm: { kind: 'remove', key: d.key }, menu: null }),
+        rename: () => this.setState({ ren: { key: d.key, id: d.id, name: d.name, group: d.group }, menu: null }),
+      };
+    });
+    const lan = store.LAN.map((d) => ({
+      ...d,
+      // Already in the list (matched by device code): no 加入列表.
+      canAdd: !book.some((b) => b.id === d.code),
+      addLabel: '把 ' + d.name + ' 加入列表',
+      addToBook: () => {
+        const st = store.read();
+        store.write({ added: [...st.added, { key: 'lan-' + d.key, name: d.name, id: d.code, online: true, path: '直连', thumb: 'lan', perms: null }] });
+        this.setState({ toast: showToast('「' + d.name + '」已加入列表') });
+      },
+      inBook: false,
+      hasSub: false,
+      failed: false,
+      waking: false,
+      paired: false,
+      unpaired: true,
+      online: true,
+      canWake: false,
+      thumbCls: 'lan',
+      icMonitor: d.icon === 'monitor',
+      icLaptop: d.icon === 'laptop',
+      icServer: d.icon === 'server',
+      dot: 'ok',
+      stCls: '',
+      status: '在线 · 局域网',
+      permsLabel: d.name + ' 的权限',
+      paired: false,
+      canTrust: false,
+      showTrust: false,
+    }));
+
+    const pool = tab === 'lan' ? lan
+      : tab === 'fav' ? book.filter((d) => favs[d.key])
+      : tab === 'paired' ? book.filter((d) => d.paired)
+      : book;
+    const needle = q.trim().replace(/\s+/g, '').toLowerCase();
+    const group = s.group ?? '';
+    const grouped = !group || tab === 'lan' ? pool : pool.filter((d) => (group === NO_GROUP ? !d.group : d.group === group));
+    const matched = grouped.filter((d) => !needle || d.name.toLowerCase().includes(needle) || d.id.replace(/\s+/g, '').includes(needle));
+    // Rows near the bottom open their menu upward so the scroll box doesn't clip it.
+    const shown = matched.map((d, i) => ({
+      ...d,
+      menuOpen: menu === d.key,
+      menuAttr: String(menu === d.key),
+      menuDir: i >= 3 ? 'up' : '',
+      toggleMenu: () => this.setState({ menu: menu === d.key ? null : d.key }),
+    }));
+
+    const emptyByTab = { all: '列表里还没有设备', fav: '还没有收藏的设备', paired: '还没有配对的设备', lan: '局域网里没有发现设备' };
+
+    // Removing a paired device also revokes the pairing, so the list never hides a device that can still sign in.
+    const target = confirm && confirm.kind !== 'delGroup' && store.list().find((d) => d.key === confirm.key);
+    const targetPaired = !!(target && perms[target.key]);
+    const passwordNote = '对方再连接这台电脑需要输入密码';
+    const delCount = confirm && confirm.kind === 'delGroup' ? store.list().filter((d) => !removed[d.key] && d.group === confirm.name).length : 0;
+    const cf = confirm && confirm.kind === 'delGroup'
+      ? { title: '删除分组「' + confirm.name + '」？', body: delCount ? '里面的 ' + delCount + ' 台设备会回到「未分组」。' : '这个分组里没有设备。', action: '删除',
+          run: () => {
+            store.write({
+              groupNames: groupNames.filter((g) => g !== confirm.name),
+              groups: Object.fromEntries(Object.entries(groups).map(([k, g]) => [k, g === confirm.name ? '' : g])),
+            });
+            if (group === confirm.name) this.setState({ group: '' });
+          } }
+      : !target ? null
+      : confirm.kind === 'unpair'
+        ? { title: '撤销与「' + target.name + '」的配对？', body: '撤销后，' + passwordNote + '，已设置的权限会清除。', action: '撤销配对',
+            run: () => store.write({ perms: { ...perms, [target.key]: null } }) }
+        : { title: '从列表移除「' + target.name + '」？', body: targetPaired ? '同时会撤销配对，' + passwordNote + '。' : '之后仍可用设备代码重新连接。', action: '移除',
+            run: () => store.write({ removed: { ...removed, [target.key]: true }, perms: { ...perms, [target.key]: null } }) };
+
+    const groupPick = [['', '未分组'], ...groupNames.map((g) => [g, g])].map(([value, label]) => ({ value, label }));
+
+    // 管理分组: one row edits at a time; orig null = a new group.
+    const gedit = s.gedit !== undefined ? s.gedit : null;
+    const grpOpen = s.grp ?? (demo === 'groups');
+    const draftName = gedit ? gedit.draft.trim() : '';
+    const gErr = !gedit || !draftName ? ''
+      : draftName === '未分组' ? '「未分组」不能用作分组名'
+      : groupNames.some((g) => g !== gedit.orig && g === draftName) ? '已经有叫「' + draftName + '」的分组了'
+      : '';
+    const saveGroup = () => {
+      if (gedit.orig === null) {
+        store.write({ groupNames: [...groupNames, draftName] });
+      } else {
+        store.write({
+          groupNames: groupNames.map((g) => (g === gedit.orig ? draftName : g)),
+          groups: Object.fromEntries(Object.entries(groups).map(([k, g]) => [k, g === gedit.orig ? draftName : g])),
+        });
+        if (group === gedit.orig) this.setState({ group: draftName });
+      }
+      this.setState({ gedit: null });
+    };
+    const editRow = (orig) => ({
+      view: false, edit: true, name: orig ?? '', count: '', draft: gedit.draft,
+      onDraft: (e) => this.setState({ gedit: { ...gedit, draft: e.target.value } }),
+      cancel: () => this.setState({ gedit: null }),
+      save: saveGroup,
+      saveOff: !draftName || !!gErr,
+      hasErr: !!gErr, err: gErr, errCls: gErr ? 'err' : '', bad: String(!!gErr),
+    });
+    const grpRows = [
+      ...groupNames.map((g) => (gedit && gedit.orig === g ? editRow(g) : {
+        view: true, edit: false, name: g, hasErr: false, err: '',
+        count: store.list().filter((d) => !removed[d.key] && d.group === g).length + ' 台',
+        renLabel: '改名 ' + g,
+        delLabel: '删除分组 ' + g,
+        startRen: () => this.setState({ gedit: { orig: g, draft: g } }),
+        del: () => this.setState({ confirm: { kind: 'delGroup', name: g }, gedit: null }),
+      })),
+      ...(gedit && gedit.orig === null ? [editRow(null)] : []),
+    ];
+
+    // 添加设备: show errors only once something is typed.
+    const add = s.add !== undefined ? s.add : (demo === 'add' ? { id: '2001:db8::1:44100', name: '', group: '' } : null);
+    const rawId = add ? add.id.trim() : '';
+    const digits = rawId.replace(/\s+/g, '');
+    const isCode = /^\d{9}$/.test(digits);
+    const shownId = isCode ? digits.replace(/(\d{3})(\d{3})(\d{3})/, '$1 $2 $3') : rawId;
+    const dup = store.list().some((d) => !removed[d.key] && d.id.replace(/\s+/g, '') === (isCode ? digits : rawId));
+    const addErrText = !rawId ? '' : addrErr(rawId) || (dup ? '这台设备已经在列表里' : '');
+    const ren = s.ren ?? null;
+
+    // Permission sheet: edits a draft; 保存 writes it and shows the program's notice.
+    const pmDev = permFor && store.list().find((d) => d.key === permFor);
+    const pmBase = pmDev && perms[pmDev.key];
+    const draft = s.draft ?? pmBase ?? null;
+    const setDraft = (next) => this.setState({ draft: next });
+    const showToast = (text) => {
+      clearTimeout(this.toastTimer);
+      this.toastTimer = setTimeout(() => this.setState({ toast: null }), 4000);
+      return text;
+    };
+    const pm = !draft ? null : {
+      name: pmDev.name,
+      id: pmDev.id,
+      presets: PRESETS.map(([id, label]) => ({
+        label,
+        checked: String(id === presetOf(draft)),
+        pick: () => {
+          if (id === 'custom') return;
+          setDraft(Object.fromEntries(PERMS.map(([k]) => [k, id === 'full'])));
+        },
+      })),
+      items: PERMS.map(([k, label]) => ({ label, on: !!draft[k], toggle: () => setDraft({ ...draft, [k]: !draft[k] }) })),
+    };
+
+    // Trust sheet: picking a period restarts it from today; an expired device gets trusted again this way.
+    const trDev = trustFor && store.list().find((d) => d.key === trustFor);
+    const trBase = trDev && trust[trDev.key];
+    const trDraft = s.trDraft ?? (trBase ? { period: trBase.kind === 'never' ? 'never' : '90', skip: !!trBase.skipTotp } : null);
+    const tr = !trDraft ? null : {
+      name: trDev.name,
+      now: '现在：' + trustState(trBase, store.TODAY).text,
+      nowCls: trustState(trBase, store.TODAY).cls,
+      period: trDraft.period,
+      periods: PERIODS.map(([value, label]) => ({ value, label })),
+      onPeriod: (e) => this.setState({ trDraft: { ...trDraft, period: e.target.value } }),
+      until: trDraft.period === 'never' ? '一直信任，直到你撤销配对' : '从今天算起，到 ' + addDays(store.TODAY, Number(trDraft.period)),
+      skipAttr: String(trDraft.skip),
+      toggleSkip: () => this.setState({ trDraft: { ...trDraft, skip: !trDraft.skip } }),
+    };
+
+    return {
+      permOpen: !!pm,
+      pm: pm ?? { name: '', id: '', presets: [], items: [] },
+      closePerm: () => this.setState({ permFor: null, draft: null }),
+      savePerm: () => {
+        store.write({ perms: { ...perms, [pmDev.key]: draft } });
+        this.setState({ permFor: null, draft: null, toast: showToast('设备权限已更新，下次连接生效') });
+      },
+      trOpen: !!tr,
+      tr: tr ?? { name: '', now: '', nowCls: '', period: '90', periods: [], until: '', skipAttr: 'false' },
+      closeTrust: () => this.setState({ trustFor: null, trDraft: null }),
+      saveTrust: () => {
+        const next = trDraft.period === 'never'
+          ? { kind: 'never', skipTotp: trDraft.skip }
+          : { kind: 'date', until: addDays(store.TODAY, Number(trDraft.period)), skipTotp: trDraft.skip };
+        store.write({ trust: { ...trust, [trDev.key]: next } });
+        this.setState({ trustFor: null, trDraft: null });
+      },
+      toast: !!s.toast,
+      toastText: s.toast ?? '',
+      closeToast: () => this.setState({ toast: null }),
+      hasGroups: tab !== 'lan',
+      groupLabel: !group ? '全部分组' : group === NO_GROUP ? '未分组' : group,
+      gmenuOpen: !!s.gmenu,
+      gmenuAttr: String(!!s.gmenu),
+      toggleGmenu: () => this.setState({ gmenu: !s.gmenu, menu: null }),
+      groupFilter: [['', '全部分组'], ...groupNames.map((g) => [g, g]), [NO_GROUP, '未分组']].map(([value, label]) => ({
+        label, checked: String(value === group), pick: () => this.setState({ group: value, gmenu: false }),
+      })),
+      openGroups: () => this.setState({ grp: true, gmenu: false, gedit: null }),
+      grpOpen,
+      grpRows,
+      grpEmpty: grpRows.length === 0,
+      newOff: !!gedit,
+      newGroup: () => this.setState({ gedit: { orig: null, draft: '' } }),
+      closeGroups: () => this.setState({ grp: false, gedit: null }),
+      wfOpen: !!s.why,
+      wf: s.why ? { name: (store.list().find((d) => d.key === s.why) || {}).name, id: (store.list().find((d) => d.key === s.why) || {}).id, waited: WAKE_TIMEOUT / 60 + ' 分钟' } : { name: '', id: '', waited: '' },
+      closeWf: () => this.setState({ why: null }),
+      retryWf: () => startWake(s.why),
+      groupPick,
+      addOpen: !!add,
+      openAdd: () => this.setState({ add: { id: '', name: '', group: '' } }),
+      closeAdd: () => this.setState({ add: null }),
+      addId: add ? add.id : '',
+      addName: add ? add.name : '',
+      addGroup: add ? add.group : '',
+      onAddId: (e) => this.setState({ add: { ...add, id: e.target.value } }),
+      onAddName: (e) => this.setState({ add: { ...add, name: e.target.value } }),
+      onAddGroup: (e) => this.setState({ add: { ...add, group: e.target.value } }),
+      addErr: !!addErrText,
+      addErrText,
+      addDisabled: !rawId || !!addErrText,
+      doAdd: () => {
+        const st = store.read();
+        const key = 'n' + Date.now();
+        store.write({
+          added: [...st.added, { key, name: add.name.trim() || shownId, id: shownId, online: false, last: '刚添加', thumb: 'lan', perms: null }],
+          groups: add.group ? { ...st.groups, [key]: add.group } : st.groups,
+        });
+        this.setState({ add: null });
+      },
+      renOpen: !!ren,
+      renId: ren ? ren.id : '',
+      renName: ren ? ren.name : '',
+      renGroup: ren ? ren.group : '',
+      onRenName: (e) => this.setState({ ren: { ...ren, name: e.target.value } }),
+      onRenGroup: (e) => this.setState({ ren: { ...ren, group: e.target.value } }),
+      renDisabled: !ren || !ren.name.trim(),
+      closeRen: () => this.setState({ ren: null }),
+      doRen: () => {
+        const st = store.read();
+        store.write({ names: { ...st.names, [ren.key]: ren.name.trim() }, groups: { ...st.groups, [ren.key]: ren.group } });
+        this.setState({ ren: null });
+      },
+      confirmOpen: !!cf,
+      cfTitle: cf ? cf.title : '',
+      cfBody: cf ? cf.body : '',
+      cfAction: cf ? cf.action : '',
+      cancelConfirm: () => this.setState({ confirm: null }),
+      doConfirm: () => { if (cf) cf.run(); this.setState({ confirm: null }); },
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      mat: this.props.material ?? 'glass',
+      tabs: TABS.map(([id, label]) => ({ label, sel: String(id === tab), pick: () => this.setState({ tab: id, menu: null, gmenu: false }) })),
+      panelLabel: TABS.find(([id]) => id === tab)[1],
+      q,
+      onSearch: (e) => this.setState({ q: e.target.value }),
+      listSel: String(view === 'list'),
+      gridSel: String(view === 'grid'),
+      toList: () => this.setState({ view: 'list' }),
+      toGrid: () => this.setState({ view: 'grid', menu: null }),
+      shown,
+      closeMenu: () => this.setState({ menu: null }),
+      showList: view === 'list' && shown.length > 0,
+      showGrid: view === 'grid' && shown.length > 0,
+      isEmpty: shown.length === 0,
+      emptyText: needle ? '没有匹配的设备' : emptyByTab[tab],
+    };
+  }
+}
+</script>
+</body>
+</html>

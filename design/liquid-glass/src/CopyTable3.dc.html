@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 文案表 · 第三轮</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad" data-theme="{{theme}}" data-mat="solid" aria-labelledby="ct-h" style="width: 1280px; min-height: 4200px; box-sizing: border-box; padding: 56px 64px; background: var(--bg1); color: var(--text)">
+  <h1 id="ct-h" style="margin: 0 0 6px; font-size: 28px; font-weight: 650">文案表 · 第三轮</h1>
+  <p class="muted" style="margin: 0 0 28px">DS-21 ～ DS-27 新增或改写的文字。「现有」= 程序里已有的文案；「改名」= 按新叫法改写；「待定」= 数值或做法还没定。</p>
+  <div role="table" aria-label="文案表" style="display: flex; flex-direction: column">
+    <div role="row" style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 230px; gap: 16px; padding: 10px 12px; border-bottom: 1px solid var(--line-2); font-size: 12px; font-weight: 600; color: var(--text-2)">
+      <span role="columnheader">中文</span><span role="columnheader">建议英文</span><span role="columnheader">画板</span>
+    </div>
+    <sc-for list="{{groups}}" as="g" hint-placeholder-count="10">
+      <div role="rowgroup">
+        <div role="row" style="padding: 24px 12px 8px; font-size: 15px; font-weight: 650; border-bottom: 1px solid var(--line-2)"><span role="rowheader">{{g.title}}</span></div>
+        <sc-for list="{{g.rows}}" as="r" hint-placeholder-count="10">
+          <div role="row" style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 230px; gap: 16px; padding: 9px 12px; border-bottom: 1px solid var(--line); font-size: 13.5px; line-height: 1.5">
+            <span role="cell">{{r.zh}}</span>
+            <span role="cell" class="muted">{{r.en}}</span>
+            <span role="cell" class="muted" style="font-size: 12.5px">{{r.where}}</span>
+          </div>
+        </sc-for>
+      </div>
+    </sc-for>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"$preview":{"width":1280,"height":4200}}'>
+const GROUPS = [
+  ['DS-21 本设备卡片', [
+    ['设备代码已复制', 'Device code copied', '主页 · 本设备'],
+    ['设备代码和密码已复制', 'Device code and password copied', '主页 · 本设备'],
+    ['复制设备代码和密码', 'Copy device code and password', '主页 · 本设备（密码旁的按钮，读屏）'],
+    ['主机运行中', 'Host running', '主页 · 本设备卡片（现有）'],
+    ['系统服务 · 锁屏和重启后也能连', 'System service · Reachable when locked or after restart', '主页 · 本设备卡片（现有）'],
+    ['随程序运行 · 锁屏和重启后连不上', 'Runs with the app · Not reachable when locked or after restart', '主页 · 本设备卡片'],
+    ['装成系统服务', 'Install as system service', '主页 · 本设备卡片'],
+    ['主机没在运行，别人连不进来', 'The host isn\'t running. Nobody can connect.', '主页 · 本设备卡片（现有，原侧栏「已停止」）'],
+    ['重新启动', 'Restart', '主页 · 本设备卡片'],
+    ['已关闭远程控制，别人连不进来', 'Remote control is off. Nobody can connect.', '主页 · 本设备卡片、托盘菜单（现有）'],
+    ['对方关闭了远程控制', 'They turned off remote control', '主页 · 连接失败（现有）'],
+    ['密码', 'Password', '主页 · 本设备卡片（没有可用密码时的标签）'],
+    ['没有密码 · 只有已信任的设备能连', 'No password · Only trusted devices can connect', '主页 · 本设备卡片'],
+    ['设置密码', 'Set a password', '主页 · 本设备卡片'],
+  ]],
+  ['DS-22 最近列表', [
+    ['在线', 'Online', '主页 · 最近列表、设备列表（直连 / 中转先不显示，待定）'],
+    ['正在被控', 'In use', '主页 · 最近列表、设备列表（琥珀色）'],
+    ['有人正在控制这台设备', 'Someone is controlling this device', '主页 · 最近列表（悬停）'],
+    ['离线 · 3 天前', 'Offline · 3 days ago', '主页 · 最近列表（现有）'],
+    ['状态未知', 'Status unknown', '主页 · 最近列表'],
+    ['没连上信令服务器，暂时不知道对方在不在线', 'Not connected to the signal server, so their status is unknown for now', '主页 · 最近列表（悬停）'],
+    ['查询中', 'Checking', '主页 · 最近列表'],
+    ['正在查询在线状态', 'Checking online status', '主页 · 最近列表（悬停）'],
+    ['正在加载', 'Loading', '主页 · 最近列表（读屏）'],
+    ['连接中', 'Connecting', '主页 · 最近列表（按下连接后）'],
+    ['正在连接 设计部-工作站', 'Connecting to 设计部-工作站', '主页 · 最近列表（读屏）'],
+  ]],
+  ['DS-23 分组', [
+    ['全部分组', 'All groups', '设备列表（现有）'],
+    ['未分组', 'Ungrouped', '设备列表（分组下拉，现有）'],
+    ['管理分组…', 'Manage groups…', '设备列表 · 分组下拉'],
+    ['管理分组', 'Manage groups', '设备列表 · 分组管理'],
+    ['4 台', '4 devices', '设备列表 · 分组管理'],
+    ['新建分组', 'New group', '设备列表 · 分组管理'],
+    ['分组名称', 'Group name', '设备列表 · 分组管理（输入框）'],
+    ['改名 公司', 'Rename 公司', '设备列表 · 分组管理（读屏）'],
+    ['删除分组 公司', 'Delete group 公司', '设备列表 · 分组管理（读屏）'],
+    ['已经有叫「公司」的分组了', 'A group named “公司” already exists', '设备列表 · 分组管理'],
+    ['「未分组」不能用作分组名', '“Ungrouped” can\'t be used as a group name', '设备列表 · 分组管理'],
+    ['还没有分组', 'No groups yet', '设备列表 · 分组管理'],
+    ['完成', 'Done', '设备列表 · 分组管理'],
+    ['删除分组「公司」？', 'Delete group “公司”?', '设备列表 · 分组管理'],
+    ['里面的 4 台设备会回到「未分组」。', 'Its 4 devices will move to Ungrouped.', '设备列表 · 分组管理'],
+    ['这个分组里没有设备。', 'This group has no devices.', '设备列表 · 分组管理'],
+    ['删除', 'Delete', '设备列表 · 分组管理'],
+  ]],
+  ['DS-24 添加设备的地址', [
+    ['设备代码是 9 位数字；地址写成 主机 或 主机:端口；IPv6 要带端口时加方括号，如 [2001:db8::1]:44100', 'A device code has 9 digits. Write an address as host or host:port. Put IPv6 in brackets when you add a port, e.g. [2001:db8::1]:44100', '设备列表 · 添加设备（改写，第三轮修正）'],
+    ['端口要在 1～65535 之间', 'Port must be between 1 and 65535', '设备列表 · 添加设备（沿用端口转发）'],
+    ['这台设备已经在列表里', 'This device is already in the list', '设备列表 · 添加设备（现有）'],
+  ]],
+  ['DS-25 局域网设备', [
+    ['加入列表', 'Add to list', '设备列表 · 局域网（悬停）'],
+    ['把 小米笔记本 加入列表', 'Add 小米笔记本 to the list', '设备列表 · 局域网（读屏）'],
+    ['「小米笔记本」已加入列表', '“小米笔记本” was added to the list', '设备列表 · 局域网'],
+  ]],
+  ['DS-26 网络唤醒', [
+    ['唤醒', 'Wake', '设备列表、主页（现有）'],
+    ['正在发送唤醒', 'Sending wake signal', '设备列表 · 网络唤醒'],
+    ['等待上线', 'Waiting to come online', '设备列表 · 网络唤醒'],
+    ['已等 0:12', 'Waited 0:12', '设备列表 · 网络唤醒'],
+    ['正在唤醒 渲染节点-02', 'Waking 渲染节点-02', '设备列表 · 网络唤醒（读屏）'],
+    ['没能唤醒', 'Couldn\'t wake', '设备列表 · 网络唤醒'],
+    ['看原因', 'See why', '设备列表 · 网络唤醒'],
+    ['重试', 'Retry', '设备列表 · 网络唤醒'],
+    ['没能唤醒「渲染节点-02」', 'Couldn\'t wake “渲染节点-02”', '设备列表 · 网络唤醒'],
+    ['等了 2 分钟，对方没有上线。可能是：', 'Waited 2 minutes, but it didn\'t come online. Possible reasons:', '设备列表 · 网络唤醒（2 分钟待定）'],
+    ['同一局域网里没有开着的 AshDesk 设备可以代发', 'No AshDesk device on the same network is on to send the wake signal', '设备列表 · 网络唤醒'],
+    ['对方没开「允许网络唤醒本机」', '“Allow waking this computer over the network” is off on their side', '设备列表 · 网络唤醒'],
+    ['没有记录对方的网卡地址', 'Their network card address wasn\'t recorded', '设备列表 · 网络唤醒'],
+    ['再试一次', 'Try again', '设备列表 · 网络唤醒'],
+    ['关闭', 'Close', '设备列表 · 网络唤醒'],
+  ]],
+  ['DS-27 高级设置 → 网络', [
+    ['服务器密钥', 'Server key', '高级设置 · 网络（改名，原「服务器公钥」）'],
+    ['信令和中继共用。会话本身端到端加密，密钥防服务器被冒充，也防陌生人用你的服务器', 'Shared by the signal and relay servers. Sessions are end-to-end encrypted; the key stops anyone impersonating the server or strangers using your server.', '高级设置 · 网络'],
+    ['自建服务器的密钥', 'Your server\'s key', '高级设置 · 网络（占位）'],
+    ['内置服务器自动校验，不用填', 'Built-in servers are checked automatically', '高级设置 · 网络（占位）'],
+    ['内置服务器', 'Built-in server', '高级设置 · 网络（信令服务器占位）'],
+    ['未填写服务器密钥，不校验服务器身份', 'No server key. The server\'s identity isn\'t checked.', '高级设置 · 网络（改写）'],
+    ['服务器密钥不对，已停止连接', 'Wrong server key. Connection stopped.', '高级设置 · 网络'],
+    ['服务器密钥不对', 'Wrong server key', '主页 · 连接失败'],
+    ['已停止连接。核对高级设置里的服务器密钥，或者问服务器管理员要正确的密钥。', 'Connection stopped. Check the server key in Advanced settings, or ask the server admin for the right key.', '主页 · 连接失败'],
+    ['去设置', 'Open settings', '主页 · 连接失败'],
+    ['AshDesk 联网代理', 'AshDesk network proxy', '高级设置 · 网络（改名，原「出站代理」）'],
+    ['AshDesk 连服务器和对方时走的代理，和端口转发里的 SOCKS5 端口无关', 'The proxy AshDesk uses to reach servers and other devices. Not the SOCKS5 port in Port forwarding.', '高级设置 · 网络'],
+    ['经对方上网的 SOCKS5 端口', 'SOCKS5 port through their network', '高级设置 · 端口转发（改名，原「本机 SOCKS5 代理端口」）'],
+    ['给本机别的程序用，流量从对方的网络出去；不是 AshDesk 自己的联网代理', 'For other apps on this computer; traffic goes out through their network. Not AshDesk\'s own proxy.', '高级设置 · 端口转发'],
+    ['连不上代理 127.0.0.1:1080，AshDesk 现在连不上服务器', 'Can\'t reach proxy 127.0.0.1:1080. AshDesk can\'t reach the server.', '高级设置 · 网络'],
+    ['代理认证失败，检查用户名和密码', 'Proxy sign-in failed. Check the username and password.', '高级设置 · 网络'],
+    ['连不上代理', 'Can\'t reach the proxy', '主页 · 连接失败'],
+    ['代理 127.0.0.1:1080 没有回应。检查代理地址，或者先不用代理。', 'Proxy 127.0.0.1:1080 isn\'t responding. Check the address, or turn the proxy off for now.', '主页 · 连接失败'],
+    ['代理认证失败', 'Proxy sign-in failed', '主页 · 连接失败'],
+    ['代理不接受这组用户名和密码。', 'The proxy didn\'t accept this username and password.', '主页 · 连接失败'],
+    ['导入配置', 'Import configuration', '高级设置 · 网络'],
+    ['粘贴配置字符串或选配置文件，导入前会列出改动', 'Paste a configuration string or choose a file. You\'ll see the changes first.', '高级设置 · 网络'],
+    ['导入配置…', 'Import configuration…', '高级设置 · 网络'],
+    ['配置字符串', 'Configuration string', '高级设置 · 网络 · 导入配置'],
+    ['粘贴别人发来的配置', 'Paste the configuration you were sent', '高级设置 · 网络 · 导入配置（占位）'],
+    ['选择文件…', 'Choose file…', '高级设置 · 网络 · 导入配置'],
+    ['下一步', 'Next', '高级设置 · 网络 · 导入配置'],
+    ['会改这些设置，其他不变：', 'These settings will change. Nothing else will:', '高级设置 · 网络 · 导入配置'],
+    ['返回', 'Back', '高级设置 · 网络 · 导入配置'],
+    ['导入', 'Import', '高级设置 · 网络 · 导入配置'],
+    ['看不懂这段配置。确认复制完整，或者改用配置文件', 'Couldn\'t read this configuration. Make sure you copied all of it, or use the file instead.', '高级设置 · 网络 · 导入配置'],
+    ['已导入 4 项设置，正在重新连接服务器', 'Imported 4 settings. Reconnecting to the server.', '高级设置 · 网络 · 导入配置'],
+  ]],
+];
+
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      groups: GROUPS.map(([title, rows]) => ({ title, rows: rows.map(([zh, en, where]) => ({ zh, en, where })) })),
+    };
+  }
+}
+</script>
+</body>
+</html>

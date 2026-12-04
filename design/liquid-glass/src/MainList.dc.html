@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 主页 · 最近列表的状态</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad spec" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="最近列表的状态" style="width: 1560px; height: 760px">
+  <div class="backdrop" aria-hidden="true"><i class="bk b1"></i><i class="bk b2"></i><i class="bk b3"></i><i class="bk b4"></i><i class="bk b5"></i></div>
+  <div class="spec-grid" style="grid-template-columns: repeat(2, 700px)">
+    <div>
+      <p class="spec-cap">列表加载中</p>
+      <ul class="dl content" aria-busy="true" aria-label="正在加载">
+        <sc-for list="{{skel}}" as="k" hint-placeholder-count="4">
+          <li class="dl-row" aria-hidden="true"><span class="skel thumb-s"></span><div class="dl-name"><span class="skel" style="width: {{k.w}}"></span><span class="skel" style="width: 88px; height: 10px; margin-top: 6px"></span></div><span class="skel" style="width: 64px"></span><span></span></li>
+        </sc-for>
+      </ul>
+    </div>
+    <sc-for list="{{panels}}" as="p" hint-placeholder-count="3">
+      <div>
+        <p class="spec-cap">{{p.cap}}</p>
+        <ul class="dl content">
+          <sc-for list="{{p.rows}}" as="d" hint-placeholder-count="4">
+            <li class="dl-row">
+              <span class="thumb mini {{d.thumbCls}}" aria-hidden="true"></span>
+              <div class="dl-name"><b>{{d.name}}</b><span class="tid">{{d.id}}</span></div>
+              <span class="dl-st {{d.stCls}}" title="{{d.title}}"><i class="dot {{d.dot}}" aria-hidden="true"></i>{{d.status}}</span>
+              <div class="dl-act">
+                <button class="icon-btn star" aria-pressed="{{d.fav}}" aria-label="收藏 {{d.name}}"><svg class="ic" viewBox="0 0 24 24"><path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9Z"></path></svg></button>
+                <sc-if value="{{d.go}}" hint-placeholder-val="{{ true }}"><button class="btn sm go" aria-label="连接 {{d.name}}" onClick="{{d.connect}}">连接</button></sc-if>
+                <sc-if value="{{d.busyBtn}}" hint-placeholder-val="{{ false }}"><a class="btn sm" href="MainConnecting.dc.html" aria-label="正在连接 {{d.name}}" aria-busy="true" style="gap: 5px; text-decoration: none"><span class="spin sm" aria-hidden="true"></span>连接中</a></sc-if>
+                <sc-if value="{{d.wake}}" hint-placeholder-val="{{ false }}"><button class="btn sm"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5 13.5h6L10 21l9-11h-6Z"></path></svg>唤醒</button></sc-if>
+              </div>
+            </li>
+          </sc-for>
+        </ul>
+      </div>
+    </sc-for>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["solid","frost","glass","dispersion"],"default":"glass","section":"外观"},"$preview":{"width":1560,"height":760}}'>
+const DEVS = [
+  ['设计部-工作站', '482 113 905', 't1', true],
+  ['家里的游戏PC', '771 204 368', 't2', true],
+  ['会议室-大屏', '560 117 482', 't5', false],
+  ['渲染节点-02', '129 840 233', 't4', false],
+];
+// [dot, status, muted, hover title, button]; button: go = 连接, busy = 连接中, wake = 唤醒.
+const PANELS = [
+  ['在线状态查询中：名称先出来，状态点闪烁；照样能点连接', DEVS.map(() => ['probe', '查询中', false, '正在查询在线状态', 'go'])],
+  ['查到以后：在线 / 正在被控 / 离线（直连、中转先不显示，待定）· 第一行刚按了连接', [
+    ['ok', '在线', false, '', 'busy'],
+    ['ok', '在线', false, '', 'go'],
+    ['busy', '正在被控', false, '有人正在控制这台设备', 'go'],
+    ['off', '离线 · 3 天前', true, '', 'wake'],
+  ]],
+  ['信令服务器没回答：全部显示「状态未知」，不当成离线', DEVS.map(() => ['unk', '状态未知', false, '没连上信令服务器，暂时不知道对方在不在线', 'go'])],
+];
+
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      mat: this.props.material ?? 'glass',
+      skel: ['46%', '58%', '40%', '52%'].map((w) => ({ w })),
+      panels: PANELS.map(([cap, rows], pi) => ({
+        cap,
+        rows: rows.map(([dot, status, muted, title, btn], i) => {
+          const [name, id, thumb, fav] = DEVS[i];
+          const pressed = (s.pressed ?? {})[pi + ':' + i] || btn === 'busy';
+          return {
+            name, id, dot, status, title,
+            thumbCls: dot === 'off' ? thumb + ' off' : thumb,
+            stCls: muted ? 'muted' : '',
+            fav: String(fav),
+            go: btn === 'go' && !pressed,
+            busyBtn: pressed,
+            wake: btn === 'wake',
+            connect: () => this.setState({ pressed: { ...(s.pressed ?? {}), [pi + ':' + i]: true } }),
+          };
+        }),
+      })),
+    };
+  }
+}
+</script>
+</body>
+</html>

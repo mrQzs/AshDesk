@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 连接失败</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad win win-main" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="AshDesk">
+  <div class="backdrop" aria-hidden="true"><i class="bk b1"></i><i class="bk b2"></i><i class="bk b3"></i><i class="bk b4"></i><i class="bk b5"></i></div>
+  <div class="caps" aria-hidden="true"><span class="cap"><svg class="ic" viewBox="0 0 10 10"><path d="M0 5h10"></path></svg></span><span class="cap"><svg class="ic" viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9" rx="1"></rect></svg></span><span class="cap"><svg class="ic" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0 0 10"></path></svg></span></div>
+  <nav class="rail glass" data-role="nav" aria-hidden="true">
+    <div class="logo"><svg viewBox="0 0 32 32"><defs><linearGradient id="g-silver" x1="0" y1="1" x2=".55" y2="0"><stop offset="0" style="stop-color: var(--logo-s0)"></stop><stop offset=".6" style="stop-color: var(--logo-s1)"></stop><stop offset="1" style="stop-color: var(--logo-s2)"></stop></linearGradient></defs><path d="M2.5 29 13 3h6.2L8.8 29Z" fill="url(#g-silver)"></path><path d="M19.2 3 29.5 29h-6.3L16.1 10.7Z" style="fill: var(--logo-slate)"></path><path d="M7.6 19.4H25.4l-1.7 4.2H5.9Z" fill="#0A9BFF"></path></svg></div>
+    <span class="rail-btn" aria-current="page"><svg class="ic" viewBox="0 0 24 24"><path d="M3.5 10.5 12 3.5l8.5 7V19a1.5 1.5 0 0 1-1.5 1.5h-4v-6h-6v6H5A1.5 1.5 0 0 1 3.5 19Z"></path></svg><span>主页</span></span>
+    <span class="rail-btn"><svg class="ic" viewBox="0 0 24 24"><rect x="2.5" y="4" width="13" height="10" rx="1.5"></rect><path d="M6 18.5h6M9 14v4.5"></path><rect x="17.5" y="8" width="4" height="11" rx="1"></rect></svg><span>设备列表</span></span>
+    <span class="rail-btn"><svg class="ic" viewBox="0 0 24 24"><path d="M4 6h9M18 6h2M4 12h3M11 12h9M4 18h11M19 18h1"></path><circle cx="15.5" cy="6" r="2.2"></circle><circle cx="9" cy="12" r="2.2"></circle><circle cx="17" cy="18" r="2.2"></circle></svg><span>基础设置</span></span>
+    <span class="rail-btn"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"></path></svg><span>高级设置</span></span>
+    <span class="grow"></span>
+    <span class="rail-btn"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"></circle><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"></path></svg><span>账号</span></span>
+    <span class="rail-st"><i class="presence"></i>就绪</span>
+  </nav>
+  <div class="pages" aria-hidden="true">
+    <section class="page">
+      <div class="home-top">
+        <section class="card glass" data-role="action"><div class="card-head"><h2>本设备</h2></div><div class="kv"><span class="kv-label">设备代码</span><div class="kv-row"><span class="big-id">482 913 557</span></div></div><div class="kv"><span class="kv-label">临时密码</span><div class="kv-row"><span class="pw">4829 1735</span></div></div></section>
+        <section class="card glass" data-role="action"><div class="card-head"><h2>远程控制</h2></div><div class="peer"><input value="{{target}}" readonly tabindex="-1"><span class="btn primary">连接</span></div></section>
+      </div>
+      <ul class="dl content">
+        <li class="dl-row"><span class="thumb mini t1"></span><div class="dl-name"><b>设计部-工作站</b><span class="tid">482 113 905</span></div><span class="dl-st"><i class="dot ok"></i>在线 · 直连</span><span></span></li>
+        <li class="dl-row"><span class="thumb mini t2"></span><div class="dl-name"><b>家里的游戏PC</b><span class="tid">771 204 368</span></div><span class="dl-st"><i class="dot ok"></i>在线 · 中转</span><span></span></li>
+        <li class="dl-row"><span class="thumb mini t3"></span><div class="dl-name"><b>MacBook-Pro</b><span class="tid">305 662 019</span></div><span class="dl-st"><i class="dot ok"></i>在线 · 直连</span><span></span></li>
+      </ul>
+    </section>
+  </div>
+
+  <div class="overlay">
+    <div class="dlg glass" data-role="pop" role="alertdialog" aria-modal="true" aria-labelledby="fl-h" aria-describedby="fl-d">
+      <div class="dlg-head">
+        <span class="dlg-ic {{f.tone}}" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><path d="M12 4 2.8 20h18.4Z"></path><path d="M12 10v4.5M12 17.5h.01"></path></svg></span>
+        <div><b id="fl-h">{{f.title}}</b><span class="tid">{{target}}</span></div>
+      </div>
+      <p id="fl-d">{{f.body}}</p>
+      <div class="sheet-actions">
+        <a class="btn" href="Main.dc.html">关闭</a>
+        <sc-if value="{{f.retry}}" hint-placeholder-val="{{ false }}"><a class="btn primary" href="MainConnecting.dc.html">重试</a></sc-if>
+        <sc-if value="{{f.diag}}" hint-placeholder-val="{{ false }}"><a class="btn primary" href="AdvancedSettings.dc.html">去诊断</a></sc-if>
+        <sc-if value="{{f.settings}}" hint-placeholder-val="{{ false }}"><a class="btn primary" href="AdvancedSettings.dc.html">去设置</a></sc-if>
+      </div>
+    </div>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["solid","frost","glass","dispersion"],"default":"glass","section":"外观"},"reason":{"editor":"enum","options":["onlyTrusted","notAllowed","rateLimited","rejected","peerOff","offline","addrNoResp","signalNoResp","peerNoResp","handshake","display","keyWrong","proxyDown","proxyAuth"],"default":"rejected","section":"演示"},"wait":{"editor":"int","default":900,"min":1,"max":4000,"section":"演示"},"$preview":{"width":1120,"height":740}}'>
+// Failures where asking for a password again cannot help. retry → back to 连接中; diag → 高级设置 · 诊断.
+const FAILS = {
+  onlyTrusted: { title: '对方只接受已信任的设备', body: '对方没开临时密码和固定密码，只有已信任的设备能连。', tone: 'warn' },
+  rateLimited: { title: '要等一会儿再试', body: '', tone: 'warn' },
+  rejected: { title: '对方拒绝了', body: '对方点了拒绝，或者没有及时确认。', tone: 'warn' },
+  peerOff: { title: '对方关闭了远程控制', body: '对方的 AshDesk 开着，但现在不接受来访。', tone: 'warn' },
+  // The host turned the request away because this device isn't on its source whitelist.
+  notAllowed: { title: '对方不接受这台设备', body: '对方只允许指定的设备或网络连进来。可以把本机的设备代码发给对方，请对方加上。', tone: 'warn' },
+  offline: { title: '找不到对方', body: '对方不在线，或者设备代码不对。', tone: 'warn' },
+  addrNoResp: { title: '这个地址没有回应', body: '检查地址和端口，或者确认对方开着 AshDesk。', tone: 'warn', addr: true },
+  signalNoResp: { title: '信令服务器没回应', body: '可能是网络问题，稍后重试。', tone: 'err', retry: true },
+  peerNoResp: { title: '对方没回应', body: '可能是网络问题，稍后重试。', tone: 'err', retry: true },
+  handshake: { title: '加密握手没有完成', body: '握手失败或验证出错。', tone: 'err', retry: true },
+  display: { title: '本机没法显示画面', body: '解码或显示出错，诊断里能看到原因。', tone: 'err', diag: true },
+  // Server identity check failed: the app stops here and never retries without the check.
+  keyWrong: { title: '服务器密钥不对', body: '已停止连接。核对高级设置里的服务器密钥，或者问服务器管理员要正确的密钥。', tone: 'err', settings: true },
+  proxyDown: { title: '连不上代理', body: '代理 127.0.0.1:1080 没有回应。检查代理地址，或者先不用代理。', tone: 'err', settings: true },
+  proxyAuth: { title: '代理认证失败', body: '代理不接受这组用户名和密码。', tone: 'err', settings: true },
+};
+
+class Component extends DCLogic {
+  renderVals() {
+    const reason = this.props.reason ?? 'rejected';
+    const f = FAILS[reason] ?? FAILS.rejected;
+    // The host picks the wait from the failure count (longer each time, up to about an hour).
+    // The app shows seconds today; showing minutes above 2 minutes is a change for development.
+    const wait = Math.max(1, this.props.wait ?? 900);
+    const waitText = wait > 120 ? '试得太频繁，约 ' + Math.round(wait / 60) + ' 分钟后再试。' : '试得太频繁，' + wait + ' 秒后再试。';
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      mat: this.props.material ?? 'glass',
+      f: { ...f, body: reason === 'rateLimited' ? waitText : f.body, retry: !!f.retry, diag: !!f.diag, settings: !!f.settings },
+      target: f.addr ? '192.168.1.23:21118' : '设计部-工作站 · 482 113 905',
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -55,10 +55,10 @@ a{color:#0063C7}a:hover{color:#0A74DA}
       </div>
       <div class="scroll">
         <ul class="dl content">
-          <li class="dl-row dv-row"><span class="thumb mini t1"></span><div class="dl-name"><b>设计部-工作站</b><span class="tid">482 113 905</span></div><span class="dl-st"><i class="dot ok"></i>在线 · 直连</span><div class="perms"><span class="chip-t" aria-pressed="true" style="display: inline-flex; align-items: center">控制</span><span class="chip-t" aria-pressed="true" style="display: inline-flex; align-items: center">文件</span><span class="chip-t" aria-pressed="true" style="display: inline-flex; align-items: center">剪贴板</span><span class="chip-t" style="display: inline-flex; align-items: center">声音</span></div><div class="dl-act"><span class="btn sm">连接</span></div></li>
-          <li class="dl-row dv-row"><span class="thumb mini t2"></span><div class="dl-name"><b>家里的游戏PC</b><span class="tid">771 204 368</span></div><span class="dl-st"><i class="dot ok"></i>在线 · 中转</span><div class="perms"><span class="chip-t" aria-pressed="true" style="display: inline-flex; align-items: center">控制</span><span class="chip-t" style="display: inline-flex; align-items: center">文件</span><span class="chip-t" aria-pressed="true" style="display: inline-flex; align-items: center">剪贴板</span><span class="chip-t" aria-pressed="true" style="display: inline-flex; align-items: center">声音</span></div><div class="dl-act"><span class="btn sm">连接</span></div></li>
-          <li class="dl-row dv-row"><span class="thumb mini t3"></span><div class="dl-name"><b>MacBook-Pro</b><span class="tid">305 662 019</span></div><span class="dl-st"><i class="dot ok"></i>在线 · 直连</span><div class="perms"><span class="chip-t" aria-pressed="true" style="display: inline-flex; align-items: center">控制</span><span class="chip-t" aria-pressed="true" style="display: inline-flex; align-items: center">文件</span><span class="chip-t" aria-pressed="true" style="display: inline-flex; align-items: center">剪贴板</span><span class="chip-t" aria-pressed="true" style="display: inline-flex; align-items: center">声音</span></div><div class="dl-act"><span class="btn sm">连接</span></div></li>
-          <li class="dl-row dv-row"><span class="thumb mini t4 off"></span><div class="dl-name"><b>渲染节点-02</b><span class="tid">129 840 233</span></div><span class="dl-st muted"><i class="dot off"></i>离线 · 3 天前</span><div class="perms"><span class="chip-t" aria-pressed="true" style="display: inline-flex; align-items: center">控制</span><span class="chip-t" aria-pressed="true" style="display: inline-flex; align-items: center">文件</span><span class="chip-t" style="display: inline-flex; align-items: center">剪贴板</span><span class="chip-t" style="display: inline-flex; align-items: center">声音</span></div><div class="dl-act"><span class="btn sm">唤醒</span></div></li>
+          <li class="dl-row dv-row"><span class="thumb mini t1"></span><div class="dl-name"><b>设计部-工作站</b><span class="tid">482 113 905</span></div><span class="dl-st"><i class="dot ok"></i>在线 · 直连</span><div class="perms"><span class="pset"><span>控制 · 传文件 · 剪贴板 +2</span><svg class="ic" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"></path></svg></span></div><div class="dl-act"><span class="btn sm">连接</span></div></li>
+          <li class="dl-row dv-row"><span class="thumb mini t2"></span><div class="dl-name"><b>家里的游戏PC</b><span class="tid">771 204 368</span></div><span class="dl-st"><i class="dot ok"></i>在线 · 中转</span><div class="perms"><span class="pset"><span>控制 · 剪贴板 · 声音 +1</span><svg class="ic" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"></path></svg></span></div><div class="dl-act"><span class="btn sm">连接</span></div></li>
+          <li class="dl-row dv-row"><span class="thumb mini t3"></span><div class="dl-name"><b>MacBook-Pro</b><span class="tid">305 662 019</span></div><span class="dl-st"><i class="dot ok"></i>在线 · 直连</span><div class="perms"><span class="pset"><span>完全访问</span><svg class="ic" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"></path></svg></span></div><div class="dl-act"><span class="btn sm">连接</span></div></li>
+          <li class="dl-row dv-row"><span class="thumb mini t4 off"></span><div class="dl-name"><b>渲染节点-02</b><span class="tid">129 840 233</span></div><span class="dl-st muted"><i class="dot off"></i>离线 · 3 天前</span><div class="perms"><span class="pset"><span>控制 · 传文件</span><svg class="ic" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"></path></svg></span></div><div class="dl-act"><span class="btn sm">唤醒</span></div></li>
           <li class="dl-row dv-row"><span class="thumb mini t5"></span><div class="dl-name"><b>会议室-大屏</b><span class="tid">560 117 482</span></div><span class="dl-st"><i class="dot ok"></i>在线 · 直连</span><div class="perms"><span class="muted">未配对</span></div><div class="dl-act"><span class="btn sm">连接</span></div></li>
         </ul>
       </div>
@@ -74,34 +74,112 @@ a{color:#0063C7}a:hover{color:#0A74DA}
       <sc-if value="{{isShow}}" hint-placeholder-val="{{ true }}">
         <div>
           <div class="code-row">
-            <span class="code">381 904</span>
-            <span class="ring" aria-hidden="true"><svg viewBox="0 0 36 36"><circle class="ring-bg" cx="18" cy="18" r="15"></circle><circle class="ring-fg" cx="18" cy="18" r="15" style="stroke-dashoffset: 26"></circle></svg><span>43</span></span>
+            <span class="code" aria-live="polite">{{code}}</span>
+            <span class="ring" role="timer" aria-label="{{ringLabel}}"><svg viewBox="0 0 36 36" aria-hidden="true"><circle class="ring-bg" cx="18" cy="18" r="15"></circle><circle class="ring-fg" cx="18" cy="18" r="15" stroke-dashoffset="{{ringOff}}"></circle></svg><span aria-hidden="true" style="font-size: 9.5px">{{leftText}}</span></span>
           </div>
           <p class="hint" style="margin-top: 12px">在另一台设备输入此码</p>
         </div>
       </sc-if>
       <sc-if value="{{isEnter}}" hint-placeholder-val="{{ false }}">
-        <div class="otp" role="group" aria-label="6 位配对码">
-          <input inputmode="numeric" maxlength="1" aria-label="第 1 位"><input inputmode="numeric" maxlength="1" aria-label="第 2 位"><input inputmode="numeric" maxlength="1" aria-label="第 3 位"><input inputmode="numeric" maxlength="1" aria-label="第 4 位"><input inputmode="numeric" maxlength="1" aria-label="第 5 位"><input inputmode="numeric" maxlength="1" aria-label="第 6 位">
+        <div style="display: flex; flex-direction: column; gap: 10px">
+          <sc-if value="{{needTotp}}" hint-placeholder-val="{{ false }}">
+            <p class="srow-note" role="alert" style="margin: 0"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.8 20h18.4Z"></path><path d="M12 10v4.5M12 17.5h.01"></path></svg>对方开了二次验证，请输入动态码</p>
+          </sc-if>
+          <div class="f">
+            <sc-if value="{{needTotp}}" hint-placeholder-val="{{ false }}"><span class="kv-label" id="pc-l">配对码</span></sc-if>
+            <div class="otp" role="group" aria-label="6 位配对码">
+              <sc-for list="{{otp}}" as="d" hint-placeholder-count="6">
+                <input inputmode="numeric" maxlength="1" aria-label="{{d.label}}" value="{{d.v}}" onChange="{{d.onChange}}">
+              </sc-for>
+            </div>
+          </div>
+          <sc-if value="{{needTotp}}" hint-placeholder-val="{{ false }}">
+            <div class="f">
+              <span class="kv-label" id="pt-l">动态码</span>
+              <div class="otp" role="group" aria-labelledby="pt-l">
+                <sc-for list="{{totp}}" as="d" hint-placeholder-count="6">
+                  <input inputmode="numeric" maxlength="1" aria-label="{{d.label}}" value="{{d.v}}" onChange="{{d.onChange}}">
+                </sc-for>
+              </div>
+              <span class="tid" style="text-align: center">验证器 App 里的 6 位数字</span>
+            </div>
+          </sc-if>
         </div>
       </sc-if>
-      <label class="chk"><input type="checkbox">只配这一次（一次性配对码，用过即失效）</label>
+      <label class="chk"><input type="checkbox">只配这一次（配上的设备只能连一次，10 分钟内没连也失效）</label>
       <div class="sheet-actions">
         <a class="btn" href="Devices.dc.html" style="text-decoration: none">取消</a>
         <sc-if value="{{isEnter}}" hint-placeholder-val="{{ false }}">
-          <button class="btn primary" disabled>配对</button>
+          <sc-if value="{{pairAsk}}" hint-placeholder-val="{{ false }}">
+            <button class="btn primary" onClick="{{askTotp}}">配对</button>
+          </sc-if>
+          <sc-if value="{{pairGo}}" hint-placeholder-val="{{ false }}">
+            <a class="btn primary" href="PairingStates.dc.html" style="text-decoration: none">配对</a>
+          </sc-if>
+          <sc-if value="{{cantPair}}" hint-placeholder-val="{{ true }}">
+            <button class="btn primary" disabled>配对</button>
+          </sc-if>
         </sc-if>
       </div>
     </div>
   </div>
 </section>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["solid","frost","glass","dispersion"],"default":"glass","section":"外观"},"$preview":{"width":1120,"height":740}}'>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["solid","frost","glass","dispersion"],"default":"glass","section":"外观"},"mode":{"editor":"enum","options":["show","enter"],"default":"show","section":"演示"},"peerTotp":{"editor":"boolean","default":false,"section":"演示"},"$preview":{"width":1120,"height":740}}'>
+// A shown code lives 10 minutes (数值待定) and dies after 3 wrong tries; either way a new one replaces it.
+const CODE_LIFE = 600;
+const CIRC = 94.25;
+
+function newCode() {
+  const n = String(Math.floor(Math.random() * 1e6)).padStart(6, '0');
+  return n.slice(0, 3) + ' ' + n.slice(3);
+}
+
 class Component extends DCLogic {
+  componentDidMount() {
+    this.tick = setInterval(() => {
+      const s = this.state || {};
+      const left = (s.left ?? 583) - 1;
+      this.setState(left > 0 ? { left } : { left: CODE_LIFE, code: newCode() });
+    }, 1000);
+  }
+  componentWillUnmount() {
+    clearInterval(this.tick);
+  }
   renderVals() {
     const s = this.state || {};
-    const mode = s.mode ?? 'show';
+    const mode = s.mode ?? (this.props.mode ?? 'show');
+    const left = s.left ?? 583;
+    // Like 输入密码: this side can't know about two-step verification until the first 配对 gets a reply.
+    const needTotp = (this.props.peerTotp ?? false) && !!s.asked;
+    const digits = s.digits ?? ['', '', '', '', '', ''];
+    const totpDigits = s.totpDigits ?? ['', '', '', '', '', ''];
+    const filled = (arr) => arr.every((d) => /^\d$/.test(d));
+    const full = filled(digits) && (!needTotp || filled(totpDigits));
+    const boxes = (arr, key, name) => arr.map((v, i) => ({
+      v,
+      label: name + '第 ' + (i + 1) + ' 位',
+      onChange: (e) => {
+        const d = e.target.value.replace(/\D/g, '').slice(-1);
+        this.setState({ [key]: arr.map((x, j) => (j === i ? d : x)) });
+        if (d && e.target.nextElementSibling) e.target.nextElementSibling.focus();
+      },
+    }));
+    const mm = Math.floor(left / 60);
+    const ss = String(left % 60).padStart(2, '0');
     return {
+      code: s.code ?? '381 904',
+      leftText: mm + ':' + ss,
+      ringOff: String(CIRC * (1 - left / CODE_LIFE)),
+      ringLabel: mm + ' 分 ' + ss + ' 秒后换新码',
+      needTotp,
+      otp: boxes(digits, 'digits', '配对码'),
+      totp: boxes(totpDigits, 'totpDigits', '动态码'),
+      // The button works once every shown box holds a digit; the results are drawn in 配对结果.
+      pairAsk: full && (this.props.peerTotp ?? false) && !s.asked,
+      pairGo: full && (!(this.props.peerTotp ?? false) || !!s.asked),
+      askTotp: () => this.setState({ asked: true }),
+      cantPair: !full,
       theme: (this.props.dark ?? false) ? 'dark' : 'light',
       mat: this.props.material ?? 'glass',
       isShow: mode === 'show',

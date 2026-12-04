@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 远程会话 · 最小窗口</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad sv narrow" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="远程会话 · 最小窗口" style="width: 640px; height: 480px">
+  <header class="sv-bar">
+    <div class="sv-tabs" role="tablist" aria-label="会话">
+      <div class="sv-tab on" title="设计部-工作站">
+        <a class="sv-tab-a" href="Session.dc.html" role="tab" aria-selected="true"><i class="dot ok" aria-hidden="true"></i><span class="nm">设计部-工作站</span></a>
+        <button class="x" aria-label="关闭 设计部-工作站 的会话"><svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"></path></svg></button>
+      </div>
+      <button class="sv-count" aria-haspopup="menu" aria-expanded="{{tabsAttr}}" aria-label="另外 1 个会话和新建连接" onClick="{{toggleTabs}}">+1</button>
+    </div>
+    <div class="sv-tools" role="toolbar" aria-label="会话工具">
+      <button class="tb q" aria-label="连接质量良好，延迟 4 ms"><i class="dot ok" aria-hidden="true"></i>4 ms</button>
+      <button class="tb">显示<svg class="ic chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
+      <button class="tb">输入<svg class="ic chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
+      <button class="tb">操作<svg class="ic chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
+      <button class="tb" aria-label="更多" aria-haspopup="menu" aria-expanded="{{moreAttr}}" onClick="{{toggleMore}}"><svg class="ic" viewBox="0 0 24 24"><path d="M6 12h.01M12 12h.01M18 12h.01"></path></svg></button>
+      <span class="sv-sep" aria-hidden="true"></span>
+      <a class="sv-end" href="Main.dc.html">断开</a>
+    </div>
+    <div class="caps">
+      <button class="cap cap-min" aria-label="最小化"><svg class="ic" viewBox="0 0 10 10"><path d="M0 5h10"></path></svg></button>
+      <button class="cap cap-max" aria-label="最大化"><svg class="ic" viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9" rx="1"></rect></svg></button>
+      <button class="cap cap-close" aria-label="关闭"><svg class="ic" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0 0 10"></path></svg></button>
+    </div>
+  </header>
+
+  <div class="sv-body">
+    <div class="vp" aria-label="远程画面">
+      <div class="frame">
+        <div class="rd" aria-hidden="true">
+          <div class="rd-win photo" style="left: 8%; top: 8%; width: 50%; height: 62%"><div class="rd-tb light"><i></i><i></i><i></i><span>海边.jpg</span></div><div class="ph"><i class="sun"></i><i class="m1"></i><i class="m2"></i></div></div>
+          <div class="rd-task"><i></i><i></i><i></i><i></i><i></i></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <sc-if value="{{tabsOpen}}" hint-placeholder-val="{{ false }}">
+    <div class="sv-pop menu glass" data-role="pop" role="menu" aria-label="会话" style="left: 8px; width: 220px">
+      <a class="mi" role="menuitem" href="SessionReconnect.dc.html" style="text-decoration: none; color: inherit"><span class="mi-l"><i class="dot warn" aria-hidden="true"></i>家里的游戏PC</span></a>
+      <div class="msep"></div>
+      <a class="mi" role="menuitem" href="Main.dc.html" style="text-decoration: none; color: inherit">新建连接</a>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{more}}" hint-placeholder-val="{{ true }}">
+    <div class="sv-pop menu glass" data-role="pop" role="menu" aria-label="更多" style="right: 214px; width: 240px">
+      <div class="prow"><span>显示器</span><div class="mon-seg" role="radiogroup" aria-label="显示器"><sc-for list="{{mons}}" as="m" hint-placeholder-count="2"><button role="radio" aria-checked="{{m.checked}}" aria-label="{{m.aria}}" onClick="{{m.pick}}">{{m.n}}</button></sc-for></div></div>
+      <button class="mi" role="menuitemcheckbox" aria-checked="{{keyAttr}}" onClick="{{toggleKey}}">按键发给对方<svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg></button>
+      <div class="msep"></div>
+      <button class="mi" role="menuitem">文件</button>
+      <button class="mi" role="menuitem">聊天和语音</button>
+      <button class="mi" role="menuitemcheckbox" aria-checked="{{clipAttr}}" onClick="{{toggleClip}}">剪贴板同步<svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg></button>
+      <a class="mi" role="menuitem" href="SessionFullscreen.dc.html" style="text-decoration: none; color: inherit">全屏<kbd>Ctrl+Alt+F</kbd></a>
+    </div>
+  </sc-if>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["solid","frost","glass"],"default":"glass","section":"外观"},"$preview":{"width":640,"height":480}}'>
+// Below about 760 px only the current tab stays; the others and 新建连接 move into the +N menu.
+// Order the toolbar gives buttons up as it narrows: 剪贴板 → 聊天 → 文件 → 全屏 → 显示器 → 按键去向.
+// 连接质量, 显示, 输入, 操作 and 断开 always stay on the bar.
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    const set = (patch) => this.setState(patch);
+    const tabsOpen = !!s.tabs;
+    const more = !tabsOpen && (s.more ?? true);
+    const mon = s.mon ?? 1;
+    const key = s.key ?? true;
+    const clip = s.clip ?? true;
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      mat: this.props.material ?? 'glass',
+      more,
+      moreAttr: String(more),
+      toggleMore: () => set({ more: !more, tabs: false }),
+      tabsOpen,
+      tabsAttr: String(tabsOpen),
+      toggleTabs: () => set({ tabs: !tabsOpen, more: false }),
+      mons: [1, 2].map((n) => ({ n, checked: String(n === mon), aria: '显示器 ' + n, pick: () => set({ mon: n }) })),
+      keyAttr: String(key),
+      toggleKey: () => set({ key: !key }),
+      clipAttr: String(clip),
+      toggleClip: () => set({ clip: !clip }),
+    };
+  }
+}
+</script>
+</body>
+</html>

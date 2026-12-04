@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 会话 · 文件面板</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad spec" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="文件面板的取文件、冲突和任务列表" style="width: 1760px; height: 1120px">
+  <div class="backdrop" aria-hidden="true"><i class="bk b1"></i><i class="bk b2"></i><i class="bk b3"></i><i class="bk b4"></i><i class="bk b5"></i></div>
+  <div class="spec-grid" style="grid-template-columns: 760px 440px 360px">
+    <div>
+      <p class="spec-cap">从对方电脑取文件… · 左本机、右对方 · 对方能看到哪些位置待定（先画桌面、文档、下载）</p>
+      <div class="fb glass" data-role="pop" role="dialog" aria-label="从 设计部-工作站 取文件">
+        <div class="fb-head"><b style="font-size: 15px">从 设计部-工作站 取文件</b><span class="grow"></span><button class="icon-btn" aria-label="关闭"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></div>
+        <div class="fb-panes">
+          <div class="fb-pane"><div class="fb-path"><span>本机</span><b>下载</b><span class="grow"></span><div class="seg flat" role="radiogroup" aria-label="位置"><button role="radio" aria-checked="false" style="height: 26px; padding: 0 10px; font-size: 12.5px">桌面</button><button role="radio" aria-checked="false" style="height: 26px; padding: 0 10px; font-size: 12.5px">文档</button><button role="radio" aria-checked="true" style="height: 26px; padding: 0 10px; font-size: 12.5px">下载</button></div></div>
+            <ul class="fb-list" role="listbox" aria-label="本机文件"><li role="option" aria-selected="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"></path></svg><span class="nm">工作</span><span class="tid"></span></li><li role="option" aria-selected="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"></path></svg><span class="nm">照片</span><span class="tid"></span></li><li role="option" aria-selected="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6Z"></path><path d="M14 3v4h4"></path></svg><span class="nm">报告.docx</span><span class="tid">1.2 MB</span></li><li role="option" aria-selected="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6Z"></path><path d="M14 3v4h4"></path></svg><span class="nm">安装包.exe</span><span class="tid">86 MB</span></li><li role="option" aria-selected="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6Z"></path><path d="M14 3v4h4"></path></svg><span class="nm">会议记录.txt</span><span class="tid">4 KB</span></li></ul></div>
+          <div class="fb-pane"><div class="fb-path"><span>对方</span><b>桌面</b><span class="grow"></span><div class="seg flat" role="radiogroup" aria-label="位置"><button role="radio" aria-checked="true" style="height: 26px; padding: 0 10px; font-size: 12.5px">桌面</button><button role="radio" aria-checked="false" style="height: 26px; padding: 0 10px; font-size: 12.5px">文档</button><button role="radio" aria-checked="false" style="height: 26px; padding: 0 10px; font-size: 12.5px">下载</button></div></div>
+            <ul class="fb-list" role="listbox" aria-multiselectable="true" aria-label="对方文件"><li role="option" aria-selected="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"></path></svg><span class="nm">项目资料</span><span class="tid"></span></li><li role="option" aria-selected="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6Z"></path><path d="M14 3v4h4"></path></svg><span class="nm">报告.docx</span><span class="tid">1.4 MB</span></li><li role="option" aria-selected="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6Z"></path><path d="M14 3v4h4"></path></svg><span class="nm">设计稿_v3.fig</span><span class="tid">17 MB</span></li><li role="option" aria-selected="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6Z"></path><path d="M14 3v4h4"></path></svg><span class="nm">日志.zip</span><span class="tid">320 MB</span></li><li role="option" aria-selected="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6Z"></path><path d="M14 3v4h4"></path></svg><span class="nm">截图 2026-12-03.png</span><span class="tid">2.1 MB</span></li><li role="option" aria-selected="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6Z"></path><path d="M14 3v4h4"></path></svg><span class="nm">报价单.xlsx</span><span class="tid">88 KB</span></li></ul></div>
+        </div>
+        <div class="fb-foot"><span class="tid">已选 2 项 · 18.4 MB</span><span class="grow"></span><button class="btn">取消</button><button class="btn primary"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"></path></svg>取到本机「下载」</button></div>
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">同名冲突 · 默认保留两份</p>
+      <div class="dlg glass" data-role="pop" role="dialog" aria-label="有同名文件">
+        <div class="dlg-head"><span class="dlg-ic warn" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6Z"></path><path d="M14 3v4h4"></path></svg></span><div><b>「下载」里已经有「报告.docx」</b><span class="tid">本机 1.2 MB · 对方 1.4 MB</span></div></div>
+        <div class="f" role="radiogroup" aria-label="怎么处理" style="gap: 8px">
+          <label class="rcard"><input type="radio" name="cf"><span><b>覆盖</b><small>用对方的替换本机的</small></span></label>
+          <label class="rcard"><input type="radio" name="cf"><span><b>跳过</b><small>这个不取</small></span></label>
+          <label class="rcard on"><input type="radio" name="cf" checked><span><b>保留两份</b><small>新文件叫「报告 (2).docx」</small></span></label>
+        </div>
+        <label class="chk"><input type="checkbox">全部按此处理（还有 2 个同名）</label>
+        <div class="sheet-actions"><button class="btn">取消</button><button class="btn primary">继续</button></div>
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">任务列表 · 失败可重试，断了从断点接着传</p>
+      <aside class="fp" aria-label="文件传输" style="height: 600px; border-radius: 12px; border: 1px solid var(--line)">
+        <div class="pop-h" style="padding: 0"><span>文件传输</span><button class="icon-btn" aria-label="关闭文件传输"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></div>
+        <div class="task-h"><span>进行中 2</span><button class="btn sm" style="height: 24px">全部暂停</button></div>
+        <div class="xfer"><span>↑ 设计稿_v3.fig</span><span class="xs" style="display: inline-flex; align-items: center; gap: 6px">64% · 12.4 MB/s · 剩 6 秒</span><progress max="100" value="64" aria-label="↑ 设计稿_v3.fig 进度"></progress></div>
+        <div class="xfer"><span>↓ 视频素材.mp4</span><span class="xs" style="display: inline-flex; align-items: center; gap: 6px">38% · 从 1.2 GB 处接着传</span><progress max="100" value="38" aria-label="↓ 视频素材.mp4 进度"></progress></div>
+        <div class="task-h"><span>排队 1</span></div>
+        <div class="xfer"><span>↓ 报价单.xlsx</span><span class="xs" style="display: inline-flex; align-items: center; gap: 6px">等待中</span></div>
+        <div class="task-h"><span>失败 1</span></div>
+        <div class="xfer"><span>↓ 日志.zip</span><span class="err-t" style="display: inline-flex; align-items: center; gap: 6px">本机磁盘满了<button class="btn sm" style="height: 24px">重试</button></span></div>
+        <div class="task-h"><span>完成 2</span><button class="btn sm" style="height: 24px">清除</button></div>
+        <div class="xfer"><span>↓ 报告 (2).docx</span><span class="xs ok-t" style="display: inline-flex; align-items: center; gap: 6px">1.4 MB<button class="btn sm" style="height: 24px">打开</button></span><progress max="100" value="100" aria-label="↓ 报告 (2).docx 进度"></progress></div>
+        <div class="xfer"><span>↑ 会议记录.txt</span><span class="xs ok-t" style="display: inline-flex; align-items: center; gap: 6px">4 KB</span><progress max="100" value="100" aria-label="↑ 会议记录.txt 进度"></progress></div>
+      </aside>
+    </div>
+    <div>
+      <p class="spec-cap">断线后 · 显示停在哪里</p>
+      <aside class="fp" aria-label="文件传输" style="height: 300px; border-radius: 12px; border: 1px solid var(--line)">
+        <div class="pop-h" style="padding: 0"><span>文件传输</span></div>
+        <div class="xfer"><span>↓ 视频素材.mp4</span><span class="xs" style="display: inline-flex; align-items: center; gap: 6px">断在 1.2 GB<button class="btn sm" style="height: 24px">接着传</button></span><progress max="100" value="38" aria-label="↓ 视频素材.mp4 进度"></progress></div>
+        <div class="xfer"><span>↓ 日志.zip</span><span class="err-t" style="display: inline-flex; align-items: center; gap: 6px">传了 3 次都失败了<button class="btn sm" style="height: 24px">看原因</button></span></div>
+        <p class="pop-foot">重连后自动从断点接着传，不用重新开始</p>
+      </aside>
+    </div>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["glass","solid"],"default":"glass","section":"外观"},"$preview":{"width":1760,"height":1120}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      mat: this.props.material ?? 'glass',
+    };
+  }
+}
+</script>
+</body>
+</html>

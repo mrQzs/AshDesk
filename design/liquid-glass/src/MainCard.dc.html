@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 主页 · 本设备卡片</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad spec" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="本设备卡片的状态" style="width: 1540px; height: 1060px">
+  <div class="backdrop" aria-hidden="true"><i class="bk b1"></i><i class="bk b2"></i><i class="bk b3"></i><i class="bk b4"></i><i class="bk b5"></i></div>
+  <div class="spec-grid" style="grid-template-columns: repeat(3, 460px)">
+    <sc-for list="{{cards}}" as="c" hint-placeholder-count="7">
+      <div>
+        <p class="spec-cap">{{c.cap}}</p>
+        <section class="card glass" data-role="action" aria-label="本设备 · {{c.cap}}" style="min-height: 246px">
+          <div class="card-head">
+            <h2>本设备</h2>
+            <span class="grow"></span>
+            <span class="sw-label" aria-hidden="true">允许远程控制</span>
+            <button class="switch" role="switch" aria-checked="{{c.allowAttr}}" aria-label="允许远程控制本机" onClick="{{c.toggleAllow}}"></button>
+          </div>
+          <div class="kv">
+            <span class="kv-label">设备代码</span>
+            <div class="kv-row">
+              <span class="big-id">482 913 557</span>
+              <button class="icon-btn" aria-label="复制设备代码" onClick="{{c.copyId}}"><svg class="ic" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path></svg></button>
+              <sc-if value="{{c.tipId}}" hint-placeholder-val="{{ false }}"><span class="tip copy-tip" role="status"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg>设备代码已复制</span></sc-if>
+            </div>
+          </div>
+          <sc-if value="{{c.hasPw}}" hint-placeholder-val="{{ true }}">
+            <div class="kv">
+              <span class="kv-label">临时密码</span>
+              <div class="kv-row">
+                <span class="pw">4829 1735</span>
+                <button class="icon-btn" aria-label="隐藏密码"><svg class="ic" viewBox="0 0 24 24"><path d="M10.6 5.6c.5-.1.9-.1 1.4-.1 6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.6 3.4M6.6 6.6C3.9 8.4 2.5 12 2.5 12S6 18.5 12 18.5c1.9 0 3.5-.6 4.9-1.5M3 3l18 18M9.9 9.9a3 3 0 0 0 4.2 4.2"></path></svg></button>
+                <button class="icon-btn" aria-label="复制设备代码和密码" onClick="{{c.copyBoth}}"><svg class="ic" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path></svg></button>
+                <button class="icon-btn" aria-label="更换密码"><svg class="ic" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66L20 8.5"></path><path d="M20 3.5v5h-5"></path></svg></button>
+                <sc-if value="{{c.tipBoth}}" hint-placeholder-val="{{ false }}"><span class="tip copy-tip" role="status"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg>设备代码和密码已复制</span></sc-if>
+              </div>
+            </div>
+          </sc-if>
+          <sc-if value="{{c.noPw}}" hint-placeholder-val="{{ false }}">
+            <div class="kv">
+              <span class="kv-label">密码</span>
+              <div class="kv-row"><span class="pw-none">没有密码 · 只有已信任的设备能连</span><a class="btn sm" href="AdvancedSettings.dc.html" style="text-decoration: none; margin-left: 6px">设置密码</a></div>
+            </div>
+          </sc-if>
+          <div class="host-st" role="status">
+            <i class="dot {{c.hostDot}}" aria-hidden="true"></i><span>{{c.hostText}}</span>
+            <sc-if value="{{c.hasChip}}" hint-placeholder-val="{{ true }}"><span class="st-chip">{{c.chip}}</span></sc-if>
+            <sc-if value="{{c.restart}}" hint-placeholder-val="{{ false }}"><button class="btn sm">重新启动</button></sc-if>
+            <span class="grow"></span>
+            <a href="AdvancedSettings.dc.html">{{c.link}}</a>
+          </div>
+        </section>
+      </div>
+    </sc-for>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["solid","frost","glass","dispersion"],"default":"glass","section":"外观"},"$preview":{"width":1540,"height":1060}}'>
+// Host status line: how the host itself is running, not whether visitors are allowed in.
+// service / app are both normal (green); down is abnormal because the host is meant to run all the time.
+const HOST = {
+  service: ['ok', '主机运行中', '系统服务 · 锁屏和重启后也能连', '被控设置'],
+  app: ['ok', '主机运行中', '随程序运行 · 锁屏和重启后连不上', '装成系统服务'],
+  down: ['err', '主机没在运行，别人连不进来', '', '被控设置'],
+};
+const CARDS = [
+  ['系统服务在运行（默认）', 'service', true, true, ''],
+  ['程序自己启动的主机在运行', 'app', true, true, ''],
+  ['主机没在运行（异常）', 'down', true, true, ''],
+  ['已关闭远程控制：主机照常运行，只是不接受来访', 'service', false, true, ''],
+  ['没有可用的密码：临时密码关了，也没设固定密码', 'service', true, false, ''],
+  ['点设备代码旁的复制 · 2 秒后消失（数值待定）', 'service', true, true, 'id'],
+  ['点密码旁的复制：设备代码和密码一起复制', 'service', true, true, 'both'],
+];
+
+class Component extends DCLogic {
+  componentWillUnmount() {
+    clearTimeout(this.tipTimer);
+  }
+  renderVals() {
+    const s = this.state || {};
+    const tips = s.tips ?? {};
+    const allows = s.allows ?? {};
+    const flash = (i, which) => {
+      clearTimeout(this.tipTimer);
+      this.tipTimer = setTimeout(() => this.setState({ tips: {} }), 2000);
+      this.setState({ tips: { [i]: which } });
+    };
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      mat: this.props.material ?? 'glass',
+      cards: CARDS.map(([cap, host, allowDefault, hasPw, tip], i) => {
+        const allow = allows[i] ?? allowDefault;
+        const [dot, text, chip, link] = HOST[host];
+        const shownTip = tips[i] ?? tip;
+        return {
+          cap,
+          allowAttr: String(allow),
+          toggleAllow: () => this.setState({ allows: { ...allows, [i]: !allow } }),
+          hostDot: allow ? dot : 'off',
+          hostText: allow ? text : '已关闭远程控制，别人连不进来',
+          chip,
+          hasChip: allow && !!chip,
+          restart: allow && host === 'down',
+          link,
+          hasPw,
+          noPw: !hasPw,
+          tipId: shownTip === 'id',
+          tipBoth: shownTip === 'both',
+          copyId: () => flash(i, 'id'),
+          copyBoth: () => flash(i, 'both'),
+        };
+      }),
+    };
+  }
+}
+</script>
+</body>
+</html>

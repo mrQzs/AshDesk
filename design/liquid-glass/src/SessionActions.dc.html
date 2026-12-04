@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 会话 · 操作菜单</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad spec" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="操作菜单的截图、录制、交换方向和无权限状态" style="width: 1960px; height: 1470px">
+  <div class="backdrop" aria-hidden="true"><i class="bk b1"></i><i class="bk b2"></i><i class="bk b3"></i><i class="bk b4"></i><i class="bk b5"></i></div>
+  <div class="spec-grid" style="grid-template-columns: repeat(3, 600px)">
+    <div>
+      <p class="spec-cap">截图 · 保存后提示</p>
+      <div class="stage remote" style="width: 600px; height: 150px; padding: 28px 28px 28px; display: grid; place-items: center"><div class="sv-toast glass inl" data-role="pop" role="status"><svg class="ic sm ok-c" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg><span>截图已保存到「图片\AshDesk」</span><button class="btn sm">打开文件夹</button></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">保存位置 · 基础设置 → 控制别人时</p>
+      <div class="panel content" style="width: 600px; padding: 4px 20px">
+        <div class="srow"><span>截图保存到</span><span style="display: inline-flex; gap: 8px; align-items: center"><span class="tid">图片\AshDesk</span><button class="btn sm" aria-label="更改截图保存位置">更改</button></span></div>
+        <div class="srow"><span>录像保存到</span><span style="display: inline-flex; gap: 8px; align-items: center"><span class="tid">视频\AshDesk</span><button class="btn sm" aria-label="更改录像保存位置">更改</button></span></div>
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">控制端 · 点了「开始录制」· 对方电脑前有人时</p>
+      <div class="stage remote" style="width: 600px; height: 150px; padding: 28px 28px 28px; display: grid; place-items: center"><div class="sv-toast glass inl" data-role="pop" role="status"><span class="spin" aria-hidden="true"></span><span>等对方同意录制…</span><button class="btn sm">取消</button></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">被控端 · 录制同意 · 只在电脑前有人时问，规则同来访确认</p>
+      <div class="stage " style="width: 600px; height: 300px; padding: 20px 20px 64px; display: grid; place-items: center"><div class="stack" style="align-items: center"><div class="hreq crit inl" role="alertdialog" aria-label="MacBook-Pro 想录下这次会话的画面">
+          <div class="hreq-head"><span class="hreq-av" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4Z"></path><circle cx="12" cy="13" r="3.5"></circle></svg></span><div><h2>MacBook-Pro 想录下这次会话的画面</h2></div></div>
+          <p style="margin: 0">录像存在对方电脑上。</p>
+          <div class="hreq-actions"><button class="btn" style="box-shadow: 0 0 0 2px var(--accent)">拒绝 <span class="count">30</span></button><button class="btn primary">允许</button></div>
+        </div></div><div class="hs-task" aria-hidden="true"></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">控制端 · 对方同意后，或对方电脑前没人时直接开始 · 工具栏左边出现「正在录制」</p>
+      <div class="stage remote" style="width: 600px; height: 150px; padding: 28px 28px 28px; display: grid; place-items: center"><div class="sv-bar" style="width: 540px; border-radius: 10px; padding: 0 8px; gap: 6px"><span class="rec"><i aria-hidden="true"></i>正在录制 03:12</span><button class="btn sm">停止录制</button><span class="grow"></span><button class="tb">显示<svg class="ic chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button><button class="tb">操作<svg class="ic chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button><span class="sv-end">断开</span></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">被控端 · 提示条上同样标出（没问就开始的也标）</p>
+      <div class="stage " style="width: 600px; height: 150px; padding: 20px 20px 64px; display: grid; place-items: center"><div class="stack" style="align-items: center"><div class="hbar crit inl" role="status"><i class="pulse" aria-hidden="true"></i><span>MacBook-Pro 正在控制</span><span class="rec"><i aria-hidden="true"></i>正在录制</span><span class="timer">12:04</span><span class="sv-sep" aria-hidden="true"></span><button class="icon-btn" aria-label="暂停对方的键鼠"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5v14M15 5v14"></path></svg></button><button class="btn danger sm">断开</button></div></div><div class="hs-task" aria-hidden="true"></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">控制端 · 停止后</p>
+      <div class="stage remote" style="width: 600px; height: 150px; padding: 28px 28px 28px; display: grid; place-items: center"><div class="sv-toast glass inl" data-role="pop" role="status"><svg class="ic sm ok-c" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg><span>录像已保存到「视频\AshDesk」· 03:12</span><button class="btn sm">打开文件夹</button></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">控制端 · 对方拒绝录制</p>
+      <div class="stage remote" style="width: 600px; height: 150px; padding: 28px 28px 28px; display: grid; place-items: center"><div class="sv-toast glass inl" data-role="pop" role="status"><svg class="ic sm off-c" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5M12 8h.01"></path></svg><span>对方拒绝了录制</span><button class="btn sm">知道了</button></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">交换控制方向 · 控制端先确认</p>
+      <div class="dlg glass" data-role="pop" role="alertdialog" aria-label="交换控制方向">
+        <div class="dlg-head"><span class="dlg-ic" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"></path></svg></span><div><b>交换控制方向？</b><span class="tid">设计部-工作站</span></div></div>
+        <p class="cf-body">交换后由 设计部-工作站 控制这台电脑。这边的会话窗口会关掉。</p>
+        <div class="sheet-actions"><button class="btn">取消</button><button class="btn primary">交换</button></div>
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">交换控制方向 · 被控端再确认</p>
+      <div class="stage " style="width: 600px; height: 300px; padding: 20px 20px 64px; display: grid; place-items: center"><div class="stack" style="align-items: center"><div class="hreq crit inl" role="alertdialog" aria-label="MacBook-Pro 想交换控制方向">
+          <div class="hreq-head"><span class="hreq-av" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"></path></svg></span><div><h2>MacBook-Pro 想交换控制方向</h2></div></div>
+          <p style="margin: 0">同意后你来控制 MacBook-Pro，它不再控制这台电脑。</p>
+          <div class="hreq-actions"><button class="btn" style="box-shadow: 0 0 0 2px var(--accent)">拒绝 <span class="count">30</span></button><button class="btn primary">同意</button></div>
+        </div></div><div class="hs-task" aria-hidden="true"></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">交换后 · 原控制端变成被控：会话窗口关掉，顶上出现被控提示条；原被控端打开会话窗口</p>
+      <div class="stage " style="width: 600px; height: 150px; padding: 20px 20px 64px; display: grid; place-items: center"><div class="stack" style="align-items: center"><div class="hbar crit inl" role="status"><i class="pulse" aria-hidden="true"></i><span>设计部-工作站 正在控制</span><span class="timer">00:03</span><span class="sv-sep" aria-hidden="true"></span><button class="icon-btn" aria-label="暂停对方的键鼠"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5v14M15 5v14"></path></svg></button><button class="icon-btn" aria-label="聊天"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4Z"></path></svg></button><button class="icon-btn" aria-label="查看对方的权限"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3"></path></svg></button><button class="btn danger sm">断开</button></div></div><div class="hs-task" aria-hidden="true"></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">没有权限 · 灰掉，悬停说原因，「申请」走 DS-34</p>
+      <div class="stage remote" style="width: 600px; height: 220px; padding: 28px 28px 28px; display: grid; place-items: center"><div style="position: relative; width: 268px">
+        <div class="sv-pop menu glass inl" data-role="pop" role="menu" aria-label="操作" style="width: 268px">
+          <button class="mi" role="menuitemcheckbox" aria-checked="false">仅查看<svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg></button>
+          <span class="mi no-perm" role="menuitem" aria-disabled="true">隐私幕布<button class="ask-link" aria-label="申请隐私幕布权限">申请</button></span>
+          <button class="mi" role="menuitemcheckbox" aria-checked="false">结束后锁定对方电脑<svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg></button>
+        </div>
+        <span class="tip" role="tooltip" style="position: absolute; left: 24px; top: 130px; z-index: 3">对方没给你隐私幕布权限</span>
+      </div></div>
+    </div>
+    <div>
+      <p class="spec-cap">操作 → 刷新画面</p>
+      <div class="stage remote" style="width: 600px; height: 150px; padding: 28px 28px 28px; display: grid; place-items: center"><div class="sv-toast glass inl" data-role="pop" role="status"><svg class="ic sm off-c" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66L20 8.5"></path><path d="M20 3.5v5h-5"></path></svg><span>已请对方重发一张完整画面</span><button class="btn sm">知道了</button></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">操作 → 把剪贴板里的文字键入对方电脑</p>
+      <div class="stage remote" style="width: 600px; height: 150px; padding: 28px 28px 28px; display: grid; place-items: center"><div class="sv-toast glass inl" data-role="pop" role="status"><span class="spin" aria-hidden="true"></span><span>正在把剪贴板里的 128 个字键入对方电脑…</span><button class="btn sm">停止</button></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">剪贴板里没有文字</p>
+      <div class="stage remote" style="width: 600px; height: 150px; padding: 28px 28px 28px; display: grid; place-items: center"><div class="sv-toast glass inl" data-role="pop" role="status"><svg class="ic sm off-c" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5M12 8h.01"></path></svg><span>剪贴板里没有文字，没有可以键入的</span><button class="btn sm">知道了</button></div></div>
+    </div>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["glass","solid"],"default":"glass","section":"外观"},"$preview":{"width":1960,"height":1470}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      mat: this.props.material ?? 'glass',
+    };
+  }
+}
+</script>
+</body>
+</html>

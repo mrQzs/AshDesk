@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 基础设置 · 快捷键</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad spec" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="快捷键设置的状态" style="width: 1840px; height: 1380px">
+  <div class="backdrop" aria-hidden="true"><i class="bk b1"></i><i class="bk b2"></i><i class="bk b3"></i><i class="bk b4"></i><i class="bk b5"></i></div>
+  <div class="spec-grid" style="grid-template-columns: repeat(3, 560px)">
+    <div>
+      <p class="spec-cap">点一下键 · 录制中 · 按 Esc 或点别处取消</p>
+      <div class="panel content" style="width: 560px; padding: 4px 20px 8px"><div class="srow key-row"><span class="srow-l"><span>全屏</span></span><span class="row-btns" style="gap: 4px"><button class="key-btn rec">按下新的快捷键</button><button class="icon-btn" aria-label="全屏：清空" title="清空"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></span></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">按出来就保存，马上生效 · 改过的行出现「恢复默认」</p>
+      <div class="panel content" style="width: 560px; padding: 4px 20px 8px"><div class="srow key-row"><span class="srow-l"><span>全屏</span></span><span class="row-btns" style="gap: 4px"><button class="icon-btn" aria-label="全屏：恢复默认" title="恢复默认"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.34-5.66L4 8.5"></path><path d="M4 3.5v5h5"></path></svg></button><button class="key-btn ">Ctrl+Alt+G</button><button class="icon-btn" aria-label="全屏：清空" title="清空"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></span></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">清空 · 写「未设置」· 原来的组合在会话里照常发给对方</p>
+      <div class="panel content" style="width: 560px; padding: 4px 20px 8px"><div class="srow key-row"><span class="srow-l"><span>显示或隐藏统计浮层</span></span><span class="row-btns" style="gap: 4px"><button class="icon-btn" aria-label="显示或隐藏统计浮层：恢复默认" title="恢复默认"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.34-5.66L4 8.5"></path><path d="M4 3.5v5h5"></path></svg></button><button class="key-btn empty">未设置</button><span class="key-slot" aria-hidden="true"></span></span></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">「立即断开对方」「恢复真实屏幕」能改，不能清空</p>
+      <div class="panel content" style="width: 560px; padding: 4px 20px 8px"><h2 class="sg-title">被控时</h2><div class="srow key-row"><span class="srow-l"><span>立即断开对方</span></span><span class="row-btns" style="gap: 4px"><button class="key-btn ">Ctrl+Alt+F12</button><button class="icon-btn" aria-disabled="true" aria-label="立即断开对方：不能清空，要靠它拿回自己的电脑"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></span></div><div style="display: flex; justify-content: flex-end; margin: -6px 0 6px"><span class="tip" role="tooltip">不能清空：要靠它拿回自己的电脑</span></div><div class="srow key-row"><span class="srow-l"><span>开关隐私幕布</span></span><span class="row-btns" style="gap: 4px"><button class="key-btn ">Ctrl+Alt+P</button><button class="icon-btn" aria-label="开关隐私幕布：清空" title="清空"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></span></div><div class="srow key-row"><span class="srow-l"><span>恢复真实屏幕</span></span><span class="row-btns" style="gap: 4px"><button class="key-btn ">Ctrl+Alt+F4</button><button class="icon-btn" aria-disabled="true" aria-label="恢复真实屏幕：不能清空，要靠它拿回自己的电脑"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></span></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">带数字的 · 只改前面的修饰键，数字不变</p>
+      <div class="stack"><div class="panel content" style="width: 560px; padding: 4px 20px 8px"><div class="srow key-row"><span class="srow-l"><span>切到对方第 N 块显示器</span></span><span class="row-btns" style="gap: 4px"><button class="key-btn rec">按下新的修饰键，数字不变</button><button class="icon-btn" aria-label="切到对方第 N 块显示器：清空" title="清空"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></span></div></div><div class="panel content" style="width: 560px; padding: 4px 20px 8px"><div class="srow key-row"><span class="srow-l"><span>切到对方第 N 块显示器</span></span><span class="row-btns" style="gap: 4px"><button class="icon-btn" aria-label="切到对方第 N 块显示器：恢复默认" title="恢复默认"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.34-5.66L4 8.5"></path><path d="M4 3.5v5h5"></path></svg></button><button class="key-btn ">Ctrl+Shift+1…9</button><button class="icon-btn" aria-label="切到对方第 N 块显示器：清空" title="清空"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></span></div></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">「切换按键去向」可以单独用一个右侧的修饰键</p>
+      <div class="panel content" style="width: 560px; padding: 4px 20px 8px"><div class="srow key-row"><span class="srow-l"><span>切换按键去向</span></span><span class="row-btns" style="gap: 4px"><button class="icon-btn" aria-label="切换按键去向：恢复默认" title="恢复默认"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.34-5.66L4 8.5"></path><path d="M4 3.5v5h5"></path></svg></button><button class="key-btn ">右 Alt</button><button class="icon-btn" aria-label="切换按键去向：清空" title="清空"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></span></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">不能用 · 没有 Ctrl 或 Alt · 不保存</p>
+      <div class="panel content" style="width: 560px; padding: 4px 20px 8px"><div class="srow key-row"><span class="srow-l"><span>全屏</span></span><span class="row-btns" style="gap: 4px"><button class="key-btn ">Ctrl+Alt+F</button><button class="icon-btn" aria-label="全屏：清空" title="清空"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></span></div><p class="srow-note err" role="alert" style="margin: -4px 0 10px"><span class="grow">要带 Ctrl 或 Alt，不然打字时会碰到</span></p></div>
+    </div>
+    <div>
+      <p class="spec-cap">不能用 · 系统留着的</p>
+      <div class="panel content" style="width: 560px; padding: 4px 20px 8px"><div class="srow key-row"><span class="srow-l"><span>全屏</span></span><span class="row-btns" style="gap: 4px"><button class="key-btn ">Ctrl+Alt+F</button><button class="icon-btn" aria-label="全屏：清空" title="清空"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></span></div><p class="srow-note err" role="alert" style="margin: -4px 0 10px"><span class="grow">Ctrl+Alt+Del 是系统留着的，不能用</span></p></div>
+    </div>
+    <div>
+      <p class="spec-cap">已经用在别的动作上（两组一起查）</p>
+      <div class="panel content" style="width: 560px; padding: 4px 20px 8px"><div class="srow key-row"><span class="srow-l"><span>全屏</span></span><span class="row-btns" style="gap: 4px"><button class="key-btn ">Ctrl+Alt+F</button><button class="icon-btn" aria-label="全屏：清空" title="清空"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></span></div><p class="srow-note err" role="alert" style="margin: -4px 0 10px"><span class="grow">Ctrl+Alt+S 已经用在「显示或隐藏统计浮层」上</span><button class="btn sm">改用到这里</button></p></div>
+    </div>
+    <div>
+      <p class="spec-cap">点了「改用到这里」· 原来那个动作没有键了</p>
+      <div class="panel content" style="width: 560px; padding: 4px 20px 8px"><div class="srow key-row"><span class="srow-l"><span>全屏</span></span><span class="row-btns" style="gap: 4px"><button class="icon-btn" aria-label="全屏：恢复默认" title="恢复默认"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.34-5.66L4 8.5"></path><path d="M4 3.5v5h5"></path></svg></button><button class="key-btn ">Ctrl+Alt+S</button><button class="icon-btn" aria-label="全屏：清空" title="清空"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></span></div><div class="srow key-row"><span class="srow-l"><span>显示或隐藏统计浮层</span></span><span class="row-btns" style="gap: 4px"><button class="icon-btn" aria-label="显示或隐藏统计浮层：恢复默认" title="恢复默认"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.34-5.66L4 8.5"></path><path d="M4 3.5v5h5"></path></svg></button><button class="key-btn empty">未设置</button><span class="key-slot" aria-hidden="true"></span></span></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">撞上不能清空的动作 · 只能换一个键</p>
+      <div class="panel content" style="width: 560px; padding: 4px 20px 8px"><div class="srow key-row"><span class="srow-l"><span>全屏</span></span><span class="row-btns" style="gap: 4px"><button class="key-btn ">Ctrl+Alt+F</button><button class="icon-btn" aria-label="全屏：清空" title="清空"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></span></div><p class="srow-note err" role="alert" style="margin: -4px 0 10px"><span class="grow">Ctrl+Alt+F12 已经用在「立即断开对方」上。那个动作不能没有键，请换一个</span></p></div>
+    </div>
+    <div>
+      <p class="spec-cap">被控时的键被别的程序占着</p>
+      <div class="panel content" style="width: 560px; padding: 4px 20px 8px"><h2 class="sg-title">被控时</h2><div class="srow key-row"><span class="srow-l"><span>立即断开对方</span></span><span class="row-btns" style="gap: 4px"><button class="key-btn ">Ctrl+Alt+F12</button><button class="icon-btn" aria-disabled="true" aria-label="立即断开对方：不能清空，要靠它拿回自己的电脑"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></span></div><div class="srow key-row"><span class="srow-l"><span>开关隐私幕布</span><small class="busy">被其他程序占用，现在不起作用</small></span><span class="row-btns" style="gap: 4px"><button class="key-btn ">Ctrl+Alt+P</button><button class="icon-btn" aria-label="开关隐私幕布：清空" title="清空"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></span></div><div class="srow key-row"><span class="srow-l"><span>恢复真实屏幕</span></span><span class="row-btns" style="gap: 4px"><button class="key-btn ">Ctrl+Alt+F4</button><button class="icon-btn" aria-disabled="true" aria-label="恢复真实屏幕：不能清空，要靠它拿回自己的电脑"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></span></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">最下面「全部恢复默认」· 先确认</p>
+      <div class="stack" style="align-items: flex-start"><div class="panel content" style="width: 560px; padding: 4px 20px 8px"><div class="srow" style="justify-content: flex-end"><button class="btn">全部恢复默认</button></div></div><div class="sheet glass inl" data-role="pop" role="alertdialog" aria-label="全部恢复默认">
+        <h2 class="cf-title">全部恢复默认？</h2>
+        <p class="cf-body">改过的 3 个快捷键都换回默认键。</p>
+        <div class="sheet-actions"><button class="btn">取消</button><button class="btn primary">恢复默认</button></div>
+      </div></div>
+    </div>
+    <div>
+      <p class="spec-cap">本机是 Mac · 没有「被控时」这一组 · 要带 ⌃、⌥ 或 ⌘</p>
+      <div class="panel content" style="width: 560px; padding: 4px 20px 8px"><h2 class="sg-title">控制别人时</h2><div class="srow key-row"><span class="srow-l"><span>全屏</span></span><span class="row-btns" style="gap: 4px"><button class="key-btn ">⌃⌥F</button><button class="icon-btn" aria-label="全屏：清空" title="清空"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></span></div><div class="srow key-row"><span class="srow-l"><span>切到对方第 N 块显示器</span></span><span class="row-btns" style="gap: 4px"><button class="key-btn ">⌃⌥1…9</button><button class="icon-btn" aria-label="切到对方第 N 块显示器：清空" title="清空"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></span></div><div class="srow key-row"><span class="srow-l"><span>下一个标签</span></span><span class="row-btns" style="gap: 4px"><button class="key-btn ">⌃⌥PageDown</button><button class="icon-btn" aria-label="下一个标签：清空" title="清空"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></span></div><div class="srow key-row"><span class="srow-l"><span>切换按键去向</span></span><span class="row-btns" style="gap: 4px"><button class="key-btn ">右 ⌘</button><button class="icon-btn" aria-label="切换按键去向：清空" title="清空"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></span></div><div class="srow key-row"><span class="srow-l"><span>取回对方复制的文件</span></span><span class="row-btns" style="gap: 4px"><button class="key-btn ">⌃⌥V</button><button class="icon-btn" aria-label="取回对方复制的文件：清空" title="清空"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></span></div><p class="srow-note err" role="alert" style="margin: -4px 0 10px"><span class="grow">要带 ⌃、⌥ 或 ⌘，不然打字时会碰到</span></p></div>
+    </div>
+    <div>
+      <p class="spec-cap">「全部快捷键…」弹窗 · 新增的几行和「更改…」（其余见 会话 · 输入菜单）</p>
+      <div class="sheet glass inl" data-role="pop" role="dialog" aria-label="快捷键" style="width: 460px">
+        <h2 class="cf-title">快捷键</h2>
+        <div><span class="pop-h2">画面</span><div class="kb-list"><div><span>放大或缩小画面</span><kbd class="kbd">Ctrl+Alt+滚轮</kbd></div><div><span>画面恢复原来的大小</span><kbd class="kbd">Ctrl+Alt+按下滚轮</kbd></div></div></div>
+        <div><span class="pop-h2">标签</span><div class="kb-list"><div><span>上一个标签</span><kbd class="kbd">Ctrl+Alt+PageUp</kbd></div><div><span>下一个标签</span><kbd class="kbd">Ctrl+Alt+PageDown</kbd></div></div></div>
+        <div class="sheet-actions"><a class="btn" href="Settings.dc.html#keys" style="text-decoration: none">更改…</a><button class="btn primary">知道了</button></div>
+      </div>
+    </div>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["glass","solid"],"default":"glass","section":"外观"},"$preview":{"width":1840,"height":1380}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      mat: this.props.material ?? 'glass',
+    };
+  }
+}
+</script>
+</body>
+</html>

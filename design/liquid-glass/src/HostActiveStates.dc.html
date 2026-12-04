@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 主页 · 被控中 · 状态</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad spec" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="被控中的状态" style="width: 2080px; height: 2200px">
+  <div class="backdrop" aria-hidden="true"><i class="bk b1"></i><i class="bk b2"></i><i class="bk b3"></i><i class="bk b4"></i><i class="bk b5"></i></div>
+  <div class="spec-grid" style="grid-template-columns: repeat(3, 640px)">
+    <div>
+      <p class="spec-cap">被控提示条 · 鼠标移上去展开本机快捷键</p>
+      <div class="stage " style="width: 640px; height: 220px; padding: 20px 20px 64px; display: grid; place-items: start center"><div class="stack" style="align-items: center"><div class="hbar crit inl " role="status" aria-label="被控提示">
+          <i class="pulse" aria-hidden="true"></i><span>MacBook-Pro 正在控制</span><span class="timer">12:04</span>
+          <span class="sv-sep" aria-hidden="true"></span>
+          <button class="icon-btn" aria-label="暂停对方的键鼠"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5v14M15 5v14"></path></svg></button>
+          <button class="icon-btn" aria-label="聊天"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4Z"></path></svg></button>
+          <button class="icon-btn" aria-label="查看对方的权限" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3"></path></svg></button>
+          <button class="btn danger sm">断开</button>
+        </div><div class="hkeys crit"><span><kbd class="kbd">Ctrl+Alt+F12</kbd>立即断开对方</span><span><kbd class="kbd">Ctrl+Alt+P</kbd>隐私幕布开关</span><span><kbd class="kbd">Ctrl+Alt+F4</kbd>关掉虚拟屏，恢复真实屏幕</span></div></div><div class="hs-task" aria-hidden="true"></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">查看对方权限 · 8 项随时开关 · 对方的键鼠点不到</p>
+      <div class="stage " style="width: 640px; height: 640px; padding: 20px 20px 64px; display: grid; place-items: start center"><div class="stack" style="align-items: center"><div class="hbar crit inl " role="status" aria-label="被控提示">
+          <i class="pulse" aria-hidden="true"></i><span>MacBook-Pro 正在控制</span><span class="timer">12:04</span>
+          <span class="sv-sep" aria-hidden="true"></span>
+          <button class="icon-btn" aria-label="暂停对方的键鼠"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5v14M15 5v14"></path></svg></button>
+          <button class="icon-btn" aria-label="聊天"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4Z"></path></svg></button>
+          <button class="icon-btn" aria-label="查看对方的权限" aria-pressed="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3"></path></svg></button>
+          <button class="btn danger sm">断开</button>
+        </div><div class="perm-panel crit" role="dialog" aria-label="MacBook-Pro 的权限">
+          <div class="pop-h"><span>MacBook-Pro 这次会话的权限</span></div>
+          <p class="pop-foot">改了马上生效</p>
+          <div class="prow"><span>控制</span><button class="switch" role="switch" aria-checked="true" aria-label="控制"></button></div><div class="prow"><span>传文件</span><button class="switch" role="switch" aria-checked="true" aria-label="传文件"></button></div><div class="prow"><span>剪贴板</span><button class="switch" role="switch" aria-checked="true" aria-label="剪贴板"></button></div><div class="prow"><span>声音</span><button class="switch" role="switch" aria-checked="true" aria-label="声音"></button></div><div class="prow"><span>麦克风</span><button class="switch" role="switch" aria-checked="false" aria-label="麦克风"></button></div><div class="prow"><span>隐私幕布</span><button class="switch" role="switch" aria-checked="false" aria-label="隐私幕布"></button></div><div class="prow"><span>端口转发</span><button class="switch" role="switch" aria-checked="false" aria-label="端口转发"></button></div><div class="prow"><span>重启</span><button class="switch" role="switch" aria-checked="false" aria-label="重启"></button></div>
+          <div class="msep"></div>
+          <div class="prow"><span>暂停对方键鼠</span><button class="switch" role="switch" aria-checked="false" aria-label="暂停对方键鼠"></button></div>
+          <div class="msep"></div>
+          <button class="mi" style="color: var(--accent-text); font-weight: 600">信任这台设备…</button>
+        </div></div><div class="hs-task" aria-hidden="true"></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">对方屏蔽了本机键鼠 · 按钮点不了，只认快捷键</p>
+      <div class="stage " style="width: 640px; height: 220px; padding: 20px 20px 64px; display: grid; place-items: start center"><div class="stack" style="align-items: center"><div class="hbar crit inl blocked" role="alert" aria-label="本机键鼠被屏蔽" style="height: auto; width: 440px; padding: 10px 18px; border-radius: 18px; flex-wrap: wrap; justify-content: center; row-gap: 6px">
+          <i class="pulse" aria-hidden="true"></i><span class="bk-t">MacBook-Pro 屏蔽了本机键鼠</span><span class="timer">12:04</span>
+          <span class="muted" style="flex-basis: 100%; text-align: center; font-weight: 400; font-size: 13px">先按 <kbd class="kbd">Ctrl+Alt+Del</kbd> 解除，再按 <kbd class="kbd">Ctrl+Alt+F12</kbd> 断开</span>
+        </div></div><div class="hs-task" aria-hidden="true"></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">隐私幕布打开时 · 本机屏幕全黑</p>
+      <div class="stage" style="width: 640px; height: 360px; background: #050608"><div class="curtain-on" role="status"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.6 5.6c.5-.1.9-.1 1.4-.1 6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.6 3.4M6.6 6.6C3.9 8.4 2.5 12 2.5 12S6 18.5 12 18.5c1.9 0 3.5-.6 4.9-1.5M3 3l18 18M9.9 9.9a3 3 0 0 0 4.2 4.2"></path></svg><span style="color: #E6EAF0; font-weight: 600">隐私幕布已打开</span>
+          <span style="display: flex; gap: 18px; font-size: 13px"><span><kbd class="kbd">Ctrl+Alt+P</kbd> 关掉</span><span><kbd class="kbd">Ctrl+Alt+F12</kbd> 断开对方</span></span></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">隐私幕布 + 本机键鼠被屏蔽 · 多一行</p>
+      <div class="stage" style="width: 640px; height: 360px; background: #050608"><div class="curtain-on" role="status"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.6 5.6c.5-.1.9-.1 1.4-.1 6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.6 3.4M6.6 6.6C3.9 8.4 2.5 12 2.5 12S6 18.5 12 18.5c1.9 0 3.5-.6 4.9-1.5M3 3l18 18M9.9 9.9a3 3 0 0 0 4.2 4.2"></path></svg><span style="color: #E6EAF0; font-weight: 600">隐私幕布已打开</span>
+          <span style="display: flex; gap: 18px; font-size: 13px"><span><kbd class="kbd">Ctrl+Alt+P</kbd> 关掉</span><span><kbd class="kbd">Ctrl+Alt+F12</kbd> 断开对方</span></span><span style="font-size: 13px; color: #F2B8BA">本机键鼠被屏蔽，先按 <kbd class="kbd">Ctrl+Alt+Del</kbd> 解除</span></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">对方发来消息 · 来电 · 通话中</p>
+      <div class="stage " style="width: 640px; height: 360px; padding: 20px 20px 64px; display: grid; place-items: start center"><div class="stack" style="align-items: center"><div class="hbar crit inl " role="status" aria-label="被控提示">
+          <i class="pulse" aria-hidden="true"></i><span>MacBook-Pro 正在控制</span><span class="timer">12:04</span>
+          <span class="sv-sep" aria-hidden="true"></span>
+          <button class="icon-btn" aria-label="暂停对方的键鼠"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5v14M15 5v14"></path></svg></button>
+          <button class="icon-btn" aria-label="聊天"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4Z"></path></svg><span class="badge" aria-label="2 条新消息">2</span></button>
+          <button class="icon-btn" aria-label="查看对方的权限" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3"></path></svg></button>
+          <button class="btn danger sm">断开</button>
+        </div><div class="sv-toast crit inl" role="alertdialog" aria-label="语音通话邀请"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A16 16 0 0 1 4 5a1 1 0 0 1 1-1Z"></path></svg><span><b>MacBook-Pro</b> 邀请你语音通话</span><button class="btn sm danger">拒绝</button><button class="btn sm primary">接听</button></div><div class="hbar crit inl " role="status" aria-label="被控提示">
+          <i class="pulse" aria-hidden="true"></i><span>MacBook-Pro 正在控制</span><span class="timer">12:04</span><span class="rec" style="background: rgba(31, 178, 107, .16); color: var(--ok-text)"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A16 16 0 0 1 4 5a1 1 0 0 1 1-1Z"></path></svg>通话中</span>
+          <span class="sv-sep" aria-hidden="true"></span>
+          <button class="icon-btn" aria-label="暂停对方的键鼠"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5v14M15 5v14"></path></svg></button>
+          <button class="icon-btn" aria-label="聊天"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4Z"></path></svg></button>
+          <button class="icon-btn" aria-label="查看对方的权限" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3"></path></svg></button>
+          <button class="btn danger sm">断开</button>
+        </div></div><div class="hs-task" aria-hidden="true"></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">多个会话 · 每个会话一张卡 <span class="later">功能稍后做</span></p>
+      <div class="stage " style="width: 640px; height: 420px; padding: 20px 20px 64px; display: grid; place-items: start center"><div class="stack" style="align-items: center"><div class="ses-card crit"><span class="hreq-av" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="10" rx="1.5"></rect><path d="M2 19h20"></path></svg></span><b>MacBook-Pro</b><button class="btn sm" style="grid-row: span 2">断开</button>
+          <span style="display: flex; gap: 8px; align-items: center"><span class="ses-type ctl">控制</span><span class="tid">12:04</span></span></div><div class="ses-card crit"><span class="hreq-av" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="10" rx="1.5"></rect><path d="M2 19h20"></path></svg></span><b>iPad-Air</b><button class="btn sm" style="grid-row: span 2">断开</button>
+          <span style="display: flex; gap: 8px; align-items: center"><span class="ses-type ">仅查看</span><span class="tid">03:15</span></span></div><div class="ses-card crit"><span class="hreq-av" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="10" rx="1.5"></rect><path d="M2 19h20"></path></svg></span><b>财务-笔记本</b><button class="btn sm" style="grid-row: span 2">断开</button>
+          <span style="display: flex; gap: 8px; align-items: center"><span class="ses-type ">传文件</span><span class="tid">00:42</span></span></div><div class="ses-card crit"><span class="hreq-av" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="10" rx="1.5"></rect><path d="M2 19h20"></path></svg></span><b>家里的NAS</b><button class="btn sm" style="grid-row: span 2">断开</button>
+          <span style="display: flex; gap: 8px; align-items: center"><span class="ses-type ">端口转发</span><span class="tid">1:02:10</span></span></div></div><div class="hs-task" aria-hidden="true"></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">文件动态 · 对方发来、取走、删除、新建、改名</p>
+      <div class="stage " style="width: 640px; height: 420px; padding: 20px 20px 64px; display: grid; place-items: start center"><div class="stack" style="align-items: center"><div class="fx-log crit" role="log" aria-label="文件动态">
+          <div class="pop-h"><span>MacBook-Pro 的文件操作</span><span class="tid">这次会话</span></div>
+          <div class="fx-row"><span class="fx-act in">发来</span><span class="nm">设计稿_v3.fig → 桌面</span><span class="tid">12.4 MB/s</span></div>
+          <div class="fx-row"><span class="fx-act ">取走</span><span class="nm">D:\财务\报价单.xlsx</span><span class="tid">3.1 MB/s</span></div>
+          <div class="fx-row"><span class="fx-act ">新建</span><span class="nm">桌面\新建文件夹</span><span class="tid">14:06</span></div>
+          <div class="fx-row"><span class="fx-act ">改名</span><span class="nm">草稿.docx → 方案.docx</span><span class="tid">14:05</span></div>
+          <div class="fx-row"><span class="fx-act del">删除</span><span class="nm">桌面\旧日志.zip</span><span class="tid">14:03</span></div>
+        </div></div><div class="hs-task" aria-hidden="true"></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">定时确认 · 只问用临时密码连进来的 · 间隔在高级设置里选（数值待定）· 不答就断开</p>
+      <div class="stage " style="width: 640px; height: 300px; padding: 20px 20px 64px; display: grid; place-items: center"><div class="stack" style="align-items: center"><div class="hreq crit inl" role="alertdialog" aria-label="是否继续允许 MacBook-Pro 控制">
+          <div class="hreq-head"><span class="hreq-av" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="10" rx="1.5"></rect><path d="M2 19h20"></path></svg></span>
+            <div><h2>是否继续允许 MacBook-Pro 控制</h2><p class="hreq-meta"><span>用临时密码连进来 · 已控制 30 分钟</span><span aria-hidden="true">·</span><span>对方的键鼠先停着</span></p></div></div>
+          <div class="hreq-actions"><button class="btn" style="box-shadow: 0 0 0 2px var(--accent)">断开 <span class="count">60</span></button><button class="btn primary">继续允许</button></div>
+        </div></div><div class="hs-task" aria-hidden="true"></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">信任这台设备 · 确认 · 托盘菜单 4 项（「收回权限…」打开权限面板）</p>
+      <div class="stage " style="width: 640px; height: 480px; padding: 20px 20px 64px; display: grid; place-items: start center"><div class="stack" style="align-items: center"><div class="dlg crit" role="alertdialog" aria-label="信任 MacBook-Pro">
+          <div class="dlg-head"><span class="dlg-ic" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6Z"></path></svg></span><div><b>信任 MacBook-Pro？</b></div></div>
+          <p>以后它按设备代码连接本机不用输密码，可以在设备列表里撤销。</p>
+          <div class="sheet-actions"><button class="btn">取消</button><button class="btn primary">信任</button></div>
+        </div><div class="tray-menu crit inl" role="menu" aria-label="托盘菜单" style="width: 260px">
+          <div class="tray-sec"><i class="pulse" aria-hidden="true"></i>MacBook-Pro 正在控制</div>
+          <button class="mi" role="menuitem">查看会话</button>
+          <button class="mi" role="menuitem">信任这台设备…</button>
+          <button class="mi" role="menuitem">收回权限…</button>
+          <div class="msep"></div>
+          <button class="mi danger" role="menuitem">断开当前会话</button>
+        </div></div><div class="hs-task" aria-hidden="true"></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">信任结果（现有文案）</p>
+      <div class="stage " style="width: 640px; height: 420px; padding: 20px 20px 64px; display: grid; place-items: center"><div class="stack" style="align-items: center"><div class="sv-toast crit inl" role="status"><svg class="ic sm ok-c" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg><span>已信任 MacBook-Pro</span></div><div class="sv-toast crit inl" role="status"><svg class="ic sm off-c" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5M12 8h.01"></path></svg><span>现在没有用密码连进来的设备，没有可以信任的</span></div><div class="sv-toast crit inl" role="status"><svg class="ic sm warn-c" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.8 20h18.4Z"></path><path d="M12 10v4.5M12 17.5h.01"></path></svg><span>确认时的那台已经断开，换了别的设备连进来，没有信任新来的这台</span></div><div class="sv-toast crit inl" role="status"><svg class="ic sm warn-c" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.8 20h18.4Z"></path><path d="M12 10v4.5M12 17.5h.01"></path></svg><span>对方的程序太旧，记不住密钥，没法信任它</span></div><div class="sv-toast crit inl" role="status"><svg class="ic sm err-c" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M15 9l-6 6M9 9l6 6"></path></svg><span>设备表没能保存，没有信任成功</span></div></div><div class="hs-task" aria-hidden="true"></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">控制端看到的（现有文案）</p>
+      <div class="stage remote" style="width: 640px; height: 240px; padding: 28px 28px 28px; display: grid; place-items: center"><div class="stack" style="align-items: center"><div class="sv-toast glass inl" data-role="pop" role="status"><span>对方已信任这台设备，下次连接不用密码</span><button class="btn sm">知道了</button></div><div class="sv-toast glass inl" data-role="pop" role="status"><span>对方已信任这台设备，但密钥没能存下来，下次连接还要密码</span><button class="btn sm">知道了</button></div></div></div>
+    </div>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["glass","solid"],"default":"glass","section":"外观"},"$preview":{"width":2080,"height":2200}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      mat: this.props.material ?? 'glass',
+    };
+  }
+}
+</script>
+</body>
+</html>

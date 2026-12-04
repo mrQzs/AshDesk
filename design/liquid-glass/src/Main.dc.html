@@ -61,7 +61,8 @@ a{color:#0063C7}a:hover{color:#0A74DA}
             <span class="kv-label">设备代码</span>
             <div class="kv-row">
               <span class="big-id">482 913 557</span>
-              <button class="icon-btn" aria-label="复制设备代码"><svg class="ic" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path></svg></button>
+              <button class="icon-btn" aria-label="复制设备代码" onClick="{{copyId}}"><svg class="ic" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path></svg></button>
+              <sc-if value="{{tipId}}" hint-placeholder-val="{{ false }}"><span class="tip copy-tip" role="status"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg>设备代码已复制</span></sc-if>
             </div>
           </div>
           <div class="kv">
@@ -76,7 +77,9 @@ a{color:#0063C7}a:hover{color:#0A74DA}
                   <svg class="ic" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"></path><circle cx="12" cy="12" r="3"></circle></svg>
                 </sc-if>
               </button>
+              <button class="icon-btn" aria-label="复制设备代码和密码" onClick="{{copyBoth}}"><svg class="ic" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path></svg></button>
               <button class="icon-btn" aria-label="更换密码" onClick="{{newPw}}"><svg class="ic" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66L20 8.5"></path><path d="M20 3.5v5h-5"></path></svg></button>
+              <sc-if value="{{tipBoth}}" hint-placeholder-val="{{ false }}"><span class="tip copy-tip" role="status"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg>设备代码和密码已复制</span></sc-if>
             </div>
           </div>
           <div class="host-st" role="status">
@@ -126,17 +129,27 @@ a{color:#0063C7}a:hover{color:#0A74DA}
       </div>
 
       <div class="scroll" role="tabpanel" aria-label="{{panelLabel}}">
+        <sc-if value="{{loading}}" hint-placeholder-val="{{ false }}">
+          <ul class="dl content" aria-busy="true" aria-label="正在加载">
+            <sc-for list="{{skelRows}}" as="k" hint-placeholder-count="4">
+              <li class="dl-row" aria-hidden="true"><span class="skel thumb-s"></span><div class="dl-name"><span class="skel" style="width: {{k.w1}}"></span><span class="skel" style="width: 88px; height: 10px; margin-top: 6px"></span></div><span class="skel" style="width: 64px"></span><span></span></li>
+            </sc-for>
+          </ul>
+        </sc-if>
         <sc-if value="{{showList}}" hint-placeholder-val="{{ true }}">
           <ul class="dl content">
             <sc-for list="{{shown}}" as="d" hint-placeholder-count="6">
               <li class="dl-row">
                 <span class="thumb mini {{d.thumbCls}}" aria-hidden="true"></span>
                 <div class="dl-name"><b>{{d.name}}</b><span class="tid">{{d.id}}</span></div>
-                <span class="dl-st {{d.stCls}}"><i class="dot {{d.dot}}" aria-hidden="true"></i>{{d.status}}</span>
+                <span class="dl-st {{d.stCls}}" title="{{d.stTitle}}"><i class="dot {{d.dot}}" aria-hidden="true"></i>{{d.status}}</span>
                 <div class="dl-act">
                   <button class="icon-btn star" aria-pressed="{{d.favAttr}}" aria-label="{{d.favLabel}}" onClick="{{d.toggleFav}}"><svg class="ic" viewBox="0 0 24 24"><path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9Z"></path></svg></button>
-                  <sc-if value="{{d.online}}" hint-placeholder-val="{{ true }}">
-                    <a class="btn sm go" href="Session.dc.html">连接</a>
+                  <sc-if value="{{d.canConnect}}" hint-placeholder-val="{{ true }}">
+                    <button class="btn sm go" aria-label="{{d.connLabel}}" onClick="{{d.connect}}">连接</button>
+                  </sc-if>
+                  <sc-if value="{{d.connecting}}" hint-placeholder-val="{{ false }}">
+                    <a class="btn sm" href="MainConnecting.dc.html" aria-label="{{d.connLabel}}" aria-busy="true" style="gap: 5px; text-decoration: none"><span class="spin sm" aria-hidden="true"></span>连接中</a>
                   </sc-if>
                   <sc-if value="{{d.canWake}}" hint-placeholder-val="{{ false }}">
                     <button class="btn sm"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5 13.5h6L10 21l9-11h-6Z"></path></svg>唤醒</button>
@@ -153,8 +166,11 @@ a{color:#0063C7}a:hover{color:#0A74DA}
                 <div class="thumb {{d.thumbCls}}"></div>
                 <div class="tile-meta">
                   <i class="dot {{d.dot}}" aria-hidden="true"></i><b>{{d.name}}</b>
-                  <sc-if value="{{d.online}}" hint-placeholder-val="{{ true }}">
-                    <a class="btn sm go" href="Session.dc.html">连接</a>
+                  <sc-if value="{{d.canConnect}}" hint-placeholder-val="{{ true }}">
+                    <button class="btn sm go" aria-label="{{d.connLabel}}" onClick="{{d.connect}}">连接</button>
+                  </sc-if>
+                  <sc-if value="{{d.connecting}}" hint-placeholder-val="{{ false }}">
+                    <a class="btn sm" href="MainConnecting.dc.html" aria-label="{{d.connLabel}}" aria-busy="true" style="gap: 5px; text-decoration: none"><span class="spin sm" aria-hidden="true"></span>连接中</a>
                   </sc-if>
                   <sc-if value="{{d.canWake}}" hint-placeholder-val="{{ false }}">
                     <button class="btn sm">唤醒</button>
@@ -172,15 +188,14 @@ a{color:#0063C7}a:hover{color:#0A74DA}
   </div>
 </section>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["glass","solid"],"default":"glass","section":"外观"},"$preview":{"width":1120,"height":740}}'>
-const PW_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["glass","solid"],"default":"glass","section":"外观"},"list":{"editor":"enum","options":["ready","loading","probing","unknown"],"default":"ready","section":"演示"},"$preview":{"width":1120,"height":740}}'>
 class Component extends DCLogic {
   componentDidMount() {
     this.unsubscribe = window.AshDeskStore.subscribe(() => this.forceUpdate());
   }
   componentWillUnmount() {
     if (this.unsubscribe) this.unsubscribe();
+    clearTimeout(this.tipTimer);
   }
   renderVals() {
     const s = this.state || {};
@@ -188,10 +203,19 @@ class Component extends DCLogic {
     const view = s.view ?? 'list';
     const q = s.q ?? '';
     const store = window.AshDeskStore;
-    const { favs, removed } = store.read();
-    const pw = s.pw ?? 'K7Q2ZP';
+    const { favs, removed, allow } = store.read();
+    // ready: statuses known. loading: the list itself isn't back yet. probing: names are there, presence isn't.
+    // unknown: the signal server didn't answer, so nobody's presence is known — never shown as offline.
+    const list = this.props.list ?? 'ready';
+    const tip = s.tip ?? null;
+    const flash = (which) => {
+      clearTimeout(this.tipTimer);
+      this.tipTimer = setTimeout(() => this.setState({ tip: null }), 2000);
+      this.setState({ tip: which });
+    };
+    // One-time passwords are 8 digits in groups of four; the app treats anything else as a fixed password.
+    const pw = s.pw ?? '4829 1735';
     const pwShown = s.pwShown ?? true;
-    const allow = s.allow ?? true;
     const route = s.route ?? '自动';
     const viewOnly = !!s.viewOnly;
 
@@ -200,17 +224,32 @@ class Component extends DCLogic {
       .filter((d) => !removed[d.key])
       .filter((d) => tab === 'recent' || favs[d.key])
       .filter((d) => !needle || d.name.toLowerCase().includes(needle) || d.id.replace(/\s+/g, '').includes(needle))
-      .map((d) => ({
+      .map((d) => {
+        // Direct vs relay isn't known until a real connection, so the list only says 在线 (待定).
+        const st = list === 'probing' ? ['probe', '查询中', '', '正在查询在线状态']
+          : list === 'unknown' ? ['unk', '状态未知', '', '没连上信令服务器，暂时不知道对方在不在线']
+          : d.busy ? ['busy', '正在被控', '', '有人正在控制这台设备']
+          : d.online ? ['ok', '在线', '', '']
+          : ['off', '离线 · ' + d.last, 'muted', ''];
+        const reachable = d.online || list !== 'ready';
+        return {
         ...d,
-        thumbCls: d.online ? d.thumb : d.thumb + ' off',
-        dot: d.online ? 'ok' : 'off',
-        stCls: d.online ? '' : 'muted',
-        status: d.online ? '在线 · ' + d.path : '离线 · ' + d.last,
-        canWake: !d.online && !!d.wake,
+        thumbCls: d.online || list !== 'ready' ? d.thumb : d.thumb + ' off',
+        dot: st[0],
+        status: st[1],
+        stCls: st[2],
+        stTitle: st[3],
+        canConnect: reachable && s.connecting !== d.key,
+        connecting: s.connecting === d.key,
+        connLabel: (s.connecting === d.key ? '正在连接 ' : '连接 ') + d.name,
+        connect: () => this.setState({ connecting: d.key }),
+        online: reachable,
+        canWake: list === 'ready' && !d.online && !!d.mac && !!d.wakeOk,
         favAttr: String(!!favs[d.key]),
         favLabel: (favs[d.key] ? '取消收藏 ' : '收藏 ') + d.name,
         toggleFav: () => store.write({ favs: { ...favs, [d.key]: !favs[d.key] } }),
-      }));
+      };
+      });
 
     return {
       theme: (this.props.dark ?? false) ? 'dark' : 'light',
@@ -220,15 +259,20 @@ class Component extends DCLogic {
       allowAttr: String(allow),
       allowOn: allow,
       hostDot: allow ? 'ok' : 'off',
-      hostText: allow ? '主机运行中' : '已停止，别人连不进来',
-      toggleAllow: () => this.setState({ allow: !allow }),
+      hostText: allow ? '主机运行中' : '已关闭远程控制，别人连不进来',
+      // Same switch as the tray's 允许远程控制.
+      toggleAllow: () => store.write({ allow: !allow }),
+      tipId: tip === 'id',
+      tipBoth: tip === 'both',
+      copyId: () => flash('id'),
+      copyBoth: () => flash('both'),
       pwShown,
       pwHidden: !pwShown,
-      pwText: pwShown ? pw : '••••••',
+      pwText: pwShown ? pw : '•••• ••••',
       pwLabel: pwShown ? '隐藏密码' : '显示密码',
       togglePw: () => this.setState({ pwShown: !pwShown }),
       newPw: () => this.setState({
-        pw: Array.from({ length: 6 }, () => PW_CHARS[Math.floor(Math.random() * PW_CHARS.length)]).join(''),
+        pw: Array.from({ length: 8 }, () => Math.floor(Math.random() * 10)).join('').replace(/^(\d{4})(\d{4})$/, '$1 $2'),
       }),
       routes: ['自动', '仅直连', '仅中转'].map((label) => ({
         label,
@@ -249,9 +293,11 @@ class Component extends DCLogic {
       toList: () => this.setState({ view: 'list' }),
       toGrid: () => this.setState({ view: 'grid' }),
       shown,
-      showList: view === 'list' && shown.length > 0,
-      showGrid: view === 'grid' && shown.length > 0,
-      isEmpty: shown.length === 0,
+      loading: list === 'loading',
+      skelRows: ['46%', '58%', '40%', '52%'].map((w1) => ({ w1 })),
+      showList: list !== 'loading' && view === 'list' && shown.length > 0,
+      showGrid: list !== 'loading' && view === 'grid' && shown.length > 0,
+      isEmpty: list !== 'loading' && shown.length === 0,
       emptyText: needle ? '没有匹配的设备' : '还没有收藏的设备',
     };
   }

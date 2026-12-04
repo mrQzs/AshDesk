@@ -29,48 +29,90 @@ a{color:#0063C7}a:hover{color:#0A74DA}
         </div>
       </div>
       <div class="f">
-        <span class="kv-label">允许对方</span>
-        <div class="perms" role="group" aria-label="授予的权限">
-          <sc-for list="{{perms}}" as="p" hint-placeholder-count="4">
-            <button class="chip-t" aria-pressed="{{p.on}}" onClick="{{p.toggle}}">{{p.label}}</button>
-          </sc-for>
+        <span class="kv-label" id="rq-p">允许对方</span>
+        <div class="seg flat full" role="radiogroup" aria-labelledby="rq-p">
+          <sc-for list="{{presets}}" as="o" hint-placeholder-count="3"><button role="radio" aria-checked="{{o.checked}}" onClick="{{o.pick}}">{{o.label}}</button></sc-for>
         </div>
+        <button class="xp" aria-expanded="{{xpAttr}}" onClick="{{toggleXp}}">{{summary}} · {{xpLabel}}<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
+        <sc-if value="{{xp}}" hint-placeholder-val="{{ false }}">
+          <div class="perm-grid" role="group" aria-label="权限">
+            <sc-for list="{{perms}}" as="p" hint-placeholder-count="8">
+              <label><input type="checkbox" checked="{{p.on}}" onChange="{{p.toggle}}">{{p.label}}</label>
+            </sc-for>
+          </div>
+        </sc-if>
       </div>
       <p class="fraud" id="rq-w"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.8 20h18.4Z"></path><path d="M12 10v4.5M12 17.5h.01"></path></svg>对方自称客服、银行、公安，或让你转账、退款时，请直接拒绝。正规机构不会要求远程控制你的电脑。</p>
-      <label class="chk"><input type="checkbox">信任这台设备，以后按这些权限直接连</label>
+      <label class="chk"><input type="checkbox">信任这台设备，以后不用输密码，按这些权限连</label>
       <div class="hreq-actions">
-        <button class="btn" onClick="{{reject}}">拒绝 <span class="count">30</span></button>
-        <a class="btn primary" href="HostActive.dc.html" style="text-decoration: none">接受</a>
+        <button class="btn" style="box-shadow: 0 0 0 2px var(--accent)" onClick="{{reject}}">拒绝 <span class="count">{{left}}</span></button>
+        <sc-if value="{{locked}}" hint-placeholder-val="{{ true }}">
+          <button class="btn primary" disabled aria-label="接受，{{lock}} 秒后可点">接受 <span class="lock">({{lock}})</span></button>
+        </sc-if>
+        <sc-if value="{{unlocked}}" hint-placeholder-val="{{ false }}">
+          <a class="btn primary" href="HostActive.dc.html" style="text-decoration: none">接受</a>
+        </sc-if>
       </div>
     </div>
   </sc-if>
 
   <sc-if value="{{rejected}}" hint-placeholder-val="{{ false }}">
     <div class="sv-toast crit" role="status" style="bottom: 68px">
-      <span>已拒绝 MacBook-Pro 的请求，已记入连接记录</span>
+      <span>{{rejectText}}</span>
       <button class="btn sm" onClick="{{undo}}">返回</button>
     </div>
   </sc-if>
 </section>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["solid","frost","glass","dispersion"],"default":"glass","section":"外观"},"$preview":{"width":1280,"height":800}}'>
-const PERMS = [['ctl', '控制'], ['file', '文件'], ['clip', '剪贴板'], ['snd', '声音']];
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["solid","frost","glass"],"default":"glass","section":"外观"},"$preview":{"width":1280,"height":800}}'>
+const PERMS = ['控制', '传文件', '剪贴板', '声音', '麦克风', '隐私幕布', '端口转发', '重启'];
+// Example of 高级设置 → 「新设备的默认权限」; a first-time device starts from it.
+const NEW_DEVICE = ['控制', '剪贴板', '声音'];
+const LOCK = 5;
+const TIMEOUT = 30;
 
 class Component extends DCLogic {
+  componentDidMount() {
+    this.setState({ start: Date.now() });
+    this.tick = setInterval(() => this.setState({ now: Date.now() }), 1000);
+  }
+  componentWillUnmount() {
+    clearInterval(this.tick);
+  }
   renderVals() {
     const s = this.state || {};
-    // A first-time device gets the cautious defaults: control and clipboard, no files.
-    const granted = s.granted ?? { ctl: true, file: false, clip: true, snd: true };
-    const rejected = !!s.rejected;
+    const set = (patch) => this.setState(patch);
+    const on = s.on ?? NEW_DEVICE;
+    const preset = on.length === PERMS.length ? 'full' : on.length === 0 ? 'view' : 'custom';
+    const elapsed = s.start ? Math.floor(((s.now ?? s.start) - s.start) / 1000) : 0;
+    // Nobody answering counts as a refusal.
+    const rejected = s.rejected ?? (elapsed >= TIMEOUT ? 'timeout' : null);
+    const lock = Math.max(0, LOCK - elapsed);
+    const xp = s.xp ?? false;
     return {
       theme: (this.props.dark ?? false) ? 'dark' : 'light',
       mat: this.props.material ?? 'glass',
       pending: !rejected,
-      rejected,
-      reject: () => this.setState({ rejected: true }),
-      undo: () => this.setState({ rejected: false }),
-      perms: PERMS.map(([k, label]) => ({
-        label, on: String(!!granted[k]), toggle: () => this.setState({ granted: { ...granted, [k]: !granted[k] } }),
+      rejected: !!rejected,
+      rejectText: rejected === 'timeout' ? TIMEOUT + ' 秒没有回应，已自动拒绝 MacBook-Pro 的请求' : '已拒绝 MacBook-Pro 的请求，已记入连接记录',
+      reject: () => set({ rejected: 'user' }),
+      undo: () => set({ rejected: null, start: Date.now(), now: Date.now() }),
+      left: Math.max(0, TIMEOUT - elapsed),
+      lock,
+      locked: lock > 0,
+      unlocked: lock === 0,
+      presets: [['full', '完全访问', PERMS], ['view', '仅看画面', []], ['custom', '自定义', null]].map(([id, label, set_]) => ({
+        label, checked: String(id === preset),
+        pick: () => set(set_ ? { on: set_ } : { on: preset === 'custom' ? on : NEW_DEVICE, xp: true }),
+      })),
+      summary: preset === 'full' ? '8 项全开' : preset === 'view' ? '只看画面' : PERMS.filter((p) => on.includes(p)).join('、'),
+      xp,
+      xpAttr: String(xp),
+      xpLabel: xp ? '收起' : '展开 8 项',
+      toggleXp: () => set({ xp: !xp }),
+      perms: PERMS.map((label) => ({
+        label, on: on.includes(label),
+        toggle: () => set({ on: on.includes(label) ? on.filter((p) => p !== label) : [...on, label] }),
       })),
     };
   }

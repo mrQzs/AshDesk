@@ -54,11 +54,11 @@ a{color:#0063C7}a:hover{color:#0A74DA}
 
           <sc-if value="{{isLogin}}" hint-placeholder-val="{{ true }}">
             <form class="f" style="gap: 14px; margin: 0" aria-label="登录">
-              <div class="f"><label for="li-user">邮箱或手机号</label><input id="li-user" class="f-in" autocomplete="username" spellcheck="false"></div>
+              <div class="f"><label for="li-user">邮箱</label><input id="li-user" class="f-in" type="email" autocomplete="username" spellcheck="false"></div>
               <div class="f"><label for="li-pw">密码</label><input id="li-pw" class="f-in" type="password" autocomplete="current-password"></div>
               <div class="f-line">
                 <label class="chk"><input type="checkbox" checked>保持登录</label>
-                <a href="#">忘记密码？</a>
+                <a href="AccountStates.dc.html">忘记密码？</a>
               </div>
               <a class="btn primary" href="AccountSync.dc.html">登录</a>
             </form>
@@ -66,7 +66,7 @@ a{color:#0063C7}a:hover{color:#0A74DA}
 
           <sc-if value="{{isReg}}" hint-placeholder-val="{{ false }}">
             <form class="f" style="gap: 14px; margin: 0" aria-label="注册">
-              <div class="f"><label for="rg-user">邮箱或手机号</label><input id="rg-user" class="f-in" autocomplete="username" spellcheck="false"></div>
+              <div class="f"><label for="rg-user">邮箱</label><input id="rg-user" class="f-in" type="email" autocomplete="username" spellcheck="false"></div>
               <div class="f"><label for="rg-code">验证码</label>
                 <div class="f-row">
                   <input id="rg-code" class="f-in" inputmode="numeric" maxlength="6" autocomplete="one-time-code">

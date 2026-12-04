@@ -50,21 +50,44 @@ a{color:#0063C7}a:hover{color:#0A74DA}
           <button role="tab" aria-selected="{{sel.quality}}" onClick="{{go.quality}}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17a8 8 0 1 1 16 0"></path><path d="m12 17 4-5"></path></svg>画质</button>
           <button role="tab" aria-selected="{{sel.audio}}" onClick="{{go.audio}}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4Z"></path><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"></path></svg>音频</button>
           <button role="tab" aria-selected="{{sel.look}}" onClick="{{go.look}}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.8 0-1.3-1.3-1.7-1.3-2.9 0-1 .8-1.6 1.8-1.6h2.2A4.5 4.5 0 0 0 21 10.3C21 6.2 17 3 12 3Z"></path><path d="M7.5 11h.01M10 7.5h.01M14.5 7.5h.01"></path></svg>外观</button>
+          <button role="tab" aria-selected="{{sel.keys}}" onClick="{{go.keys}}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2"></rect><path d="M6 10h.01M9 10h.01M12 10h.01M15 10h.01M18 10h.01M7 14h10"></path></svg>快捷键</button>
+          <button role="tab" aria-selected="{{sel.about}}" onClick="{{go.about}}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 11v5M12 8h.01"></path></svg>关于</button>
         </div>
 
         <div class="panel content scroll" role="tabpanel">
           <sc-if value="{{is.quality}}" hint-placeholder-val="{{ true }}">
             <section aria-label="画质">
               <h2 class="sg-title">被控时（别人连我）</h2>
-              <div class="srow"><span>帧率上限</span><div class="seg flat" role="radiogroup" aria-label="帧率上限"><button role="radio" aria-checked="false">60</button><button role="radio" aria-checked="true">120</button><button role="radio" aria-checked="false">144</button></div></div>
-              <div class="srow"><label for="br">码率上限</label><span class="range"><input id="br" type="range" min="5" max="80" value="40"><output for="br">40 Mb/s</output></span></div>
+              <div class="srow"><span id="fps-l">帧率上限</span><span class="row-btns"><div class="seg flat" role="radiogroup" aria-labelledby="fps-l"><sc-for list="{{fpsOpts}}" as="o" hint-placeholder-count="3"><button role="radio" aria-checked="{{o.checked}}" onClick="{{o.pick}}">{{o.label}}</button></sc-for></div><sc-if value="{{fpsCustomOn}}" hint-placeholder-val="{{ false }}"><input class="field narrow {{fpsCls}}" style="min-width: 0; width: 72px" aria-label="自定义帧率，30 到 144" aria-invalid="{{fpsBad}}" inputmode="numeric" value="{{fpsCustomVal}}" onChange="{{onFpsCustom}}"></sc-if></span></div>
+              <sc-if value="{{fpsErr}}" hint-placeholder-val="{{ false }}">
+                <p class="field-err" role="alert" style="justify-content: flex-end; margin: -6px 0 8px"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 8v5M12 16h.01"></path></svg>帧率要在 30～144 之间</p>
+              </sc-if>
+              <div class="srow"><label for="br">码率上限</label><span class="range"><input id="br" type="range" min="5" max="100" step="1" value="{{br}}" onChange="{{onBr}}" onInput="{{onBr}}"><output for="br">{{br}} Mb/s</output></span></div>
               <div class="srow"><span class="srow-l"><span id="tt-l">文字无损清晰</span><small>文字单独走无损编码，代码、表格、网页上的字不发虚</small></span><button class="switch" role="switch" aria-checked="{{textTilesAttr}}" aria-labelledby="tt-l" onClick="{{toggleTextTiles}}"></button></div>
-              <div class="srow"><span class="srow-l"><span>画面来源</span><small>默认用虚拟屏；这台电脑接着显示器时改用真实屏幕</small></span><span class="st-chip"><i class="dot ok" aria-hidden="true"></i>现在：真实屏幕</span></div>
+              <div class="srow" style="padding: {{vd.pad}}"><span class="srow-l"><span>画面来源</span><small>默认用虚拟屏；这台电脑接着显示器时改用真实屏幕<sc-if value="{{vd.virtual}}" hint-placeholder-val="{{ false }}"><br>用虚拟屏时，这台电脑的屏幕会关掉，会话结束后恢复。按 <kbd class="kbd">Ctrl+Alt+F4</kbd> 随时恢复</sc-if></small></span>
+                <sc-if value="{{vd.busy}}" hint-placeholder-val="{{ false }}"><span class="st-chip"><span class="spin sm" aria-hidden="true"></span>正在安装驱动…</span></sc-if>
+                <sc-if value="{{vd.idle}}" hint-placeholder-val="{{ true }}"><span class="st-chip {{vd.chipCls}}"><i class="dot {{vd.dot}}" aria-hidden="true"></i>{{vd.chip}}</span></sc-if>
+              </div>
+              <sc-if value="{{vd.note}}" hint-placeholder-val="{{ false }}">
+                <p class="srow-note {{vd.noteCls}}" role="status" style="margin: -4px 0 12px"><sc-if value="{{vd.ic.info}}" hint-placeholder-val="{{ false }}"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5M12 8h.01"></path></svg></sc-if><sc-if value="{{vd.ic.err}}" hint-placeholder-val="{{ false }}"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M15 9l-6 6M9 9l6 6"></path></svg></sc-if><sc-if value="{{vd.ic.warn}}" hint-placeholder-val="{{ false }}"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.8 20h18.4Z"></path><path d="M12 10v4.5M12 17.5h.01"></path></svg></sc-if><sc-if value="{{vd.ic.check}}" hint-placeholder-val="{{ false }}"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg></sc-if><span class="grow">{{vd.text}}<sc-if value="{{vd.selfSigned}}" hint-placeholder-val="{{ false }}"><br><span style="font-weight: 400">驱动是开发版自签的，安装时会把它的签名证书加进本机信任的证书。</span></sc-if></span>
+                  <sc-if value="{{vd.install}}" hint-placeholder-val="{{ false }}"><button class="btn sm" onClick="{{vdInstall}}"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6Z"></path></svg>安装</button></sc-if>
+                  <sc-if value="{{vd.failed}}" hint-placeholder-val="{{ false }}"><button class="btn sm">看原因</button><button class="btn sm" onClick="{{vdInstall}}">重试</button></sc-if>
+                  <sc-if value="{{vd.admin}}" hint-placeholder-val="{{ false }}"><button class="btn sm"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6Z"></path></svg>以管理员身份重启</button></sc-if>
+                </p>
+              </sc-if>
               <div class="srow"><span class="srow-l"><span id="vdf-l">允许对方强制用虚拟屏</span><small>开着时，对方能在会话里改用虚拟屏，即使这台电脑接着显示器</small></span><button class="switch" role="switch" aria-checked="true" aria-labelledby="vdf-l"></button></div>
-              <p class="sg-note">被控时的设置在下次启动主机时生效；有人连着时修改会先询问</p>
+              <sc-if value="{{svcNote}}" hint-placeholder-val="{{ false }}">
+                <p class="srow-note info" style="margin: 8px 0 10px"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 11v5M12 8h.01"></path></svg>主机由系统服务运行，被控时的设置重装系统服务后才生效</p>
+              </sc-if>
+              <sc-if value="{{plainNote}}" hint-placeholder-val="{{ true }}">
+                <p class="sg-note">被控时的设置在下次启动主机时生效；有人连着时修改会先询问</p>
+              </sc-if>
               <h2 class="sg-title">控制别人时</h2>
-              <div class="srow"><span>画质预设</span><div class="seg flat" role="radiogroup" aria-label="画质预设"><button role="radio" aria-checked="false">清晰</button><button role="radio" aria-checked="true">均衡</button><button role="radio" aria-checked="false">流畅</button></div></div>
-              <div class="srow"><span class="srow-l"><span id="mt-l">省流</span><small>用手机热点时降低码率</small></span><button class="switch" role="switch" aria-checked="false" aria-labelledby="mt-l"></button></div>
+              <div class="srow"><span id="pq-l">画质预设</span><div class="seg flat" role="radiogroup" aria-labelledby="pq-l"><sc-for list="{{presets}}" as="o" hint-placeholder-count="3"><button role="radio" aria-checked="{{o.checked}}" onClick="{{o.pick}}">{{o.label}}</button></sc-for></div></div>
+              <p class="sg-note" style="margin-top: 0">{{presetNote}}</p>
+              <div class="srow"><span class="srow-l"><span id="mt-l">省流</span><small>用手机热点时降低码率</small></span><button class="switch" role="switch" aria-checked="{{saverAttr}}" aria-labelledby="mt-l" onClick="{{toggleSaver}}"></button></div>
+              <div class="srow"><span>截图保存到</span><span class="row-btns"><span class="tid">图片\AshDesk</span><button class="btn sm" aria-label="更改截图保存位置">更改</button></span></div>
+              <div class="srow"><span>录像保存到</span><span class="row-btns"><span class="tid">视频\AshDesk</span><button class="btn sm" aria-label="更改录像保存位置">更改</button></span></div>
             </section>
           </sc-if>
           <sc-if value="{{is.audio}}" hint-placeholder-val="{{ false }}">
@@ -93,25 +116,231 @@ a{color:#0063C7}a:hover{color:#0A74DA}
               <div class="srow"><span>减少动态效果</span><button class="switch" role="switch" aria-checked="false" aria-label="减少动态效果"></button></div>
             </section>
           </sc-if>
+          <sc-if value="{{is.keys}}" hint-placeholder-val="{{ false }}">
+            <section aria-label="快捷键">
+              <sc-for list="{{keyGroups}}" as="g" hint-placeholder-count="6">
+                <sc-if value="{{g.head}}" hint-placeholder-val="{{ true }}"><h2 class="sg-title">{{g.headText}}</h2></sc-if>
+                <sc-if value="{{g.sub}}" hint-placeholder-val="{{ true }}"><h3 class="key-sub">{{g.title}}</h3></sc-if>
+                <sc-for list="{{g.rows}}" as="r" hint-placeholder-count="4">
+                  <div class="srow key-row">
+                    <span class="srow-l"><span>{{r.label}}</span><sc-if value="{{r.busy}}" hint-placeholder-val="{{ false }}"><small class="busy">被其他程序占用，现在不起作用</small></sc-if></span>
+                    <span class="row-btns" style="gap: 4px">
+                      <sc-if value="{{r.changed}}" hint-placeholder-val="{{ false }}"><button class="icon-btn" aria-label="{{r.label}}：恢复默认" title="恢复默认（{{r.def}}）" onClick="{{r.reset}}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.34-5.66L4 8.5"></path><path d="M4 3.5v5h5"></path></svg></button></sc-if>
+                      <button class="key-btn {{r.cls}}" aria-label="{{r.label}}：{{r.text}}，点一下更改" onClick="{{r.rec}}" onKeyDown="{{r.onKey}}" onKeyUp="{{r.onKeyUp}}" onWheel="{{r.onWheel}}" onMouseDown="{{r.onMouse}}" onBlur="{{r.cancel}}">{{r.text}}</button>
+                      <sc-if value="{{r.clearable}}" hint-placeholder-val="{{ true }}"><button class="icon-btn" aria-label="{{r.label}}：清空" title="清空" onClick="{{r.clear}}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></sc-if>
+                      <sc-if value="{{r.locked}}" hint-placeholder-val="{{ false }}"><button class="icon-btn" aria-disabled="true" aria-label="{{r.label}}：不能清空，要靠它拿回自己的电脑" title="不能清空：要靠它拿回自己的电脑"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></sc-if>
+                      <sc-if value="{{r.blank}}" hint-placeholder-val="{{ false }}"><span class="key-slot" aria-hidden="true"></span></sc-if>
+                    </span>
+                  </div>
+                  <sc-if value="{{r.err}}" hint-placeholder-val="{{ false }}">
+                    <p class="srow-note err" role="alert" style="margin: -4px 0 10px"><span class="grow">{{r.errText}}</span><sc-if value="{{r.canTake}}" hint-placeholder-val="{{ false }}"><button class="btn sm" onClick="{{r.take}}">改用到这里</button></sc-if></p>
+                  </sc-if>
+                </sc-for>
+              </sc-for>
+              <div class="srow" style="justify-content: flex-end"><button class="btn" disabled="{{noneChanged}}" onClick="{{askResetAll}}">全部恢复默认</button></div>
+            </section>
+          </sc-if>
+          <sc-if value="{{is.about}}" hint-placeholder-val="{{ false }}">
+            <section aria-label="关于">
+              <div class="srow"><span class="srow-l"><span>AshDesk 1.4.2</span><small>{{checkNote}}</small></span><button class="btn" disabled="{{checking}}" onClick="{{checkNow}}">{{checkBtn}}</button></div>
+              <div class="srow"><span class="srow-l"><span id="au-l">自动检查更新</span><small>关着时，只有点「检查更新」才会联网</small></span><button class="switch" role="switch" aria-checked="{{autoAttr}}" aria-labelledby="au-l" onClick="{{toggleAuto}}"></button></div>
+              <div class="srow"><span class="srow-l"><span id="as-l">会话结束后自动更新</span><small>更新不会在会话中途安装</small></span><button class="switch" role="switch" aria-checked="{{afterAttr}}" aria-labelledby="as-l" onClick="{{toggleAfter}}"></button></div>
+            </section>
+          </sc-if>
         </div>
       </div>
     </section>
   </div>
+  <sc-if value="{{resetAsk}}" hint-placeholder-val="{{ false }}">
+    <div class="overlay">
+      <div class="sheet glass" data-role="pop" role="alertdialog" aria-modal="true" aria-labelledby="ra-h" aria-describedby="ra-d">
+        <h2 id="ra-h" class="cf-title">全部恢复默认？</h2>
+        <p id="ra-d" class="cf-body">改过的 {{changedCount}} 个快捷键都换回默认键。</p>
+        <div class="sheet-actions"><button class="btn" onClick="{{cancelResetAll}}">取消</button><button class="btn primary" onClick="{{doResetAll}}">恢复默认</button></div>
+      </div>
+    </div>
+  </sc-if>
 </section>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["solid","frost","glass","dispersion"],"default":"glass","section":"外观"},"$preview":{"width":1120,"height":740}}'>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["solid","frost","glass","dispersion"],"default":"glass","section":"外观"},"section":{"editor":"enum","options":["quality","audio","look","keys","about"],"default":"quality","section":"演示"},"service":{"editor":"boolean","default":false,"section":"演示"},"screen":{"editor":"enum","options":["real","virtual","missing","missingDev","installing","failed","noAdmin","notStarted","ready","noCapture"],"default":"real","section":"演示"},"os":{"editor":"enum","options":["win","mac"],"default":"win","section":"演示"},"keyBusy":{"editor":"boolean","default":false,"section":"演示"},"$preview":{"width":1120,"height":740}}'>
+const PRESET_NOTE = {
+  clear: '画质优先，网速不够时帧率先降',
+  balanced: '画质和帧率兼顾',
+  smooth: '帧率优先，网速不够时画质先降',
+};
+
+// DS-41: every shortcut is the user's to assign. [id, action, Windows default, Mac default, options]
+// Rows with `digits` keep their numbers; only the modifiers in front change.
+// `keep` rows can be changed but never cleared: they are how the user gets their computer back.
+const KEY_GROUPS = [
+  { head: '控制别人时', title: '画面', rows: [
+    ['full', '全屏', 'Ctrl+Alt+F', '⌃⌥F'],
+    ['bar', '全屏时隐藏或找回工具栏', 'Ctrl+Alt+H', '⌃⌥H'],
+    ['stats', '显示或隐藏统计浮层', 'Ctrl+Alt+S', '⌃⌥S'],
+    ['focus', '把焦点移到工具栏（Esc 回到画面）', 'Ctrl+Alt+T', '⌃⌥T'],
+    ['preset', '画质：清晰 / 均衡 / 流畅', 'Ctrl+Alt+Shift+', '⌃⌥⇧', { digits: '1 / 2 / 3', n: 3 }],
+    ['zoom', '放大或缩小画面', 'Ctrl+Alt+滚轮', '⌃⌥滚轮', { mouse: '滚轮' }],
+    ['zoomReset', '画面恢复原来的大小', 'Ctrl+Alt+按下滚轮', '⌃⌥按下滚轮', { mouse: '按下滚轮' }],
+  ] },
+  { title: '显示器', rows: [
+    ['mon', '切到对方第 N 块显示器', 'Ctrl+Alt+', '⌃⌥', { digits: '1…9', n: 9 }],
+    ['nextMon', '换到对方的下一块显示器', 'Ctrl+Alt+D', '⌃⌥D'],
+  ] },
+  { title: '标签', rows: [
+    ['prevTab', '上一个标签', 'Ctrl+Alt+PageUp', '⌃⌥PageUp'],
+    ['nextTab', '下一个标签', 'Ctrl+Alt+PageDown', '⌃⌥PageDown'],
+  ] },
+  { title: '键盘和鼠标', rows: [
+    ['toggle', '切换按键去向', '右 Ctrl', '右 ⌘', { single: true }],
+    ['cad', '发送 Ctrl+Alt+Del', 'Ctrl+Alt+End', '⌃⌥End'],
+    ['mouse', '游戏模式下放开或锁回鼠标', 'Ctrl+Alt+Shift+M', '⌃⌥⇧M'],
+    ['files', '取回对方复制的文件', null, '⌃⌥V'],
+  ] },
+  { title: '声音和网络', rows: [
+    ['mic', '麦克风静音或恢复', 'Ctrl+Alt+Shift+V', '⌃⌥⇧V'],
+    ['saver', '打开或关闭省流', 'Ctrl+Alt+M', '⌃⌥M'],
+  ] },
+  // A Mac can only control others for now, so it has no 被控时 group.
+  { head: '被控时', host: true, rows: [
+    ['kill', '立即断开对方', 'Ctrl+Alt+F12', null, { keep: true }],
+    ['curtain', '开关隐私幕布', 'Ctrl+Alt+P', null],
+    ['real', '恢复真实屏幕', 'Ctrl+Alt+F4', null, { keep: true }],
+  ] },
+];
+const RESERVED = {
+  win: ['Ctrl+Alt+Del', 'Ctrl+Shift+Esc', 'Ctrl+Esc', 'Alt+Tab', 'Alt+Esc', 'Alt+F4'],
+  mac: ['⌘Q', '⌘Tab', '⌘Space', '⌥⌘Esc', '⌃⌘Q', '⌃⌘F'],
+};
+const MOD_KEYS = ['Control', 'Alt', 'Shift', 'Meta', 'AltGraph'];
+
+// 画面来源 states, same as 基础设置 · 画面来源. Exit code 1603 is an example.
+const VD = {
+  real: { chip: '现在：真实屏幕' },
+  virtual: { chip: '现在：虚拟屏', chipCls: 'ok' },
+  missing: { note: 'info', text: '虚拟屏驱动还没有安装，现在安装？', install: true },
+  missingDev: { note: 'info', text: '虚拟屏驱动还没有安装，现在安装？', install: true, selfSigned: true },
+  installing: {},
+  failed: { note: 'err', text: '驱动安装失败（退出码 1603）', failed: true },
+  noAdmin: { note: '', icon: 'warn', text: '虚拟屏要以管理员身份运行 AshDesk 才能使用', admin: true },
+  notStarted: { note: '', icon: 'warn', text: '虚拟屏驱动已安装，但设备还没启动（可能需要重启电脑）。启动后会自动用上，不用重新安装' },
+  ready: { note: 'ok', icon: 'check', text: '驱动已安装，下次有人连进来时用虚拟屏' },
+  noCapture: { chip: '没有上线', chipCls: 'err', dot: 'err', note: 'err', text: '这个会话里采不到屏幕，本机没有上线。远程桌面会话里会这样；主机由系统服务运行时不受影响' },
+};
+
 class Component extends DCLogic {
+  componentWillUnmount() {
+    clearTimeout(this.checkTimer);
+    clearTimeout(this.vdTimer);
+  }
   renderVals() {
     const s = this.state || {};
     const set = (patch) => this.setState(patch);
-    const sec = s.sec ?? 'quality';
+    // 「全部快捷键…」 → 「更改…」 lands here on the 快捷键 tab.
+    const sec = s.sec ?? ((typeof location !== 'undefined' && location.hash === '#keys') ? 'keys' : (this.props.section ?? 'quality'));
+    const fps = s.fps ?? '120';
+    const br = s.br ?? 40;
+    const fpsVal = s.fpsVal ?? '30';
+    const fpsBad = !(Number(fpsVal) >= 30 && Number(fpsVal) <= 144);
+    const preset = s.preset ?? 'balanced';
+    const saver = !!s.saver;
+    const check = s.check ?? 'idle';
+    const auto = !!s.auto;
+    const after = s.after ?? true;
     // 跟随系统 renders as light in the canvas; the app follows the OS setting.
     const themeChoice = s.themeChoice ?? ((this.props.dark ?? false) ? 'dark' : 'auto');
     const mat = s.mat ?? (this.props.material ?? 'glass');
     const rt = !!s.rt;
     const textTiles = s.textTiles ?? true;
+    const vdKey = s.vd ?? (this.props.screen ?? 'real');
+    const v = VD[vdKey];
+    const vdIcon = v.icon ?? v.note;
+    const os = this.props.os ?? 'win';
+    const mac = os === 'mac';
+    const rows = KEY_GROUPS.filter((g) => !(mac && g.host)).flatMap((g) => g.rows)
+      .filter(([, , w, m]) => (mac ? m : w) !== null)
+      .map(([id, label, w, m, o = {}]) => ({ id, label, def: mac ? m : w, ...o }));
+    const keys = s.keys ?? {};
+    const cur = (r) => keys[r.id] ?? r.def;
+    const show = (r, k) => (k === '' ? '未设置' : r.digits ? k + r.digits : k);
+    // Every concrete combo a row answers to, so 「Ctrl+Alt+2」 collides with 「Ctrl+Alt+1…9」.
+    const combos = (r, k) => (k === '' ? [] : r.digits ? Array.from({ length: r.n }, (_, i) => k + (i + 1)) : [k]);
+    const MODS = mac ? [['ctrlKey', '⌃'], ['altKey', '⌥'], ['shiftKey', '⇧'], ['metaKey', '⌘']]
+      : [['ctrlKey', 'Ctrl'], ['altKey', 'Alt'], ['shiftKey', 'Shift'], ['metaKey', 'Win']];
+    const modsOf = (e) => MODS.filter(([k]) => e[k]).map(([, n]) => n);
+    const prefix = (mods) => (mac ? mods.join('') : mods.map((m) => m + '+').join(''));
+    const keyName = (e) => ({ ' ': 'Space', Delete: 'Del', Escape: 'Esc', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→' }[e.key]
+      ?? (e.key.length === 1 ? e.key.toUpperCase() : e.key));
+    const needMod = (mods) => mods.some((m) => (mac ? ['⌃', '⌥', '⌘'] : ['Ctrl', 'Alt']).includes(m));
+    const modRule = mac ? '要带 ⌃、⌥ 或 ⌘，不然打字时会碰到' : '要带 Ctrl 或 Alt，不然打字时会碰到';
+    const rec = s.rec ?? null;
+    const err = s.err ?? null;
+    const save = (r, k) => {
+      const shown = show(r, k);
+      if (RESERVED[os].includes(k)) return set({ rec: null, err: { id: r.id, text: shown + ' 是系统留着的，不能用' } });
+      const mine = combos(r, k);
+      const other = rows.find((o) => o.id !== r.id && combos(o, cur(o)).some((c) => mine.includes(c)));
+      if (other) {
+        return set({ rec: null, err: other.keep
+          ? { id: r.id, text: shown + ' 已经用在「' + other.label + '」上。那个动作不能没有键，请换一个' }
+          : { id: r.id, text: shown + ' 已经用在「' + other.label + '」上', take: { key: k, from: other.id } } });
+      }
+      set({ rec: null, err: null, keys: { ...keys, [r.id]: k } });
+    };
+    const onKey = (r) => (e) => {
+      if (rec !== r.id) return;
+      e.preventDefault();
+      const mods = modsOf(e);
+      if (e.key === 'Escape' && mods.length === 0) return set({ rec: null, pending: null });
+      if (MOD_KEYS.includes(e.key)) {
+        // 切换按键去向 alone may use one right-hand modifier; it is saved when that key comes back up.
+        if (r.single && e.code.endsWith('Right') && mods.length === 1) set({ pending: '右 ' + mods[0] });
+        return;
+      }
+      if (s.pending) set({ pending: null });
+      if (r.mouse) return;
+      if (!needMod(mods)) return set({ rec: null, err: { id: r.id, text: r.single ? modRule + '；也可以只用一个右侧的修饰键，例如右 ' + (mac ? '⌘' : 'Ctrl') : modRule } });
+      save(r, r.digits ? prefix(mods) : prefix(mods) + keyName(e));
+    };
+    const onKeyUp = (r) => (e) => {
+      if (rec === r.id && r.single && s.pending && MOD_KEYS.includes(e.key)) save(r, s.pending);
+    };
+    const onMouse = (r) => (e) => {
+      if (rec !== r.id || !r.mouse) return;
+      const kind = e.type === 'wheel' ? '滚轮' : e.button === 1 ? '按下滚轮' : null;
+      if (kind !== r.mouse) return;
+      e.preventDefault();
+      const mods = modsOf(e);
+      if (!needMod(mods)) return set({ rec: null, err: { id: r.id, text: modRule } });
+      save(r, prefix(mods) + kind);
+    };
+    const changed = rows.filter((r) => cur(r) !== r.def);
+    const keyGroups = KEY_GROUPS.filter((g) => !(mac && g.host)).map((g) => ({
+      head: !!g.head, headText: g.head ?? '', sub: !!g.title, title: g.title ?? '',
+      rows: rows.filter((r) => g.rows.some(([id]) => id === r.id)).map((r) => {
+        const k = cur(r);
+        const recording = rec === r.id;
+        const e = err && err.id === r.id ? err : null;
+        return {
+          label: r.label, def: show(r, r.def),
+          text: recording ? (r.digits ? '按下新的修饰键，数字不变' : r.mouse ? '按住修饰键，' + (r.mouse === '滚轮' ? '滚动滚轮' : '按下滚轮') : '按下新的快捷键') : show(r, k),
+          cls: recording ? 'rec' : k === '' ? 'empty' : '',
+          changed: k !== r.def,
+          clearable: !r.keep && k !== '',
+          locked: !!r.keep,
+          blank: !r.keep && k === '',
+          busy: r.id === 'curtain' && (this.props.keyBusy ?? false),
+          err: !!e, errText: e ? e.text : '', canTake: !!(e && e.take),
+          take: () => set({ err: null, keys: { ...keys, [r.id]: e.take.key, [e.take.from]: '' } }),
+          rec: () => set({ rec: recording ? null : r.id, err: null, pending: null }),
+          cancel: () => { if (recording) set({ rec: null, pending: null }); },
+          onKey: onKey(r), onKeyUp: onKeyUp(r), onWheel: onMouse(r), onMouse: onMouse(r),
+          reset: () => set({ keys: { ...keys, [r.id]: r.def }, err: null }),
+          clear: () => set({ keys: { ...keys, [r.id]: '' }, err: null }),
+        };
+      }),
+    }));
     const sel = {}, is = {}, go = {};
-    for (const k of ['quality', 'audio', 'look']) {
+    for (const k of ['quality', 'audio', 'look', 'keys', 'about']) {
       sel[k] = String(k === sec);
       is[k] = k === sec;
       go[k] = () => set({ sec: k });
@@ -122,10 +351,59 @@ class Component extends DCLogic {
       // 降低透明度 renders the same solid material as 实色.
       mat: rt ? 'solid' : mat,
       sel, is, go,
+      keyGroups,
+      noneChanged: changed.length === 0,
+      changedCount: changed.length,
+      resetAsk: !!s.resetAsk,
+      askResetAll: () => set({ resetAsk: true }),
+      cancelResetAll: () => set({ resetAsk: false }),
+      doResetAll: () => set({ resetAsk: false, keys: {}, err: null, rec: null }),
+      vd: {
+        pad: vdKey === 'virtual' ? '14px 0' : '0',
+        virtual: vdKey === 'virtual',
+        busy: vdKey === 'installing',
+        idle: vdKey !== 'installing',
+        chip: v.chip ?? '现在：真实屏幕', chipCls: v.chipCls ?? '', dot: v.dot ?? 'ok',
+        note: v.note !== undefined, noteCls: v.note ?? '', text: v.text ?? '',
+        ic: { info: vdIcon === 'info', err: vdIcon === 'err', warn: vdIcon === 'warn', check: vdIcon === 'check' },
+        selfSigned: !!v.selfSigned, install: !!v.install, failed: !!v.failed, admin: !!v.admin,
+      },
+      vdInstall: () => {
+        set({ vd: 'installing' });
+        this.vdTimer = setTimeout(() => this.setState({ vd: 'ready' }), 2400);
+      },
       themes: pick('themeChoice', themeChoice, [['auto', '跟随系统'], ['light', '浅色'], ['dark', '深色']]),
       mats: pick('mat', mat, [['solid', '实色'], ['frost', '磨砂'], ['glass', '液态玻璃'], ['dispersion', '色散']]),
       rtAttr: String(rt),
       toggleRt: () => set({ rt: !rt }),
+      // The host accepts any frame rate from 30 to 144; 自定义 covers the ones the three presets don't.
+      fpsOpts: pick('fps', fps, [['60', '60'], ['120', '120'], ['144', '144'], ['custom', '自定义']]),
+      fpsCustomOn: fps === 'custom',
+      fpsCustomVal: fpsVal,
+      fpsErr: fps === 'custom' && fpsBad,
+      fpsBad: String(fps === 'custom' && fpsBad),
+      fpsCls: fps === 'custom' && fpsBad ? 'err' : '',
+      onFpsCustom: (e) => set({ fpsVal: e.target.value.replace(/\D/g, '').slice(0, 3) }),
+      br,
+      onBr: (e) => set({ br: Number(e.target.value) }),
+      svcNote: this.props.service ?? false,
+      plainNote: !(this.props.service ?? false),
+      presets: pick('preset', preset, [['clear', '清晰'], ['balanced', '均衡'], ['smooth', '流畅']]),
+      presetNote: PRESET_NOTE[preset],
+      saverAttr: String(saver),
+      toggleSaver: () => set({ saver: !saver }),
+      checking: check === 'busy',
+      checkBtn: check === 'busy' ? '正在检查…' : '检查更新',
+      checkNote: check === 'idle' ? '' : check === 'busy' ? '正在联网检查' : '已经是最新版本',
+      checkNow: () => {
+        set({ check: 'busy' });
+        clearTimeout(this.checkTimer);
+        this.checkTimer = setTimeout(() => this.setState({ check: 'done' }), 1500);
+      },
+      autoAttr: String(auto),
+      toggleAuto: () => set({ auto: !auto }),
+      afterAttr: String(after),
+      toggleAfter: () => set({ after: !after }),
       textTilesAttr: String(textTiles),
       toggleTextTiles: () => set({ textTiles: !textTiles }),
     };

@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 主页 · 最小窗口</title>
+<script src="./support.js"></script>
+<script src="./store.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad win win-main narrow" style="width: 640px; height: 480px" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="AshDesk">
+  <div class="backdrop" aria-hidden="true"><i class="bk b1"></i><i class="bk b2"></i><i class="bk b3"></i><i class="bk b4"></i><i class="bk b5"></i></div>
+
+  <div class="caps">
+    <button class="cap cap-min" aria-label="最小化"><svg class="ic" viewBox="0 0 10 10"><path d="M0 5h10"></path></svg></button>
+    <button class="cap cap-max" aria-label="最大化"><svg class="ic" viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9" rx="1"></rect></svg></button>
+    <button class="cap cap-close" aria-label="关闭"><svg class="ic" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0 0 10"></path></svg></button>
+  </div>
+
+  <sc-if value="{{updateShown}}" hint-placeholder-val="{{ true }}">
+    <button class="upd glass" data-role="action" title="更新会在下次没有会话时自动安装" onClick="{{dismissUpdate}}"><i class="dot" aria-hidden="true"></i>有新版本 · 重启并更新</button>
+  </sc-if>
+
+  <nav class="rail glass" data-role="nav" aria-label="主导航">
+    <div class="logo" role="img" aria-label="AshDesk 极帧">
+      <svg viewBox="0 0 32 32" aria-hidden="true">
+        <defs><linearGradient id="g-silver" x1="0" y1="1" x2=".55" y2="0"><stop offset="0" style="stop-color: var(--logo-s0)"></stop><stop offset=".6" style="stop-color: var(--logo-s1)"></stop><stop offset="1" style="stop-color: var(--logo-s2)"></stop></linearGradient></defs>
+        <path d="M2.5 29 13 3h6.2L8.8 29Z" fill="url(#g-silver)"></path>
+        <path d="M19.2 3 29.5 29h-6.3L16.1 10.7Z" style="fill: var(--logo-slate)"></path>
+        <path d="M7.6 19.4H25.4l-1.7 4.2H5.9Z" fill="#0A9BFF"></path>
+      </svg>
+    </div>
+    <a class="rail-btn" href="Main.dc.html" aria-current="page"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 10.5 12 3.5l8.5 7V19a1.5 1.5 0 0 1-1.5 1.5h-4v-6h-6v6H5A1.5 1.5 0 0 1 3.5 19Z"></path></svg><span>主页</span></a>
+    <a class="rail-btn" href="Devices.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="13" height="10" rx="1.5"></rect><path d="M6 18.5h6M9 14v4.5"></path><rect x="17.5" y="8" width="4" height="11" rx="1"></rect></svg><span>设备列表</span></a>
+    <a class="rail-btn" href="Settings.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h9M18 6h2M4 12h3M11 12h9M4 18h11M19 18h1"></path><circle cx="15.5" cy="6" r="2.2"></circle><circle cx="9" cy="12" r="2.2"></circle><circle cx="17" cy="18" r="2.2"></circle></svg><span>基础设置</span></a>
+    <a class="rail-btn" href="AdvancedSettings.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><circle cx="12" cy="12" r="3"></circle></svg><span>高级设置</span></a>
+    <span class="grow"></span>
+    <a class="rail-btn" href="Account.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"></path></svg><span>账号</span></a>
+    <span class="rail-st" role="status"><i class="presence" aria-hidden="true"></i>就绪</span>
+  </nav>
+
+  <div class="pages">
+    <section class="page" aria-label="主页">
+      <div class="home-top">
+        <section class="card glass" data-role="action" aria-labelledby="me-h">
+          <div class="card-head">
+            <h2 id="me-h">本设备</h2>
+            <span class="grow"></span>
+            <span class="sw-label" aria-hidden="true">允许远程控制</span>
+            <button class="switch" role="switch" aria-checked="{{allowAttr}}" aria-label="允许远程控制本机" onClick="{{toggleAllow}}"></button>
+          </div>
+          <div class="kv">
+            <span class="kv-label">设备代码</span>
+            <div class="kv-row">
+              <span class="big-id">482 913 557</span>
+              <button class="icon-btn" aria-label="复制设备代码" onClick="{{copyId}}"><svg class="ic" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path></svg></button>
+              <sc-if value="{{tipId}}" hint-placeholder-val="{{ false }}"><span class="tip copy-tip" role="status"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg>设备代码已复制</span></sc-if>
+            </div>
+          </div>
+          <div class="kv">
+            <span class="kv-label">临时密码</span>
+            <div class="kv-row">
+              <span class="pw">{{pwText}}</span>
+              <button class="icon-btn" aria-label="{{pwLabel}}" onClick="{{togglePw}}">
+                <sc-if value="{{pwShown}}" hint-placeholder-val="{{ true }}">
+                  <svg class="ic" viewBox="0 0 24 24"><path d="M10.6 5.6c.5-.1.9-.1 1.4-.1 6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.6 3.4M6.6 6.6C3.9 8.4 2.5 12 2.5 12S6 18.5 12 18.5c1.9 0 3.5-.6 4.9-1.5M3 3l18 18M9.9 9.9a3 3 0 0 0 4.2 4.2"></path></svg>
+                </sc-if>
+                <sc-if value="{{pwHidden}}" hint-placeholder-val="{{ false }}">
+                  <svg class="ic" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                </sc-if>
+              </button>
+              <button class="icon-btn" aria-label="复制设备代码和密码" onClick="{{copyBoth}}"><svg class="ic" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path></svg></button>
+              <button class="icon-btn" aria-label="更换密码" onClick="{{newPw}}"><svg class="ic" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66L20 8.5"></path><path d="M20 3.5v5h-5"></path></svg></button>
+              <sc-if value="{{tipBoth}}" hint-placeholder-val="{{ false }}"><span class="tip copy-tip" role="status"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg>设备代码和密码已复制</span></sc-if>
+            </div>
+          </div>
+          <div class="host-st" role="status">
+            <i class="dot {{hostDot}}" aria-hidden="true"></i><span>{{hostText}}</span>
+            <sc-if value="{{allowOn}}" hint-placeholder-val="{{ true }}"><span class="st-chip">系统服务 · 锁屏和重启后也能连</span></sc-if>
+            <span class="grow"></span>
+            <a href="AdvancedSettings.dc.html">被控设置</a>
+          </div>
+        </section>
+
+        <section class="card glass" data-role="action" aria-labelledby="peer-h">
+          <div class="card-head"><h2 id="peer-h">远程控制</h2></div>
+          <form class="peer" role="search" aria-label="连接到远程设备">
+            <input aria-label="对方设备代码或 IP 地址" placeholder="对方设备代码或 IP 地址" autocomplete="off" spellcheck="false">
+            <a class="btn primary" href="Session.dc.html">连接</a>
+          </form>
+          <div class="opt-row">
+            <span id="route-l">线路</span>
+            <div class="seg flat" role="radiogroup" aria-labelledby="route-l">
+              <sc-for list="{{routes}}" as="r" hint-placeholder-count="3">
+                <button role="radio" aria-checked="{{r.checked}}" onClick="{{r.pick}}">{{r.label}}</button>
+              </sc-for>
+            </div>
+          </div>
+          <div class="opt-row">
+            <span id="vo-l">仅查看</span>
+            <button class="switch" role="switch" aria-checked="{{viewOnlyAttr}}" aria-labelledby="vo-l" onClick="{{toggleViewOnly}}"></button>
+          </div>
+        </section>
+      </div>
+
+      <div class="ab-head">
+        <div class="seg glass" data-role="action" role="tablist" aria-label="快速访问">
+          <button role="tab" aria-selected="{{recentSel}}" onClick="{{showRecent}}">最近</button>
+          <button role="tab" aria-selected="{{favSel}}" onClick="{{showFav}}">收藏</button>
+        </div>
+        <span class="grow"></span>
+        <label class="search">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"></circle><path d="m16 16 4.5 4.5"></path></svg>
+          <input aria-label="搜索设备" placeholder="搜索名称或代码" value="{{q}}" onChange="{{onSearch}}" spellcheck="false">
+        </label>
+        <div class="seg flat icons" role="radiogroup" aria-label="视图">
+          <button role="radio" aria-checked="{{listSel}}" aria-label="列表" onClick="{{toList}}"><svg class="ic" viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"></path></svg></button>
+          <button role="radio" aria-checked="{{gridSel}}" aria-label="卡片" onClick="{{toGrid}}"><svg class="ic" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"></rect><rect x="13" y="4" width="7" height="7" rx="1.5"></rect><rect x="4" y="13" width="7" height="7" rx="1.5"></rect><rect x="13" y="13" width="7" height="7" rx="1.5"></rect></svg></button>
+        </div>
+        <a class="more-link" href="Devices.dc.html">全部设备<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg></a>
+      </div>
+
+      <div class="scroll" role="tabpanel" aria-label="{{panelLabel}}">
+        <sc-if value="{{loading}}" hint-placeholder-val="{{ false }}">
+          <ul class="dl content" aria-busy="true" aria-label="正在加载">
+            <sc-for list="{{skelRows}}" as="k" hint-placeholder-count="4">
+              <li class="dl-row" aria-hidden="true"><span class="skel thumb-s"></span><div class="dl-name"><span class="skel" style="width: {{k.w1}}"></span><span class="skel" style="width: 88px; height: 10px; margin-top: 6px"></span></div><span class="skel" style="width: 64px"></span><span></span></li>
+            </sc-for>
+          </ul>
+        </sc-if>
+        <sc-if value="{{showList}}" hint-placeholder-val="{{ true }}">
+          <ul class="dl content">
+            <sc-for list="{{shown}}" as="d" hint-placeholder-count="6">
+              <li class="dl-row">
+                <span class="thumb mini {{d.thumbCls}}" aria-hidden="true"></span>
+                <div class="dl-name"><b>{{d.name}}</b><span class="tid">{{d.id}}</span></div>
+                <span class="dl-st {{d.stCls}}" title="{{d.stTitle}}"><i class="dot {{d.dot}}" aria-hidden="true"></i>{{d.status}}</span>
+                <div class="dl-act">
+                  <button class="icon-btn star" aria-pressed="{{d.favAttr}}" aria-label="{{d.favLabel}}" onClick="{{d.toggleFav}}"><svg class="ic" viewBox="0 0 24 24"><path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9Z"></path></svg></button>
+                  <sc-if value="{{d.canConnect}}" hint-placeholder-val="{{ true }}">
+                    <button class="btn sm go" aria-label="{{d.connLabel}}" onClick="{{d.connect}}">连接</button>
+                  </sc-if>
+                  <sc-if value="{{d.connecting}}" hint-placeholder-val="{{ false }}">
+                    <a class="btn sm" href="MainConnecting.dc.html" aria-label="{{d.connLabel}}" aria-busy="true" style="gap: 5px; text-decoration: none"><span class="spin sm" aria-hidden="true"></span>连接中</a>
+                  </sc-if>
+                  <sc-if value="{{d.canWake}}" hint-placeholder-val="{{ false }}">
+                    <button class="btn sm"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5 13.5h6L10 21l9-11h-6Z"></path></svg>唤醒</button>
+                  </sc-if>
+                </div>
+              </li>
+            </sc-for>
+          </ul>
+        </sc-if>
+        <sc-if value="{{showGrid}}" hint-placeholder-val="{{ false }}">
+          <div class="tiles">
+            <sc-for list="{{shown}}" as="d" hint-placeholder-count="6">
+              <article class="tile content" aria-label="{{d.name}}">
+                <div class="thumb {{d.thumbCls}}"></div>
+                <div class="tile-meta">
+                  <i class="dot {{d.dot}}" aria-hidden="true"></i><b>{{d.name}}</b>
+                  <sc-if value="{{d.canConnect}}" hint-placeholder-val="{{ true }}">
+                    <button class="btn sm go" aria-label="{{d.connLabel}}" onClick="{{d.connect}}">连接</button>
+                  </sc-if>
+                  <sc-if value="{{d.connecting}}" hint-placeholder-val="{{ false }}">
+                    <a class="btn sm" href="MainConnecting.dc.html" aria-label="{{d.connLabel}}" aria-busy="true" style="gap: 5px; text-decoration: none"><span class="spin sm" aria-hidden="true"></span>连接中</a>
+                  </sc-if>
+                  <sc-if value="{{d.canWake}}" hint-placeholder-val="{{ false }}">
+                    <button class="btn sm">唤醒</button>
+                  </sc-if>
+                </div>
+              </article>
+            </sc-for>
+          </div>
+        </sc-if>
+        <sc-if value="{{isEmpty}}" hint-placeholder-val="{{ false }}">
+          <p class="empty">{{emptyText}}</p>
+        </sc-if>
+      </div>
+    </section>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["glass","solid"],"default":"glass","section":"外观"},"list":{"editor":"enum","options":["ready","loading","probing","unknown"],"default":"ready","section":"演示"},"$preview":{"width":640,"height":480}}'>
+class Component extends DCLogic {
+  componentDidMount() {
+    this.unsubscribe = window.AshDeskStore.subscribe(() => this.forceUpdate());
+  }
+  componentWillUnmount() {
+    if (this.unsubscribe) this.unsubscribe();
+    clearTimeout(this.tipTimer);
+  }
+  renderVals() {
+    const s = this.state || {};
+    const tab = s.tab ?? 'recent';
+    const view = s.view ?? 'list';
+    const q = s.q ?? '';
+    const store = window.AshDeskStore;
+    const { favs, removed, allow } = store.read();
+    // ready: statuses known. loading: the list itself isn't back yet. probing: names are there, presence isn't.
+    // unknown: the signal server didn't answer, so nobody's presence is known — never shown as offline.
+    const list = this.props.list ?? 'ready';
+    const tip = s.tip ?? null;
+    const flash = (which) => {
+      clearTimeout(this.tipTimer);
+      this.tipTimer = setTimeout(() => this.setState({ tip: null }), 2000);
+      this.setState({ tip: which });
+    };
+    // One-time passwords are 8 digits in groups of four; the app treats anything else as a fixed password.
+    const pw = s.pw ?? '4829 1735';
+    const pwShown = s.pwShown ?? true;
+    const route = s.route ?? '自动';
+    const viewOnly = !!s.viewOnly;
+
+    const needle = q.trim().replace(/\s+/g, '').toLowerCase();
+    const shown = store.list()
+      .filter((d) => !removed[d.key])
+      .filter((d) => tab === 'recent' || favs[d.key])
+      .filter((d) => !needle || d.name.toLowerCase().includes(needle) || d.id.replace(/\s+/g, '').includes(needle))
+      .map((d) => {
+        // Direct vs relay isn't known until a real connection, so the list only says 在线 (待定).
+        const st = list === 'probing' ? ['probe', '查询中', '', '正在查询在线状态']
+          : list === 'unknown' ? ['unk', '状态未知', '', '没连上信令服务器，暂时不知道对方在不在线']
+          : d.busy ? ['busy', '正在被控', '', '有人正在控制这台设备']
+          : d.online ? ['ok', '在线', '', '']
+          : ['off', '离线 · ' + d.last, 'muted', ''];
+        const reachable = d.online || list !== 'ready';
+        return {
+        ...d,
+        thumbCls: d.online || list !== 'ready' ? d.thumb : d.thumb + ' off',
+        dot: st[0],
+        status: st[1],
+        stCls: st[2],
+        stTitle: st[3],
+        canConnect: reachable && s.connecting !== d.key,
+        connecting: s.connecting === d.key,
+        connLabel: (s.connecting === d.key ? '正在连接 ' : '连接 ') + d.name,
+        connect: () => this.setState({ connecting: d.key }),
+        online: reachable,
+        canWake: list === 'ready' && !d.online && !!d.mac && !!d.wakeOk,
+        favAttr: String(!!favs[d.key]),
+        favLabel: (favs[d.key] ? '取消收藏 ' : '收藏 ') + d.name,
+        toggleFav: () => store.write({ favs: { ...favs, [d.key]: !favs[d.key] } }),
+      };
+      });
+
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      mat: this.props.material ?? 'glass',
+      updateShown: !s.updated,
+      dismissUpdate: () => this.setState({ updated: true }),
+      allowAttr: String(allow),
+      allowOn: allow,
+      hostDot: allow ? 'ok' : 'off',
+      hostText: allow ? '主机运行中' : '已关闭远程控制，别人连不进来',
+      // Same switch as the tray's 允许远程控制.
+      toggleAllow: () => store.write({ allow: !allow }),
+      tipId: tip === 'id',
+      tipBoth: tip === 'both',
+      copyId: () => flash('id'),
+      copyBoth: () => flash('both'),
+      pwShown,
+      pwHidden: !pwShown,
+      pwText: pwShown ? pw : '•••• ••••',
+      pwLabel: pwShown ? '隐藏密码' : '显示密码',
+      togglePw: () => this.setState({ pwShown: !pwShown }),
+      newPw: () => this.setState({
+        pw: Array.from({ length: 8 }, () => Math.floor(Math.random() * 10)).join('').replace(/^(\d{4})(\d{4})$/, '$1 $2'),
+      }),
+      routes: ['自动', '仅直连', '仅中转'].map((label) => ({
+        label,
+        checked: String(label === route),
+        pick: () => this.setState({ route: label }),
+      })),
+      viewOnlyAttr: String(viewOnly),
+      toggleViewOnly: () => this.setState({ viewOnly: !viewOnly }),
+      recentSel: String(tab === 'recent'),
+      favSel: String(tab === 'fav'),
+      showRecent: () => this.setState({ tab: 'recent' }),
+      showFav: () => this.setState({ tab: 'fav' }),
+      panelLabel: tab === 'recent' ? '最近' : '收藏',
+      q,
+      onSearch: (e) => this.setState({ q: e.target.value }),
+      listSel: String(view === 'list'),
+      gridSel: String(view === 'grid'),
+      toList: () => this.setState({ view: 'list' }),
+      toGrid: () => this.setState({ view: 'grid' }),
+      shown,
+      loading: list === 'loading',
+      skelRows: ['46%', '58%', '40%', '52%'].map((w1) => ({ w1 })),
+      showList: list !== 'loading' && view === 'list' && shown.length > 0,
+      showGrid: list !== 'loading' && view === 'grid' && shown.length > 0,
+      isEmpty: list !== 'loading' && shown.length === 0,
+      emptyText: needle ? '没有匹配的设备' : '还没有收藏的设备',
+    };
+  }
+}
+</script>
+</body>
+</html>

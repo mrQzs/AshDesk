@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 文案表 · 第一轮</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad" data-theme="{{theme}}" data-mat="solid" aria-labelledby="ct-h" style="width: 1280px; min-height: 8200px; box-sizing: border-box; padding: 56px 64px; background: var(--bg1); color: var(--text)">
+  <h1 id="ct-h" style="margin: 0 0 6px; font-size: 28px; font-weight: 650">文案表 · 第一轮</h1>
+  <p class="muted" style="margin: 0 0 28px">DS-01 ～ DS-10 新增或改名的文字（含第一轮修正）。「现有」= 程序里已有的文案，这一轮第一次画进设计稿；「改名」= 按新叫法改写。</p>
+  <div role="table" aria-label="文案表" style="display: flex; flex-direction: column">
+    <div role="row" style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 230px; gap: 16px; padding: 10px 12px; border-bottom: 1px solid var(--line-2); font-size: 12px; font-weight: 600; color: var(--text-2)">
+      <span role="columnheader">中文</span><span role="columnheader">建议英文</span><span role="columnheader">画板</span>
+    </div>
+    <sc-for list="{{groups}}" as="g" hint-placeholder-count="10">
+      <div role="rowgroup">
+        <div role="row" style="padding: 24px 12px 8px; font-size: 15px; font-weight: 650; border-bottom: 1px solid var(--line-2)"><span role="rowheader">{{g.title}}</span></div>
+        <sc-for list="{{g.rows}}" as="r" hint-placeholder-count="10">
+          <div role="row" style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 230px; gap: 16px; padding: 9px 12px; border-bottom: 1px solid var(--line); font-size: 13.5px; line-height: 1.5">
+            <span role="cell">{{r.zh}}</span>
+            <span role="cell" class="muted">{{r.en}}</span>
+            <span role="cell" class="muted" style="font-size: 12.5px">{{r.where}}</span>
+          </div>
+        </sc-for>
+      </div>
+    </sc-for>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"$preview":{"width":1280,"height":8200}}'>
+const GROUPS = [
+  ['DS-01 侧栏连接状态', [
+    ['就绪', 'Ready', '侧栏连接状态'],
+    ['未连上', 'Offline', '侧栏连接状态'],
+    ['重连中', 'Reconnecting', '侧栏连接状态'],
+    ['已关闭', 'Remote control off', '侧栏连接状态'],
+    ['已停止', 'Stopped', '侧栏连接状态（异常）'],
+    ['服务运行', 'Service on', '侧栏连接状态'],
+    ['已连上信令服务器，别人可以用设备代码连你', 'Connected to the signaling server. Others can reach you by device code.', '侧栏连接状态（悬停）'],
+    ['没连上信令服务器，别人暂时用不了本机的设备代码', "Not connected to the signaling server. Others can't use this device code for now.", '侧栏连接状态（悬停）· 改名'],
+    ['正在重新连接信令服务器…', 'Reconnecting to the signaling server…', '侧栏连接状态（悬停）'],
+    ['已关闭远程控制，别人连不进来', 'Remote control is off. No one can connect.', '侧栏连接状态（悬停）、主页、托盘菜单'],
+    ['主机没在运行，别人连不进来', "The host isn't running. No one can connect.", '侧栏连接状态（悬停）'],
+    ['主机由系统服务运行，锁屏和重启后也能连', 'The host runs as a system service and stays reachable when locked or after a restart.', '侧栏连接状态（悬停）'],
+  ]],
+  ['DS-02 远程控制卡片', [
+    ['最近连过', 'Recent', '输入校验与历史'],
+    ['最近连过的设备', 'Recently connected devices', '输入校验与历史（读屏）'],
+    ['设备代码是 9 位数字', 'A device code has 9 digits', '输入校验与历史'],
+    ['地址写成 主机 或 主机:端口；IPv6 要带端口时加方括号，如 [2001:db8::1]:44100', 'Write the address as host or host:port. Put IPv6 in brackets when you add a port, e.g. [2001:db8::1]:44100', '输入校验与历史（第三轮修正）'],
+    ['端口要在 1～65535 之间', 'The port must be between 1 and 65535', '输入校验与历史、高级设置 · 端口转发'],
+  ]],
+  ['DS-03 连接中', [
+    ['正在查找对方', 'Finding the device', '连接中'],
+    ['正在握手', 'Handshaking', '连接中'],
+    ['等待对方接受', 'Waiting for them to accept', '连接中'],
+    ['对方电脑上会弹出确认', "They'll see a prompt on their screen", '连接中'],
+    ['正在协商', 'Negotiating', '连接中'],
+    ['等待第一帧画面', 'Waiting for the first frame', '连接中'],
+    ['已连接 · 直连', 'Connected · Direct', '连接中'],
+    ['已连接 · 中转', 'Connected · Relay', '连接中'],
+    ['已连接 · TCP 中转', 'Connected · TCP relay', '连接中'],
+    ['正在打开会话窗口…', 'Opening the session window…', '连接中'],
+  ]],
+  ['DS-04 输入密码', [
+    ['输入密码', 'Enter password', '输入密码'],
+    ['临时密码或固定密码', 'One-time or fixed password', '输入密码（占位）'],
+    ['动态码', 'Verification code', '输入密码'],
+    ['验证器 App 里的 6 位数字', 'The 6 digits in your authenticator app', '输入密码'],
+    ['密码不对', 'Wrong password', '输入密码'],
+    ['错太多次，对方已换了临时密码', 'Too many attempts. They changed their one-time password.', '输入密码'],
+    ['这个临时密码只能用一次，已经失效', 'This one-time password works only once and has expired.', '输入密码'],
+    ['对方不再信任这台设备，请输入密码', 'They no longer trust this device. Enter a password.', '输入密码'],
+    ['密码格式不对', 'Invalid password format', '输入密码'],
+    ['对方没开这种密码，换另一种试试', "They don't accept this kind of password. Try the other one.", '输入密码'],
+    ['对方开了二次验证，请输入动态码', 'Two-step verification is on. Enter the code.', '输入密码'],
+    ['动态码不对', 'Wrong verification code', '输入密码'],
+  ]],
+  ['DS-04 连接失败', [
+    ['对方只接受已信任的设备', 'They only accept trusted devices', '连接失败'],
+    ['对方没开临时密码和固定密码，只有已信任的设备能连。', 'They have no one-time or fixed password. Only trusted devices can connect.', '连接失败'],
+    ['要等一会儿再试', 'Try again later', '连接失败'],
+    ['试得太频繁，N 秒后再试。', 'Too many attempts. Try again in N seconds.', '连接失败 · 现有（秒数来自主机）'],
+    ['试得太频繁，约 N 分钟后再试。', 'Too many attempts. Try again in about N minutes.', '连接失败（N 超过 2 分钟时；开发时做）'],
+    ['对方拒绝了', 'They declined', '连接失败'],
+    ['对方点了拒绝，或者没有及时确认。', "They declined, or didn't confirm in time.", '连接失败'],
+    ['对方关闭了远程控制', 'They turned off remote control', '连接失败'],
+    ['对方的 AshDesk 开着，但现在不接受来访。', "Their AshDesk is running but isn't accepting connections.", '连接失败'],
+    ['找不到对方', 'Device not found', '连接失败'],
+    ['对方不在线，或者设备代码不对。', 'The device is offline, or the device code is wrong.', '连接失败'],
+    ['这个地址没有回应', 'No response from this address', '连接失败'],
+    ['检查地址和端口，或者确认对方开着 AshDesk。', 'Check the address and port, or make sure AshDesk is running there.', '连接失败'],
+    ['信令服务器没回应', 'The signaling server is not responding', '连接失败'],
+    ['对方没回应', 'The device is not responding', '连接失败'],
+    ['可能是网络问题，稍后重试。', 'Possibly a network problem. Try again shortly.', '连接失败'],
+    ['加密握手没有完成', "The secure handshake didn't complete", '连接失败'],
+    ['握手失败或验证出错。', 'The handshake or verification failed.', '连接失败'],
+    ['本机没法显示画面', "Can't display the remote screen", '连接失败'],
+    ['解码或显示出错，诊断里能看到原因。', 'Decoding or display failed. Diagnostics shows why.', '连接失败'],
+    ['重试', 'Retry', '连接失败'],
+    ['去诊断', 'Open diagnostics', '连接失败'],
+  ]],
+  ['DS-05 端口转发', [
+    ['出站代理', 'Outbound proxy', '高级设置 · 网络 · 改名'],
+    ['本机端口', 'Local port', '高级设置 · 端口转发（占位）'],
+    ['对方的主机:端口', 'Remote host:port', '高级设置 · 端口转发（占位）'],
+    ['本机端口重复', 'Local port already used by another rule', '高级设置 · 端口转发'],
+    ['本机端口已被占用', 'Local port is in use', '高级设置 · 端口转发'],
+    ['目标写成 主机:端口，IPv6 加方括号', 'Write the target as host:port; put IPv6 in brackets', '高级设置 · 端口转发'],
+    ['本机 SOCKS5 代理端口', 'Local SOCKS5 proxy port', '高级设置 · 端口转发 · 改名'],
+    ['添加目标', 'Add target', '高级设置 · 端口转发'],
+    ['没有允许的目标，对方不能转发', "No allowed targets. They can't forward.", '高级设置 · 端口转发'],
+    ['删除规则 X 到 Y', 'Delete rule X to Y', '高级设置 · 端口转发（读屏）'],
+    ['删除目标 X', 'Delete target X', '高级设置 · 端口转发（读屏）'],
+  ]],
+  ['DS-06 安全', [
+    ['临时密码长度', 'One-time password length', '高级设置 · 安全'],
+    ['6 位 / 8 位 / 10 位', '6 / 8 / 10 digits', '高级设置 · 安全（档位数值待定）'],
+    ['4829 1735 / •••• ••••', '(same in English)', '主页 · 临时密码的显示和隐藏格式（需修正）'],
+    ['换新密钥…', 'New key…', '高级设置 · 安全'],
+    ['换成新密钥？', 'Replace with a new key?', '状态与弹窗 · 现有'],
+    ['验证器里的旧条目会失效。', 'The old entry in your authenticator app will stop working.', '状态与弹窗 · 现有'],
+    ['换新密钥', 'Replace key', '状态与弹窗'],
+    ['二次验证密钥', 'Two-step verification key', '状态与弹窗'],
+    ['用验证器 App 扫码，或者手动输入密钥。', 'Scan with your authenticator app, or enter the key manually.', '状态与弹窗'],
+    ['密钥', 'Key', '状态与弹窗'],
+    ['复制密钥', 'Copy key', '状态与弹窗'],
+    ['完成', 'Done', '状态与弹窗'],
+    ['设置固定密码', 'Set fixed password', '状态与弹窗'],
+    ['新的固定密码', 'New fixed password', '状态与弹窗 · 现有'],
+    ['再输一次', 'Enter again', '状态与弹窗'],
+    ['8～64 个可打印的英文字符，不能只有数字、空格和连字符', '8–64 printable ASCII characters, not only digits, spaces and hyphens', '状态与弹窗'],
+    ['长度要在 8～64 个字符之间', 'Use 8–64 characters', '状态与弹窗'],
+    ['只能用可打印的英文字符', 'Use printable ASCII characters only', '状态与弹窗'],
+    ['不能只有数字、空格和连字符', "Can't be only digits, spaces and hyphens", '状态与弹窗'],
+    ['两次输入不一致', "The two entries don't match", '状态与弹窗'],
+    ['保存', 'Save', '状态与弹窗'],
+    ['清除…', 'Clear…', '高级设置 · 安全'],
+    ['清除固定密码？', 'Clear the fixed password?', '状态与弹窗'],
+    ['清除以后，别人要用临时密码，或者从已信任的设备连进来。', 'After clearing, others need the one-time password or a trusted device to connect.', '状态与弹窗（临时密码开着）'],
+    ['清除以后，只有已信任的设备能连进来。', 'After clearing, only trusted devices can connect.', '状态与弹窗（临时密码关着）'],
+    ['清除', 'Clear', '状态与弹窗'],
+    ['设备代码、设备表和密钥，用口令加密', 'Device code, device list and keys, encrypted with a passphrase', '高级设置 · 安全 · 改名'],
+    ['导出身份', 'Export identity', '状态与弹窗 · 现有'],
+    ['设备代码、设备表和密钥会用口令加密，存成一个文件。', 'Your device code, device list and keys are encrypted with a passphrase and saved to one file.', '状态与弹窗'],
+    ['口令', 'Passphrase', '状态与弹窗'],
+    ['口令至少 8 个字符', 'The passphrase needs at least 8 characters', '状态与弹窗'],
+    ['导入身份', 'Import identity', '状态与弹窗 · 现有'],
+    ['导入以后，这台电脑用导进来的设备代码、设备和密钥，原来的改名留底。两台电脑别同时用这份身份。', 'After importing, this computer uses the imported device code, devices and keys; the old ones are renamed and kept. Never use one identity on two computers at once.', '状态与弹窗 · 现有 · 改名'],
+    ['导入', 'Import', '状态与弹窗'],
+    ['身份没能导入：口令不对，或者文件被改过', "Couldn't import the identity: wrong passphrase, or the file was modified", '状态与弹窗 · 现有'],
+  ]],
+  ['DS-07 系统服务', [
+    ['系统服务', 'System service', '高级设置 · 权限'],
+    ['未安装', 'Not installed', '高级设置 · 权限'],
+    ['运行中', 'Running', '高级设置 · 权限'],
+    ['用的是另一份 AshDesk', 'Uses another copy of AshDesk', '高级设置 · 权限'],
+    ['装成系统服务以后，锁屏、重启后也能连', 'As a system service, AshDesk stays reachable when locked or after a restart', '高级设置 · 权限'],
+    ['安装… / 卸载… / 换成这一份…', 'Install… / Uninstall… / Use this copy…', '高级设置 · 权限'],
+    ['需要管理员授权', 'Requires administrator approval', '高级设置 · 权限（悬停）'],
+    ['系统服务现在用的是 %1', 'The system service currently uses %1', '高级设置 · 权限 · 现有'],
+    ['系统服务读不到你账户里存的共享密钥和二次验证密钥，不能安装。改用设备代码连接或密钥文件，关掉二次验证后再装。', "The system service can't read the shared key and two-step key stored in your account, so it can't be installed. Switch to device-code connections or a key file and turn off two-step verification first.", '高级设置 · 权限 · 现有 · 改名'],
+    ['系统服务安装失败（退出码 %1）。在管理员 PowerShell 里运行安装目录的 %2 可以看到原因。', 'System service installation failed (exit code %1). Run %2 from the install folder in an administrator PowerShell to see why.', '高级设置 · 权限 · 现有'],
+    ['装成系统服务？', 'Install as a system service?', '状态与弹窗 · 现有'],
+    ['锁屏、登录界面、重启后没人登录时，别人都能连进来。需要管理员授权一次。', 'Others can connect at the lock screen, the sign-in screen, and after a restart with no one signed in. Requires administrator approval once.', '状态与弹窗 · 现有'],
+    ['装好以后，本机的设备代码会换成服务的设备代码。', "After installing, this computer's device code changes to the service's device code.", '状态与弹窗 · 现有 · 改名'],
+    ['安装', 'Install', '状态与弹窗'],
+    ['卸载系统服务？', 'Uninstall the system service?', '状态与弹窗 · 现有'],
+    ['卸载以后，关掉 AshDesk 或锁屏时，别人就连不进来了。需要管理员授权。', "After uninstalling, others can't connect when AshDesk is closed or the screen is locked. Requires administrator approval.", '状态与弹窗 · 现有'],
+    ['卸载', 'Uninstall', '状态与弹窗'],
+    ['换成这一份 AshDesk？', 'Switch to this copy of AshDesk?', '状态与弹窗 · 现有'],
+    ['系统服务现在用的是另一份 AshDesk（%1）。需要管理员授权。', 'The system service uses another copy of AshDesk (%1). Requires administrator approval.', '状态与弹窗 · 现有'],
+    ['换成这一份', 'Use this copy', '状态与弹窗'],
+  ]],
+  ['DS-08 诊断', [
+    ['检查 NAT、出站连接和端口映射', 'Checks NAT, outbound connections and port mapping', '高级设置 · 诊断'],
+    ['正在检查…', 'Checking…', '高级设置 · 诊断'],
+    ['诊断中…', 'Running…', '高级设置 · 诊断'],
+    ['NAT 类型', 'NAT type', '高级设置 · 诊断 · 现有'],
+    ['UDP 出站', 'Outbound UDP', '高级设置 · 诊断 · 现有'],
+    ['TCP 出站', 'Outbound TCP', '高级设置 · 诊断 · 现有'],
+    ['中转往返时延', 'Relay round trip', '高级设置 · 诊断 · 现有（原「中转往返」）'],
+    ['端口映射', 'Port mapping', '高级设置 · 诊断 · 现有'],
+    ['防火墙规则', 'Firewall rules', '高级设置 · 诊断 · 现有'],
+    ['锥形 NAT / 对称 NAT', 'Cone NAT / Symmetric NAT', '高级设置 · 诊断（示例值）'],
+    ['正常 / 被拦截 / 已开启 / 不可用 / 已放行', 'OK / Blocked / On / Unavailable / Allowed', '高级设置 · 诊断（示例值）'],
+    ['检查中 / 等待', 'Checking / Waiting', '高级设置 · 诊断'],
+    ['可以直连：UDP 能出去，NAT 是锥形，经信令打洞就能连上', 'Direct works: UDP gets out and the NAT is cone-type, so hole punching via signaling connects', '高级设置 · 诊断结论 · 现有'],
+    ['多半只能中转：本机在对称型 NAT 后面，对端也是对称型时打不通', "Probably relay only: this computer is behind a symmetric NAT and can't punch through when the other side is symmetric too", '高级设置 · 诊断结论 · 现有'],
+    ['UDP 能出去，但 NAT 类型没测出来：先按中转算，打得通会自动切直连', "UDP gets out, but the NAT type couldn't be measured: treated as relay, switches to direct if punching works", '高级设置 · 诊断结论 · 现有'],
+    ['只能 TCP 中转：UDP 出不去，TCP 连得上信令服务', "TCP relay only: UDP can't get out, TCP reaches the signaling service", '高级设置 · 诊断结论 · 现有'],
+    ['信令服务连不上：UDP、TCP 都没有回音，检查地址、端口和防火墙', "Can't reach the signaling service: no answer over UDP or TCP. Check the address, port and firewall", '高级设置 · 诊断结论 · 现有'],
+    ['没填信令服务器：判断不了能不能直连，只能在同一个局域网里按地址连', "No signaling server set: can't tell if direct works; only address connections on the same LAN", '高级设置 · 诊断结论 · 现有'],
+    ['需要经中转连接 / 只能走 TCP 中转 / 无法判断', "Relay required / TCP relay only / Can't tell", '高级设置 · 诊断结论 · 现有（主机没给说明时）'],
+  ]],
+  ['DS-09 重启确认', [
+    ['重启对方电脑？', 'Restart the remote computer?', '重启确认'],
+    ['普通重启', 'Normal restart', '重启确认'],
+    ['开机进到系统后自动重连', "Reconnects automatically once it's back", '重启确认'],
+    ['重启到安全模式', 'Restart into Safe Mode', '重启确认（待定：安全模式）'],
+    ['带网络的安全模式，进入后自动重连', 'Safe Mode with Networking; reconnects automatically', '重启确认（待定：安全模式）'],
+    ['重启', 'Restart', '重启确认'],
+    ['对方没给你重启权限', "You don't have permission to restart this computer", '重启确认（悬停）'],
+  ]],
+  ['DS-10 连接中断', [
+    ['没能重新连上', "Couldn't reconnect", '连接中断'],
+    ['试了 5 次都没有连上。', 'Tried 5 times without success.', '连接中断（次数数值待定）'],
+    ['再试一次', 'Try again', '连接中断'],
+    ['对方结束了会话', 'They ended the session', '连接中断'],
+    ['对方断开了这次连接。', 'They disconnected this session.', '连接中断'],
+    ['重新连接', 'Reconnect', '连接中断'],
+    ['对方拒绝了重连', 'They declined to reconnect', '连接中断'],
+    ['重连时对方点了拒绝。', 'They declined when you tried to reconnect.', '连接中断'],
+    ['本机网络断了', 'This computer is offline', '连接中断'],
+    ['这台电脑现在没有网络，联网后会自动重连。', "This computer has no network. It'll reconnect when the network is back.", '连接中断'],
+    ['等待网络恢复…', 'Waiting for the network…', '连接中断'],
+  ]],
+];
+
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      groups: GROUPS.map(([title, rows]) => ({ title, rows: rows.map(([zh, en, where]) => ({ zh, en, where })) })),
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 高级设置 · 网络</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad spec" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="网络设置的状态与导入配置" style="width: 2260px; height: 1460px">
+  <div class="backdrop" aria-hidden="true"><i class="bk b1"></i><i class="bk b2"></i><i class="bk b3"></i><i class="bk b4"></i><i class="bk b5"></i></div>
+  <div class="spec-grid" style="grid-template-columns: repeat(3, 700px)">
+    <div>
+      <p class="spec-cap">服务器 · 用内置服务器：自动校验，不用填密钥</p>
+      <div class="panel content" style="padding: 4px 20px 12px">
+        <h2 class="sg-title">服务器</h2>
+        <div class="srow"><span>信令服务器</span><input class="field wide" placeholder="内置服务器" value="" readonly aria-label="信令服务器"></div>
+        <div class="srow"><span>中继服务器</span><input class="field wide" placeholder="自动（跟随信令服务器）" readonly aria-label="中继服务器"></div>
+        <div class="srow"><span class="srow-l"><span>服务器密钥</span><small>信令和中继共用。会话本身端到端加密，密钥防服务器被冒充，也防陌生人用你的服务器</small></span><input class="field wide " placeholder="内置服务器自动校验，不用填" value="" disabled aria-label="服务器密钥" style="font-family: 'Cascadia Mono', 'SF Mono', ui-monospace, Consolas, monospace"></div>
+        
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">服务器 · 自定义服务器，没填密钥：不校验，醒目提示</p>
+      <div class="panel content" style="padding: 4px 20px 12px">
+        <h2 class="sg-title">服务器</h2>
+        <div class="srow"><span>信令服务器</span><input class="field wide" placeholder="内置服务器" value="rv.ashdesk.example:21116" readonly aria-label="信令服务器"></div>
+        <div class="srow"><span>中继服务器</span><input class="field wide" placeholder="自动（跟随信令服务器）" readonly aria-label="中继服务器"></div>
+        <div class="srow"><span class="srow-l"><span>服务器密钥</span><small>信令和中继共用。会话本身端到端加密，密钥防服务器被冒充，也防陌生人用你的服务器</small></span><input class="field wide " placeholder="自建服务器的密钥" value="" readonly aria-label="服务器密钥" style="font-family: 'Cascadia Mono', 'SF Mono', ui-monospace, Consolas, monospace"></div>
+        <p class="srow-note" role="status"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.8 20h18.4Z"></path><path d="M12 10v4.5M12 17.5h.01"></path></svg>未填写服务器密钥，不校验服务器身份</p>
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">服务器 · 密钥不对：停止连接，不降级继续连</p>
+      <div class="panel content" style="padding: 4px 20px 12px">
+        <h2 class="sg-title">服务器</h2>
+        <div class="srow"><span>信令服务器</span><input class="field wide" placeholder="内置服务器" value="rv.ashdesk.example:21116" readonly aria-label="信令服务器"></div>
+        <div class="srow"><span>中继服务器</span><input class="field wide" placeholder="自动（跟随信令服务器）" readonly aria-label="中继服务器"></div>
+        <div class="srow"><span class="srow-l"><span>服务器密钥</span><small>信令和中继共用。会话本身端到端加密，密钥防服务器被冒充，也防陌生人用你的服务器</small></span><input class="field wide err" placeholder="自建服务器的密钥" value="EXAMPLE+KEY+not+a+real+key+0000000000000=" readonly aria-label="服务器密钥" style="font-family: 'Cascadia Mono', 'SF Mono', ui-monospace, Consolas, monospace"></div>
+        <p class="srow-note err" role="alert"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.8 20h18.4Z"></path><path d="M12 10v4.5M12 17.5h.01"></path></svg>服务器密钥不对，已停止连接</p>
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">联网代理 · 连不上代理</p>
+      <div class="panel content" style="padding: 4px 20px 12px">
+        <h2 class="sg-title">AshDesk 联网代理</h2>
+        <div class="srow"><span class="srow-l"><span>代理类型</span><small>AshDesk 连服务器和对方时走的代理，和端口转发里的 SOCKS5 端口无关</small></span><div class="seg flat" role="radiogroup" aria-label="代理类型"><button role="radio" aria-checked="false">不使用</button><button role="radio" aria-checked="true">SOCKS5</button><button role="radio" aria-checked="false">HTTPS</button></div></div>
+        <div class="srow"><span>代理地址</span><input class="field wide err" value="127.0.0.1:1080" readonly aria-label="代理地址"></div>
+        <p class="srow-note err" role="alert"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.8 20h18.4Z"></path><path d="M12 10v4.5M12 17.5h.01"></path></svg>连不上代理 127.0.0.1:1080，AshDesk 现在连不上服务器</p>
+        <div class="srow"><span>认证</span><div class="pair-fields"><input class="field " value="alex" readonly aria-label="代理用户名"><input class="field " type="password" value="secret12" readonly aria-label="代理密码"></div></div>
+        
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">联网代理 · 认证失败</p>
+      <div class="panel content" style="padding: 4px 20px 12px">
+        <h2 class="sg-title">AshDesk 联网代理</h2>
+        <div class="srow"><span class="srow-l"><span>代理类型</span><small>AshDesk 连服务器和对方时走的代理，和端口转发里的 SOCKS5 端口无关</small></span><div class="seg flat" role="radiogroup" aria-label="代理类型"><button role="radio" aria-checked="false">不使用</button><button role="radio" aria-checked="true">SOCKS5</button><button role="radio" aria-checked="false">HTTPS</button></div></div>
+        <div class="srow"><span>代理地址</span><input class="field wide " value="127.0.0.1:1080" readonly aria-label="代理地址"></div>
+        
+        <div class="srow"><span>认证</span><div class="pair-fields"><input class="field err" value="alex" readonly aria-label="代理用户名"><input class="field err" type="password" value="secret12" readonly aria-label="代理密码"></div></div>
+        <p class="srow-note err" role="alert"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.8 20h18.4Z"></path><path d="M12 10v4.5M12 17.5h.01"></path></svg>代理认证失败，检查用户名和密码</p>
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">两种代理分开叫：网络页是 AshDesk 自己用的，端口转发页是给本机别的程序用的</p>
+      <div class="panel content" style="padding: 4px 20px 12px">
+        <h2 class="sg-title">网络 · AshDesk 联网代理</h2>
+        <div class="srow"><span class="srow-l"><span>代理类型</span><small>AshDesk 连服务器和对方时走的代理，和端口转发里的 SOCKS5 端口无关</small></span><div class="seg flat" role="radiogroup" aria-label="代理类型"><button role="radio" aria-checked="true">不使用</button><button role="radio" aria-checked="false">SOCKS5</button><button role="radio" aria-checked="false">HTTPS</button></div></div>
+        <h2 class="sg-title">端口转发 · 控制别人时</h2>
+        <div class="srow"><span class="srow-l"><span>经对方上网的 SOCKS5 端口</span><small>给本机别的程序用，流量从对方的网络出去；不是 AshDesk 自己的联网代理</small></span><input class="field narrow" value="1080" readonly aria-label="经对方上网的 SOCKS5 端口"></div>
+      </div>
+    </div>
+
+    <div>
+      <p class="spec-cap">导入配置 · 粘贴配置字符串，或选配置文件（可以在这里试）</p>
+      <div class="sheet glass" data-role="pop" role="dialog" aria-labelledby="ic-h" style="width: 460px">
+        <h2 id="ic-h" class="cf-title">导入配置</h2>
+        <sc-if value="{{stepPaste}}" hint-placeholder-val="{{ true }}">
+          <div class="f"><label for="ic-t">配置字符串</label><textarea id="ic-t" class="paste {{pasteCls}}" placeholder="粘贴别人发来的配置" spellcheck="false" value="{{paste}}" onChange="{{onPaste}}"></textarea>
+            <sc-if value="{{pasteBad}}" hint-placeholder-val="{{ false }}"><p class="field-err" role="alert"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 8v5M12 16h.01"></path></svg>看不懂这段配置。确认复制完整，或者改用配置文件</p></sc-if>
+          </div>
+        </sc-if>
+        <sc-if value="{{stepConfirm}}" hint-placeholder-val="{{ false }}">
+          <div class="f"><span class="kv-label">会改这些设置，其他不变：</span>
+            <ul class="chg-list">
+              <sc-for list="{{changes}}" as="c" hint-placeholder-count="4"><li><span>{{c.k}}</span><span><span class="from">{{c.from}}</span><span class="to">{{c.to}}</span></span></li></sc-for>
+            </ul>
+          </div>
+        </sc-if>
+        <sc-if value="{{stepDone}}" hint-placeholder-val="{{ false }}">
+          <p class="srow-note ok" role="status" style="margin: 0"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg>已导入 4 项设置，正在重新连接服务器</p>
+        </sc-if>
+        <div class="sheet-actions" style="justify-content: space-between">
+          <sc-if value="{{stepPaste}}" hint-placeholder-val="{{ true }}"><button class="btn" onClick="{{pickFile}}">选择文件…</button></sc-if>
+          <sc-if value="{{stepConfirm}}" hint-placeholder-val="{{ false }}"><button class="btn" onClick="{{back}}">返回</button></sc-if>
+          <sc-if value="{{stepDone}}" hint-placeholder-val="{{ false }}"><span></span></sc-if>
+          <span style="display: flex; gap: 8px">
+            <sc-if value="{{notDone}}" hint-placeholder-val="{{ true }}"><button class="btn" onClick="{{reset}}">取消</button></sc-if>
+            <sc-if value="{{stepPaste}}" hint-placeholder-val="{{ true }}"><button class="btn primary" disabled="{{nextOff}}" onClick="{{next}}">下一步</button></sc-if>
+            <sc-if value="{{stepConfirm}}" hint-placeholder-val="{{ false }}"><button class="btn primary" onClick="{{doImport}}">导入</button></sc-if>
+            <sc-if value="{{stepDone}}" hint-placeholder-val="{{ false }}"><button class="btn primary" onClick="{{reset}}">完成</button></sc-if>
+          </span>
+        </div>
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">导入配置 · 确认改动：划掉的是现在的值</p>
+      <div class="sheet glass" data-role="pop" role="dialog" aria-labelledby="ic2-h" style="width: 460px">
+        <h2 id="ic2-h" class="cf-title">导入配置</h2>
+        <div class="f"><span class="kv-label">会改这些设置，其他不变：</span>
+          <ul class="chg-list">
+            <sc-for list="{{changes}}" as="c" hint-placeholder-count="4"><li><span>{{c.k}}</span><span><span class="from">{{c.from}}</span><span class="to">{{c.to}}</span></span></li></sc-for>
+          </ul>
+        </div>
+        <div class="sheet-actions" style="justify-content: space-between"><span class="btn">返回</span><span style="display: flex; gap: 8px"><span class="btn">取消</span><span class="btn primary">导入</span></span></div>
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">导入配置 · 看不懂粘贴的内容</p>
+      <div class="sheet glass" data-role="pop" role="dialog" aria-labelledby="ic3-h" style="width: 460px">
+        <h2 id="ic3-h" class="cf-title">导入配置</h2>
+        <div class="f"><span class="kv-label">配置字符串</span><textarea class="paste err" readonly aria-label="配置字符串" aria-invalid="true">9JSPRVXdy5mbzRmM…</textarea>
+          <p class="field-err" role="alert"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 8v5M12 16h.01"></path></svg>看不懂这段配置。确认复制完整，或者改用配置文件</p>
+        </div>
+        <div class="sheet-actions" style="justify-content: space-between"><span class="btn">选择文件…</span><span style="display: flex; gap: 8px"><span class="btn">取消</span><button class="btn primary" disabled>下一步</button></span></div>
+      </div>
+    </div>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["solid","frost","glass","dispersion"],"default":"glass","section":"外观"},"$preview":{"width":2260,"height":1460}}'>
+// What the demo config would change, shown before anything is written.
+const CHANGES = [
+  ['信令服务器', 'rv.ashdesk.example:21116', 'rv.corp.example:21116'],
+  ['中继服务器', '自动', 'relay.corp.example:21117'],
+  ['服务器密钥', '未填写', 'EXAMPLE+…0000='],
+  ['账号服务器', '默认', 'https://api.corp.example'],
+];
+// Demo rule: a pasted string counts as a config when it looks like one long token.
+const looksLikeConfig = (t) => /^[A-Za-z0-9+/=_-]{24,}$/.test(t.trim());
+
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    const step = s.step ?? 'paste';
+    const paste = s.paste ?? '';
+    const bad = !!s.tried && !!paste.trim() && !looksLikeConfig(paste);
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      mat: this.props.material ?? 'glass',
+      changes: CHANGES.map(([k, from, to]) => ({ k, from, to })),
+      stepPaste: step === 'paste',
+      stepConfirm: step === 'confirm',
+      stepDone: step === 'done',
+      notDone: step !== 'done',
+      paste,
+      onPaste: (e) => this.setState({ paste: e.target.value, tried: false }),
+      pasteBad: bad,
+      pasteCls: bad ? 'err' : '',
+      nextOff: !paste.trim() || bad,
+      next: () => (looksLikeConfig(paste) ? this.setState({ step: 'confirm' }) : this.setState({ tried: true })),
+      pickFile: () => this.setState({ step: 'confirm' }),
+      back: () => this.setState({ step: 'paste' }),
+      doImport: () => this.setState({ step: 'done' }),
+      reset: () => this.setState({ step: 'paste', paste: '', tried: false }),
+    };
+  }
+}
+</script>
+</body>
+</html>

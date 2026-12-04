@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 文案表 · 第二轮</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad" data-theme="{{theme}}" data-mat="solid" aria-labelledby="ct-h" style="width: 1280px; min-height: 5600px; box-sizing: border-box; padding: 56px 64px; background: var(--bg1); color: var(--text)">
+  <h1 id="ct-h" style="margin: 0 0 6px; font-size: 28px; font-weight: 650">文案表 · 第二轮</h1>
+  <p class="muted" style="margin: 0 0 28px">DS-11 ～ DS-20 新增或改名的文字（含第二轮修正）。权限叫法统一用程序的：传文件、隐私幕布。「现有」= 程序里已有的文案，这一轮第一次画进设计稿；「改名」= 按新叫法改写。</p>
+  <div role="table" aria-label="文案表" style="display: flex; flex-direction: column">
+    <div role="row" style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 230px; gap: 16px; padding: 10px 12px; border-bottom: 1px solid var(--line-2); font-size: 12px; font-weight: 600; color: var(--text-2)">
+      <span role="columnheader">中文</span><span role="columnheader">建议英文</span><span role="columnheader">画板</span>
+    </div>
+    <sc-for list="{{groups}}" as="g" hint-placeholder-count="10">
+      <div role="rowgroup">
+        <div role="row" style="padding: 24px 12px 8px; font-size: 15px; font-weight: 650; border-bottom: 1px solid var(--line-2)"><span role="rowheader">{{g.title}}</span></div>
+        <sc-for list="{{g.rows}}" as="r" hint-placeholder-count="10">
+          <div role="row" style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 230px; gap: 16px; padding: 9px 12px; border-bottom: 1px solid var(--line); font-size: 13.5px; line-height: 1.5">
+            <span role="cell">{{r.zh}}</span>
+            <span role="cell" class="muted">{{r.en}}</span>
+            <span role="cell" class="muted" style="font-size: 12.5px">{{r.where}}</span>
+          </div>
+        </sc-for>
+      </div>
+    </sc-for>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"$preview":{"width":1280,"height":5600}}'>
+const GROUPS = [
+  ['DS-11 设备权限（8 项，叫法以程序为准）', [
+    ['控制', 'Control', '设备列表 · 权限'],
+    ['传文件', 'File transfer', '设备列表 · 权限（统一叫法，原「文件」）'],
+    ['剪贴板', 'Clipboard', '设备列表 · 权限'],
+    ['声音', 'Audio', '设备列表 · 权限'],
+    ['麦克风', 'Microphone', '设备列表 · 权限'],
+    ['隐私幕布', 'Privacy curtain', '设备列表 · 权限（统一叫法，原「隐私屏」）'],
+    ['端口转发', 'Port forwarding', '设备列表 · 权限'],
+    ['重启', 'Restart', '设备列表 · 权限'],
+    ['完全访问', 'Full access', '设备列表 · 权限（预设）'],
+    ['仅看画面', 'View only', '设备列表 · 权限（预设）'],
+    ['自定义', 'Custom', '设备列表 · 权限（预设）'],
+    ['控制 · 传文件 · 剪贴板 +2', 'Control · File transfer · Clipboard +2', '设备列表（行里的概要格式）'],
+    ['「设计部-工作站」的权限', 'Permissions for “设计部-工作站”', '设备列表 · 权限'],
+    ['设备权限已更新，下次连接生效', 'Device permissions updated. They apply from the next connection.', '设备列表 · 权限 · 现有'],
+    ['权限…', 'Permissions…', '设备列表 · 最小窗口（⋯ 菜单）'],
+    ['申请传文件权限', 'Request file transfer permission', '会话 · 操作菜单（改名）'],
+    ['已向对方申请传文件权限，等对方同意', 'Asked for file transfer permission. Waiting for them to accept.', '会话 · 窗口（改名）'],
+    ['MacBook-Pro 申请传文件权限，用来往这台电脑传文件', 'MacBook-Pro is asking for file transfer permission to send files to this computer', '主页 · 被控中（改名）'],
+  ]],
+  ['DS-12 高级设置 → 权限', [
+    ['允许键盘与鼠标控制', 'Allow keyboard and mouse control', '高级设置 · 权限 · 现有'],
+    ['允许对方开隐私幕布', 'Allow them to turn on the privacy curtain', '高级设置 · 权限（改名）'],
+  ]],
+  ['DS-13 访问白名单', [
+    ['只允许这些来源连接', 'Only allow these sources', '高级设置 · 安全'],
+    ['多一道限制：来访者仍然要密码或已配对', 'An extra check: visitors still need a password or pairing', '高级设置 · 安全'],
+    ['IP、网段或设备代码，如 192.168.1.0/24、482 113 *', 'IP, network or device code, e.g. 192.168.1.0/24, 482 113 *', '高级设置 · 安全（输入框提示）'],
+    ['添加来源', 'Add source', '高级设置 · 安全'],
+    ['列表是空的，现在谁都连不进来', 'The list is empty, so no one can connect', '高级设置 · 安全'],
+    ['写成 IP、网段（如 192.168.1.0/24）或设备代码（可以用 *）', 'Enter an IP, a network (e.g. 192.168.1.0/24) or a device code (* allowed)', '高级设置 · 安全（校验）'],
+    ['IP 地址每段 0～255，网段 /0～/32', 'Each part of an IP is 0–255; networks are /0–/32', '高级设置 · 安全（校验）'],
+    ['IPv6 网段 /0～/128', 'IPv6 networks are /0–/128', '高级设置 · 安全（校验）'],
+    ['对方不接受这台设备', "They don't accept this device", '主页 · 连接失败（建议文案）'],
+    ['对方只允许指定的设备或网络连进来。可以把本机的设备代码发给对方，请对方加上。', 'They only accept certain devices or networks. Send them this device code and ask them to add it.', '主页 · 连接失败（建议文案）'],
+    ['不在允许的来源里', 'Not an allowed source', '高级设置 · 连接记录'],
+  ]],
+  ['DS-14 信任设备', [
+    ['信任期限…', 'Trust period…', '设备列表 · 已配对（⋯ 菜单）'],
+    ['「MacBook-Pro」的信任期限', 'Trust period for “MacBook-Pro”', '设备列表 · 已配对'],
+    ['现在：5 天后到期', 'Now: expires in 5 days', '设备列表 · 已配对'],
+    ['信任多久', 'Trust for', '设备列表 · 已配对'],
+    ['30 天 / 90 天 / 1 年 / 永不过期', '30 days / 90 days / 1 year / Never expires', '设备列表 · 已配对（档位数值待定）'],
+    ['从今天算起，到 2027-03-03', 'From today until 2027-03-03', '设备列表 · 已配对'],
+    ['一直信任，直到你撤销配对', 'Trusted until you revoke the pairing', '设备列表 · 已配对'],
+    ['跳过二次验证', 'Skip two-step verification', '设备列表 · 已配对'],
+    ['这台设备连进来不用输动态码', 'This device connects without a verification code', '设备列表 · 已配对'],
+    ['信任到 2027-03-02', 'Trusted until 2027-03-02', '设备列表 · 已配对（状态列）'],
+    ['5 天后到期', 'Expires in 5 days', '设备列表 · 已配对（7 天内，数值待定）'],
+    ['信任已到期，再连要输密码', 'Trust expired. A password is needed next time.', '设备列表 · 已配对'],
+    ['永不过期', 'Never expires', '设备列表 · 已配对'],
+    ['只配这一次 · 连一次或 10 分钟内没连就失效', 'Paired once · expires after one connection or 10 minutes unused', '设备列表 · 已配对'],
+    ['已信任的设备满了', 'Trusted device limit reached', '设备列表 · 配对结果'],
+    ['最多 64 台。先在「已配对」里撤销不用的设备，再来配对。', 'The limit is 64. Revoke devices you no longer use under Paired, then pair again.', '设备列表 · 配对结果（上限数值待定）'],
+    ['去已配对', 'Go to Paired', '设备列表 · 配对结果'],
+  ]],
+  ['DS-15 输入菜单与快捷键', [
+    ['按键发给', 'Send keys to', '会话 · 输入菜单'],
+    ['本机 / 对方 / 仅全屏时给对方', 'This computer / Remote / Remote in full screen only', '会话 · 输入菜单（三档待定）'],
+    ['随时按 右 Ctrl 临时切换，这个键不会发给对方', "Press Right Ctrl anytime to switch. That key isn't sent.", '会话 · 输入菜单'],
+    ['交换 Ctrl 和 Command', 'Swap Ctrl and Command', '会话 · 输入菜单'],
+    ['按设备记住', 'Remembered for each device', '会话 · 输入菜单'],
+    ['快捷键', 'Shortcuts', '会话 · 输入菜单'],
+    ['全屏', 'Full screen', '会话 · 输入菜单'],
+    ['全屏时隐藏或找回工具栏', 'Hide or bring back the toolbar in full screen', '会话 · 输入菜单'],
+    ['切到对方第 N 块显示器', 'Switch to their display N', '会话 · 输入菜单'],
+    ['切换按键去向', 'Switch where keys go', '会话 · 输入菜单'],
+    ['显示或隐藏统计浮层', 'Show or hide the stats overlay', '会话 · 全部快捷键'],
+    ['把焦点移到工具栏（Esc 回到画面）', 'Move focus to the toolbar (Esc returns to the screen)', '会话 · 全部快捷键'],
+    ['换到对方的下一块显示器', 'Switch to their next display', '会话 · 全部快捷键'],
+    ['游戏模式下放开或锁回鼠标', 'Release or recapture the mouse in game mode', '会话 · 全部快捷键'],
+    ['画质：清晰 / 均衡 / 流畅', 'Quality: Sharp / Balanced / Smooth', '会话 · 全部快捷键（画面组）'],
+    ['Ctrl+Alt+Shift+1 / 2 / 3', '(same in English)', '会话 · 全部快捷键（画质预设，从 Ctrl+Alt+1/2/3 改来）'],
+    ['⌃⌥⇧1 / 2 / 3', '(same in English)', '会话 · 全部快捷键（本机是 Mac 时的默认键）'],
+    ['取回对方复制的文件', 'Get files copied on their computer', '会话 · 全部快捷键（只在本机是 Mac 时）'],
+    ['⌃⌥V', '(same in English)', '会话 · 全部快捷键（本机是 Mac 时）'],
+    ['麦克风静音或恢复', 'Mute or unmute the microphone', '会话 · 全部快捷键'],
+    ['打开或关闭省流', 'Turn data saver on or off', '会话 · 全部快捷键'],
+    ['全部快捷键…', 'All shortcuts…', '会话 · 输入菜单'],
+    ['画面 / 显示器 / 键盘和鼠标 / 声音和网络', 'Screen / Displays / Keyboard and mouse / Audio and network', '会话 · 全部快捷键（分组）'],
+    ['Ctrl+Alt+S / M / T / D、Ctrl+Alt+Shift+M / V', '(same in English)', '会话 · 全部快捷键 · 现有'],
+    ['右 ⌘、⌃⌥ 加同一个键（⌃⌥F、⌃⌥S、⌃⌥⇧M…）', '(same in English)', '会话 · 输入菜单（本机是 Mac 时的默认键；程序用同一组物理键）'],
+  ]],
+  ['DS-16 窄窗口', [
+    ['更多', 'More', '会话 · 最小窗口（读屏）'],
+    ['按键发给对方', 'Send keys to remote', '会话 · 最小窗口（更多菜单）'],
+    ['剪贴板同步 / 聊天和语音 / 文件', 'Clipboard sync / Chat and voice / Files', '会话 · 最小窗口（更多菜单，沿用工具栏）'],
+    ['+1', '+1', '会话 · 最小窗口（其余会话）'],
+    ['另外 1 个会话和新建连接', '1 more session and New connection', '会话 · 最小窗口（读屏）'],
+    ['新建连接', 'New connection', '会话 · 最小窗口（+N 菜单，沿用）'],
+  ]],
+  ['DS-17 新版本', [
+    ['正在下载新版本 42%', 'Downloading update 42%', '主页 · 新版本'],
+    ['会话结束后更新', 'Update after sessions end', '主页 · 新版本'],
+    ['新版本下载失败 · 重试', 'Update download failed · Retry', '主页 · 新版本'],
+    ['新版本下载失败，重试', 'Update download failed, retry', '主页 · 新版本（托盘菜单）'],
+    ['连不上更新服务器', "Can't reach the update server", '主页 · 新版本'],
+    ['现在更新会断开 2 个会话', 'Updating now will end 2 sessions', '主页 · 新版本'],
+    ['（你在控制它） / （在控制这台电脑）', "(you're controlling it) / (controlling this computer)", '主页 · 新版本'],
+    ['断开并更新', 'Disconnect and update', '主页 · 新版本'],
+    ['没有安装新版本', "The update wasn't installed", '主页 · 新版本'],
+    ['下载的安装包签名不对，可能被改过，已经删掉。', "The downloaded installer's signature didn't match. It may have been altered, so it was deleted.", '主页 · 新版本'],
+    ['重新下载', 'Download again', '主页 · 新版本'],
+    ['已更新到 1.5.0', 'Updated to 1.5.0', '主页 · 新版本'],
+    ['看看改了什么', "See what's new", '主页 · 新版本'],
+    ['关于', 'About', '基础设置'],
+    ['检查更新 / 正在检查… / 正在联网检查 / 已经是最新版本', 'Check for updates / Checking… / Checking online / Up to date', '基础设置 · 关于'],
+    ['有新版本：1.5.0', 'Update available: 1.5.0', '基础设置 · 关于'],
+    ['自动检查更新', 'Check for updates automatically', '基础设置 · 关于'],
+    ['关着时，只有点「检查更新」才会联网', 'When off, AshDesk goes online only when you click Check for updates', '基础设置 · 关于'],
+    ['会话结束后自动更新', 'Update automatically after sessions end', '基础设置 · 关于'],
+    ['更新不会在会话中途安装', 'Updates never install during a session', '基础设置 · 关于'],
+  ]],
+  ['DS-18 配对', [
+    ['只配这一次（配上的设备只能连一次，10 分钟内没连也失效）', 'Pair once (the device can connect one time; unused pairing expires after 10 minutes)', '设备列表 · 配对（改写，和程序里的临时口令一致）'],
+    ['输错太多次，已换了新码', 'Too many wrong tries. A new code was made.', '设备列表 · 配对结果（输错 3 次）'],
+    ['配对码 / 动态码', 'Pairing code / Verification code', '设备列表 · 配对（对方回复要动态码后）'],
+    ['验证器 App 里的 6 位数字', 'The 6-digit number in your authenticator app', '设备列表 · 配对（沿用输入密码）'],
+    ['动态码不对', 'Wrong verification code', '设备列表 · 配对结果（沿用输入密码）'],
+    ['对方开了二次验证，请输入动态码', 'Two-step verification is on. Enter the code.', '设备列表 · 配对（第一次点配对后，沿用输入密码）'],
+    ['正在配对…', 'Pairing…', '设备列表 · 配对结果'],
+    ['配对码不对', 'Wrong pairing code', '设备列表 · 配对结果'],
+    ['这个码已经换掉了，输对方屏幕上的新码', 'This code was replaced. Enter the new one on their screen.', '设备列表 · 配对结果'],
+    ['已和「STUDIO-PC」配对', 'Paired with “STUDIO-PC”', '设备列表 · 配对结果'],
+    ['以后它连这台电脑不用输密码。', 'From now on it can connect to this computer without a password.', '设备列表 · 配对结果'],
+    ['它可以连这台电脑一次。连过一次，或 10 分钟内没连，就失效。', 'It can connect to this computer once. The pairing expires after that, or after 10 minutes unused.', '设备列表 · 配对结果'],
+    ['权限', 'Permissions', '设备列表 · 配对结果'],
+    ['9:43', '9:43', '设备列表 · 配对（圈里的倒计时，分:秒）'],
+    ['9 分 43 秒后换新码', 'New code in 9 min 43 s', '设备列表 · 配对（读屏，每码 10 分钟，数值待定）'],
+  ]],
+  ['DS-19 画质', [
+    ['自定义', 'Custom', '基础设置 · 画质（帧率）'],
+    ['帧率要在 30～144 之间', 'Frame rate must be between 30 and 144', '基础设置 · 画质（自定义帧率）'],
+    ['40 Mb/s', '40 Mb/s', '基础设置 · 画质（跟着滑块变，5～100）'],
+    ['画质优先，网速不够时帧率先降', 'Quality first. On a slow network the frame rate drops first.', '基础设置 · 画质'],
+    ['画质和帧率兼顾', 'Balances quality and frame rate', '基础设置 · 画质'],
+    ['帧率优先，网速不够时画质先降', 'Frame rate first. On a slow network the quality drops first.', '基础设置 · 画质'],
+    ['主机由系统服务运行，被控时的设置重装系统服务后才生效', 'The host runs as a system service. These settings apply after you reinstall the service.', '基础设置 · 画质（含现有「重装系统服务后才生效」）'],
+  ]],
+  ['DS-20 连接记录', [
+    ['导出 CSV…', 'Export CSV…', '高级设置 · 连接记录'],
+    ['清空…', 'Clear…', '高级设置 · 连接记录'],
+    ['清空连接记录？', 'Clear connection history?', '高级设置 · 连接记录'],
+    ['清空以后找不回来。要留底，先导出 CSV。', "This can't be undone. To keep a copy, export a CSV first.", '高级设置 · 连接记录'],
+    ['清空', 'Clear', '高级设置 · 连接记录'],
+    ['已阻止', 'Blocked', '高级设置 · 连接记录（橙色）'],
+    ['输错密码太多次', 'Too many wrong passwords', '高级设置 · 连接记录'],
+    ['还没有连接记录', 'No connections yet', '高级设置 · 连接记录'],
+    ['加载更早的记录', 'Load earlier entries', '高级设置 · 连接记录'],
+  ]],
+];
+
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      groups: GROUPS.map(([title, rows]) => ({ title, rows: rows.map(([zh, en, where]) => ({ zh, en, where })) })),
+    };
+  }
+}
+</script>
+</body>
+</html>

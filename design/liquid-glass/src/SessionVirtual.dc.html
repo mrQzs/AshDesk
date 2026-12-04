@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 会话 · 虚拟屏</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad spec" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="会话里切换虚拟屏" style="width: 1440px; height: 1120px">
+  <div class="backdrop" aria-hidden="true"><i class="bk b1"></i><i class="bk b2"></i><i class="bk b3"></i><i class="bk b4"></i><i class="bk b5"></i></div>
+  <div class="spec-grid" style="grid-template-columns: repeat(2, 640px)">
+    <div>
+      <p class="spec-cap">点了 显示 → 强制用虚拟屏 · 等对方同意</p>
+      <div class="stage remote" style="width: 640px; height: 150px; padding: 28px 28px 28px; display: grid; place-items: center"><div class="sv-toast glass inl" data-role="pop" role="status"><span class="spin" aria-hidden="true"></span><span>等对方同意改用虚拟屏…</span><button class="btn sm">取消</button></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">对方拒绝</p>
+      <div class="stage remote" style="width: 640px; height: 150px; padding: 28px 28px 28px; display: grid; place-items: center"><div class="sv-toast glass inl" data-role="pop" role="status"><svg class="ic sm off-c" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5M12 8h.01"></path></svg><span>对方拒绝了改用虚拟屏</span><button class="btn sm">知道了</button></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">对方 30 秒没有回应</p>
+      <div class="stage remote" style="width: 640px; height: 150px; padding: 28px 28px 28px; display: grid; place-items: center"><div class="sv-toast glass inl" data-role="pop" role="status"><svg class="ic sm off-c" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5M12 8h.01"></path></svg><span>对方 30 秒没有回应，没有改用虚拟屏</span><button class="btn sm">知道了</button></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">对方没开「允许对方强制用虚拟屏」</p>
+      <div class="stage remote" style="width: 640px; height: 150px; padding: 28px 28px 28px; display: grid; place-items: center"><div class="sv-toast glass inl" data-role="pop" role="status"><svg class="ic sm warn-c" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.8 20h18.4Z"></path><path d="M12 10v4.5M12 17.5h.01"></path></svg><span>对方没有打开「允许对方强制用虚拟屏」，没法改用</span><button class="btn sm">知道了</button></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">对方按了 Ctrl+Alt+F4 切回</p>
+      <div class="stage remote" style="width: 640px; height: 150px; padding: 28px 28px 28px; display: grid; place-items: center"><div class="sv-toast glass inl" data-role="pop" role="status"><svg class="ic sm off-c" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5M12 8h.01"></path></svg><span>对方按了 Ctrl+Alt+F4，已切回真实屏幕</span><button class="btn sm">知道了</button></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">对方显示器没人用 · 直接切换（待定）</p>
+      <div class="stage remote" style="width: 640px; height: 150px; padding: 28px 28px 28px; display: grid; place-items: center"><div class="sv-toast glass inl" data-role="pop" role="status"><svg class="ic sm ok-c" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg><span>对方显示器没人用，已直接改用虚拟屏</span><button class="btn sm">知道了</button></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">会话中切换 · 真实屏 → 虚拟屏</p>
+      <div class="stage remote" style="width: 640px; height: 360px"><div class="frame frozen" style="width: 100%; height: 100%"><div class="rd" aria-hidden="true"><div class="rd-task"><i></i><i></i><i></i></div></div></div>
+        <div class="vd-swap" role="status"><span class="spin" aria-hidden="true"></span><b>正在切换到虚拟屏…</b><span style="font-size: 13px; color: #9AA5B1">画面停在最后一帧，一两秒后换成虚拟屏的画面</span></div></div>
+    </div>
+    <div>
+      <p class="spec-cap">会话中切换 · 虚拟屏 → 真实屏</p>
+      <div class="stage remote" style="width: 640px; height: 360px"><div class="frame frozen" style="width: 100%; height: 100%"><div class="rd" aria-hidden="true"><div class="rd-task"><i></i><i></i><i></i></div></div></div>
+        <div class="vd-swap" role="status"><span class="spin" aria-hidden="true"></span><b>正在切回真实屏幕…</b><span style="font-size: 13px; color: #9AA5B1">分辨率可能会变，窗口按新画面重新适应</span></div></div>
+    </div>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["glass","solid"],"default":"glass","section":"外观"},"$preview":{"width":1440,"height":1120}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      mat: this.props.material ?? 'glass',
+    };
+  }
+}
+</script>
+</body>
+</html>

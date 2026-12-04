@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 主页 · 新版本</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad spec" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="新版本提示的各个状态" style="width: 1560px; height: 1120px">
+  <div class="backdrop" aria-hidden="true"><i class="bk b1"></i><i class="bk b2"></i><i class="bk b3"></i><i class="bk b4"></i><i class="bk b5"></i></div>
+  <div class="spec-grid" style="grid-template-columns: repeat(3, 460px)">
+
+    <div>
+      <p class="spec-cap">主窗口右上角 · 按顺序出现</p>
+      <div class="content" style="border-radius: 16px; padding: 18px; display: flex; flex-direction: column; align-items: flex-start; gap: 14px">
+        <span class="upd static glass" data-role="action"><i class="dot" aria-hidden="true"></i>正在下载新版本<span class="bar" aria-hidden="true"><i style="width: 42%"></i></span>42%</span>
+        <button class="upd static glass" data-role="action"><i class="dot" aria-hidden="true"></i>有新版本 · 重启并更新</button>
+        <span class="upd static glass wait" data-role="action"><i class="dot" aria-hidden="true"></i>会话结束后更新</span>
+        <div style="display: flex; flex-direction: column; gap: 6px; align-items: flex-start">
+          <button class="upd static glass err" data-role="action"><i class="dot" aria-hidden="true"></i>新版本下载失败 · 重试</button>
+          <span class="tip" role="tooltip">连不上更新服务器</span>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <p class="spec-cap">有会话时点「重启并更新」</p>
+      <div class="sheet glass" data-role="pop" role="alertdialog" aria-labelledby="u1-h" style="width: 460px; box-sizing: border-box">
+        <div class="dlg-head"><span class="dlg-ic warn" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><path d="M12 4 2.8 20h18.4Z"></path><path d="M12 10v4.5M12 17.5h.01"></path></svg></span><div><b id="u1-h">现在更新会断开 2 个会话</b></div></div>
+        <ul class="cf-body" style="margin: 0; padding-left: 18px; line-height: 1.7">
+          <li>设计部-工作站（你在控制它）</li>
+          <li>MacBook-Pro（在控制这台电脑）</li>
+        </ul>
+        <div class="sheet-actions"><span class="btn">取消</span><span class="btn danger">断开并更新</span><span class="btn primary">会话结束后更新</span></div>
+      </div>
+    </div>
+
+    <div>
+      <p class="spec-cap">校验失败 · 签名不对，不安装</p>
+      <div class="sheet glass" data-role="pop" role="alertdialog" aria-labelledby="u2-h" style="width: 460px; box-sizing: border-box">
+        <div class="dlg-head"><span class="dlg-ic err" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><path d="m12 3 7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6Z"></path><path d="M9.5 9.5l5 5M14.5 9.5l-5 5"></path></svg></span><div><b id="u2-h">没有安装新版本</b></div></div>
+        <p class="cf-body">下载的安装包签名不对，可能被改过，已经删掉。</p>
+        <div class="sheet-actions"><span class="btn">关闭</span><span class="btn primary">重新下载</span></div>
+      </div>
+    </div>
+
+    <div>
+      <p class="spec-cap">更新完成 · 重启后主窗口底部</p>
+      <div class="content" style="position: relative; height: 120px; border-radius: 16px">
+        <div class="sv-toast glass" data-role="pop" role="status"><svg class="ic sm ok-c" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg><span>已更新到 1.5.0</span><span class="btn sm">看看改了什么</span><button class="icon-btn" aria-label="关闭"><svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"></path></svg></button></div>
+      </div>
+    </div>
+
+    <div>
+      <p class="spec-cap">托盘菜单里的同一项</p>
+      <div class="popover menu glass" data-role="pop" role="menu" aria-label="托盘菜单的更新项" style="position: static; width: 260px">
+        <span class="mi" role="menuitem" aria-disabled="true">正在下载新版本 42%</span>
+        <span class="mi accent" role="menuitem">有新版本，重启并更新</span>
+        <span class="mi" role="menuitem">会话结束后更新</span>
+        <span class="mi" role="menuitem">新版本下载失败，重试</span>
+      </div>
+    </div>
+
+    <div>
+      <p class="spec-cap">基础设置 → 关于（自动检查默认关）</p>
+      <div class="panel content" style="padding: 4px 20px">
+        <div class="srow"><span class="srow-l"><span>AshDesk 1.4.2</span><small>有新版本：1.5.0</small></span><a class="btn" href="Settings.dc.html">检查更新</a></div>
+        <div class="srow"><span class="srow-l"><span>自动检查更新</span><small>关着时，只有点「检查更新」才会联网</small></span><span class="switch" role="switch" aria-checked="false" aria-label="自动检查更新"></span></div>
+        <div class="srow"><span class="srow-l"><span>会话结束后自动更新</span><small>更新不会在会话中途安装</small></span><span class="switch" role="switch" aria-checked="true" aria-label="会话结束后自动更新"></span></div>
+      </div>
+    </div>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["solid","frost","glass","dispersion"],"default":"glass","section":"外观"},"$preview":{"width":1560,"height":1120}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      mat: this.props.material ?? 'glass',
+    };
+  }
+}
+</script>
+</body>
+</html>

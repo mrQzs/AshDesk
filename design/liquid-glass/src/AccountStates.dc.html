@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AshDesk 账号 · 状态与弹窗</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./glass.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0063C7}a:hover{color:#0A74DA}
+</style>
+</helmet>
+<section class="ad spec" data-theme="{{theme}}" data-mat="{{mat}}" aria-label="账号的登录失败、找回密码和同步" style="width: 1480px; height: 2160px">
+  <div class="backdrop" aria-hidden="true"><i class="bk b1"></i><i class="bk b2"></i><i class="bk b3"></i><i class="bk b4"></i><i class="bk b5"></i></div>
+  <div class="spec-grid" style="grid-template-columns: repeat(3, 440px)">
+    <div>
+      <p class="spec-cap">登录 · 邮箱或密码不对</p>
+      <div class="auth-card glass" data-role="pop" style="width: 440px"><div class="seg flat full" role="tablist" aria-label="登录或注册"><button role="tab" aria-selected="true">登录</button><button role="tab" aria-selected="false">注册</button></div><div class="f"><label>邮箱</label><input class="f-in" type="email" value="alex@example.com" aria-label="邮箱"></div><div class="f"><label>密码</label><input class="f-in bad" type="password" value="password" aria-label="密码"></div><p class="field-err" role="alert" style="margin: 0"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M15 9l-6 6M9 9l6 6"></path></svg>邮箱或密码不对</p><button class="btn primary" style="height: 42px; font-size: 15px">登录</button></div>
+    </div>
+    <div>
+      <p class="spec-cap">登录 · 网络问题 · 「去设置」到 高级设置 → 网络 → 账号服务器</p>
+      <div class="auth-card glass" data-role="pop" style="width: 440px"><div class="seg flat full" role="tablist" aria-label="登录或注册"><button role="tab" aria-selected="true">登录</button><button role="tab" aria-selected="false">注册</button></div><div class="f"><label>邮箱</label><input class="f-in" type="email" value="alex@example.com" aria-label="邮箱"></div><div class="f"><label>密码</label><input class="f-in" type="password" value="password" aria-label="密码"></div><p class="srow-note err" role="alert" style="margin: 0"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.6 16a5 5 0 0 1 6.8 0M12 19.5h.01M3 3l18 18"></path></svg><span class="grow">连不上账号服务器，检查网络后再试</span><a href="AdvancedSettings.dc.html">去设置</a></p><button class="btn primary" style="height: 42px; font-size: 15px">登录</button></div>
+    </div>
+    <div>
+      <p class="spec-cap">注册 · 验证码不对</p>
+      <div class="auth-card glass" data-role="pop" style="width: 440px"><div class="seg flat full" role="tablist" aria-label="登录或注册"><button role="tab" aria-selected="false">登录</button><button role="tab" aria-selected="true">注册</button></div><div class="f"><label>邮箱</label><input class="f-in" type="email" value="alex@example.com" aria-label="邮箱"></div><div class="f"><label>验证码</label><div class="f-row"><input class="f-in bad" value="418207" aria-label="验证码"><button class="btn" disabled>52 秒后重发</button></div></div><p class="field-err" role="alert" style="margin: 0"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M15 9l-6 6M9 9l6 6"></path></svg>验证码不对或已过期，还能试 4 次</p><button class="btn primary" style="height: 42px; font-size: 15px">注册并登录</button></div>
+    </div>
+    <div>
+      <p class="spec-cap">忘记密码 · 1 输入邮箱</p>
+      <div class="auth-card glass" data-role="pop" style="width: 440px"><div class="pop-h" style="padding: 0; font-size: 16px"><span>找回密码</span></div><div class="steps" aria-hidden="true"><i class="on"></i><i class=""></i><i class=""></i></div><p class="cf-body" style="font-size: 13px">验证码会发到注册时用的邮箱</p><div class="f"><label>邮箱</label><input class="f-in" type="email" value="alex@example.com" aria-label="邮箱"></div><button class="btn primary" style="height: 42px; font-size: 15px">发送验证码</button><a href="Account.dc.html" style="text-align: center; font-size: 13px">返回登录</a></div>
+    </div>
+    <div>
+      <p class="spec-cap">忘记密码 · 2 输入验证码</p>
+      <div class="auth-card glass" data-role="pop" style="width: 440px"><div class="pop-h" style="padding: 0; font-size: 16px"><span>找回密码</span></div><div class="steps" aria-hidden="true"><i class="on"></i><i class="on"></i><i class=""></i></div><p class="cf-body" style="font-size: 13px">验证码已发到 al***@example.com，10 分钟内有效</p><div class="f"><label>验证码</label><div class="f-row"><input class="f-in" inputmode="numeric" aria-label="验证码"><button class="btn" disabled>52 秒后重发</button></div></div><button class="btn primary" style="height: 42px; font-size: 15px">下一步</button></div>
+    </div>
+    <div>
+      <p class="spec-cap">忘记密码 · 3 设新密码</p>
+      <div class="auth-card glass" data-role="pop" style="width: 440px"><div class="pop-h" style="padding: 0; font-size: 16px"><span>找回密码</span></div><div class="steps" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></div><div class="f"><label>新密码</label><input class="f-in" type="password" placeholder="至少 8 位" aria-label="新密码"></div><div class="f"><label>再输一次</label><input class="f-in" type="password" aria-label="再输一次"></div><button class="btn primary" style="height: 42px; font-size: 15px">改好并登录</button><p class="srow-note info" style="margin: 0"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5M12 8h.01"></path></svg>改好后，其他设备要重新登录</p></div>
+    </div>
+    <div>
+      <p class="spec-cap">修改密码</p>
+      <div class="dlg glass" data-role="pop" role="dialog" aria-label="修改密码">
+        <div class="dlg-head"><span class="dlg-ic" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"></circle><path d="m10.8 12.2 8.7-8.7M16 7l2.5 2.5M14 9l2 2"></path></svg></span><div><b>修改密码</b><span class="tid">alex@example.com</span></div></div>
+        <div class="f"><label>当前密码</label><input class="f-in" type="password" value="password" aria-label="当前密码"></div><div class="f"><label>新密码</label><input class="f-in" type="password" value="password1" aria-label="新密码"></div><div class="f"><label>再输一次</label><input class="f-in bad" type="password" value="password2" aria-label="再输一次"></div>
+        <p class="field-err" role="alert" style="margin: 0"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M15 9l-6 6M9 9l6 6"></path></svg>两次输入的新密码不一样</p>
+        <p class="cf-body" style="font-size: 13px">改好后，其他设备要重新登录</p>
+        <div class="sheet-actions"><button class="btn">取消</button><button class="btn primary">修改</button></div>
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">两台设备的设置冲突 · 先问，绝不悄悄覆盖</p>
+      <div class="dlg glass" data-role="pop" role="alertdialog" aria-label="两台设备的设置不一样">
+        <div class="dlg-head"><span class="dlg-ic warn" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66L20 8.5"></path><path d="M20 3.5v5h-5"></path></svg></span><div><b>两台设备的设置不一样</b><span class="tid">没有自动覆盖，等你选</span></div></div>
+        <div class="cmp"><div><b>这台电脑</b><span class="tid">14:02 改过</span></div><div><b>MacBook-Pro</b><span class="tid">13:40 改过，已同步到云端</span></div></div>
+        <ul class="chg-list"><li><span class="muted">帧率上限</span><span>60 · <span class="muted">MacBook-Pro：</span>120</span></li><li><span class="muted">画质预设</span><span>均衡 · <span class="muted">MacBook-Pro：</span>清晰</span></li></ul>
+        <div class="sheet-actions"><button class="btn">稍后再说</button><button class="btn">用 MacBook-Pro 的</button><button class="btn primary">用这台的</button></div>
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">退出登录 · 本机数据怎么处理</p>
+      <div class="dlg glass" data-role="pop" role="alertdialog" aria-label="退出登录">
+        <div class="dlg-head"><span class="dlg-ic" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"></path></svg></span><div><b>退出登录？</b><span class="tid">alex@example.com</span></div></div>
+        <p class="cf-body">设备列表和设置留在这台电脑上，下次登录再同步。</p>
+        <label class="chk"><input type="checkbox">同时清掉这台电脑上同步来的密码与密钥</label>
+        <div class="sheet-actions"><button class="btn">取消</button><button class="btn danger">退出登录</button></div>
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">用户协议和隐私政策的去处</p>
+      <div class="auth-card glass" data-role="pop" style="width: 440px; gap: 10px">
+        <label class="chk"><input type="checkbox" checked>我已阅读并同意<a href="#">用户协议</a>和<a href="#">隐私政策</a></label>
+        <ul class="chg-list"><li><span class="muted">用户协议</span><span class="to">https://ashdesk.example.com/terms</span></li><li><span class="muted">隐私政策</span><span class="to">https://ashdesk.example.com/privacy</span></li></ul>
+        <p class="cf-body" style="font-size: 13px">用系统浏览器打开；地址待定，跟随「账号服务器」</p>
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">已登录的设备 · 设备名为主，设备代码小字</p>
+      <div class="panel content" style="width: 440px; padding: 4px 20px"><h2 class="sg-title">已登录的设备</h2><ul class="rows" style="padding: 0">
+        <li class="row" style="padding: 8px 0"><span class="row-ic"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"></rect><path d="M8 20h8M12 16v4"></path></svg></span><div class="dl-name" style="display: flex; flex-direction: column"><b>书房-台式机 <span class="ses-type">本机</span></b><span class="tid">482 913 557 · 现在</span></div><span class="grow"></span></li><li class="row" style="padding: 8px 0"><span class="row-ic"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"></rect><path d="M8 20h8M12 16v4"></path></svg></span><div class="dl-name" style="display: flex; flex-direction: column"><b>MacBook-Pro </b><span class="tid">305 662 019 · 2 小时前</span></div><span class="grow"></span><button class="btn sm">移除</button></li><li class="row" style="padding: 8px 0"><span class="row-ic"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"></rect><path d="M8 20h8M12 16v4"></path></svg></span><div class="dl-name" style="display: flex; flex-direction: column"><b>家里的游戏PC </b><span class="tid">771 204 368 · 3 天前</span></div><span class="grow"></span><button class="btn sm">移除</button></li></ul></div>
+    </div>
+    <div>
+      <p class="spec-cap">密码与密钥同步 · 1 设口令</p>
+      <div class="dlg glass" data-role="pop" role="dialog" aria-label="设置同步口令">
+        <div class="dlg-head"><span class="dlg-ic" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3"></path></svg></span><div><b>设置同步口令</b><span class="tid">打开「密码与密钥」同步时设置一次</span></div></div>
+        <p class="promise"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6Z"></path></svg>密码与密钥在这台电脑上用口令加密后才上传，服务器只存加密后的数据，读不了</p>
+        <div class="f"><label>同步口令</label><input class="f-in" type="password" placeholder="至少 10 位，和账号密码不同" aria-label="同步口令"></div><div class="f"><label>再输一次</label><input class="f-in" type="password" aria-label="再输一次"></div>
+        <div class="sheet-actions"><button class="btn">取消</button><button class="btn primary">下一步</button></div>
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">密码与密钥同步 · 2 保存恢复码</p>
+      <div class="dlg glass" data-role="pop" role="dialog" aria-label="保存恢复码">
+        <div class="dlg-head"><span class="dlg-ic" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"></circle><path d="m10.8 12.2 8.7-8.7M16 7l2.5 2.5M14 9l2 2"></path></svg></span><div><b>保存恢复码</b><span class="tid">忘了口令时用它重设</span></div></div>
+        <p class="code" style="font-size: 20px; text-align: center; letter-spacing: .06em">7KQF-2M9D-XW4P-H8TN</p>
+        <p class="cf-body" style="font-size: 13px">只显示这一次。恢复码也丢了，就只能清空云端的密码与密钥，从这台电脑重新上传。</p>
+        <label class="chk"><input type="checkbox">我已经存好了</label>
+        <div class="sheet-actions"><button class="btn">复制</button><button class="btn">存成文件…</button><button class="btn primary" disabled>完成</button></div>
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">另一台电脑 · 输口令；忘了走恢复码</p>
+      <div class="dlg glass" data-role="pop" role="dialog" aria-label="忘记同步口令">
+        <div class="dlg-head"><span class="dlg-ic warn" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3"></path></svg></span><div><b>输入同步口令</b><span class="tid">这台电脑第一次同步密码与密钥</span></div></div>
+        <div class="f"><label>同步口令</label><input class="f-in bad" type="password" value="password" aria-label="同步口令"></div><p class="field-err" role="alert" style="margin: 0"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M15 9l-6 6M9 9l6 6"></path></svg>口令不对</p>
+        <p class="cf-body" style="font-size: 13px">忘了口令？<a href="#">用恢复码重设</a>　都忘了？<a href="#" style="color: var(--danger-text)">清空云端的密码与密钥</a></p>
+        <div class="sheet-actions"><button class="btn">跳过</button><button class="btn primary">解锁</button></div>
+      </div>
+    </div>
+    <div>
+      <p class="spec-cap">账号服务器 · 保留在 高级设置 → 网络（现有，不动）</p>
+      <div class="panel content" style="width: 440px; padding: 4px 20px"><div class="srow"><label for="acc-srv">账号服务器</label><input id="acc-srv" class="field" placeholder="默认" spellcheck="false"></div></div>
+    </div>
+  </div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"外观"},"material":{"editor":"enum","options":["glass","solid"],"default":"glass","section":"外观"},"$preview":{"width":1480,"height":2160}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      theme: (this.props.dark ?? false) ? 'dark' : 'light',
+      mat: this.props.material ?? 'glass',
+    };
+  }
+}
+</script>
+</body>
+</html>
