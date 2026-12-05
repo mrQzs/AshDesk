@@ -2,7 +2,8 @@
 // 只照 docs/核心接口.md 和界面用到的命令行约定打印状态行，不含业务逻辑：
 //   每次调用把参数追加进工作目录的 calls.txt；
 //   --devices / --netdiag / --probe：原样打印工作目录的 devices.txt / netdiag.txt / probe.txt 后退出；--device-perm / --revoke：直接退出；
-//   客户端（带 --host）：有 totp.txt 而 --totp 的值和它不同时报 error=5、退出码 3，否则报 stream 后等命令；
+//   客户端（带 --host）：有 totp.txt 而 --totp 的值和它不同时报 error=5、退出码 3，否则报 stream；
+//         有 ended.txt 时接着照它报（会话中途结束的那一行 @ui error=14）、退出码 3，没有就等命令；
 //   客户端（带 --connect 按号码连，或 --host … --by-number 按地址连、按号码认），顺序照真客户端（proto/client/client_session.c 的 known_or_password）：
 //         --password -：先从 stdin 读一行当密码，记进工作目录的 stdin.txt；
 //         known.txt 说对方记不记得这台设备：没有这个文件 = 不记得，trusted = 记得，revoked = 记得过、已经吊销，offline = 记得、可是对方不在线，
@@ -221,6 +222,7 @@ int run(int argc, char **argv) {
             return 3;
         }
         line("@ui phase=stream path=direct secure=1 reconnects=0");
+        if (printLines("ended.txt", "@ui ") > 0) return 3;
         return serve();
     }
     if (has(argc, argv, "--connect")) {
