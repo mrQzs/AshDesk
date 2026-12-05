@@ -257,6 +257,70 @@ QStringList identityArguments(bool out, const QString &file, const QString &data
             QDir::toNativeSeparators(dataDirectory), "--ui-control"};
 }
 
+namespace {
+
+constexpr int kForwardMaxRules = 16;              // 同核心的 ADP_FWD_MAX_RULES
+constexpr qsizetype kForwardItemMax = 299;        // 核心一条规则的缓冲是 300 字节（含结尾的 0）
+constexpr qsizetype kForwardHostMax = 255;        // 主机名的缓冲是 256 字节
+constexpr char16_t kVisibleFirst = 0x21;          // 主机名只收可见 ASCII
+constexpr char16_t kVisibleLast = 0x7E;
+
+// 同核心的 fw_addr_safe（填的是 IP 字面量时）：未指定（0.0.0.0/8、::）、组播、广播、链路本地（169.254/16、fe80::/10）、
+// fd00:ec2::254 不让填。::ffff:a.b.c.d 按里面的 IPv4 判
+bool forwardAddressSafe(const QHostAddress &address) {
+    bool v4 = false;
+    const quint32 ip = address.toIPv4Address(&v4);
+    if (v4) return (ip >> 24) != 0 && (ip >> 16) != 0xA9FEu && (ip >> 28) != 0xEu && ip != 0xFFFFFFFFu;
+    static const QHostAddress kEc2Metadata(QStringLiteral("fd00:ec2::254"));
+    const Q_IPV6ADDR a = address.toIPv6Address();
+    return address != QHostAddress(QHostAddress::AnyIPv6) && a[0] != 0xFF && !(a[0] == 0xFE && (a[1] & 0xC0) == 0x80) &&
+           address != kEc2Metadata;
+}
+
+// 一条 主机:端口 哪里不对，合规时返回空串。同核心的 fw_parse_one：按最后一个冒号拆
+QString forwardRuleProblem(const QString &item) {
+    const QString format = QCoreApplication::translate("ashdesk", "目标写成 主机:端口，IPv6 加方括号");
+    const QString risky = QCoreApplication::translate("ashdesk", "不能填写通配符、未指定地址或链路本地元数据地址");
+    static const QRegularExpression digits(QStringLiteral("^[0-9]+$"));
+    const qsizetype colon = item.lastIndexOf(u':');
+    if (colon < 0 || item.size() > kForwardItemMax || !digits.match(item.mid(colon + 1)).hasMatch()) return format;
+    bool ok = false;
+    const uint port = item.mid(colon + 1).toUInt(&ok);
+    if (!ok || port < 1 || port > 65535) return QCoreApplication::translate("ashdesk", "端口要在 1～65535 之间");
+    QString host = item.left(colon);
+    const bool bracketed = host.size() >= 3 && host.front() == u'[' && host.back() == u']';
+    if (bracketed) host = host.mid(1, host.size() - 2);
+    if (host.isEmpty() || host.size() > kForwardHostMax ||
+        std::any_of(host.cbegin(), host.cend(), [](QChar c) { return c < QChar(kVisibleFirst) || c > QChar(kVisibleLast); }))
+        return format;
+    if (host.contains(u'*')) return risky;
+    QHostAddress literal;
+    if (bracketed) {
+        // [127.0.0.1]、[nas] 这类方括号里不是 IPv6 的不收；带作用域（%网卡号）的也不收
+        if (host.contains(u'%') || !literal.setAddress(host) || literal.protocol() != QAbstractSocket::IPv6Protocol) return format;
+    } else if (host.contains(u':') || host.contains(u'[') || host.contains(u']')) {
+        return format;
+    } else if (!literal.setAddress(host)) {
+        return {};                                // 域名：主机解析出来以后自己判
+    }
+    return forwardAddressSafe(literal) ? QString() : risky;
+}
+
+} // namespace
+
+bool validForwardAllow(const QString &list, QString *error) {
+    QString problem;
+    if (!list.isEmpty()) {
+        const QStringList items = list.split(u',');   // 空的一项（多余的逗号）也算一条，不合规
+        if (items.size() > kForwardMaxRules) {
+            problem = QCoreApplication::translate("ashdesk", "最多填写 %1 个允许转发的目标").arg(kForwardMaxRules);
+        }
+        for (qsizetype i = 0; i < items.size() && problem.isEmpty(); ++i) problem = forwardRuleProblem(items[i]);
+    }
+    if (error) *error = problem;
+    return problem.isEmpty();
+}
+
 QStringList hostArguments(const DesktopOptions &options, Pairing pairing, const HostStore &store) {
     QStringList arguments{"--port", QString::number(options.port), "--ui-control",
                           "--keep-desktop", "--takeover-confirm",
@@ -277,7 +341,7 @@ QStringList hostArguments(const DesktopOptions &options, Pairing pairing, const 
     }
     if (options.totp != 0) arguments << "--totp" << (options.totp == 1 ? "pair" : "session");
     if (pairing != Pairing::None) arguments << (pairing == Pairing::Device ? "--pair" : "--pair-temp");
-    if (!options.forwardAllow.isEmpty()) arguments << "--forward-allow" << options.forwardAllow;
+    if (!options.forwardAllow.isEmpty() && validForwardAllow(options.forwardAllow)) arguments << "--forward-allow" << options.forwardAllow;
     if (options.virtualDisplay) arguments << "--capture" << "idd";
     arguments << "--fps" << QString::number(options.fps);
     arguments << "--bitrate" << QString::number(options.bitrate);

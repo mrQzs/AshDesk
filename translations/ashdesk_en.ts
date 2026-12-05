@@ -9,6 +9,22 @@
         <translation>Enter a host address, e.g. 192.168.1.23:44100 or [::1]:44100</translation>
     </message>
     <message>
+        <source>目标写成 主机:端口，IPv6 加方括号</source>
+        <translation>Write each target as host:port, with IPv6 addresses in square brackets</translation>
+    </message>
+    <message>
+        <source>端口要在 1～65535 之间</source>
+        <translation>Ports must be between 1 and 65535</translation>
+    </message>
+    <message>
+        <source>不能填写通配符、未指定地址或链路本地元数据地址</source>
+        <translation>Wildcards, unspecified addresses and link-local or metadata addresses are not allowed</translation>
+    </message>
+    <message>
+        <source>最多填写 %1 个允许转发的目标</source>
+        <translation>At most %1 forwarding targets are allowed</translation>
+    </message>
+    <message>
         <location filename="../ui/desktop_options.cpp" line="305"/>
         <source>配置文件 %1 无法读取，也无法备份；修改设置会覆盖它</source>
         <translation>Settings file %1 cannot be read or backed up; changing settings will overwrite it</translation>
@@ -450,12 +466,16 @@
         <translation>Client data saver</translation>
     </message>
     <message>
-        <source>设置已保存；系统服务的主机按安装时的设置运行，文字无损清晰开关要重装系统服务后才对它生效</source>
-        <translation>Settings saved; the host run by the system service uses the settings from installation, so the lossless text clarity switch only affects it after you reinstall the service</translation>
+        <source>设置已保存；系统服务的主机按安装时的设置运行，被控端设置要重装系统服务后才对它生效</source>
+        <translation>Settings saved. The system service&apos;s host runs with the settings it was installed with; reinstall the service for host settings to apply to it</translation>
     </message>
     <message>
-        <source>文字无损清晰开关要重启主机才生效，重启会结束当前会话，现在重启？</source>
-        <translation>The lossless text clarity switch takes effect after the host restarts, which ends the current session. Restart now?</translation>
+        <source>被控端设置要重启主机才生效，重启会结束当前会话，现在重启？</source>
+        <translation>Host settings take effect after the host restarts, which ends the current session. Restart now?</translation>
+    </message>
+    <message>
+        <source>设置已保存；新的被控端设置将在当前会话结束并重启主机后生效</source>
+        <translation>Settings saved. The new host settings take effect once the current session ends and the host restarts</translation>
     </message>
     <message>
         <source>文字无损清晰</source>
@@ -509,6 +529,10 @@
         <location filename="../ui/main_window.cpp" line="863"/>
         <source>主机允许转发到</source>
         <translation>Host may forward to</translation>
+    </message>
+    <message>
+        <source>留空则不允许对方转发到任何目标；按主机名和端口精确匹配。</source>
+        <translation>Leave empty to allow no forwarding at all. Host names and ports must match exactly.</translation>
     </message>
     <message>
         <location filename="../ui/main_window.cpp" line="864"/>
@@ -776,16 +800,6 @@
         <location filename="../ui/main_window.cpp" line="1792"/>
         <source>设置已保存</source>
         <translation>Settings saved</translation>
-    </message>
-    <message>
-        <location filename="../ui/main_window.cpp" line="1116"/>
-        <source>设置已保存；系统服务的主机按安装时的设置运行，文件和剪贴板开关要重装系统服务后才对它生效</source>
-        <translation>Settings saved. The system service&apos;s host runs with the settings it was installed with; reinstall the service for the file and clipboard switches to apply to it</translation>
-    </message>
-    <message>
-        <location filename="../ui/main_window.cpp" line="1117"/>
-        <source>文件和剪贴板开关要重启主机才生效，重启会结束当前会话，现在重启？</source>
-        <translation>The file and clipboard switches take effect after the host restarts, which ends the current session. Restart now?</translation>
     </message>
     <message>
         <location filename="../ui/main_window.cpp" line="1289"/>

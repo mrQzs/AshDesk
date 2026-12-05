@@ -73,6 +73,9 @@ QLabel *label(const QString &text, const QString &name = {}) {
     return widget;
 }
 
+// 端口转发的两栏：核心按逗号拆、逐字匹配，规则里不能带空白
+QString withoutSpaces(const QString &text) { return text.simplified().remove(' '); }
+
 QPushButton *button(const QString &text, const QString &name, const char *role = "") {
     auto *widget = new QPushButton(text);
     widget->setObjectName(name);
@@ -459,7 +462,7 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     // 装着真服务的机器上，测试里的窗口不能接到它——接上了，测试点的吊销、设固定密码就发给真的主机了
     serviceName_ = settings_.value("serviceName", qEnvironmentVariable("ASHDESK_SERVICE_NAME", QStringLiteral("AshDeskSvc"))).toString();
     const auto attachService = [this] {
-        if (!host_.busy() && !closing_) host_.attach(serviceName_);
+        if (!host_.busy() && !closing_) attachHost();
     };
     serviceTimer_.setInterval(kServiceRetryMs);
     connect(&serviceTimer_, &QTimer::timeout, this, attachService);
@@ -871,6 +874,7 @@ QWidget *MainWindow::buildSettings() {
     socks5_ = spin("socks5", 0, 65535, options_.socks5, {});
     socks5_->setSpecialValueText(tr("关"));
     row(network, tr("主机允许转发到"), forwardAllow_);
+    network->addWidget(label(tr("留空则不允许对方转发到任何目标；按主机名和端口精确匹配。"), "muted"));
     row(network, tr("客户端端口转发"), forward_);
     row(network, tr("客户端经对方转发的 SOCKS5 端口"), socks5_);
     network->addWidget(label(tr("给本机别的程序用，连向对方允许转发的目标；不是 AshDesk 自己的联网代理。"), "muted"));
@@ -891,7 +895,9 @@ QWidget *MainWindow::buildSettings() {
     row(security, tr("密钥文件"), keyRow);
     connect(browse, &QPushButton::clicked, this, [this] {
         const QString file = QFileDialog::getOpenFileName(this, tr("选择密钥文件"));
-        if (!file.isEmpty()) keyFile_->setText(file);
+        if (file.isEmpty()) return;
+        keyFile_->setText(file);
+        syncHostSettings();                      // 选文件不经过输入框的编辑完成
     });
     security->addWidget(label(tr("系统密钥沿用核心的 --psk-import 导入结果；UI 不保存密钥正文。"), "muted"));
     viewOnly_ = toggle("viewOnly", tr("客户端只看画面"), options_.viewOnly);
@@ -1084,13 +1090,26 @@ void MainWindow::bindSettings() {
         connect(control, &QCheckBox::toggled, this, [this] { saveOptions(); });
     for (auto *control : {keyFile_, rendezvous_, forwardAllow_, forward_})
         connect(control, &QLineEdit::textChanged, this, [this] { saveOptions(); });
+    // 被控端设置（hostArguments 用到的那些）：选项和开关一改就让主机生效；输入框和数字框等编辑完（回车或移开焦点），
+    // 不在打字途中一下一下地重启。主机加了参数，对应的控件也要加进来
+    for (auto *control : {authentication_, totp_, confirm_})
+        connect(control, &QComboBox::currentIndexChanged, this, &MainWindow::syncHostSettings);
+    for (auto *control : {audio_, clipboard_, files_, textTiles_, hostControl_, numberHost_, virtualDisplay_})
+        connect(control, &QCheckBox::toggled, this, &MainWindow::syncHostSettings);
+    for (auto *control : {port_, fps_, bitrate_})
+        connect(control, &QSpinBox::editingFinished, this, &MainWindow::syncHostSettings);
+    for (auto *control : {keyFile_, rendezvous_})
+        connect(control, &QLineEdit::editingFinished, this, &MainWindow::syncHostSettings);
+    // 允许转发到：打字途中不合规的不存也不报（存着的还是上一次合规的），编辑完了还不合规才说哪里不对
+    connect(forwardAllow_, &QLineEdit::editingFinished, this, [this] {
+        QString problem;
+        if (validForwardAllow(withoutSpaces(forwardAllow_->text()), &problem)) syncHostSettings();
+        else message(problem);
+    });
     keyFile_->setEnabled(options_.authentication == 1);
 }
 
 void MainWindow::saveOptions() {
-    const bool prevFiles = options_.files;
-    const bool prevClipboard = options_.clipboard;
-    const bool prevTextTiles = options_.textTiles;
     const bool languageChanged = options_.language != language_->currentIndex();
     options_.theme = theme_->currentIndex();
     options_.material = material_->currentIndex();
@@ -1113,34 +1132,37 @@ void MainWindow::saveOptions() {
     options_.totp = totp_->currentIndex();
     options_.confirm = confirm_->currentIndex();
     options_.rendezvous = rendezvous_->text().trimmed();
-    // 核心按逗号拆、逐字匹配，规则里不能带空白
-    options_.forwardAllow = forwardAllow_->text().simplified().remove(' ');
-    options_.forward = forward_->text().simplified().remove(' ');
+    // 核心按逗号拆、逐字匹配，规则里不能带空白。允许转发到只存合规的：不合规的带给主机，主机起不来
+    const QString forwardAllow = withoutSpaces(forwardAllow_->text());
+    const bool forwardAllowValid = validForwardAllow(forwardAllow);
+    if (forwardAllowValid) options_.forwardAllow = forwardAllow;
+    options_.forward = withoutSpaces(forward_->text());
     options_.socks5 = socks5_->value();
     options_.save(settings_);
     keyFile_->setEnabled(options_.authentication == 1);
     applyTheme();
     if (settings_.status() != QSettings::NoError) message(tr("设置保存失败，请检查配置目录权限"));
-    else message(languageChanged ? tr("重新打开 AshDesk 后切换语言") : tr("设置已保存"));
-    /* 文件/剪贴板策略是主机的启动参数：界面自己起的主机重启一次（会话里先问）；接着的是系统服务的主机时不动它
-     * （stop 只会断开界面，再起就是第二个主机抢端口），只提示要重装服务才生效 */
-    if (options_.files != prevFiles || options_.clipboard != prevClipboard) {
-        if (host_.attached()) {
-            message(tr("设置已保存；系统服务的主机按安装时的设置运行，文件和剪贴板开关要重装系统服务后才对它生效"));
-        } else if (host_.busy() && (hostPhase_ != "stream" || confirm(this, tr("设置"), tr("文件和剪贴板开关要重启主机才生效，重启会结束当前会话，现在重启？")))) {
-            hostRestart_ = hostPairing_;
-            host_.stop();
-        }
+    else if (languageChanged) message(tr("重新打开 AshDesk 后切换语言"));
+    else if (forwardAllowValid) message(tr("设置已保存"));
+}
+
+void MainWindow::syncHostSettings() {
+    if (!host_.busy() || hostRestart_ || closing_) return;
+    const QStringList next = hostArguments(options_, host_.attached() ? Pairing::None : hostPairing_, hostStore());
+    if (next == appliedHostArgs_) return;
+    if (host_.attached()) {
+        appliedHostArgs_ = next;
+        message(tr("设置已保存；系统服务的主机按安装时的设置运行，被控端设置要重装系统服务后才对它生效"));
+        return;
     }
-    /* 文字无损清晰也是主机的启动参数（--no-text-tiles），同上：不重启就不生效，不能默默存下了事 */
-    if (options_.textTiles != prevTextTiles) {
-        if (host_.attached()) {
-            message(tr("设置已保存；系统服务的主机按安装时的设置运行，文字无损清晰开关要重装系统服务后才对它生效"));
-        } else if (host_.busy() && (hostPhase_ != "stream" || confirm(this, tr("设置"), tr("文字无损清晰开关要重启主机才生效，重启会结束当前会话，现在重启？")))) {
-            hostRestart_ = hostPairing_;
-            host_.stop();
-        }
+    // 新设置起不来主机（缺密钥文件、二次验证密钥）：现在这个不停，等补上了再说（这两个函数自己报原因）
+    if (!authenticationReady() || !totpReady()) return;
+    if (hostPhase_ == "stream" && !confirm(this, tr("设置"), tr("被控端设置要重启主机才生效，重启会结束当前会话，现在重启？"))) {
+        message(tr("设置已保存；新的被控端设置将在当前会话结束并重启主机后生效"));
+        return;
     }
+    hostRestart_ = hostPairing_;
+    host_.stop();
 }
 
 void MainWindow::applyTheme() {
@@ -1442,13 +1464,12 @@ void MainWindow::startHost(Pairing pairing) {
         host_.stop();
         return;
     }
-    const QDir directory(dataDirectory_);
-    const HostStore store{QFileInfo::exists(directory.filePath("psk.dpapi")), QDir::toNativeSeparators(directory.filePath("number.txt"))};
-    const QStringList arguments = hostArguments(options_, pairing, store) << "--log" << coreLog("host");
-    if (!host_.start(coreProgram(true), arguments)) {
+    const QStringList arguments = hostArguments(options_, pairing, hostStore());
+    if (!host_.start(coreProgram(true), QStringList(arguments) << "--log" << coreLog("host"))) {
         message(host_.status());
         return;
     }
+    appliedHostArgs_ = arguments;
     hostPairing_ = pairing;
     offeredDrivers_.clear();
     hostLog_->clear();
@@ -1460,10 +1481,22 @@ void MainWindow::goOnline() {
         return;
     }
     // 先看主机是不是归系统服务管：是的话接上它，再起一个只会抢同一个端口
-    host_.attach(serviceName_);
+    attachHost();
     if (!host_.busy()) {
         startHost(Pairing::None);
     }
+}
+
+bool MainWindow::attachHost() {
+    if (!host_.attach(serviceName_)) return false;
+    // 服务的主机按安装时的设置运行，这里不知道是哪些；记下接上时的设置，之后改了被控端设置就提示要重装服务
+    appliedHostArgs_ = hostArguments(options_, Pairing::None, hostStore());
+    return true;
+}
+
+HostStore MainWindow::hostStore() const {
+    const QDir directory(dataDirectory_);
+    return {QFileInfo::exists(directory.filePath("psk.dpapi")), QDir::toNativeSeparators(directory.filePath("number.txt"))};
 }
 
 bool MainWindow::totpReady() {
@@ -1690,7 +1723,7 @@ void MainWindow::serviceChanged(bool installing, int code) {
     message(installing ? tr("已装成系统服务") : tr("系统服务已卸载"));
     // 装好：服务的主机起来以后 serviceTimer_ 接上它。卸掉：服务的主机断开以后本机照常上线
     if (installing) {
-        host_.attach(serviceName_);
+        attachHost();
     } else if (host_.busy()) {
         onlineAfterService_ = true;
     } else {
@@ -2540,8 +2573,12 @@ void MainWindow::setupTotp() {
         QString uri;
         for (const QByteArray &line : process->readAllStandardOutput().split('\n'))
             if (line.startsWith("TOTP-URI ")) uri = QString::fromUtf8(line.mid(9).trimmed());
-        if (status == QProcess::NormalExit && code == 0 && uri.startsWith("otpauth://")) showTotp(uri);
-        else message(tr("二次验证密钥生成失败"));
+        if (status == QProcess::NormalExit && code == 0 && uri.startsWith("otpauth://")) {
+            showTotp(uri);
+            syncHostSettings();                  // 先选了二次验证、后生成的密钥：主机这时才起得来
+        } else {
+            message(tr("二次验证密钥生成失败"));
+        }
     });
     connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart) return;
