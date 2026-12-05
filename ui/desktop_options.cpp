@@ -35,6 +35,7 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     options.viewOnly = settings.value("security/viewOnly", false).toBool();
     options.metered = settings.value("quality/metered", false).toBool();
     options.textTiles = settings.value("quality/textTiles", true).toBool();
+    options.yuv444 = settings.value("quality/yuv444", false).toBool();
     options.hostControl = settings.value("security/hostControl", false).toBool();
     options.virtualDisplay = settings.value("host/virtualDisplay", false).toBool();
     options.language = std::clamp(settings.value("appearance/language", 0).toInt(), 0, 2);
@@ -66,6 +67,7 @@ void DesktopOptions::save(QSettings &settings) const {
     settings.setValue("security/viewOnly", viewOnly);
     settings.setValue("quality/metered", metered);
     settings.setValue("quality/textTiles", textTiles);
+    settings.setValue("quality/yuv444", yuv444);
     settings.setValue("security/hostControl", hostControl);
     settings.setValue("host/virtualDisplay", virtualDisplay);
     settings.setValue("appearance/language", language);
@@ -148,6 +150,7 @@ void addClientOptions(QStringList &arguments, const DesktopOptions &options) {
     if (!options.audio) arguments << "--no-audio";
     if (options.microphone) arguments << "--mic";
     if (options.viewOnly) arguments << "--no-input";
+    if (options.yuv444) arguments << "--yuv444";   // 全彩 4:4:4 是看画面的这一边要的，主机照两边都支持的编
     // 客户端只有中文和英文：界面不是中文就用英文，和 useLanguage 里没有译文退回英文是同一条规则
     if (interfaceLocale(options.language).language() != QLocale::Chinese) arguments << "--lang" << "en";
 }

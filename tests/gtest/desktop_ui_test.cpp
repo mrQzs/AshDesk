@@ -355,6 +355,36 @@ TEST(DesktopArguments, SettingsReachTheCoreWithoutPlaintextSecretsOrShellExpansi
     EXPECT_EQ(englishClient[englishClient.indexOf("--lang") + 1], "en");
 }
 
+// 全彩 4:4:4：控制别人时的设置，默认关。开着时三种连法（按地址、按号码、按地址连按号码认）的客户端都带 --yuv444，
+// 主机不带；存了再读回来还是开着
+TEST(DesktopArguments, FullColorOptionReachesClientCommandLinesOnly) {
+    QTemporaryDir directory;
+    const QString path = directory.filePath("desktop.ini");
+    const ashdesk::Endpoint endpoint{"192.0.2.1", 44201};
+    const ashdesk::NumberTarget target{"123456789", "12345678"};
+    const auto clients = [&](const ashdesk::DesktopOptions &options) {
+        return QList<QStringList>{ashdesk::clientArguments(endpoint, options), ashdesk::numberArguments(target, options),
+                                  ashdesk::directArguments(endpoint, true, options)};
+    };
+    ashdesk::DesktopOptions options;
+    EXPECT_FALSE(options.yuv444);
+    for (const QStringList &client : clients(options)) EXPECT_FALSE(client.contains("--yuv444")) << client.join(' ').toStdString();
+    {
+        QSettings settings(path, QSettings::IniFormat);
+        EXPECT_FALSE(ashdesk::DesktopOptions::load(settings).yuv444);   // 没存过：默认关
+        options.yuv444 = true;
+        options.save(settings);
+    }
+    QSettings restored(path, QSettings::IniFormat);
+    const ashdesk::DesktopOptions loaded = ashdesk::DesktopOptions::load(restored);
+    ASSERT_TRUE(loaded.yuv444);
+    for (const QStringList &client : clients(loaded)) EXPECT_TRUE(client.contains("--yuv444")) << client.join(' ').toStdString();
+    EXPECT_FALSE(ashdesk::hostArguments(loaded).contains("--yuv444"));
+    const auto service = ashdesk::serviceHostArguments(loaded, directory.path());
+    ASSERT_TRUE(service.has_value());
+    EXPECT_FALSE(service->contains("--yuv444"));
+}
+
 // 「主机允许转发到」的样本，和引擎 tests/test_fwd.c 的 k_allow_good / k_allow_bad 是同一张表，改一边就改另一边
 const char *const kForwardAllowGood[] = {
     "127.0.0.1:3389", "[::1]:22", "NAS.Local:445", "localhost:8080", "100.64.0.1:22", "192.168.1.20:445",
