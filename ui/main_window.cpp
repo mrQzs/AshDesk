@@ -234,6 +234,7 @@ constexpr int kButtonIcon = 18;               // 图标按钮里图标的边长
 constexpr int kFixedPasswordWidth = 120;      // 设置 → 安全里固定密码输入框的最小宽度
 constexpr int kDevicesPage = 3;
 constexpr int kExitRejected = 3;              // 客户端核心的退出码：连接被明确拒绝，要人改了再连
+constexpr int kSessionEnded = 14;             // 连上过、会话结束了（对方断开、另一台设备接管、坏数据太多）：不是“连接失败”
 // 客户端按号码连没连上的原因（proto/client/client_session.c 的 PWE_*）里，问到密码就能再连的几种
 constexpr int kPasswordWrong = 20;            // 密码不对
 constexpr int kPasswordReplaced = 22;         // 错太多次，对方已经换了密码
@@ -2255,7 +2256,9 @@ void MainWindow::showDiagItem(const QString &item, bool ok, const QString &value
 
 void MainWindow::showStatus() {
     const QString phase = clientPhaseText(clientPhase_, clientPath_);
+    const bool ended = clientErrorCode_ == kSessionEnded;
     clientStatus_->setText(phase.isEmpty() && clientError_.isEmpty() ? client_.status()
+                           : phase.isEmpty() && ended                ? clientError_
                            : phase.isEmpty()                         ? tr("连接失败：%1").arg(clientError_)
                            : clientError_.isEmpty()                  ? phase
                                                                      : phase + QStringLiteral(" · ") + clientError_);
