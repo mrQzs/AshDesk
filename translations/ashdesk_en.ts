@@ -516,9 +516,12 @@
         <translation>Client port forwards</translation>
     </message>
     <message>
-        <location filename="../ui/main_window.cpp" line="865"/>
-        <source>客户端 SOCKS5 端口</source>
-        <translation>Client SOCKS5 port</translation>
+        <source>客户端经对方转发的 SOCKS5 端口</source>
+        <translation>Client SOCKS5 port forwarded through the other computer</translation>
+    </message>
+    <message>
+        <source>给本机别的程序用，连向对方允许转发的目标；不是 AshDesk 自己的联网代理。</source>
+        <translation>For other programs on this computer, reaching the targets the other computer allows; it is not a proxy for AshDesk&apos;s own traffic.</translation>
     </message>
     <message>
         <location filename="../ui/main_window.cpp" line="867"/>

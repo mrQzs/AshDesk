@@ -872,7 +872,8 @@ QWidget *MainWindow::buildSettings() {
     socks5_->setSpecialValueText(tr("关"));
     row(network, tr("主机允许转发到"), forwardAllow_);
     row(network, tr("客户端端口转发"), forward_);
-    row(network, tr("客户端 SOCKS5 端口"), socks5_);
+    row(network, tr("客户端经对方转发的 SOCKS5 端口"), socks5_);
+    network->addWidget(label(tr("给本机别的程序用，连向对方允许转发的目标；不是 AshDesk 自己的联网代理。"), "muted"));
     network->addStretch();
     auto *security = category(tr("安全"));
     authentication_ = choice("authentication", {tr("系统已存密钥"), tr("密钥文件")}, options_.authentication);
