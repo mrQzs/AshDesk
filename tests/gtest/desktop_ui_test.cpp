@@ -355,6 +355,49 @@ TEST(DesktopArguments, SettingsReachTheCoreWithoutPlaintextSecretsOrShellExpansi
     EXPECT_EQ(englishClient[englishClient.indexOf("--lang") + 1], "en");
 }
 
+// 「主机允许转发到」的样本，和引擎 tests/test_fwd.c 的 k_allow_good / k_allow_bad 是同一张表，改一边就改另一边
+const char *const kForwardAllowGood[] = {
+    "127.0.0.1:3389", "[::1]:22", "NAS.Local:445", "localhost:8080", "100.64.0.1:22", "192.168.1.20:445",
+    "[2001:db8::1]:22", "[::ffff:127.0.0.1]:80", "host-1.example.com:65535",
+};
+const char *const kForwardAllowBad[] = {
+    "", "127.0.0.1", "127.0.0.1:", "127.0.0.1:0", "127.0.0.1:65536", "127.0.0.1:+80", "127.0.0.1:80x", ":80",
+    "::1:22", "[::1]", "[]:80", "[127.0.0.1]:80", "[nas]:80", "[::1%1]:22", "*:3389", "*.local:445", "a b:80",
+    "0.0.0.0:3389", "0.1.2.3:80", "[::]:3389", "169.254.169.254:80", "169.254.0.1:80", "[::ffff:169.254.169.254]:80",
+    "[::ffff:0.0.0.0]:80", "[fd00:ec2::254]:80", "[fe80::1]:22", "224.0.0.1:80", "239.255.255.250:1900", "255.255.255.255:80",
+    "[ff02::1]:80", "127.0.0.1:3389,", ",127.0.0.1:3389", "127.0.0.1:3389,,[::1]:22",
+};
+
+// 「主机允许转发到」的规则同核心（O-06）：核心不收的界面也不收、不带给主机——带了主机以退出码 2 起不来
+TEST(DesktopArguments, ValidForwardAllowMatchesEngineRules) {
+    for (const char *good : kForwardAllowGood) EXPECT_TRUE(ashdesk::validForwardAllow(good)) << good;
+    // 空串是唯一的不同：界面里空着就是一个都不允许（不带 --forward-allow）；核心在命令行那层单独认空串，规则解析本身不收
+    for (const char *bad : kForwardAllowBad) EXPECT_EQ(ashdesk::validForwardAllow(bad), *bad == '\0') << bad;
+    const auto problemOf = [](const QString &list) {
+        QString problem;
+        ashdesk::validForwardAllow(list, &problem);
+        return problem;
+    };
+    QStringList rules;
+    for (int i = 1; i <= 16; ++i) rules << QStringLiteral("10.0.0.%1:22").arg(i);
+    EXPECT_TRUE(problemOf(rules.join(',')).isEmpty());
+    rules << "10.0.0.17:22";
+    EXPECT_EQ(problemOf(rules.join(',')), QStringLiteral("最多填写 16 个允许转发的目标"));
+    EXPECT_EQ(problemOf("192.168.1.20"), QStringLiteral("目标写成 主机:端口，IPv6 加方括号"));
+    EXPECT_EQ(problemOf("::1:22"), QStringLiteral("目标写成 主机:端口，IPv6 加方括号"));
+    EXPECT_EQ(problemOf("127.0.0.1:0"), QStringLiteral("端口要在 1～65535 之间"));
+    EXPECT_EQ(problemOf("*:3389"), QStringLiteral("不能填写通配符、未指定地址或链路本地元数据地址"));
+    EXPECT_EQ(problemOf("[::ffff:169.254.169.254]:80"), QStringLiteral("不能填写通配符、未指定地址或链路本地元数据地址"));
+    EXPECT_TRUE(problemOf("127.0.0.1:3389,nas.local:445").isEmpty());
+    // 手改坏了的配置文件：不带 --forward-allow（一个都不允许），主机照常起来
+    ashdesk::DesktopOptions options;
+    options.forwardAllow = "0.0.0.0:3389";
+    EXPECT_FALSE(ashdesk::hostArguments(options).contains("--forward-allow"));
+    options.forwardAllow = "127.0.0.1:3389,[::1]:22";
+    const QStringList host = ashdesk::hostArguments(options);
+    EXPECT_EQ(host[host.indexOf("--forward-allow") + 1], "127.0.0.1:3389,[::1]:22");
+}
+
 // 文字无损清晰是主机的启动参数：拨一下不能只存进 ini，要真的重启主机并把 --no-text-tiles 带给它（同文件/剪贴板开关）
 TEST(DesktopSettings, LosslessTextSwitchRestartsTheHostAndReachesItsCommandLine) {
     const FakeCores cores;
@@ -372,6 +415,109 @@ TEST(DesktopSettings, LosslessTextSwitchRestartsTheHostAndReachesItsCommandLine)
     ASSERT_TRUE(waitUntil([&] { return cores.calls().size() >= 3; }));
     EXPECT_FALSE(cores.calls().last().contains("--no-text-tiles"));
     /* 先停主机再关窗：没托盘的桌面（Linux offscreen）上主机还在跑时关窗会弹模态确认框，exec() 把测试卡死 */
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !control<ashdesk::CoreProcess>(window, "hostCore")->busy(); }));
+    window.close();
+}
+
+// 被控端设置（主机的启动参数）改了都走同一条路生效（O-06）：主机在跑就带着新参数重启，会话里先问；
+// 输入框、数字框编辑完（回车）才重启，打字途中不重启；不合规的允许转发到不存、不带给主机；客户端自己的设置不动主机
+TEST(DesktopSettings, HostSettingsChangesRestartRunningHostUniformly) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *message = control<QLabel>(window, "message");
+    const auto restarted = [&](int calls) { return waitUntil([&] { return cores.calls().size() >= calls; }); };
+    const auto stays = [&](int calls) {
+        QTest::qWait(100);
+        return cores.calls().size() == calls;
+    };
+    const auto value = [&](const QString &option) {
+        const QStringList call = cores.calls().last().split(' ');
+        const qsizetype at = call.indexOf(option);
+        return at >= 0 && at + 1 < call.size() ? call[at + 1] : QString();
+    };
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(restarted(1));
+    EXPECT_FALSE(cores.calls().last().contains("--forward-allow"));
+    control<QPushButton>(window, "nav4")->click();
+    auto *tabs = control<QTabWidget>(window, "settingsTabs");
+
+    // 允许转发到：打字途中合规的才存，回车以后带着它重启；改成不合规的回车只报原因，存着的和主机都不变；清空就一个都不允许
+    tabs->setCurrentIndex(2);
+    auto *allow = control<QLineEdit>(window, "forwardAllow");
+    allow->setText("127.0.0.1");
+    EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).forwardAllow.isEmpty());
+    allow->setText("127.0.0.1:3389");
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).forwardAllow, "127.0.0.1:3389");
+    EXPECT_TRUE(stays(1));
+    QTest::keyClick(allow, Qt::Key_Return);
+    ASSERT_TRUE(restarted(2));
+    EXPECT_EQ(value("--forward-allow"), "127.0.0.1:3389");
+    allow->setText("192.168.1.20");
+    QTest::keyClick(allow, Qt::Key_Return);
+    EXPECT_EQ(message->text(), QStringLiteral("目标写成 主机:端口，IPv6 加方括号"));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).forwardAllow, "127.0.0.1:3389");
+    EXPECT_TRUE(stays(2));
+    allow->clear();
+    QTest::keyClick(allow, Qt::Key_Return);
+    ASSERT_TRUE(restarted(3));
+    EXPECT_FALSE(cores.calls().last().contains("--forward-allow"));
+
+    // 有人来连时、帧率：以前改了要重开 AshDesk 才生效
+    tabs->setCurrentIndex(3);
+    control<QComboBox>(window, "confirm")->setCurrentIndex(2);
+    ASSERT_TRUE(restarted(4));
+    EXPECT_EQ(value("--takeover-confirm"), "always");
+    tabs->setCurrentIndex(0);
+    auto *fps = control<QSpinBox>(window, "fps");
+    fps->setValue(120);
+    EXPECT_TRUE(stays(4));
+    QTest::keyClick(fps, Qt::Key_Return);
+    ASSERT_TRUE(restarted(5));
+    EXPECT_EQ(value("--fps"), "120");
+
+    // 二次验证还没生成密钥：新设置起不来主机，现在这个不停，说明原因；有了密钥再改就带着它重启
+    tabs->setCurrentIndex(3);
+    control<QComboBox>(window, "totp")->setCurrentIndex(1);
+    EXPECT_EQ(message->text(), QStringLiteral("请先在设置 → 安全中生成二次验证密钥。"));
+    EXPECT_TRUE(stays(5));
+    EXPECT_TRUE(control<ashdesk::CoreProcess>(window, "hostCore")->busy());
+    ASSERT_TRUE(QDir(cores.directory.path()).mkpath("data"));
+    cores.write("data/totp.dpapi", "key");
+    control<QComboBox>(window, "totp")->setCurrentIndex(2);
+    ASSERT_TRUE(restarted(6));
+    EXPECT_EQ(value("--totp"), "session");
+
+    // 客户端自己的设置不动主机
+    tabs->setCurrentIndex(2);
+    control<QSpinBox>(window, "socks5")->setValue(1080);
+    QTest::keyClick(control<QSpinBox>(window, "socks5"), Qt::Key_Return);
+    control<QCheckBox>(window, "viewOnly")->setChecked(true);
+    EXPECT_TRUE(stays(6));
+
+    // 会话里：先问。取消了就说新设置什么时候生效；改回原样不用重启，也不问
+    const auto answer = [&](QMessageBox::StandardButton button) {
+        QTimer::singleShot(0, &window, [button] {
+            auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            ASSERT_NE(dialog, nullptr);
+            dialog->button(button)->click();
+        });
+    };
+    control<ashdesk::CoreProcess>(window, "hostCore")->consume("@ui phase=stream peer=192.0.2.7:50000 name=Laptop perms=control\n");
+    auto *files = control<QCheckBox>(window, "files");
+    answer(QMessageBox::Cancel);
+    files->setChecked(!files->isChecked());
+    EXPECT_EQ(message->text(), QStringLiteral("设置已保存；新的被控端设置将在当前会话结束并重启主机后生效"));
+    EXPECT_TRUE(stays(6));
+    files->setChecked(!files->isChecked());
+    EXPECT_TRUE(stays(6));
+    answer(QMessageBox::Yes);
+    control<QCheckBox>(window, "audio")->setChecked(false);
+    ASSERT_TRUE(restarted(7));
+    EXPECT_EQ(value("--audio"), "off");
+
     control<QPushButton>(window, "stopHost")->click();
     ASSERT_TRUE(waitUntil([&] { return !control<ashdesk::CoreProcess>(window, "hostCore")->busy(); }));
     window.close();
@@ -575,6 +721,89 @@ TEST(DesktopRecent, EachAddressShowsWhetherItsHostIsOnline) {
     EXPECT_NE(pixels(0), pixels(2));
     EXPECT_NE(pixels(0), pixels(1));
     EXPECT_EQ(described(1), QStringLiteral("在线，正在被控"));
+}
+
+// 列表比一次能问的 16 个多（未命名的最多 12 条，起了别名、分了组的不限）：分批问，第 17 条以后的也标上状态
+TEST(DesktopRecent, ProbesEntriesBeyondSixteenInBatches) {
+    const FakeCores cores;
+    QList<ashdesk::RecentConnection> entries;
+    QStringList addresses;
+    QByteArray answers;
+    for (int i = 1; i <= 22; ++i) {
+        const QString address = QString("192.0.2.%1:44100").arg(i);
+        entries.append({address, i > 12 ? QString("PC %1").arg(i) : QString(), {}});
+        addresses << address;
+        answers += "@ui probe addr=" + address.toUtf8() +
+                   (i == 2 || i == 18 ? " online=1 busy=1\n" : i == 22 ? " online=0 known=0\n" : " online=1 busy=0\n");
+    }
+    cores.write("probe.txt", answers);
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::saveRecent(settings, entries);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *list = control<QListWidget>(window, "recent");
+    ASSERT_EQ(list->count(), 22);
+    const auto described = [&](int row) { return list->item(row)->data(Qt::AccessibleDescriptionRole).toString(); };
+    ASSERT_TRUE(waitUntil([&] { return !described(21).isEmpty(); }));
+
+    // 先问前 16 个，回来了再问剩下的 6 个。列表建好、切到连接页各要问一次，同一份列表只问一轮
+    QTest::qWait(300);
+    const QStringList probes = cores.probes();
+    ASSERT_EQ(probes.size(), 2);
+    EXPECT_EQ(probes[0], "--probe " + addresses.mid(0, 16).join(',') + " --ui-control");
+    EXPECT_EQ(probes[1], "--probe " + addresses.mid(16).join(',') + " --ui-control");
+    EXPECT_EQ(described(0), QStringLiteral("在线"));
+    EXPECT_EQ(described(1), QStringLiteral("在线，正在被控"));
+    EXPECT_EQ(described(16), QStringLiteral("在线"));
+    EXPECT_EQ(described(17), QStringLiteral("在线，正在被控"));
+    EXPECT_EQ(described(21), QStringLiteral("信令服务没有回答"));
+    EXPECT_EQ(list->item(17)->toolTip(), QStringLiteral("192.0.2.18:44100 · 在线，正在被控"));
+    const auto pixels = [&](int row) { return list->item(row)->icon().pixmap(list->iconSize()).toImage(); };
+    EXPECT_EQ(pixels(17), pixels(1));                // 第二批里正在被控的，和第一批里的一样是琥珀色的点
+    EXPECT_NE(pixels(17), pixels(16));
+    EXPECT_EQ(pixels(16), pixels(0));
+    EXPECT_NE(pixels(21), pixels(0));
+}
+
+// 一轮还没问完列表就变了（这里是把第一条分进一个组，它排到了最后）：这轮问完按新列表再问一轮，不丢。
+// 第一轮用 probe.hold 卡住：不卡的话它常常在分组之前就回来了，测到的只是平常的一轮接一轮
+TEST(DesktopRecent, ListChangedWhileProbingIsProbedAgain) {
+    const FakeCores cores;
+    cores.write("probe.txt", "@ui probe addr=192.0.2.1:44100 online=1 busy=0\n"
+                             "@ui probe addr=192.0.2.2:44100 online=1 busy=1\n"
+                             "@ui probe addr=192.0.2.3:44100 online=0\n");
+    cores.write("probe.hold", {});
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::saveRecent(settings, {{"192.0.2.1:44100", {}, {}}, {"192.0.2.2:44100", {}, {}}, {"192.0.2.3:44100", {}, {}}});
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *list = control<QListWidget>(window, "recent");
+    auto *regroup = window.findChild<QAction *>("groupRecent");
+    ASSERT_NE(regroup, nullptr);
+    ASSERT_TRUE(waitUntil([&] { return cores.probes().size() == 1; }));
+    list->setCurrentRow(0);
+    QTimer::singleShot(0, &window, [] {
+        auto *dialog = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
+        ASSERT_NE(dialog, nullptr);
+        dialog->setTextValue("Lab");
+        dialog->accept();
+    });
+    regroup->trigger();
+    ASSERT_EQ(list->item(3)->data(Qt::UserRole).toString(), "192.0.2.1:44100");
+    QTest::qWait(300);
+    EXPECT_EQ(cores.probes().size(), 1);             // 这一轮还没回来，不另起一个核心去问
+    cores.remove("probe.hold");
+    ASSERT_TRUE(waitUntil([&] { return cores.probes().size() >= 2; }));
+    QTest::qWait(300);
+    const QStringList probes = cores.probes();
+    ASSERT_EQ(probes.size(), 2);
+    EXPECT_EQ(probes[0], "--probe 192.0.2.1:44100,192.0.2.2:44100,192.0.2.3:44100 --ui-control");
+    EXPECT_EQ(probes[1], "--probe 192.0.2.2:44100,192.0.2.3:44100,192.0.2.1:44100 --ui-control");
+    // 重排以后是 .2、.3、组标题、.1
+    ASSERT_TRUE(waitUntil([&] { return !list->item(3)->data(Qt::AccessibleDescriptionRole).toString().isEmpty(); }));
+    EXPECT_EQ(list->item(0)->data(Qt::AccessibleDescriptionRole).toString(), QStringLiteral("在线，正在被控"));
+    EXPECT_EQ(list->item(1)->data(Qt::AccessibleDescriptionRole).toString(), QStringLiteral("离线"));
+    EXPECT_EQ(list->item(3)->data(Qt::AccessibleDescriptionRole).toString(), QStringLiteral("在线"));
 }
 
 TEST(DesktopRecent, OldListMigratesAndAliasesAndGroupsPersist) {
@@ -887,7 +1116,7 @@ TEST(DesktopLanguage, EnglishCoversLiveStatusTrayPairedDevicesDiagnosticsAndDial
         collect();
     }
     host->consume("@ui phase=listening\n");
-    for (const char *report : {"@ui remembered=1\n", "@ui remembered=0\n"}) {
+    for (const char *report : {"@ui remembered=1\n", "@ui remembered=0\n", "@ui fwd ok=0 port=1080\n", "@ui fwd ok=0\n"}) {
         client->consume(report);
         collect();
     }
@@ -1334,6 +1563,35 @@ TEST(DesktopStatus, SessionEndedAfterConnectingIsNotShownAsAConnectionFailure) {
     window.close();
 }
 
+// O-04：本机的转发入口没开起来（SOCKS5 端口被别的程序占着）：画面照常，状态栏说是哪个端口、这次会话不转发
+TEST(DesktopStatus, BusyLocalForwardPortIsReportedWhileTheSessionGoesOn) {
+    const FakeCores cores;
+    cores.write("fwd.txt", "@ui fwd ok=0 port=1080\n");
+    cores.storeKey();                            // 按地址连走共享密钥
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *message = control<QLabel>(window, "message");
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    control<QSpinBox>(window, "socks5")->setValue(1080);
+    control<QLineEdit>(window, "address")->setText("192.0.2.9:44100");
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return message->text() == QStringLiteral("本机转发端口 1080 已被占用，本次会话未开启端口转发"); }))
+        << message->text().toStdString();
+    EXPECT_TRUE(cores.calls().last().contains("--socks5 1080"));
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "clientStatus")->text() == QStringLiteral("已连接 · 直连"); }))
+        << control<QLabel>(window, "clientStatus")->text().toStdString();
+    EXPECT_TRUE(client->busy());
+    // 核心说不出是哪个端口（开不起来是别的原因）；开起来了不打扰
+    client->consume("@ui fwd ok=0\n");
+    EXPECT_EQ(message->text(), QStringLiteral("本机端口转发启动失败，本次会话未开启端口转发"));
+    client->consume("@ui fwd ok=1 socks5=1080\n");
+    EXPECT_EQ(message->text(), QStringLiteral("本机端口转发启动失败，本次会话未开启端口转发"));
+    control<QPushButton>(window, "stopClient")->click();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    window.close();
+}
+
 // 借鉴设计 A2：装了系统服务时界面不自己起主机，接到服务的 \\.\pipe\<服务名>.ui 上。这里用 QLocalServer 扮服务
 TEST(DesktopService, HostRunByTheServiceIsShownAndDrivenThroughItsPipe) {
 #ifndef Q_OS_WIN
@@ -1443,6 +1701,14 @@ TEST(DesktopService, HostRunByTheServiceIsShownAndDrivenThroughItsPipe) {
     EXPECT_TRUE(temp->isChecked());
     EXPECT_TRUE(keep->isChecked());
     control<QPushButton>(window, "nav0")->click();
+
+    // 被控端设置改了：服务的主机按安装时的设置运行，界面不去停它（stop 只会断开管道），只说要重装服务才对它生效
+    auto *files = control<QCheckBox>(window, "files");
+    files->setChecked(!files->isChecked());
+    EXPECT_EQ(message->text(), QStringLiteral("设置已保存；系统服务的主机按安装时的设置运行，被控端设置要重装系统服务后才对它生效"));
+    QTest::qWait(50);
+    EXPECT_FALSE(pipe->canReadLine());
+    EXPECT_TRUE(host->attached());
 
     // 服务那头断了：界面放开主机这一页，过一会儿自己再接上
     pipe->disconnectFromServer();

@@ -60,6 +60,9 @@ private:
     void restoreFromTray();
     void bindSettings();
     void saveOptions();
+    // 被控端设置（主机的启动参数）变了就让它生效：界面自己起的主机重启（会话里先问），接着的是系统服务的主机时
+    // 只提示要重装服务（stop 只会断开界面，再起就是第二个主机抢端口）。参数没变什么都不做
+    void syncHostSettings();
     void applyTheme();
     void showPage(int index);
     void connectToAddress(const QString &address, const QString &totp = {});
@@ -78,6 +81,9 @@ private:
     // 连接页“本机”那一行：主机报了号码就显示号码和连接密码，否则显示机器名和地址
     void showLocal();
     void startHost(Pairing pairing);
+    // 接上系统服务的主机；接上了返回 true
+    bool attachHost();
+    HostStore hostStore() const;
     bool authenticationReady();
     bool totpReady();
     QString coreProgram(bool host) const;
@@ -124,6 +130,7 @@ private:
     // “最近”列表每个地址的在线状态，存在条目的 kRecentStatusRole 里；换主题重画图标时照它来
     enum class RecentStatus { Unknown, Online, Busy, Offline };
     void probeRecent();
+    void probeNextBatch();
     void showRecentStatus(const CoreMessage &probe);
     const QIcon &recentIcon(RecentStatus status) const;
     // 已配对设备：主机在跑（自己起的或接着系统服务的）时设备表在它手里，列表、吊销、改权限都经控制管道问它
@@ -191,6 +198,8 @@ private:
     std::optional<Pairing> hostRestart_;
     // 最近一次启动主机核心带的配对窗口：补装虚拟屏驱动后照原样再启动
     Pairing hostPairing_ = Pairing::None;
+    // 正在运行的主机是按哪些参数起的（hostArguments，不含 --log）；接着系统服务时是接上那会儿的设置算出来的
+    QStringList appliedHostArgs_;
     // 这次主机运行里已经问过要不要装的驱动；这次界面运行里装成功过的驱动（用法见 offerDriver）
     QStringList offeredDrivers_, installedDrivers_;
     QDateTime pairingDeadline_;
@@ -220,6 +229,8 @@ private:
     IconView *searchIcon_ = nullptr;
     QIcon recentIcon_, recentOnlineIcon_, recentBusyIcon_;
     bool probing_ = false;
+    bool probeAgain_ = false;              // 这一轮还没问完列表就变了：问完按新列表再问一轮
+    QStringList probeRound_, probeQueue_;  // 这一轮要问的全部地址、其中还没问的
     QList<QPair<QAbstractButton *, QString>> icons_;
     QList<QPushButton *> navigation_;
     QStackedWidget *pages_ = nullptr;
