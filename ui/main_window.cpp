@@ -1497,6 +1497,11 @@ void MainWindow::clientMessage(const CoreMessage &message) {
     } else if (message.topic == "stats") {
         clientPath_ = message.value("path");
         clientStats_->setText(statsText(message));
+    } else if (message.topic == "fwd" && message.value("ok") == "0") {
+        // 本机的转发入口没开起来（端口多半被别的程序占着）：画面照常，只是这次会话不转发
+        const int port = message.value("port").toInt();
+        this->message(port > 0 ? tr("本机转发端口 %1 已被占用，本次会话未开启端口转发").arg(port)
+                               : tr("本机端口转发启动失败，本次会话未开启端口转发"));
     }
     showStatus();
 }

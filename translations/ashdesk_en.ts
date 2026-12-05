@@ -1007,6 +1007,14 @@
         <translation>The other computer now trusts this device: no password is needed next time</translation>
     </message>
     <message>
+        <source>本机转发端口 %1 已被占用，本次会话未开启端口转发</source>
+        <translation>Local forwarding port %1 is already in use; port forwarding is off for this session</translation>
+    </message>
+    <message>
+        <source>本机端口转发启动失败，本次会话未开启端口转发</source>
+        <translation>Local port forwarding could not start; port forwarding is off for this session</translation>
+    </message>
+    <message>
         <location filename="../ui/main_window.cpp" line="1463"/>
         <source>对方已信任这台设备，但密钥没能存下来，下次连接还要密码</source>
         <translation>The other computer now trusts this device, but the key could not be saved: the password is still needed next time</translation>

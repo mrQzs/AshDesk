@@ -964,7 +964,7 @@ TEST(DesktopLanguage, EnglishCoversLiveStatusTrayPairedDevicesDiagnosticsAndDial
         collect();
     }
     host->consume("@ui phase=listening\n");
-    for (const char *report : {"@ui remembered=1\n", "@ui remembered=0\n"}) {
+    for (const char *report : {"@ui remembered=1\n", "@ui remembered=0\n", "@ui fwd ok=0 port=1080\n", "@ui fwd ok=0\n"}) {
         client->consume(report);
         collect();
     }
@@ -1408,6 +1408,35 @@ TEST(DesktopStatus, SessionEndedAfterConnectingIsNotShownAsAConnectionFailure) {
     control<QPushButton>(window, "connect")->click();
     ASSERT_TRUE(waitUntil([&] { return status->text() == QStringLiteral("对方电脑上断开了这次会话"); })) << status->text().toStdString();
     EXPECT_FALSE(control<ashdesk::CoreProcess>(window, "clientCore")->busy());
+    window.close();
+}
+
+// O-04：本机的转发入口没开起来（SOCKS5 端口被别的程序占着）：画面照常，状态栏说是哪个端口、这次会话不转发
+TEST(DesktopStatus, BusyLocalForwardPortIsReportedWhileTheSessionGoesOn) {
+    const FakeCores cores;
+    cores.write("fwd.txt", "@ui fwd ok=0 port=1080\n");
+    cores.storeKey();                            // 按地址连走共享密钥
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *message = control<QLabel>(window, "message");
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    control<QSpinBox>(window, "socks5")->setValue(1080);
+    control<QLineEdit>(window, "address")->setText("192.0.2.9:44100");
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return message->text() == QStringLiteral("本机转发端口 1080 已被占用，本次会话未开启端口转发"); }))
+        << message->text().toStdString();
+    EXPECT_TRUE(cores.calls().last().contains("--socks5 1080"));
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "clientStatus")->text() == QStringLiteral("已连接 · 直连"); }))
+        << control<QLabel>(window, "clientStatus")->text().toStdString();
+    EXPECT_TRUE(client->busy());
+    // 核心说不出是哪个端口（开不起来是别的原因）；开起来了不打扰
+    client->consume("@ui fwd ok=0\n");
+    EXPECT_EQ(message->text(), QStringLiteral("本机端口转发启动失败，本次会话未开启端口转发"));
+    client->consume("@ui fwd ok=1 socks5=1080\n");
+    EXPECT_EQ(message->text(), QStringLiteral("本机端口转发启动失败，本次会话未开启端口转发"));
+    control<QPushButton>(window, "stopClient")->click();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
     window.close();
 }
 
