@@ -2,7 +2,8 @@
 // 只照 docs/核心接口.md 和界面用到的命令行约定打印状态行，不含业务逻辑：
 //   每次调用把参数追加进工作目录的 calls.txt；
 //   --devices / --netdiag：原样打印工作目录的 devices.txt / netdiag.txt 后退出；--probe 地址,…：照真客户端只报问到的地址，
-//         打印 probe.txt 里 addr= 是其中之一的行（没有 addr= 的行照打）后退出；--device-perm / --revoke：直接退出；
+//         打印 probe.txt 里 addr= 是其中之一的行（没有 addr= 的行照打）后退出，有 probe.hold 时先等它被删掉；
+//         --device-perm / --revoke：直接退出；
 //   客户端（带 --host）：有 totp.txt 而 --totp 的值和它不同时报 error=5、退出码 3，否则报 stream
 //         （带 --socks5 / --forward 时先照 fwd.txt 报本机转发入口开没开起来）；
 //         有 ended.txt 时接着照它报（会话中途结束的那一行 @ui error=14）、退出码 3，没有就等命令；
@@ -72,8 +73,15 @@ int printLines(const char *file, const std::string &prefix) {
     return count;
 }
 
-// --probe 地址,地址,…：probe.txt 里只打印问到的地址的那几行（真客户端一次最多问 16 个，问几个答几个）
+// --probe 地址,地址,…：probe.txt 里只打印问到的地址的那几行（真客户端一次最多问 16 个，问几个答几个）。
+// 工作目录里有 probe.hold 时先等它被删掉（最多 10 秒）再答：测试拿它让一轮问停在半路上
 int probe(int argc, char **argv) {
+    constexpr int kHoldPolls = 1000;
+    constexpr std::chrono::milliseconds kHoldPoll{10};
+    std::error_code ignored;
+    for (int poll = 0; poll < kHoldPolls && std::filesystem::exists("probe.hold", ignored); ++poll) {
+        std::this_thread::sleep_for(kHoldPoll);
+    }
     std::string wanted;
     for (int i = 1; i + 1 < argc; ++i)
         if (std::strcmp(argv[i], "--probe") == 0) wanted = ',' + std::string(argv[i + 1]) + ',';

@@ -765,12 +765,14 @@ TEST(DesktopRecent, ProbesEntriesBeyondSixteenInBatches) {
     EXPECT_NE(pixels(21), pixels(0));
 }
 
-// 一轮还没问完列表就变了（这里是把第一条分进一个组，它排到了最后）：这轮问完按新列表再问一轮，不丢
+// 一轮还没问完列表就变了（这里是把第一条分进一个组，它排到了最后）：这轮问完按新列表再问一轮，不丢。
+// 第一轮用 probe.hold 卡住：不卡的话它常常在分组之前就回来了，测到的只是平常的一轮接一轮
 TEST(DesktopRecent, ListChangedWhileProbingIsProbedAgain) {
     const FakeCores cores;
     cores.write("probe.txt", "@ui probe addr=192.0.2.1:44100 online=1 busy=0\n"
                              "@ui probe addr=192.0.2.2:44100 online=1 busy=1\n"
                              "@ui probe addr=192.0.2.3:44100 online=0\n");
+    cores.write("probe.hold", {});
     QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
     ashdesk::saveRecent(settings, {{"192.0.2.1:44100", {}, {}}, {"192.0.2.2:44100", {}, {}}, {"192.0.2.3:44100", {}, {}}});
     ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
@@ -778,6 +780,7 @@ TEST(DesktopRecent, ListChangedWhileProbingIsProbedAgain) {
     auto *list = control<QListWidget>(window, "recent");
     auto *regroup = window.findChild<QAction *>("groupRecent");
     ASSERT_NE(regroup, nullptr);
+    ASSERT_TRUE(waitUntil([&] { return cores.probes().size() == 1; }));
     list->setCurrentRow(0);
     QTimer::singleShot(0, &window, [] {
         auto *dialog = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
@@ -787,6 +790,9 @@ TEST(DesktopRecent, ListChangedWhileProbingIsProbedAgain) {
     });
     regroup->trigger();
     ASSERT_EQ(list->item(3)->data(Qt::UserRole).toString(), "192.0.2.1:44100");
+    QTest::qWait(300);
+    EXPECT_EQ(cores.probes().size(), 1);             // 这一轮还没回来，不另起一个核心去问
+    cores.remove("probe.hold");
     ASSERT_TRUE(waitUntil([&] { return cores.probes().size() >= 2; }));
     QTest::qWait(300);
     const QStringList probes = cores.probes();
