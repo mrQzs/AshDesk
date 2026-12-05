@@ -2049,7 +2049,8 @@ void MainWindow::transferIdentity(bool out) {
 }
 
 // 给“最近”列表标在线状态（借鉴设计 M1）：让客户端核心往每个地址发一个发现请求（adrd_client --probe），
-// 主机在就回名字和是不是正在被控。列表每次重排、每次回到连接页都重问；上一轮还没回来就不问
+// 主机在就回名字和是不是正在被控。列表每次重排、每次回到连接页都重问。一次最多问 kProbeLimit 个，多的分批，
+// 一批回来了再问下一批。这一轮还没问完又要问：列表和这一轮的一样就不用再问，变了就等这轮问完按新列表再问一轮
 void MainWindow::probeRecent() {
     QStringList addresses;
     for (int i = 0; i < recent_->count(); ++i) {
@@ -2058,18 +2059,36 @@ void MainWindow::probeRecent() {
             addresses << probeAddress(address.toString());
         }
     }
-    if (addresses.isEmpty() || probing_) {
+    addresses.removeDuplicates();
+    if (probing_) {
+        probeAgain_ = probeAgain_ || addresses != probeRound_;
         return;
     }
+    probeRound_ = addresses;
+    probeQueue_ = addresses;
+    probeNextBatch();
+}
+
+// 上一批回来以后，下一批排进事件循环再问，不在上一批的回调里直接起：窗口正在关的话，排着的这一步随窗口作废，不会再起核心
+void MainWindow::probeNextBatch() {
+    probing_ = false;
+    if (probeQueue_.isEmpty()) {
+        if (std::exchange(probeAgain_, false)) {
+            probeRecent();
+        }
+        return;
+    }
+    const QStringList batch = probeQueue_.mid(0, kProbeLimit);
+    probeQueue_.remove(0, batch.size());
     probing_ = true;
     runCoreTool(
-        coreProgram(false), {"--probe", addresses.mid(0, kProbeLimit).join(','), "--ui-control"},
+        coreProgram(false), {"--probe", batch.join(','), "--ui-control"},
         [this](const CoreMessage &probe) {
             if (probe.topic == "probe") {
                 showRecentStatus(probe);
             }
         },
-        [this](int) { probing_ = false; });
+        [this](int) { QMetaObject::invokeMethod(this, [this] { probeNextBatch(); }, Qt::QueuedConnection); });
 }
 
 // known=0：经信令服务问的、服务没回（旧版服务或连不上），不知道主机在不在，不能标成离线

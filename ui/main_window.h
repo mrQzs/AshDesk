@@ -124,6 +124,7 @@ private:
     // “最近”列表每个地址的在线状态，存在条目的 kRecentStatusRole 里；换主题重画图标时照它来
     enum class RecentStatus { Unknown, Online, Busy, Offline };
     void probeRecent();
+    void probeNextBatch();
     void showRecentStatus(const CoreMessage &probe);
     const QIcon &recentIcon(RecentStatus status) const;
     // 已配对设备：主机在跑（自己起的或接着系统服务的）时设备表在它手里，列表、吊销、改权限都经控制管道问它
@@ -220,6 +221,8 @@ private:
     IconView *searchIcon_ = nullptr;
     QIcon recentIcon_, recentOnlineIcon_, recentBusyIcon_;
     bool probing_ = false;
+    bool probeAgain_ = false;              // 这一轮还没问完列表就变了：问完按新列表再问一轮
+    QStringList probeRound_, probeQueue_;  // 这一轮要问的全部地址、其中还没问的
     QList<QPair<QAbstractButton *, QString>> icons_;
     QList<QPushButton *> navigation_;
     QStackedWidget *pages_ = nullptr;

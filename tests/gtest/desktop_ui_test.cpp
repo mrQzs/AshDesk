@@ -577,6 +577,83 @@ TEST(DesktopRecent, EachAddressShowsWhetherItsHostIsOnline) {
     EXPECT_EQ(described(1), QStringLiteral("在线，正在被控"));
 }
 
+// 列表比一次能问的 16 个多（未命名的最多 12 条，起了别名、分了组的不限）：分批问，第 17 条以后的也标上状态
+TEST(DesktopRecent, ProbesEntriesBeyondSixteenInBatches) {
+    const FakeCores cores;
+    QList<ashdesk::RecentConnection> entries;
+    QStringList addresses;
+    QByteArray answers;
+    for (int i = 1; i <= 22; ++i) {
+        const QString address = QString("192.0.2.%1:44100").arg(i);
+        entries.append({address, i > 12 ? QString("PC %1").arg(i) : QString(), {}});
+        addresses << address;
+        answers += "@ui probe addr=" + address.toUtf8() +
+                   (i == 2 || i == 18 ? " online=1 busy=1\n" : i == 22 ? " online=0 known=0\n" : " online=1 busy=0\n");
+    }
+    cores.write("probe.txt", answers);
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::saveRecent(settings, entries);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *list = control<QListWidget>(window, "recent");
+    ASSERT_EQ(list->count(), 22);
+    const auto described = [&](int row) { return list->item(row)->data(Qt::AccessibleDescriptionRole).toString(); };
+    ASSERT_TRUE(waitUntil([&] { return !described(21).isEmpty(); }));
+
+    // 先问前 16 个，回来了再问剩下的 6 个。列表建好、切到连接页各要问一次，同一份列表只问一轮
+    QTest::qWait(300);
+    const QStringList probes = cores.probes();
+    ASSERT_EQ(probes.size(), 2);
+    EXPECT_EQ(probes[0], "--probe " + addresses.mid(0, 16).join(',') + " --ui-control");
+    EXPECT_EQ(probes[1], "--probe " + addresses.mid(16).join(',') + " --ui-control");
+    EXPECT_EQ(described(0), QStringLiteral("在线"));
+    EXPECT_EQ(described(1), QStringLiteral("在线，正在被控"));
+    EXPECT_EQ(described(16), QStringLiteral("在线"));
+    EXPECT_EQ(described(17), QStringLiteral("在线，正在被控"));
+    EXPECT_EQ(described(21), QStringLiteral("信令服务没有回答"));
+    EXPECT_EQ(list->item(17)->toolTip(), QStringLiteral("192.0.2.18:44100 · 在线，正在被控"));
+    const auto pixels = [&](int row) { return list->item(row)->icon().pixmap(list->iconSize()).toImage(); };
+    EXPECT_EQ(pixels(17), pixels(1));                // 第二批里正在被控的，和第一批里的一样是琥珀色的点
+    EXPECT_NE(pixels(17), pixels(16));
+    EXPECT_EQ(pixels(16), pixels(0));
+    EXPECT_NE(pixels(21), pixels(0));
+}
+
+// 一轮还没问完列表就变了（这里是把第一条分进一个组，它排到了最后）：这轮问完按新列表再问一轮，不丢
+TEST(DesktopRecent, ListChangedWhileProbingIsProbedAgain) {
+    const FakeCores cores;
+    cores.write("probe.txt", "@ui probe addr=192.0.2.1:44100 online=1 busy=0\n"
+                             "@ui probe addr=192.0.2.2:44100 online=1 busy=1\n"
+                             "@ui probe addr=192.0.2.3:44100 online=0\n");
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::saveRecent(settings, {{"192.0.2.1:44100", {}, {}}, {"192.0.2.2:44100", {}, {}}, {"192.0.2.3:44100", {}, {}}});
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *list = control<QListWidget>(window, "recent");
+    auto *regroup = window.findChild<QAction *>("groupRecent");
+    ASSERT_NE(regroup, nullptr);
+    list->setCurrentRow(0);
+    QTimer::singleShot(0, &window, [] {
+        auto *dialog = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
+        ASSERT_NE(dialog, nullptr);
+        dialog->setTextValue("Lab");
+        dialog->accept();
+    });
+    regroup->trigger();
+    ASSERT_EQ(list->item(3)->data(Qt::UserRole).toString(), "192.0.2.1:44100");
+    ASSERT_TRUE(waitUntil([&] { return cores.probes().size() >= 2; }));
+    QTest::qWait(300);
+    const QStringList probes = cores.probes();
+    ASSERT_EQ(probes.size(), 2);
+    EXPECT_EQ(probes[0], "--probe 192.0.2.1:44100,192.0.2.2:44100,192.0.2.3:44100 --ui-control");
+    EXPECT_EQ(probes[1], "--probe 192.0.2.2:44100,192.0.2.3:44100,192.0.2.1:44100 --ui-control");
+    // 重排以后是 .2、.3、组标题、.1
+    ASSERT_TRUE(waitUntil([&] { return !list->item(3)->data(Qt::AccessibleDescriptionRole).toString().isEmpty(); }));
+    EXPECT_EQ(list->item(0)->data(Qt::AccessibleDescriptionRole).toString(), QStringLiteral("在线，正在被控"));
+    EXPECT_EQ(list->item(1)->data(Qt::AccessibleDescriptionRole).toString(), QStringLiteral("离线"));
+    EXPECT_EQ(list->item(3)->data(Qt::AccessibleDescriptionRole).toString(), QStringLiteral("在线"));
+}
+
 TEST(DesktopRecent, OldListMigratesAndAliasesAndGroupsPersist) {
     QTemporaryDir directory;
     const QString path = directory.filePath("desktop.ini");
