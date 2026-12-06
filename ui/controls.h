@@ -37,6 +37,11 @@ class ToggleSwitch final : public QCheckBox {
 public:
     explicit ToggleSwitch(const QString &text, QWidget *parent = nullptr);
     QSize sizeHint() const override;
+    // 停掉滑动，滑块直接到位：打开“减少动态效果”的那一下，它自己和别的开关可能正滑到一半
+    void snap();
+    // 给测试看的
+    bool animating() const;
+    qreal knobPosition() const { return position_; }
 
 protected:
     bool hitButton(const QPoint &position) const override;
@@ -48,6 +53,11 @@ private:
     QVariantAnimation *motion_;
     qreal position_ = 0;
 };
+
+// 减少动态效果（设置 → 外观）：开着时开关不滑、直接到位，Qt 自带的菜单、下拉框、提示的弹出和淡入也关掉
+// （现在的界面上多半看不出差别）；关掉时 Qt 的这几项回到第一次调用时的样子
+void setReduceMotion(bool reduce);
+bool reduceMotion();
 
 // Paints an icon at the current device pixel ratio, so it stays crisp across screens.
 class IconView final : public QWidget {

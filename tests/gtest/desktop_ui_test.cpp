@@ -1,3 +1,4 @@
+#include "controls.h"
 #include "core_process.h"
 #include "desktop_options.h"
 #include "diagnostics.h"
@@ -1433,6 +1434,125 @@ TEST(DesktopGlass, SolidMaterialReleasesTheBackdropAndPersists) {
     ashdesk::MainWindow reopened(settings, directory.path());
     EXPECT_EQ(control<QComboBox>(reopened, "material")->currentIndex(), 0);
     EXPECT_EQ(reopened.findChild<ashdesk::GlassSurface *>()->material(), ashdesk::Material::Solid);
+}
+
+// 设置 → 外观 → 降低透明度：开着时照实色画，背景和面板的缓存都放掉；材质框和存着的档位不动（开着时也能改），
+// 关掉就回到选的材质。重开以后还开着。高对比度时自动用实色那句说明同时是它的读屏说明
+TEST(DesktopGlass, ReduceTransparencyUsesSolidWithoutOverwritingChosenMaterialAndPersists) {
+    QTemporaryDir directory;
+    const QString path = directory.filePath("desktop.ini");
+    {
+        QSettings settings(path, QSettings::IniFormat);
+        ashdesk::MainWindow window(settings, directory.path());
+        window.show();
+        ASSERT_TRUE(QTest::qWaitForWindowExposed(&window));
+        auto *surface = window.findChild<ashdesk::GlassSurface *>();
+        ASSERT_NE(surface, nullptr);
+        surface->repaint();
+        ASSERT_EQ(surface->material(), ashdesk::Material::Liquid);
+        EXPECT_FALSE(surface->blurred().isNull());
+        auto *reduce = control<QCheckBox>(window, "reduceTransparency");
+        auto *material = control<QComboBox>(window, "material");
+        EXPECT_FALSE(reduce->isChecked());
+        EXPECT_EQ(reduce->accessibleDescription(), QStringLiteral("系统开了高对比度时会自动改用实色"));
+        reduce->setChecked(true);
+        EXPECT_EQ(surface->material(), ashdesk::Material::Solid);
+        EXPECT_TRUE(surface->sharp().isNull());
+        EXPECT_TRUE(surface->blurred().isNull());
+        surface->repaint();
+        for (const auto *panel : window.findChildren<ashdesk::GlassPanel *>()) {
+            EXPECT_EQ(panel->cacheBytes(), 0);
+        }
+        EXPECT_EQ(material->currentIndex(), 2);
+        EXPECT_EQ(ashdesk::DesktopOptions::load(settings).material, 2);
+        EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).reduceTransparency);
+        material->setCurrentIndex(1);
+        EXPECT_EQ(surface->material(), ashdesk::Material::Solid);
+        EXPECT_EQ(ashdesk::DesktopOptions::load(settings).material, 1);
+        material->setCurrentIndex(2);
+        window.close();
+    }
+    QSettings settings(path, QSettings::IniFormat);
+    ashdesk::MainWindow reopened(settings, directory.path());
+    // 先显示出来：窗口没显示、尺寸为 0 时不建背景，关掉以后的 blurred() 就查不出什么
+    reopened.show();
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(&reopened));
+    auto *surface = reopened.findChild<ashdesk::GlassSurface *>();
+    ASSERT_NE(surface, nullptr);
+    auto *reduce = control<QCheckBox>(reopened, "reduceTransparency");
+    EXPECT_TRUE(reduce->isChecked());
+    EXPECT_EQ(control<QComboBox>(reopened, "material")->currentIndex(), 2);
+    EXPECT_EQ(surface->material(), ashdesk::Material::Solid);
+    reduce->setChecked(false);
+    surface->repaint();
+    EXPECT_EQ(surface->material(), ashdesk::Material::Liquid);
+    EXPECT_FALSE(surface->blurred().isNull());
+    EXPECT_FALSE(ashdesk::DesktopOptions::load(settings).reduceTransparency);
+    reopened.close();
+}
+
+// 设置 → 外观 → 减少动态效果：开着时开关不滑、直接到位；打开它的那一下，它自己和别的正滑到一半的开关也马上停住。
+// Qt 自带的菜单、下拉框、提示的效果关掉，关掉这个开关时回到原来的样子。重开以后还开着
+TEST(DesktopWidgets, ReduceMotionSnapsSwitchesImmediatelyDisablesUiEffectsAndPersists) {
+    constexpr Qt::UIEffect kEffects[] = {Qt::UI_AnimateMenu, Qt::UI_FadeMenu, Qt::UI_AnimateCombo, Qt::UI_AnimateTooltip,
+                                         Qt::UI_FadeTooltip};
+    const auto effects = [&] {
+        std::vector<bool> enabled;
+        for (const Qt::UIEffect effect : kEffects) enabled.push_back(QApplication::isEffectEnabled(effect));
+        return enabled;
+    };
+    const std::vector<bool> before = effects();
+    const auto openAppearance = [](ashdesk::MainWindow &window) {
+        window.show();
+        control<QPushButton>(window, "nav4")->click();
+        control<QTabWidget>(window, "settingsTabs")->setCurrentIndex(4);
+    };
+    QTemporaryDir directory;
+    const QString path = directory.filePath("desktop.ini");
+    {
+        QSettings settings(path, QSettings::IniFormat);
+        ashdesk::MainWindow window(settings, directory.path());
+        openAppearance(window);
+        auto *transparency = control<ashdesk::ToggleSwitch>(window, "reduceTransparency");
+        auto *motion = control<ashdesk::ToggleSwitch>(window, "reduceMotion");
+        ASSERT_TRUE(transparency->isVisible());
+        ASSERT_TRUE(motion->isVisible());
+        EXPECT_FALSE(motion->isChecked());
+        // 平常拨一下要滑 140 ms：趁它还在滑，打开减少动态效果
+        transparency->click();
+        EXPECT_TRUE(transparency->animating());
+        EXPECT_LT(transparency->knobPosition(), 1.0);
+        motion->click();
+        EXPECT_FALSE(motion->animating());
+        EXPECT_DOUBLE_EQ(motion->knobPosition(), 1.0);
+        EXPECT_FALSE(transparency->animating());
+        EXPECT_DOUBLE_EQ(transparency->knobPosition(), 1.0);
+        for (const Qt::UIEffect effect : kEffects) {
+            EXPECT_FALSE(QApplication::isEffectEnabled(effect)) << int(effect);
+        }
+        transparency->click();
+        EXPECT_FALSE(transparency->animating());
+        EXPECT_DOUBLE_EQ(transparency->knobPosition(), 0.0);
+        EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).reduceMotion);
+        window.close();
+    }
+    QSettings settings(path, QSettings::IniFormat);
+    ashdesk::MainWindow reopened(settings, directory.path());
+    openAppearance(reopened);
+    auto *transparency = control<ashdesk::ToggleSwitch>(reopened, "reduceTransparency");
+    auto *motion = control<ashdesk::ToggleSwitch>(reopened, "reduceMotion");
+    EXPECT_TRUE(motion->isChecked());
+    EXPECT_TRUE(ashdesk::reduceMotion());
+    transparency->click();
+    EXPECT_FALSE(transparency->animating());
+    EXPECT_DOUBLE_EQ(transparency->knobPosition(), 1.0);
+    motion->click();
+    EXPECT_FALSE(ashdesk::reduceMotion());
+    EXPECT_EQ(effects(), before);
+    EXPECT_FALSE(ashdesk::DesktopOptions::load(settings).reduceMotion);
+    transparency->click();
+    EXPECT_TRUE(transparency->animating());
+    reopened.close();
 }
 
 TEST(DesktopWidgets, FocusRingAppearsOnlyAfterKeyboardNavigation) {

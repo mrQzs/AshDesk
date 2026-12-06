@@ -1,10 +1,12 @@
 #include "controls.h"
 
+#include <QApplication>
 #include <QIconEngine>
 #include <QPainter>
 #include <QSvgRenderer>
 #include <QVariantAnimation>
 #include <algorithm>
+#include <array>
 #include <iterator>
 #include <memory>
 
@@ -16,6 +18,11 @@ constexpr qreal kTrackHeight = 24;
 constexpr qreal kKnob = 18;
 constexpr qreal kGap = 12;
 constexpr qreal kRingInset = 3;
+
+// Qt 打开一项 Fade 时会连带打开对应的 Animate，所以还原时 Fade 排在 Animate 前面
+constexpr Qt::UIEffect kEffects[] = {Qt::UI_FadeMenu, Qt::UI_AnimateMenu, Qt::UI_AnimateCombo, Qt::UI_FadeTooltip,
+                                     Qt::UI_AnimateTooltip};
+bool reducingMotion = false;
 
 struct Symbol {
     const char *name;
@@ -132,6 +139,19 @@ int FlowLayout::arrange(const QRect &rect, bool apply) const {
     return y + rowHeight - rect.y();
 }
 
+void setReduceMotion(bool reduce) {
+    static const auto initial = [] {
+        std::array<bool, std::size(kEffects)> enabled{};
+        for (size_t i = 0; i < enabled.size(); ++i) enabled[i] = QApplication::isEffectEnabled(kEffects[i]);
+        return enabled;
+    }();
+    if (reduce == reducingMotion) return;
+    reducingMotion = reduce;
+    for (size_t i = 0; i < initial.size(); ++i) QApplication::setEffectEnabled(kEffects[i], !reduce && initial[i]);
+}
+
+bool reduceMotion() { return reducingMotion; }
+
 ToggleSwitch::ToggleSwitch(const QString &text, QWidget *parent)
     : QCheckBox(text, parent), motion_(new QVariantAnimation(this)) {
     motion_->setDuration(140);
@@ -142,7 +162,7 @@ ToggleSwitch::ToggleSwitch(const QString &text, QWidget *parent)
     });
     connect(this, &QCheckBox::toggled, this, [this](bool on) {
         motion_->stop();
-        if (!isVisible()) {
+        if (!isVisible() || reduceMotion()) {
             position_ = on ? 1 : 0;
             update();
             return;
@@ -152,6 +172,14 @@ ToggleSwitch::ToggleSwitch(const QString &text, QWidget *parent)
         motion_->start();
     });
 }
+
+void ToggleSwitch::snap() {
+    motion_->stop();
+    position_ = isChecked() ? 1 : 0;
+    update();
+}
+
+bool ToggleSwitch::animating() const { return motion_->state() == QAbstractAnimation::Running; }
 
 QSize ToggleSwitch::sizeHint() const {
     const QFontMetrics metrics = fontMetrics();

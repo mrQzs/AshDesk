@@ -250,6 +250,8 @@ private:
     QSpinBox *fps_ = nullptr;
     QSpinBox *bitrate_ = nullptr;
     QSpinBox *socks5_ = nullptr;
+    QCheckBox *reduceTransparency_ = nullptr;
+    QCheckBox *reduceMotion_ = nullptr;
     QCheckBox *audio_ = nullptr;
     QCheckBox *microphone_ = nullptr;
     QCheckBox *clipboard_ = nullptr;

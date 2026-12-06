@@ -1002,7 +1002,13 @@ QWidget *MainWindow::buildSettings() {
     // 语言名用各自的文字写，不随界面语言翻译
     language_ = choice("language", {tr("跟随系统"), QStringLiteral("中文"), QStringLiteral("English")}, options_.language);
     row(appearance, tr("语言"), language_);
-    appearance->addWidget(label(tr("系统开启高对比度时自动使用实色。"), "muted"));
+    reduceTransparency_ = toggle("reduceTransparency", tr("降低透明度"), options_.reduceTransparency);
+    auto *contrastNote = label(tr("系统开了高对比度时会自动改用实色"), "muted");
+    reduceTransparency_->setAccessibleDescription(contrastNote->text());
+    reduceMotion_ = toggle("reduceMotion", tr("减少动态效果"), options_.reduceMotion);
+    appearance->addWidget(reduceTransparency_);
+    appearance->addWidget(contrastNote);
+    appearance->addWidget(reduceMotion_);
     appearance->addStretch();
     auto *support = category(tr("诊断"));
     auto *tools = new QHBoxLayout;
@@ -1086,7 +1092,8 @@ void MainWindow::bindSettings() {
         connect(control, &QComboBox::currentIndexChanged, this, [this] { saveOptions(); });
     for (auto *control : {fps_, bitrate_, port_, socks5_})
         connect(control, &QSpinBox::valueChanged, this, [this] { saveOptions(); });
-    for (auto *control : {audio_, microphone_, clipboard_, files_, viewOnly_, metered_, textTiles_, hostControl_, numberHost_, virtualDisplay_})
+    for (auto *control : {reduceTransparency_, reduceMotion_, audio_, microphone_, clipboard_, files_, viewOnly_, metered_, textTiles_,
+                          hostControl_, numberHost_, virtualDisplay_})
         connect(control, &QCheckBox::toggled, this, [this] { saveOptions(); });
     for (auto *control : {keyFile_, rendezvous_, forwardAllow_, forward_})
         connect(control, &QLineEdit::textChanged, this, [this] { saveOptions(); });
@@ -1113,6 +1120,8 @@ void MainWindow::saveOptions() {
     const bool languageChanged = options_.language != language_->currentIndex();
     options_.theme = theme_->currentIndex();
     options_.material = material_->currentIndex();
+    options_.reduceTransparency = reduceTransparency_->isChecked();
+    options_.reduceMotion = reduceMotion_->isChecked();
     options_.language = language_->currentIndex();
     options_.authentication = authentication_->currentIndex();
     options_.keyFile = keyFile_->text().trimmed();
@@ -1166,6 +1175,11 @@ void MainWindow::syncHostSettings() {
 }
 
 void MainWindow::applyTheme() {
+    // 动效不算在 appearance_ 里：只拨了“减少动态效果”时下面会早退。点它的那一下它自己已经开始滑了，跟别的一起停住
+    setReduceMotion(options_.reduceMotion);
+    if (options_.reduceMotion) {
+        for (auto *toggle : findChildren<ToggleSwitch *>()) toggle->snap();
+    }
     QStyleHints *hints = QGuiApplication::styleHints();
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
     {
@@ -1181,7 +1195,7 @@ void MainWindow::applyTheme() {
 #else
     const bool highContrast = false;
 #endif
-    const Material material = highContrast ? Material::Solid : Material(options_.material);
+    const Material material = (highContrast || options_.reduceTransparency) ? Material::Solid : Material(options_.material);
     const int appearance = int(dark) + 2 * int(material) + 8 * int(highContrast);
     if (appearance == appearance_) return;
     appearance_ = appearance;

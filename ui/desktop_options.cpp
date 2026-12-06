@@ -23,6 +23,8 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     DesktopOptions options;
     options.theme = std::clamp(settings.value("appearance/theme", 0).toInt(), 0, 2);
     options.material = std::clamp(settings.value("appearance/material", 2).toInt(), 0, 3);
+    options.reduceTransparency = settings.value("appearance/reduceTransparency", false).toBool();
+    options.reduceMotion = settings.value("appearance/reduceMotion", false).toBool();
     options.authentication = std::clamp(settings.value("security/authentication", 0).toInt(), 0, 1);
     options.keyFile = settings.value("security/keyFile").toString();
     options.port = std::clamp(settings.value("network/port", 44100).toInt(), 1, 65535);
@@ -55,6 +57,8 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
 void DesktopOptions::save(QSettings &settings) const {
     settings.setValue("appearance/theme", theme);
     settings.setValue("appearance/material", material);
+    settings.setValue("appearance/reduceTransparency", reduceTransparency);
+    settings.setValue("appearance/reduceMotion", reduceMotion);
     settings.setValue("security/authentication", authentication);
     settings.setValue("security/keyFile", keyFile);
     settings.setValue("network/port", port);
