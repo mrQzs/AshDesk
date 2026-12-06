@@ -29,6 +29,9 @@ struct DesktopOptions {
     // 混合模式（引擎 docs/混合模式-视频与无损文字tile.md）：画面照旧视频编码，像文字的 tile 再用无损编码随帧发一份。
     // 默认开；关掉就是纯视频（--no-text-tiles），文字边缘会跟着色度采样和量化发虚
     bool textTiles = true;
+    // 全彩 4:4:4（控制别人时，客户端带 --yuv444）。默认关：要两边的显卡都支持，码率也高。
+    // 设置页的开关等设计稿补上再加；会话里可以在工具栏临时开关
+    bool yuv444 = false;
     bool hostControl = false;
     // 主机自己插一块虚拟屏来采集（--capture idd），要装虚拟屏驱动
     bool virtualDisplay = false;
