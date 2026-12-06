@@ -34,10 +34,10 @@
 #include <QMessageBox>
 #include <QNetworkInterface>
 #include <QPainter>
-#include <QPlainTextEdit>
 #include <QProcess>
 #include <QPushButton>
 #include <QRegularExpressionValidator>
+#include <QResizeEvent>
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -47,10 +47,7 @@
 #include <QStyleHints>
 #include <QSysInfo>
 #include <QSystemTrayIcon>
-#include <QTabBar>
-#include <QTabWidget>
 #include <QTableWidget>
-#include <QTextCursor>
 #include <QTimer>
 #include <QUrl>
 #include <QUrlQuery>
@@ -92,6 +89,8 @@ void markFocusVisible(QWidget *widget, bool visible) {
     target->setProperty("focusVisible", visible);
     target->style()->unpolish(target);
     target->style()->polish(target);
+    // 自己画焦点环的（NavButton）重新抛光不一定重画
+    target->update();
 }
 
 // Glass panels reserve their shadow in the contents margins, so the layout inside starts at the glass edge.
@@ -118,26 +117,50 @@ void seeThrough(QAbstractScrollArea *area) {
     area->viewport()->setAutoFillBackground(false);
 }
 
-QPlainTextEdit *diagnostics(const QString &name) {
-    auto *widget = new QPlainTextEdit;
-    widget->setObjectName(name);
-    widget->setAccessibleName(QCoreApplication::translate("ashdesk", "核心诊断"));
-    widget->setReadOnly(true);
-    widget->setMaximumBlockCount(1000);
-    widget->setMinimumHeight(120);
-    seeThrough(widget);
-    return widget;
+// 设置里的一行：左边名字，右边控件；控件自己没有读屏名时用这一行的名字
+void settingsRow(QVBoxLayout *section, const QString &text, QWidget *control) {
+    auto *line = new QHBoxLayout;
+    line->setSpacing(16);
+    auto *name = label(text);
+    name->setBuddy(control);
+    if (control->accessibleName().isEmpty()) control->setAccessibleName(text);
+    line->addWidget(name, 1);
+    line->addWidget(control);
+    section->addLayout(line);
 }
 
-void appendOutput(QPlainTextEdit *log, const QString &text) {
-    const bool atEnd = log->textCursor().atEnd();
-    QTextCursor cursor(log->document());
-    cursor.movePosition(QTextCursor::End);
-    cursor.insertText(text);
-    if (atEnd) {
-        log->setTextCursor(cursor);
-        log->ensureCursorVisible();
-    }
+QSpinBox *spinBox(const QString &name, int min, int max, int value, const QString &suffix) {
+    auto *control = new QSpinBox;
+    control->setObjectName(name);
+    control->setRange(min, max);
+    control->setValue(value);
+    control->setSuffix(suffix);
+    control->setMinimumWidth(200);
+    return control;
+}
+
+QComboBox *choiceBox(const QString &name, const QStringList &items, int index) {
+    auto *control = new QComboBox;
+    control->setObjectName(name);
+    control->addItems(items);
+    control->setCurrentIndex(index);
+    control->setMinimumWidth(200);
+    return control;
+}
+
+QLineEdit *textField(const QString &name, const QString &text, const QString &placeholder) {
+    auto *control = new QLineEdit(text);
+    control->setObjectName(name);
+    control->setPlaceholderText(placeholder);
+    control->setMinimumWidth(200);
+    return control;
+}
+
+ToggleSwitch *toggleSwitch(const QString &name, const QString &text, bool checked) {
+    auto *control = new ToggleSwitch(text);
+    control->setObjectName(name);
+    control->setChecked(checked);
+    return control;
 }
 
 // accept：肯定按钮上的字，空 = “确定”
@@ -210,32 +233,23 @@ QString clientPhaseText(const QString &phase, const QString &path) {
                                             : QCoreApplication::translate("ashdesk", "直连"));
 }
 
-// 每秒一行的统计：编码器 · 格式 · 解码器 · 采集。encoder= / codec= 是核心给的显示名（引擎的 docs/音视频管线架构.md §7），
-// 直接显示；老核心只有 enc= 的编号（AD_ENC_*），照旧查表。decoder= 是解码后端的名字（§6，会话中解码失败换成软件解码时这里跟着变），
-// 认识的换成产品名，不认识的原样显示。cap 的数值是 AD_CAPK_*。未知的不显示
-QString statsText(const CoreMessage &stats) {
-    const QStringList encoders{{}, "NVENC", "x264", "OpenH264", "AE264"};
-    const QStringList captures{{}, "DXGI", "GDI", "IDD", QCoreApplication::translate("ashdesk", "测试图样")};
-    const QHash<QString, QString> decoders{{"nvdec", "NVDEC"}, {"openh264", "OpenH264"}, {"ffsw", "FFmpeg"}, {"d3d11va", "D3D11VA"}};
-    QStringList parts{QCoreApplication::translate("ashdesk", "%1 fps · %2 Mb/s · 往返 %3 ms · 丢包 %4%")
-                          .arg(stats.value("fps"), stats.value("mbps"), stats.value("rtt_ms"), stats.value("loss"))};
-    const QString encoder = stats.value("encoder");
-    const QString decoder = stats.value("decoder");
-    parts << (encoder.isEmpty() ? encoders.value(stats.value("enc").toInt()) : encoder) << stats.value("codec")
-          << decoders.value(decoder, decoder) << captures.value(stats.value("cap").toInt());
-    parts.removeAll(QString());
-    return parts.join(QStringLiteral(" · "));
-}
+// 主导航的五页，侧栏上从上到下
+enum Page { kHomePage, kDevicesPage, kBasicSettingsPage, kAdvancedSettingsPage, kAccountPage };
 
 constexpr int kRecentStatusRole = Qt::UserRole + 1;
 constexpr int kProbeLimit = 16;               // adrd_client --probe 一次最多问这么多个地址
-constexpr int kLocalNumberSpacing = 6;        // 连接页“本机”一行里号码、密码、按钮之间的间距
+constexpr int kLocalNumberSpacing = 6;        // “本设备”卡片里号码、密码、按钮之间的间距
 constexpr int kLocalPasswordGap = 8;          // 号码和密码之间再多留的一点
 constexpr int kPasswordPromptWidth = 320;
 constexpr int kPassphraseMin = 8;              // 身份导出的口令至少几个字节，同 proto/common/adp_identity.h 的 ADP_ID_PASS_MIN
 constexpr int kButtonIcon = 18;               // 图标按钮里图标的边长
-constexpr int kFixedPasswordWidth = 120;      // 设置 → 安全里固定密码输入框的最小宽度
-constexpr int kDevicesPage = 3;
+constexpr int kFixedPasswordWidth = 120;      // 高级设置 → 安全里固定密码输入框的最小宽度
+constexpr int kRailWidth = 80;
+constexpr QSize kRailStatus(72, 38);          // 侧栏最下面连接状态的位置
+constexpr int kSubnavWidth = 172;             // 设置页左边的子导航
+constexpr int kAccountCardWidth = 400;
+constexpr int kHomeNarrowWidth = 960;         // 窗口窄于它时主页的两张卡片上下排（设计稿的注释）
+constexpr int kSettingsNarrowWidth = 760;     // 窗口窄于它时设置页的子导航放到内容上面（设计稿没画窄窗口的设置页，过渡做法）
 constexpr int kExitRejected = 3;              // 客户端核心的退出码：连接被明确拒绝，要人改了再连
 constexpr int kSessionEnded = 14;             // 连上过、会话结束了（对方断开、另一台设备接管、坏数据太多）：不是“连接失败”
 // 客户端按号码连没连上的原因（proto/client/client_session.c 的 PWE_*）里，问到密码就能再连的几种
@@ -284,18 +298,20 @@ QIcon trayIcon(bool controlled) {
 constexpr char kStyleSheet[] = R"qss(
 QMainWindow, QDialog, QMessageBox { background: @window; }
 QWidget { color: @text; font-size: 14px; }
-QScrollArea#pageScroll, QScrollArea#pageScroll > QWidget, QScrollArea#pageScroll > QWidget > QWidget,
-QTabWidget > QStackedWidget, QTabWidget > QStackedWidget > QWidget { background: transparent; border: 0; }
+QScrollArea#pageScroll, QScrollArea#pageScroll > QWidget, QScrollArea#pageScroll > QWidget > QWidget { background: transparent; border: 0; }
 QLabel { background: transparent; }
-QLabel#muted, QLabel#clientStats, QLabel#hostDetail, QLabel#hostStats, QLabel#pairingTime, QLabel#fixedState { color: @muted; }
+QLabel#muted, QLabel#hostDetail, QLabel#pairingTime, QLabel#fixedState, QLabel#emptyState { color: @muted; }
 QLabel#pageTitle { font-size: 22px; font-weight: 600; padding: 0 0 8px 10px; }
 QLabel#sectionTitle { font-size: 15px; font-weight: 600; padding: 0 0 2px 10px; }
+QLabel#cardTitle { font-size: 15px; font-weight: 600; }
+QLabel#groupTitle { font-size: 12px; font-weight: 600; color: @muted; padding-top: 8px; }
+QLabel#emptyState { padding: 48px 0; }
 QLabel#hostName { font-size: 18px; font-weight: 600; }
 QLabel#tag, QLabel#pairingTitle { font-size: 12px; color: @muted; background: @hover; border-radius: 6px; padding: 2px 8px; }
-QLabel#sessionAddress, QLabel#hostStatus, QLabel#pairedName, QLabel#netdiagVerdict { font-weight: 600; }
+QLabel#hostStatus, QLabel#pairedName, QLabel#netdiagVerdict { font-weight: 600; }
 QLabel#pairingCode { font-size: 30px; font-weight: 600; }
 QFrame#pairedRow { border: 0; border-bottom: 1px solid @line; }
-QLabel#hostBanner { background: @warnFill; color: @warnText; border-radius: 12px; padding: 10px 14px; margin: 0 10px 10px 10px; }
+QFrame[role=content] { background: @content; border: 1px solid @line; border-radius: 16px; }
 QPushButton { background: @button; border: 1px solid @strong; border-radius: 10px; padding: 0 14px; min-height: 32px; font-weight: 600; }
 QPushButton:hover { background: @buttonHover; }
 QPushButton:disabled { color: @muted; }
@@ -304,9 +320,7 @@ QPushButton[role=primary]:hover { background: @accentHover; }
 QPushButton[role=danger] { background: @danger; color: #FFFFFF; border-color: @danger; }
 QPushButton[role=primary]:disabled, QPushButton[role=danger]:disabled { background: @button; color: @muted; border-color: @strong; }
 QPushButton#connect { min-height: 38px; max-height: 38px; border-radius: 20px; padding: 0 22px; }
-QPushButton[role=nav] { background: transparent; border: 0; border-radius: 14px; padding: 0; min-height: 44px; }
-QPushButton[role=nav]:hover { background: @hover; }
-QPushButton[role=nav]:checked { background: @selected; }
+QPushButton[role=link] { background: transparent; border: 0; padding: 0 4px; min-height: 26px; color: @accentText; font-size: 13px; }
 QPushButton#copyNumber, QPushButton#showPassword, QPushButton#newPassword, QPushButton#showFixed, QPushButton#showPasswordCode { background: transparent; border: 0; padding: 0 6px; }
 QPushButton#copyNumber { font-size: 18px; }
 QPushButton#copyNumber[offline=true] { color: @muted; }
@@ -338,11 +352,6 @@ QTableWidget#devices::item { padding: 0 8px; border-bottom: 1px solid @line; }
 QTableWidget#devices::item:selected { background: @selected; color: @text; }
 QHeaderView, QHeaderView::section, QTableCornerButton::section { background: transparent; color: @muted; border: 0; }
 QHeaderView::section { padding: 6px 8px; font-weight: 600; border-bottom: 1px solid @line; }
-QPlainTextEdit { background: transparent; border: 0; padding: 4px 6px; selection-background-color: @accent; selection-color: #FFFFFF; }
-QTabWidget::pane { border: 0; background: transparent; }
-QTabBar::tab { background: transparent; color: @muted; min-height: 30px; padding: 0 14px; margin: 2px 1px; border-radius: 9px; font-weight: 600; }
-QTabBar::tab:hover { color: @text; }
-QTabBar::tab:selected { background: @selected; color: @text; }
 QToolTip { background: @field; color: @text; border: 1px solid @strong; padding: 4px 6px; }
 QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
 QScrollBar:horizontal { background: transparent; height: 10px; margin: 2px; }
@@ -389,37 +398,43 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     body->setSpacing(0);
     auto *rail = new GlassPanel(GlassRole::Navigation, 22);
     rail->setObjectName("navigation");
-    rail->setFixedWidth(64 + rail->contentsMargins().left() + rail->contentsMargins().right());
+    rail->setAccessibleName(tr("主导航"));
+    rail->setFixedWidth(kRailWidth + rail->contentsMargins().left() + rail->contentsMargins().right());
     auto *navLayout = new QVBoxLayout(rail);
-    navLayout->setContentsMargins(10, 12, 10, 12);
-    navLayout->setSpacing(6);
+    // 左右留 4：里面净宽 72，正好放下最下面的连接状态
+    navLayout->setContentsMargins(4, 12, 4, 12);
+    navLayout->setSpacing(4);
     logo_ = new IconView(30);
     logo_->setFixedSize(44, 44);
     logo_->setAccessibleName(tr("AshDesk 极帧"));
-    navLayout->addWidget(logo_);
+    navLayout->addWidget(logo_, 0, Qt::AlignHCenter);
     navLayout->addSpacing(8);
     auto *group = new QButtonGroup(this);
-    const QStringList names{tr("连接"), tr("会话"), tr("被控端"), tr("设备"), tr("设置")};
-    const QStringList symbols{"link", "monitor", "server", "devices", "settings"};
-    for (int i = 0; i < names.size(); ++i) {
-        auto *item = iconButton({}, QString("nav%1").arg(i), "nav", symbols[i]);
-        item->setCheckable(true);
-        item->setFixedSize(44, 44);
-        item->setIconSize(QSize(22, 22));
-        item->setToolTip(names[i]);
-        item->setAccessibleName(names[i]);
+    const QList<QPair<QString, QString>> items{{tr("主页"), "home"},
+                                               {tr("设备列表"), "devices"},
+                                               {tr("基础设置", "nav"), "settings"},
+                                               {tr("高级设置", "nav"), "advanced"},
+                                               {tr("账号"), "account"}};
+    for (int i = 0; i < items.size(); ++i) {
+        auto *item = new NavButton(items[i].first, items[i].second, NavButton::Shape::Rail);
+        item->setObjectName(QString("nav%1").arg(i));
         group->addButton(item, i);
-        navLayout->addWidget(item);
+        // 账号放在最下面，同连接状态挨着
+        if (i == kAccountPage) navLayout->addStretch();
+        navLayout->addWidget(item, 0, Qt::AlignHCenter);
         navigation_.append(item);
     }
-    navLayout->addStretch();
+    auto *railStatus = new QWidget;
+    railStatus->setObjectName("railStatus");
+    railStatus->setFixedSize(kRailStatus);
+    navLayout->addWidget(railStatus, 0, Qt::AlignHCenter);
     body->addWidget(rail);
 
     auto *column = new QVBoxLayout;
     column->setSpacing(0);
     pages_ = new QStackedWidget;
     pages_->setObjectName("pages");
-    const QList<QWidget *> content{buildHome(), buildSession(), buildHost(), buildDevices(), buildSettings()};
+    const QList<QWidget *> content{buildHome(), buildDevices(), buildBasicSettings(), buildAdvancedSettings(), buildAccount()};
     for (QWidget *page : content) {
         auto *scroll = new QScrollArea;
         scroll->setObjectName("pageScroll");
@@ -432,11 +447,17 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     column->addWidget(pages_, 1);
     status_ = new GlassPanel(GlassRole::Action, 14);
     status_->setObjectName("status");
-    auto *statusLayout = new QHBoxLayout(status_);
+    auto *statusLayout = new QVBoxLayout(status_);
     statusLayout->setContentsMargins(14, 6, 14, 6);
-    // 不另设读屏名：设了读屏读到的就只有那个名字，状态栏上这句话本身读不出来
+    statusLayout->setSpacing(2);
+    // 不另设读屏名：设了读屏读到的就只有那个名字，状态栏上这句话本身读不出来。
+    // 上一行是这次连接走到哪了、为什么没连上（客户端核心报的），下一行是界面的各种提示，两行各管各的
+    clientStatus_ = label({}, "clientStatus");
     message_ = label({}, "message");
+    statusLayout->addWidget(clientStatus_);
     statusLayout->addWidget(message_);
+    clientStatus_->hide();
+    message_->hide();
     status_->hide();
     auto *statusRow = new QHBoxLayout;
     statusRow->setContentsMargins(2, 0, 8, 0);
@@ -448,8 +469,8 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     connect(group, &QButtonGroup::idClicked, this, &MainWindow::showPage);
     connect(&client_, &CoreProcess::changed, this, &MainWindow::updateProcesses);
     connect(&host_, &CoreProcess::changed, this, &MainWindow::updateProcesses);
-    connect(&client_, &CoreProcess::output, this, [this](const QString &text) { appendOutput(clientLog_, text); });
-    connect(&host_, &CoreProcess::output, this, [this](const QString &text) { appendOutput(hostLog_, text); });
+    connect(&client_, &CoreProcess::output, this, [this](const QString &text) { appendUiLog(clientLogLines_, text); });
+    connect(&host_, &CoreProcess::output, this, [this](const QString &text) { appendUiLog(hostLogLines_, text); });
     connect(&client_, &CoreProcess::message, this, &MainWindow::clientMessage);
     connect(&host_, &CoreProcess::message, this, &MainWindow::hostMessage);
     connect(&client_, &CoreProcess::finished, this, &MainWindow::clientFinished);
@@ -492,7 +513,7 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     applyTheme();
     refreshRecent();
     updateProcesses();
-    showPage(0);
+    showPage(kHomePage);
     restoreGeometry(settings_.value("window/geometry").toByteArray());
     if (!QFileInfo(coreProgram(false)).isExecutable())
         message(tr("此安装没有远程核心；界面、设备收藏与设置可用。"));
@@ -508,47 +529,22 @@ QPushButton *MainWindow::iconButton(const QString &text, const QString &name, co
 QWidget *MainWindow::buildHome() {
     auto *page = new QWidget;
     auto *layout = pageLayout(page, {});
-    auto *hero = new QWidget;
-    hero->setMaximumWidth(680);
-    auto *heroLayout = new QVBoxLayout(hero);
-    heroLayout->setContentsMargins(0, 0, 0, 0);
-    heroLayout->setSpacing(0);
-    auto *centre = new QHBoxLayout;
-    centre->addStretch();
-    centre->addWidget(hero, 1);
-    centre->addStretch();
-    layout->addLayout(centre);
+    homeTop_ = new QBoxLayout(QBoxLayout::LeftToRight);
+    // 卡片四周留着玻璃的阴影边距，两张之间不再另加间距
+    homeTop_->setSpacing(0);
+    layout->addLayout(homeTop_);
 
-    auto *omnibox = new GlassPanel(GlassRole::Action, 29);
-    omnibox->setObjectName("omnibox");
-    omnibox->enableFocusRing();
-    omnibox->setFixedHeight(58 + omnibox->contentsMargins().top() + omnibox->contentsMargins().bottom());
-    heroLayout->addWidget(omnibox);
-    auto *search = new QHBoxLayout(omnibox);
-    search->setContentsMargins(20, 0, 10, 0);
-    search->setSpacing(6);
-    searchIcon_ = new IconView(20);
-    address_ = new QLineEdit;
-    address_->setObjectName("address");
-    address_->setAccessibleName(tr("对方的设备代码或地址"));
-    address_->setPlaceholderText(tr("对方设备代码、地址或主机名"));
-    address_->setClearButtonEnabled(true);
-    connect_ = button(tr("连接"), "connect", "primary");
-    search->addWidget(searchIcon_);
-    search->addWidget(address_, 1);
-    search->addWidget(connect_);
-    connect(connect_, &QPushButton::clicked, this, [this] { connectToAddress(address_->text()); });
-    connect(address_, &QLineEdit::returnPressed, this, [this] { connectToAddress(address_->text()); });
-
-    auto *local = panel<QHBoxLayout>(heroLayout, 18, {16, 8, 10, 8});
-    local->setSpacing(10);
-    auto *tag = label(tr("本机"), "tag");
-    tag->setWordWrap(false);
-    local->addWidget(tag);
+    auto *mine = new GlassPanel(GlassRole::Action, 20);
+    mine->setObjectName("thisDevice");
+    mine->setAccessibleName(tr("本设备"));
+    homeTop_->addWidget(mine, 1);
+    auto *card = new QVBoxLayout(mine);
+    card->setContentsMargins(18, 16, 18, 18);
+    card->setSpacing(10);
+    card->addWidget(label(tr("本设备"), "cardTitle"));
     localName_ = label(QHostInfo::localHostName(), "hostName");
-    localName_->setWordWrap(false);
     localName_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    local->addWidget(localName_);
+    card->addWidget(localName_);
     // 对方按地址连时用得上的（CD10）：IPv4 和 IPv6 都列。不列链路本地（要带接口号）和 IPv6 的临时地址（过几个小时就换）
     QStringList addresses;
     for (const QNetworkInterface &face : QNetworkInterface::allInterfaces()) {
@@ -561,8 +557,8 @@ QWidget *MainWindow::buildHome() {
     localAddress_ = label(addresses.isEmpty() ? tr("没有可用的网络地址") : addresses.join(" · "), "muted");
     localAddress_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     localAddress_->setAccessibleName(tr("本机网络地址"));
-    local->addWidget(localAddress_, 1);
-    // 主机在跑并且登记了号码时，这一行换成本机号码和连接密码（showLocal）
+    card->addWidget(localAddress_);
+    // 主机在跑并且登记了号码时，机器名和地址换成本机号码和连接密码（showLocal）
     localNumber_ = new QWidget;
     localNumber_->setObjectName("localNumber");
     auto *number = new QHBoxLayout(localNumber_);
@@ -580,7 +576,7 @@ QWidget *MainWindow::buildHome() {
     showPassword_->setAccessibleName(tr("显示临时密码"));
     showPassword_->setToolTip(showPassword_->accessibleName());
     newPassword_ = iconButton({}, "newPassword", "", "refresh");
-    newPassword_->setAccessibleName(tr("换一个临时密码"));
+    newPassword_->setAccessibleName(tr("更换密码"));
     newPassword_->setToolTip(newPassword_->accessibleName());
     number->addWidget(copyNumber_);
     number->addSpacing(kLocalPasswordGap);
@@ -588,7 +584,7 @@ QWidget *MainWindow::buildHome() {
     number->addWidget(showPassword_);
     number->addWidget(newPassword_);
     number->addStretch();
-    local->addWidget(localNumber_, 1);
+    card->addWidget(localNumber_);
     localNumber_->hide();
     connect(copyNumber_, &QPushButton::clicked, this, [this] {
         QGuiApplication::clipboard()->setText(copyNumber_->property("share").toString());
@@ -596,10 +592,85 @@ QWidget *MainWindow::buildHome() {
     });
     connect(showPassword_, &QPushButton::toggled, this, [this] { showLocal(); });
     connect(newPassword_, &QPushButton::clicked, this, [this] { host_.send(QStringLiteral("password new")); });
-    auto *hostButton = iconButton(tr("被控端"), "manageHost", "", "server");
-    hostButton->setAccessibleName(tr("管理被控端"));
-    local->addWidget(hostButton);
-    connect(hostButton, &QPushButton::clicked, this, [this] { showPage(2); });
+    pairing_ = new QWidget;
+    pairing_->setObjectName("pairing");
+    auto *pairingLayout = new QHBoxLayout(pairing_);
+    pairingLayout->setContentsMargins(0, 2, 0, 2);
+    pairingLayout->setSpacing(12);
+    pairingTitle_ = label({}, "pairingTitle");
+    pairingCode_ = label({}, "pairingCode");
+    pairingCode_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    pairingTime_ = label({}, "pairingTime");
+    pairingTime_->setToolTip(tr("剩余时间"));
+    for (QLabel *part : {pairingTitle_, pairingCode_, pairingTime_}) {
+        part->setWordWrap(false);
+        pairingLayout->addWidget(part);
+    }
+    pairingLayout->addStretch();
+    pairing_->hide();
+    card->addWidget(pairing_);
+    // 一行放不下（卡片窄、英文长）就折行
+    auto *actions = new FlowLayout(8);
+    startHost_ = button(tr("启动主机"), "startHost", "primary");
+    stopHost_ = iconButton(tr("停止"), "stopHost", "danger", "power");
+    pairDevice_ = button(tr("配对新设备"), "pairDevice");
+    pairTemporary_ = button(tr("临时口令"), "pairTemporary");
+    pairTemporary_->setToolTip(tr("配上的设备只能连接一次"));
+    for (QPushButton *action : {startHost_, stopHost_, pairDevice_, pairTemporary_}) {
+        actions->addWidget(action);
+    }
+    card->addLayout(actions);
+    card->addStretch();
+    auto *state = new QHBoxLayout;
+    state->setSpacing(8);
+    hostStatus_ = label({}, "hostStatus");
+    state->addWidget(hostStatus_, 1);
+    auto *hostSettings = button(tr("被控设置"), "hostSettings", "link");
+    hostSettings->setCursor(Qt::PointingHandCursor);
+    state->addWidget(hostSettings, 0, Qt::AlignTop);
+    card->addLayout(state);
+    hostDetail_ = label({}, "hostDetail");
+    card->addWidget(hostDetail_);
+    // 正连着的是用密码连进来的设备时才出现（showStatus）
+    trustDevice_ = button(tr("信任这台设备"), "trustDevice");
+    card->addWidget(trustDevice_, 0, Qt::AlignLeft);
+    trustDevice_->hide();
+    connect(startHost_, &QPushButton::clicked, this, [this] { startHost(Pairing::None); });
+    connect(pairDevice_, &QPushButton::clicked, this, [this] { startHost(Pairing::Device); });
+    connect(pairTemporary_, &QPushButton::clicked, this, [this] { startHost(Pairing::Temporary); });
+    connect(stopHost_, &QPushButton::clicked, &host_, &CoreProcess::stop);
+    connect(trustDevice_, &QPushButton::clicked, this, &MainWindow::trustPeer);
+    connect(hostSettings, &QPushButton::clicked, this, [this] { openAdvancedSection(AdvancedSection::Permissions); });
+
+    auto *remote = new GlassPanel(GlassRole::Action, 20);
+    remote->setObjectName("remoteControl");
+    remote->setAccessibleName(tr("远程控制"));
+    homeTop_->addWidget(remote, 1);
+    auto *remoteCard = new QVBoxLayout(remote);
+    remoteCard->setContentsMargins(18, 16, 18, 18);
+    remoteCard->setSpacing(10);
+    remoteCard->addWidget(label(tr("远程控制"), "cardTitle"));
+    auto *omnibox = new GlassPanel(GlassRole::Action, 29);
+    omnibox->setObjectName("omnibox");
+    omnibox->enableFocusRing();
+    omnibox->setFixedHeight(58 + omnibox->contentsMargins().top() + omnibox->contentsMargins().bottom());
+    remoteCard->addWidget(omnibox);
+    remoteCard->addStretch();
+    auto *search = new QHBoxLayout(omnibox);
+    search->setContentsMargins(20, 0, 10, 0);
+    search->setSpacing(6);
+    searchIcon_ = new IconView(20);
+    address_ = new QLineEdit;
+    address_->setObjectName("address");
+    address_->setAccessibleName(tr("对方的设备代码或地址"));
+    address_->setPlaceholderText(tr("对方设备代码、地址或主机名"));
+    address_->setClearButtonEnabled(true);
+    connect_ = button(tr("连接"), "connect", "primary");
+    search->addWidget(searchIcon_);
+    search->addWidget(address_, 1);
+    search->addWidget(connect_);
+    connect(connect_, &QPushButton::clicked, this, [this] { connectToAddress(address_->text()); });
+    connect(address_, &QLineEdit::returnPressed, this, [this] { connectToAddress(address_->text()); });
 
     layout->addSpacing(12);
     layout->addWidget(label(tr("最近"), "sectionTitle"));
@@ -636,101 +707,12 @@ QWidget *MainWindow::buildHome() {
     return page;
 }
 
-QWidget *MainWindow::buildSession() {
-    auto *page = new QWidget;
-    auto *layout = pageLayout(page, tr("会话"));
-    auto *toolbar = panel<QHBoxLayout>(layout, 18, {16, 8, 10, 8});
-    sessionAddress_ = label(tr("尚未选择远程设备"), "sessionAddress");
-    toolbar->addWidget(sessionAddress_, 1);
-    stopClient_ = iconButton(tr("断开"), "stopClient", "danger", "power");
-    toolbar->addWidget(stopClient_);
-    connect(stopClient_, &QPushButton::clicked, &client_, &CoreProcess::stop);
-    auto *details = panel<QVBoxLayout>(layout, 18, {16, 12, 16, 12});
-    details->setSpacing(6);
-    clientStatus_ = label({}, "clientStatus");
-    details->addWidget(clientStatus_);
-    clientStats_ = label({}, "clientStats");
-    details->addWidget(clientStats_);
-    details->addWidget(label(tr("远程画面在现有客户端窗口中显示。全屏：Ctrl+Alt+Enter。"), "muted"));
-    clientLog_ = diagnostics("clientLog");
-    panel<QVBoxLayout>(layout, 18, {6, 6, 6, 6}, 1)->addWidget(clientLog_);
-    return page;
-}
-
-QWidget *MainWindow::buildHost() {
-    auto *page = new QWidget;
-    auto *layout = pageLayout(page, tr("被控端"));
-    auto *form = panel<QVBoxLayout>(layout, 18, {16, 12, 16, 14});
-    form->setSpacing(8);
-    hostStatus_ = label({}, "hostStatus");
-    form->addWidget(hostStatus_);
-    hostDetail_ = label({}, "hostDetail");
-    form->addWidget(hostDetail_);
-    hostStats_ = label({}, "hostStats");
-    form->addWidget(hostStats_);
-    // 正连着的是用密码连进来的设备时才出现（showStatus）
-    trustDevice_ = button(tr("信任这台设备"), "trustDevice");
-    form->addWidget(trustDevice_, 0, Qt::AlignLeft);
-    trustDevice_->hide();
-    connect(trustDevice_, &QPushButton::clicked, this, &MainWindow::trustPeer);
-    pairing_ = new QWidget;
-    pairing_->setObjectName("pairing");
-    auto *pairingLayout = new QHBoxLayout(pairing_);
-    pairingLayout->setContentsMargins(0, 2, 0, 2);
-    pairingLayout->setSpacing(12);
-    pairingTitle_ = label({}, "pairingTitle");
-    pairingCode_ = label({}, "pairingCode");
-    pairingCode_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    pairingTime_ = label({}, "pairingTime");
-    pairingTime_->setToolTip(tr("剩余时间"));
-    for (QLabel *part : {pairingTitle_, pairingCode_, pairingTime_}) {
-        part->setWordWrap(false);
-        pairingLayout->addWidget(part);
-    }
-    pairingLayout->addStretch();
-    pairing_->hide();
-    form->addWidget(pairing_);
-    hostControl_ = new ToggleSwitch(tr("允许键盘与鼠标控制"));
-    hostControl_->setObjectName("hostControl");
-    hostControl_->setChecked(options_.hostControl);
-    form->addWidget(hostControl_);
-    numberHost_ = new ToggleSwitch(tr("允许用设备代码连接"));
-    numberHost_->setObjectName("numberHost");
-    numberHost_->setChecked(options_.numberHost);
-    form->addWidget(numberHost_);
-    form->addWidget(label(tr("仅接受加密连接。接管确认由现有核心弹窗处理，超时拒绝。"), "muted"));
-    auto *actions = new QHBoxLayout;
-    startHost_ = button(tr("启动主机"), "startHost", "primary");
-    stopHost_ = iconButton(tr("停止"), "stopHost", "danger", "power");
-    actions->addWidget(startHost_);
-    actions->addWidget(stopHost_);
-    actions->addStretch();
-    form->addLayout(actions);
-    auto *pairingActions = new QHBoxLayout;
-    pairDevice_ = button(tr("配对新设备"), "pairDevice");
-    pairTemporary_ = button(tr("临时口令"), "pairTemporary");
-    pairTemporary_->setToolTip(tr("配上的设备只能连接一次"));
-    pairingActions->addWidget(pairDevice_);
-    pairingActions->addWidget(pairTemporary_);
-    pairingActions->addStretch();
-    form->addLayout(pairingActions);
-    connect(startHost_, &QPushButton::clicked, this, [this] { startHost(Pairing::None); });
-    connect(pairDevice_, &QPushButton::clicked, this, [this] { startHost(Pairing::Device); });
-    connect(pairTemporary_, &QPushButton::clicked, this, [this] { startHost(Pairing::Temporary); });
-    connect(stopHost_, &QPushButton::clicked, &host_, &CoreProcess::stop);
-    hostBanner_ = label(tr("主机运行期间，仅批准你认识的设备。停止会结束本次主机进程。"), "hostBanner");
-    layout->addWidget(hostBanner_);
-    hostLog_ = diagnostics("hostLog");
-    panel<QVBoxLayout>(layout, 18, {6, 6, 6, 6}, 1)->addWidget(hostLog_);
-    return page;
-}
-
 QWidget *MainWindow::buildDevices() {
     auto *page = new QWidget;
     auto *layout = pageLayout(page, {});
     auto *header = new QHBoxLayout;
     header->setContentsMargins(0, 0, 10, 0);
-    header->addWidget(label(tr("设备"), "pageTitle"), 1);
+    header->addWidget(label(tr("设备列表"), "pageTitle"), 1);
     auto *add = iconButton(tr("添加设备"), "addDevice", "primary", "plus");
     header->addWidget(add, 0, Qt::AlignTop);
     layout->addLayout(header);
@@ -782,153 +764,153 @@ QWidget *MainWindow::buildDevices() {
     return page;
 }
 
-QWidget *MainWindow::buildSettings() {
-    auto *page = new QWidget;
-    auto *layout = pageLayout(page, tr("设置"));
-    auto *box = panel<QVBoxLayout>(layout, 18, {12, 10, 12, 12});
-    box->setSpacing(8);
-    auto *tabs = new QTabWidget;
-    tabs->setObjectName("settingsTabs");
-    tabs->setDocumentMode(true);
-    tabs->tabBar()->setDrawBase(false);
-    const auto category = [tabs](const QString &title) {
+QList<QVBoxLayout *> MainWindow::buildSettingsPage(QWidget *page, const QString &title, const QString &navigationName,
+                                                   const QString &prefix, const QList<QPair<QString, QString>> &sections) {
+    auto *layout = pageLayout(page, title);
+    auto *wrap = new QBoxLayout(QBoxLayout::LeftToRight);
+    // 子导航右边留着玻璃的阴影边距（10），和这 8 合起来是设计稿的 18
+    wrap->setSpacing(8);
+    layout->addLayout(wrap);
+    layout->addStretch();
+    auto *subnav = new GlassPanel(GlassRole::Action, 18);
+    subnav->setObjectName(prefix + "Subnav");
+    subnav->setAccessibleName(navigationName);
+    subnav->setFixedWidth(kSubnavWidth + subnav->contentsMargins().left() + subnav->contentsMargins().right());
+    auto *buttons = new QVBoxLayout(subnav);
+    buttons->setContentsMargins(6, 6, 6, 6);
+    buttons->setSpacing(2);
+    wrap->addWidget(subnav, 0, Qt::AlignTop);
+    settingsWraps_.append({wrap, subnav});
+    auto *column = new QVBoxLayout;
+    column->setSpacing(8);
+    wrap->addLayout(column, 1);
+    auto *content = new QFrame;
+    content->setProperty("role", "content");
+    auto *contentLayout = new QVBoxLayout(content);
+    contentLayout->setContentsMargins(20, 12, 20, 14);
+    auto *stack = new QStackedWidget;
+    stack->setObjectName(prefix + "Stack");
+    contentLayout->addWidget(stack);
+    column->addWidget(content);
+    column->addWidget(label(tr("设置自动保存；除外观外，下次启动核心时生效。"), "muted"));
+    column->addStretch();
+    auto *group = new QButtonGroup(this);
+    QList<QVBoxLayout *> rows;
+    for (int i = 0; i < sections.size(); ++i) {
+        auto *item = new NavButton(sections[i].first, sections[i].second, NavButton::Shape::Section);
+        item->setObjectName(QStringLiteral("%1Nav%2").arg(prefix).arg(i));
+        group->addButton(item, i);
+        buttons->addWidget(item);
         auto *section = new QWidget;
-        section->setAutoFillBackground(false);
-        auto *rows = new QVBoxLayout(section);
-        rows->setContentsMargins(4, 12, 4, 4);
-        rows->setSpacing(6);
-        tabs->addTab(section, title);
-        return rows;
+        section->setAccessibleName(sections[i].first);
+        auto *sectionLayout = new QVBoxLayout(section);
+        sectionLayout->setContentsMargins(0, 0, 0, 0);
+        sectionLayout->setSpacing(6);
+        stack->addWidget(section);
+        rows << sectionLayout;
+    }
+    // 内容面板的高度跟着打开的这一栏走：没打开的栏不算进 QStackedWidget 的高度
+    const auto fitSection = [stack](int current) {
+        for (int i = 0; i < stack->count(); ++i) {
+            stack->widget(i)->setSizePolicy(QSizePolicy::Preferred, i == current ? QSizePolicy::Preferred : QSizePolicy::Ignored);
+        }
     };
-    const auto row = [](QVBoxLayout *section, const QString &text, QWidget *control) {
-        auto *line = new QHBoxLayout;
-        line->setSpacing(16);
-        auto *name = label(text);
-        name->setBuddy(control);
-        if (control->accessibleName().isEmpty()) control->setAccessibleName(text);
-        line->addWidget(name, 1);
-        line->addWidget(control);
-        section->addLayout(line);
-    };
-    const auto spin = [](const QString &name, int min, int max, int value, const QString &suffix) {
-        auto *control = new QSpinBox;
-        control->setObjectName(name);
-        control->setRange(min, max);
-        control->setValue(value);
-        control->setSuffix(suffix);
-        control->setMinimumWidth(200);
-        return control;
-    };
-    const auto choice = [](const QString &name, const QStringList &items, int index) {
-        auto *control = new QComboBox;
-        control->setObjectName(name);
-        control->addItems(items);
-        control->setCurrentIndex(index);
-        control->setMinimumWidth(200);
-        return control;
-    };
-    const auto field = [](const QString &name, const QString &text, const QString &placeholder) {
-        auto *control = new QLineEdit(text);
-        control->setObjectName(name);
-        control->setPlaceholderText(placeholder);
-        control->setMinimumWidth(200);
-        return control;
-    };
-    const auto toggle = [](const QString &name, const QString &text, bool checked) {
-        auto *control = new ToggleSwitch(text);
-        control->setObjectName(name);
-        control->setChecked(checked);
-        return control;
-    };
-    auto *quality = category(tr("画质"));
-    fps_ = spin("fps", 30, 144, options_.fps, " fps");
-    bitrate_ = spin("bitrate", 5, 100, options_.bitrate, " Mb/s");
-    row(quality, tr("主机帧率"), fps_);
-    row(quality, tr("主机码率上限"), bitrate_);
-    virtualDisplay_ = toggle("virtualDisplay", tr("主机使用虚拟屏"), options_.virtualDisplay);
-    metered_ = toggle("metered", tr("客户端省流"), options_.metered);
-    textTiles_ = toggle("textTiles", tr("文字无损清晰"), options_.textTiles);
+    fitSection(0);
+    group->button(0)->setChecked(true);
+    connect(group, &QButtonGroup::idClicked, stack, &QStackedWidget::setCurrentIndex);
+    connect(stack, &QStackedWidget::currentChanged, stack, fitSection);
+    return rows;
+}
+
+QWidget *MainWindow::buildBasicSettings() {
+    auto *page = new QWidget;
+    const QList<QVBoxLayout *> sections = buildSettingsPage(
+        page, tr("基础设置"), tr("基础设置分类"), "basic",
+        {{tr("画质"), "gauge"}, {tr("音频"), "volume"}, {tr("外观"), "palette"}, {tr("快捷键"), "keyboard"}, {tr("关于"), "info"}});
+    QVBoxLayout *quality = sections[int(BasicSection::Quality)];
+    fps_ = spinBox("fps", 30, 144, options_.fps, " fps");
+    bitrate_ = spinBox("bitrate", 5, 100, options_.bitrate, " Mb/s");
+    settingsRow(quality, tr("主机帧率"), fps_);
+    settingsRow(quality, tr("主机码率上限"), bitrate_);
+    virtualDisplay_ = toggleSwitch("virtualDisplay", tr("主机使用虚拟屏"), options_.virtualDisplay);
+    metered_ = toggleSwitch("metered", tr("客户端省流"), options_.metered);
+    textTiles_ = toggleSwitch("textTiles", tr("文字无损清晰"), options_.textTiles);
     textTiles_->setToolTip(tr("画面照旧用视频编码，看着像文字的小块再用无损编码随帧发一份，文字边缘不发虚"));
     quality->addWidget(virtualDisplay_);
     quality->addWidget(metered_);
     quality->addWidget(textTiles_);
-    quality->addStretch();
-    auto *audio = category(tr("音频"));
-    audio_ = toggle("audio", tr("传输系统声音"), options_.audio);
-    microphone_ = toggle("microphone", tr("发送本机麦克风"), options_.microphone);
+
+    QVBoxLayout *audio = sections[int(BasicSection::Audio)];
+    audio_ = toggleSwitch("audio", tr("传输系统声音"), options_.audio);
+    microphone_ = toggleSwitch("microphone", tr("发送本机麦克风"), options_.microphone);
     audio->addWidget(audio_);
     audio->addWidget(microphone_);
-    audio->addStretch();
-    auto *network = category(tr("网络"));
-    rendezvous_ = field("rendezvous", options_.rendezvous, tr("主机:端口，留空用内置的"));
-    row(network, tr("信令服务器"), rendezvous_);
-    port_ = spin("port", 1, 65535, options_.port, {});
-    row(network, tr("默认 UDP 端口"), port_);
-    auto *corePath = new QLineEdit(QDir::toNativeSeparators(coreDirectory_));
-    corePath->setReadOnly(true);
-    corePath->setMinimumWidth(200);
-    corePath->setCursorPosition(0);
-    row(network, tr("核心目录"), corePath);
-    forwardAllow_ = field("forwardAllow", options_.forwardAllow, tr("主机:端口，逗号分隔"));
-    forward_ = field("forward", options_.forward, tr("本地端口=主机:端口"));
-    socks5_ = spin("socks5", 0, 65535, options_.socks5, {});
+
+    QVBoxLayout *appearance = sections[int(BasicSection::Appearance)];
+    theme_ = choiceBox("theme", {tr("跟随系统"), tr("浅色"), tr("深色")}, options_.theme);
+    material_ = choiceBox("material", {tr("实色"), tr("磨砂"), tr("液态玻璃"), tr("色散")}, options_.material);
+    settingsRow(appearance, tr("主题"), theme_);
+    settingsRow(appearance, tr("材质"), material_);
+    // 语言名用各自的文字写，不随界面语言翻译
+    language_ = choiceBox("language", {tr("跟随系统"), QStringLiteral("中文"), QStringLiteral("English")}, options_.language);
+    settingsRow(appearance, tr("语言"), language_);
+    reduceTransparency_ = toggleSwitch("reduceTransparency", tr("降低透明度"), options_.reduceTransparency);
+    auto *contrastNote = label(tr("系统开了高对比度时会自动改用实色"), "muted");
+    reduceTransparency_->setAccessibleDescription(contrastNote->text());
+    reduceMotion_ = toggleSwitch("reduceMotion", tr("减少动态效果"), options_.reduceMotion);
+    appearance->addWidget(reduceTransparency_);
+    appearance->addWidget(contrastNote);
+    appearance->addWidget(reduceMotion_);
+
+    sections[int(BasicSection::Shortcuts)]->addWidget(
+        label(tr("会话全屏等默认快捷键由客户端窗口处理；自定义快捷键即将提供。"), "muted"));
+    sections[int(BasicSection::About)]->addWidget(label(QStringLiteral("AshDesk %1").arg(QStringLiteral(ASHDESK_VERSION_STRING))));
+    for (QVBoxLayout *section : sections) {
+        section->addStretch();
+    }
+    return page;
+}
+
+QWidget *MainWindow::buildAdvancedSettings() {
+    auto *page = new QWidget;
+    const QList<QVBoxLayout *> sections = buildSettingsPage(
+        page, tr("高级设置"), tr("高级设置分类"), "adv",
+        {{tr("网络"), "wifi"}, {tr("传输"), "transport"}, {tr("端口转发"), "forward"}, {tr("安全"), "shield"},
+         {tr("权限"), "lock"}, {tr("连接记录"), "history"}, {tr("诊断"), "diagnose"}});
+    rendezvous_ = textField("rendezvous", options_.rendezvous, tr("主机:端口，留空用内置的"));
+    settingsRow(sections[int(AdvancedSection::Network)], tr("信令服务器"), rendezvous_);
+    port_ = spinBox("port", 1, 65535, options_.port, {});
+    settingsRow(sections[int(AdvancedSection::Transport)], tr("默认 UDP 端口"), port_);
+
+    QVBoxLayout *forwarding = sections[int(AdvancedSection::PortForwarding)];
+    forward_ = textField("forward", options_.forward, tr("本地端口=主机:端口"));
+    socks5_ = spinBox("socks5", 0, 65535, options_.socks5, {});
     socks5_->setSpecialValueText(tr("关"));
-    row(network, tr("主机允许转发到"), forwardAllow_);
-    network->addWidget(label(tr("留空则不允许对方转发到任何目标；按主机名和端口精确匹配。"), "muted"));
-    row(network, tr("客户端端口转发"), forward_);
-    row(network, tr("客户端经对方转发的 SOCKS5 端口"), socks5_);
-    network->addWidget(label(tr("给本机别的程序用，连向对方允许转发的目标；不是 AshDesk 自己的联网代理。"), "muted"));
-    network->addStretch();
-    auto *security = category(tr("安全"));
-    authentication_ = choice("authentication", {tr("系统已存密钥"), tr("密钥文件")}, options_.authentication);
-    row(security, tr("连接凭据"), authentication_);
-    auto *keyRow = new QWidget;
-    auto *keyLayout = new QHBoxLayout(keyRow);
-    keyLayout->setContentsMargins(0, 0, 0, 0);
-    keyFile_ = new QLineEdit(options_.keyFile);
-    keyFile_->setObjectName("keyFile");
-    keyFile_->setAccessibleName(tr("十六进制密钥文件路径"));
-    keyFile_->setMinimumWidth(160);
-    auto *browse = iconButton(tr("选择"), "browseKey", "", "folder");
-    keyLayout->addWidget(keyFile_, 1);
-    keyLayout->addWidget(browse);
-    row(security, tr("密钥文件"), keyRow);
-    connect(browse, &QPushButton::clicked, this, [this] {
-        const QString file = QFileDialog::getOpenFileName(this, tr("选择密钥文件"));
-        if (file.isEmpty()) return;
-        keyFile_->setText(file);
-        syncHostSettings();                      // 选文件不经过输入框的编辑完成
-    });
-    security->addWidget(label(tr("系统密钥沿用核心的 --psk-import 导入结果；UI 不保存密钥正文。"), "muted"));
-    viewOnly_ = toggle("viewOnly", tr("客户端只看画面"), options_.viewOnly);
-    clipboard_ = toggle("clipboard", tr("同步文本剪贴板"), options_.clipboard);
-    files_ = toggle("files", tr("允许文件复制粘贴"), options_.files);
-    security->addWidget(viewOnly_);
-    security->addWidget(clipboard_);
-    security->addWidget(files_);
+    forwardAllow_ = textField("forwardAllow", options_.forwardAllow, tr("主机:端口，逗号分隔"));
+    settingsRow(forwarding, tr("客户端端口转发"), forward_);
+    settingsRow(forwarding, tr("客户端经对方转发的 SOCKS5 端口"), socks5_);
+    forwarding->addWidget(label(tr("给本机别的程序用，连向对方允许转发的目标；不是 AshDesk 自己的联网代理。"), "muted"));
+    settingsRow(forwarding, tr("主机允许转发到"), forwardAllow_);
+    forwarding->addWidget(label(tr("留空则不允许对方转发到任何目标；按主机名和端口精确匹配。"), "muted"));
+
+    QVBoxLayout *security = sections[int(AdvancedSection::Security)];
+    confirm_ = choiceBox("confirm", {tr("密码对了就直接连"), tr("电脑前有人时询问"), tr("每次都询问")}, options_.confirm);
+    settingsRow(security, tr("有人来连时"), confirm_);
+    security->addWidget(label(tr("仅接受加密连接。接管确认由现有核心弹窗处理，超时拒绝。"), "muted"));
     auto *totpRow = new QWidget;
     auto *totpLayout = new QHBoxLayout(totpRow);
     totpLayout->setContentsMargins(0, 0, 0, 0);
-    totp_ = choice("totp", {tr("关"), tr("配对时"), tr("配对和每次会话")}, options_.totp);
+    totp_ = choiceBox("totp", {tr("关"), tr("配对时"), tr("配对和每次会话")}, options_.totp);
     totp_->setMinimumWidth(120);
     totp_->setAccessibleName(tr("主机要求二次验证的时机"));
     totpSetup_ = button(tr("生成密钥"), "totpSetup");
     totpLayout->addWidget(totp_, 1);
     totpLayout->addWidget(totpSetup_);
-    row(security, tr("二次验证 (TOTP)"), totpRow);
+    settingsRow(security, tr("二次验证 (TOTP)"), totpRow);
     connect(totpSetup_, &QPushButton::clicked, this, &MainWindow::setupTotp);
-    // 身份（CD13）：号码、设备表、密钥、记住的主机用口令加密导出 / 导入，换电脑、重装系统时带走
-    auto *exportIdentity = button(tr("导出…"), "identityExport");
-    auto *importIdentity = button(tr("导入…"), "identityImport");
-    row(security, tr("导出身份"), exportIdentity);
-    row(security, tr("导入身份"), importIdentity);
-    connect(exportIdentity, &QPushButton::clicked, this, [this] { transferIdentity(true); });
-    connect(importIdentity, &QPushButton::clicked, this, [this] { transferIdentity(false); });
-    confirm_ = choice("confirm", {tr("密码对了就直接连"), tr("电脑前有人时询问"), tr("每次都询问")}, options_.confirm);
-    row(security, tr("有人来连时"), confirm_);
     if (!installDirectory().isEmpty()) {
         service_ = button({}, "service");
-        row(security, tr("系统服务"), service_);
+        settingsRow(security, tr("系统服务"), service_);
         connect(service_, &QPushButton::clicked, this, [this] {
             const QString line = serviceCommandLine(serviceName_);
             if (line.isEmpty()) {
@@ -941,8 +923,8 @@ QWidget *MainWindow::buildSettings() {
         });
     }
     // 临时密码（号码连接设计 §4.3）：两项都存在主机上，界面只把改动发给在跑的主机，开关的样子照主机报回来的（showTemp）
-    tempPassword_ = toggle("tempPassword", tr("临时密码"), false);
-    tempKeep_ = toggle("tempKeep", tr("临时密码用过以后不换"), false);
+    tempPassword_ = toggleSwitch("tempPassword", tr("临时密码"), false);
+    tempKeep_ = toggleSwitch("tempKeep", tr("临时密码用过以后不换"), false);
     security->addWidget(tempPassword_);
     security->addWidget(tempKeep_);
     connect(tempPassword_, &QCheckBox::clicked, this, [this](bool on) {
@@ -977,7 +959,7 @@ QWidget *MainWindow::buildSettings() {
     fixedLayout->addWidget(showFixed_);
     fixedLayout->addWidget(setFixed_);
     fixedLayout->addWidget(clearFixed_);
-    row(security, tr("固定密码"), fixedRow);
+    settingsRow(security, tr("固定密码"), fixedRow);
     connect(fixedPassword_, &QLineEdit::textChanged, this, [this] { showFixed(); });
     connect(fixedPassword_, &QLineEdit::returnPressed, setFixed_, &QPushButton::click);
     connect(showFixed_, &QPushButton::toggled, this, [this](bool shown) {
@@ -993,24 +975,62 @@ QWidget *MainWindow::buildSettings() {
         fixedAsked_ = true;
         host_.send(QStringLiteral("password fixed-clear"));
     });
-    security->addStretch();
-    auto *appearance = category(tr("外观"));
-    theme_ = choice("theme", {tr("跟随系统"), tr("浅色"), tr("深色")}, options_.theme);
-    material_ = choice("material", {tr("实色"), tr("磨砂"), tr("液态玻璃"), tr("色散")}, options_.material);
-    row(appearance, tr("主题"), theme_);
-    row(appearance, tr("材质"), material_);
-    // 语言名用各自的文字写，不随界面语言翻译
-    language_ = choice("language", {tr("跟随系统"), QStringLiteral("中文"), QStringLiteral("English")}, options_.language);
-    row(appearance, tr("语言"), language_);
-    reduceTransparency_ = toggle("reduceTransparency", tr("降低透明度"), options_.reduceTransparency);
-    auto *contrastNote = label(tr("系统开了高对比度时会自动改用实色"), "muted");
-    reduceTransparency_->setAccessibleDescription(contrastNote->text());
-    reduceMotion_ = toggle("reduceMotion", tr("减少动态效果"), options_.reduceMotion);
-    appearance->addWidget(reduceTransparency_);
-    appearance->addWidget(contrastNote);
-    appearance->addWidget(reduceMotion_);
-    appearance->addStretch();
-    auto *support = category(tr("诊断"));
+    authentication_ = choiceBox("authentication", {tr("系统已存密钥"), tr("密钥文件")}, options_.authentication);
+    settingsRow(security, tr("连接凭据"), authentication_);
+    auto *keyRow = new QWidget;
+    auto *keyLayout = new QHBoxLayout(keyRow);
+    keyLayout->setContentsMargins(0, 0, 0, 0);
+    keyFile_ = new QLineEdit(options_.keyFile);
+    keyFile_->setObjectName("keyFile");
+    keyFile_->setAccessibleName(tr("十六进制密钥文件路径"));
+    keyFile_->setMinimumWidth(160);
+    auto *browse = iconButton(tr("选择"), "browseKey", "", "folder");
+    keyLayout->addWidget(keyFile_, 1);
+    keyLayout->addWidget(browse);
+    settingsRow(security, tr("密钥文件"), keyRow);
+    connect(browse, &QPushButton::clicked, this, [this] {
+        const QString file = QFileDialog::getOpenFileName(this, tr("选择密钥文件"));
+        if (file.isEmpty()) return;
+        keyFile_->setText(file);
+        syncHostSettings();                      // 选文件不经过输入框的编辑完成
+    });
+    security->addWidget(label(tr("系统密钥沿用核心的 --psk-import 导入结果；UI 不保存密钥正文。"), "muted"));
+    // 身份（CD13）：号码、设备表、密钥、记住的主机用口令加密导出 / 导入，换电脑、重装系统时带走
+    auto *exportIdentity = button(tr("导出…"), "identityExport");
+    auto *importIdentity = button(tr("导入…"), "identityImport");
+    settingsRow(security, tr("导出身份"), exportIdentity);
+    settingsRow(security, tr("导入身份"), importIdentity);
+    connect(exportIdentity, &QPushButton::clicked, this, [this] { transferIdentity(true); });
+    connect(importIdentity, &QPushButton::clicked, this, [this] { transferIdentity(false); });
+
+    // 权限分两组，照设计稿：被控时（别人连我）、控制别人时
+    QVBoxLayout *permissions = sections[int(AdvancedSection::Permissions)];
+    const auto group = [permissions](const QString &name, const QString &title) {
+        auto *box = new QWidget;
+        box->setObjectName(name);
+        auto *rows = new QVBoxLayout(box);
+        rows->setContentsMargins(0, 0, 0, 0);
+        rows->setSpacing(6);
+        rows->addWidget(label(title, "groupTitle"));
+        permissions->addWidget(box);
+        return rows;
+    };
+    QVBoxLayout *controlled = group("permHostGroup", tr("被控时（别人连我）"));
+    hostControl_ = toggleSwitch("hostControl", tr("允许键盘与鼠标控制"), options_.hostControl);
+    numberHost_ = toggleSwitch("numberHost", tr("允许用设备代码连接"), options_.numberHost);
+    clipboard_ = toggleSwitch("clipboard", tr("同步文本剪贴板"), options_.clipboard);
+    files_ = toggleSwitch("files", tr("允许文件复制粘贴"), options_.files);
+    for (QCheckBox *option : {hostControl_, numberHost_, clipboard_, files_}) {
+        controlled->addWidget(option);
+    }
+    viewOnly_ = toggleSwitch("viewOnly", tr("客户端只看画面"), options_.viewOnly);
+    group("permClientGroup", tr("控制别人时"))->addWidget(viewOnly_);
+
+    auto *history = label(tr("还没有连接记录"), "emptyState");
+    history->setAlignment(Qt::AlignCenter);
+    sections[int(AdvancedSection::ConnectionHistory)]->addWidget(history);
+
+    QVBoxLayout *support = sections[int(AdvancedSection::Diagnostics)];
     auto *tools = new QHBoxLayout;
     netdiag_ = iconButton(tr("开始诊断"), "startNetdiag", "", "pulse");
     auto *pack = iconButton(tr("打包诊断"), "packDiagnostics", "", "archive");
@@ -1035,11 +1055,39 @@ QWidget *MainWindow::buildSettings() {
     results->addRow(netdiagVerdict_);
     support->addWidget(netdiagResults_);
     netdiagResults_->hide();
-    support->addStretch();
+    auto *corePath = new QLineEdit(QDir::toNativeSeparators(coreDirectory_));
+    corePath->setReadOnly(true);
+    corePath->setMinimumWidth(200);
+    corePath->setCursorPosition(0);
+    settingsRow(support, tr("核心目录"), corePath);
     connect(netdiag_, &QPushButton::clicked, this, &MainWindow::runNetdiag);
     connect(pack, &QPushButton::clicked, this, &MainWindow::exportDiagnostics);
-    box->addWidget(tabs);
-    box->addWidget(label(tr("设置自动保存；除外观外，下次启动核心时生效。"), "muted"));
+    for (QVBoxLayout *section : sections) {
+        section->addStretch();
+    }
+    return page;
+}
+
+// 账号与同步还没有（批次 15）：只说它以后做什么，不摆填了也交不出去的输入框
+QWidget *MainWindow::buildAccount() {
+    auto *page = new QWidget;
+    auto *layout = pageLayout(page, tr("账号"));
+    auto *row = new QHBoxLayout;
+    row->addStretch();
+    auto *card = new GlassPanel(GlassRole::Action, 22);
+    card->setObjectName("accountCard");
+    card->setMaximumWidth(kAccountCardWidth + card->contentsMargins().left() + card->contentsMargins().right());
+    auto *text = new QVBoxLayout(card);
+    text->setContentsMargins(24, 20, 24, 22);
+    text->setSpacing(14);
+    for (QLabel *line : {label(tr("登录后在多台设备间同步设备列表和设置")), label(tr("账号与同步服务尚未开放。"), "muted")}) {
+        line->setAlignment(Qt::AlignCenter);
+        text->addWidget(line);
+    }
+    row->addWidget(card, 1);
+    row->addStretch();
+    layout->addStretch();
+    layout->addLayout(row);
     layout->addStretch();
     return page;
 }
@@ -1224,8 +1272,8 @@ void MainWindow::applyTheme() {
                                      : QColor(dark ? "#272E38" : "#F3F5F8");
     const QColor selected = glass ? (dark ? rgba(255, 255, 255, .12) : rgba(255, 255, 255, .78))
                                   : (dark ? rgba(107, 188, 255, .16) : rgba(10, 116, 218, .13));
-    const QColor warnText(dark ? "#FFC255" : "#8A5600");
-    const QColor warnFill = dark ? rgba(255, 194, 85, .12) : rgba(217, 138, 0, .12);
+    const QColor content = glass ? (dark ? rgba(23, 28, 35, .88) : rgba(255, 255, 255, .86)) : field;
+    const QColor ring(dark ? "#6BBCFF" : "#0A74DA");
 
     QPalette palette;
     palette.setColor(QPalette::Window, window);
@@ -1247,20 +1295,26 @@ void MainWindow::applyTheme() {
 
     // Longer keys first so "@accentHover" is not consumed by "@accent".
     const QList<QPair<QString, QColor>> tokens{
-        {"@accentHover", QColor("#0B67C2")}, {"@buttonHover", buttonHover}, {"@warnText", warnText},
-        {"@warnFill", warnFill}, {"@selected", selected}, {"@window", window},
+        {"@accentHover", QColor("#0B67C2")}, {"@accentText", accentText}, {"@buttonHover", buttonHover},
+        {"@selected", selected}, {"@content", content}, {"@window", window},
         {"@button", buttonFill}, {"@accent", accent}, {"@danger", QColor("#D93036")}, {"@strong", strong},
         {"@muted", muted}, {"@hover", hover}, {"@field", field}, {"@text", text}, {"@line", line},
-        {"@ring", QColor(dark ? "#6BBCFF" : "#0A74DA")}};
+        {"@ring", ring}};
     QString sheet = QString::fromUtf8(kStyleSheet);
     for (const auto &[key, color] : tokens) sheet.replace(key, css(color));
     setStyleSheet(sheet);
 
     for (const auto &[target, symbol] : icons_) {
         const QString role = target->property("role").toString();
-        if (role == "nav") target->setIcon(lineIcon(symbol, muted, accentText));
-        else if (role == "primary" || role == "danger") target->setIcon(lineIcon(symbol, Qt::white, {}, muted));
+        if (role == "primary" || role == "danger") target->setIcon(lineIcon(symbol, Qt::white, {}, muted));
         else target->setIcon(lineIcon(symbol, text, {}, muted));
+    }
+    // 侧栏和子导航：平常次要文字色，悬停正文色，选中强调色、铺选中底色；玻璃材质下选中的再描一圈细边
+    const NavButton::Colors navigation{muted, text, accentText, selected,
+                                       glass ? (dark ? rgba(255, 255, 255, .10) : rgba(15, 25, 40, .06)) : QColor(Qt::transparent),
+                                       ring};
+    for (NavButton *item : findChildren<NavButton *>()) {
+        item->setColors(navigation);
     }
     logo_->setIcon(brandIcon(dark));
     searchIcon_->setIcon(lineIcon("search", muted));
@@ -1279,10 +1333,30 @@ void MainWindow::applyTheme() {
 void MainWindow::showPage(int index) {
     pages_->setCurrentIndex(index);
     navigation_[index]->setChecked(true);
-    if (index == 0) {
+    if (index == kHomePage) {
         probeRecent();
     }
-    if (index == 3 && !pairedSection_->isHidden()) refreshPaired();
+    if (index == kDevicesPage && !pairedSection_->isHidden()) refreshPaired();
+}
+
+void MainWindow::openAdvancedSection(AdvancedSection section) {
+    showPage(kAdvancedSettingsPage);
+    findChild<NavButton *>(QStringLiteral("advNav%1").arg(int(section)))->click();
+}
+
+void MainWindow::resizeEvent(QResizeEvent *event) {
+    QMainWindow::resizeEvent(event);
+    homeTop_->setDirection(width() < kHomeNarrowWidth ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    const bool narrow = width() < kSettingsNarrowWidth;
+    for (const auto &[wrap, subnav] : std::as_const(settingsWraps_)) {
+        wrap->setDirection(narrow ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+        if (narrow) {
+            subnav->setMinimumWidth(0);
+            subnav->setMaximumWidth(QWIDGETSIZE_MAX);
+        } else {
+            subnav->setFixedWidth(kSubnavWidth + subnav->contentsMargins().left() + subnav->contentsMargins().right());
+        }
+    }
 }
 
 void MainWindow::connectToAddress(const QString &address, const QString &totp) {
@@ -1361,7 +1435,7 @@ QString MainWindow::askPassword(const QString &title, bool again) {
     code->setObjectName("passwordCode");
     code->setAccessibleName(tr("临时密码或固定密码"));
     code->setPlaceholderText(code->accessibleName());
-    // 默认遮着，同连接页上本机的密码；遮着时复制、拖出照 QLineEdit::Password 的默认（不让）
+    // 默认遮着，同主页上本机的密码；遮着时复制、拖出照 QLineEdit::Password 的默认（不让）
     code->setEchoMode(QLineEdit::Password);
     // 不用 iconButton：对话框用完就没了，留在换主题时重画图标的那张表（icons_）里就是野指针。图标照现在的配色画一次
     auto *reveal = button({}, "showPasswordCode");
@@ -1393,15 +1467,13 @@ void MainWindow::launchClient(const QStringList &arguments) {
         message(client_.status());
         return;
     }
-    clientLog_->clear();
+    clientLogLines_.clear();
     clientError_.clear();
     clientErrorCode_ = 0;
-    sessionAddress_->setText(pendingAddress_);
-    // 没带密码的试连先不切页：对方不认得这台设备的话，核心只问一下信令服务对方在不在、收不收密码（不叫醒对方；
+    clientExit_ = 0;
+    showStatus();
+    // 没带密码的试连：对方不认得这台设备的话，核心只问一下信令服务对方在不在、收不收密码（不叫醒对方；
     // 一般几十毫秒，信令服务不回话时一秒多）就退出，要密码就在原地弹密码框。这段时间状态栏说一声
-    if (!numberTrial_) {
-        showPage(1);
-    }
     message(numberTrial_ ? tr("正在查找对方…") : QString());
 }
 
@@ -1489,7 +1561,7 @@ void MainWindow::startHost(Pairing pairing) {
     appliedHostArgs_ = arguments;
     hostPairing_ = pairing;
     offeredDrivers_.clear();
-    hostLog_->clear();
+    hostLogLines_.clear();
     message({});
 }
 
@@ -1534,9 +1606,8 @@ void MainWindow::clientMessage(const CoreMessage &message) {
         clientPath_ = message.value("path");
         clientError_.clear();
         if (std::exchange(numberTrial_, false)) {
-            // 没带密码的试连过了核心那一关：对方认得这台设备，这才是真的在连。“正在查找对方…”交给会话页的阶段
+            // 没带密码的试连过了核心那一关：对方认得这台设备，这才是真的在连。“正在查找对方…”换成状态栏上的阶段
             rememberPending();
-            showPage(1);
             this->message({});
         }
     } else if (message.topic == "error") {
@@ -1546,8 +1617,8 @@ void MainWindow::clientMessage(const CoreMessage &message) {
         this->message(message.value("remembered") == "1" ? tr("对方已信任这台设备，下次连接不用密码")
                                                          : tr("对方已信任这台设备，但密钥没能存下来，下次连接还要密码"));
     } else if (message.topic == "stats") {
+        // 每秒的统计在会话窗口里看，主窗口只跟着它报的线路
         clientPath_ = message.value("path");
-        clientStats_->setText(statsText(message));
     } else if (message.topic == "fwd" && message.value("ok") == "0") {
         // 本机的转发入口没开起来（端口多半被别的程序占着）：画面照常，只是这次会话不转发
         const int port = message.value("port").toInt();
@@ -1566,7 +1637,6 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         // 信任入口只给带着设备号的：确认以后要把这一台的设备号带回去（trust 设备号）。trust=1 却不带 dev 的是旧版主机，
         // 它不认带设备号的 trust，不给入口
         hostTrustDevice_ = message.value("trust") == "1" ? message.value("dev") : QString();
-        hostStats_->clear();
         listSessionPermissions();
     } else if (message.topic == "fixed") {
         fixedReported(message);
@@ -1583,7 +1653,6 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         pairedChanged(message);
     } else if (message.topic == "stats") {
         hostPerms_ = permissions(message.value("perms"));
-        hostStats_->setText(statsText(message));
     } else if (message.topic == "pair") {
         showPairing(message);
     } else if (message.topic == "number") {
@@ -1595,7 +1664,7 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         hostOffline_ = offline;
         showLocal();
     } else if (message.topic == "password") {
-        // 临时密码关着时主机报的 code 是空的：连接页收起密码，复制只给号码
+        // 临时密码关着时主机报的 code 是空的：主页收起密码，复制只给号码
         hostPassword_ = message.value("code");
         showLocal();
     } else if (message.topic == "service") {
@@ -1621,7 +1690,7 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         // 驱动装了但设备没启动（更新驱动包后待重启、被禁用）：不是没装，别弹重装，只说明原因
         this->message(tr("虚拟屏驱动已安装，但设备还没启动（可能需要重启电脑）。启动后会自动用上，不用重新安装"));
     } else if (message.topic == "need" && message.value("screen") == "1") {
-        // 主机随后就退出：不说的话连接页上只是没有号码，看不出为什么
+        // 主机随后就退出：不说的话主页上只是没有号码，看不出为什么
         this->message(tr("这个会话里采不到屏幕，本机没有上线。远程桌面会话里会这样；主机由系统服务运行时不受影响"));
     } else if (message.topic == "need") {
         // 对话框自己转事件循环，不能在核心的状态信号里直接开
@@ -1779,7 +1848,7 @@ void MainWindow::showPairing(const CoreMessage &pairing) {
         pairingTimer_.stop();
         if (pairing.action != "done") return;
         message(tr("已配对：%1").arg(pairing.value("name")));
-        if (pages_->currentIndex() == 3) refreshPaired();
+        if (pages_->currentIndex() == kDevicesPage) refreshPaired();
         return;
     }
     for (qsizetype i = 3; i < code.size(); i += 4) code.insert(i, ' ');
@@ -1929,10 +1998,10 @@ void MainWindow::clientFinished(int code) {
     const bool trial = std::exchange(numberTrial_, false);
     pendingPassword_.clear();
     clientPhase_.clear();
-    clientStats_->clear();
+    clientExit_ = code;
     showStatus();
     if (trial) {
-        // “正在查找对方…”到这里为止：要密码就弹密码框，别的原因在会话页上
+        // “正在查找对方…”到这里为止：要密码就弹密码框，别的原因在状态栏上
         message({});
     }
     // 对话框自己转事件循环，不能在核心的退出信号里直接开
@@ -1940,7 +2009,7 @@ void MainWindow::clientFinished(int code) {
     // 按号码连没连上、问到密码就能再连的几种，取消就停在失败状态：
     // 没给密码而对方收密码、只是没记住这台设备（30）直接问；密码不对、对方换了密码、密码只管一次的会话断了、
     // 对方不再信任这台设备、密码格式不对、对方没开这一种密码（另一种也许能用），带着核心给的原因问。
-    // 对方两种密码都没开（21）、不在线（26）这些问了密码也没用，照实显示在会话页
+    // 对方两种密码都没开（21）、不在线（26）这些问了密码也没用，照实显示在状态栏
     const bool again = clientErrorCode_ == kPasswordWrong || clientErrorCode_ == kPasswordReplaced || clientErrorCode_ == kPasswordSpent ||
                        clientErrorCode_ == kPasswordForgotten || clientErrorCode_ == kPasswordFormat || clientErrorCode_ == kPasswordKindOff;
     const bool numbered = !pendingNumber_.isEmpty() || !pendingDirect_.host.isEmpty();
@@ -1956,9 +2025,6 @@ void MainWindow::clientFinished(int code) {
                 connectToNumber({pendingNumber_, password});
             }
         });
-    } else if (trial) {
-        // 试连没走到连接那一步，也不是要密码（对方不在线、两种密码都没开、核心没起来）：到会话页看原因
-        showPage(1);
     }
 }
 
@@ -1992,7 +2058,6 @@ void MainWindow::clearHostSession() {
     hostPhase_.clear();
     hostGranted_.clear();
     hostTrustDevice_.clear();
-    hostStats_->clear();
     pairing_->hide();
     pairingTimer_.stop();
     listSessionPermissions();
@@ -2105,7 +2170,7 @@ void MainWindow::transferIdentity(bool out) {
 }
 
 // 给“最近”列表标在线状态（借鉴设计 M1）：让客户端核心往每个地址发一个发现请求（adrd_client --probe），
-// 主机在就回名字和是不是正在被控。列表每次重排、每次回到连接页都重问。一次最多问 kProbeLimit 个，多的分批，
+// 主机在就回名字和是不是正在被控。列表每次重排、每次回到主页都重问。一次最多问 kProbeLimit 个，多的分批，
 // 一批回来了再问下一批。这一轮还没问完又要问：列表和这一轮的一样就不用再问，变了就等这轮问完按新列表再问一轮
 void MainWindow::probeRecent() {
     QStringList addresses;
@@ -2332,12 +2397,16 @@ void MainWindow::showDiagItem(const QString &item, bool ok, const QString &value
 void MainWindow::showStatus() {
     const QString phase = clientPhaseText(clientPhase_, clientPath_);
     const bool ended = clientErrorCode_ == kSessionEnded;
-    clientStatus_->setText(phase.isEmpty() && clientError_.isEmpty() ? client_.status()
-                           : phase.isEmpty() && ended                ? clientError_
-                           : phase.isEmpty()                         ? tr("连接失败：%1").arg(clientError_)
-                           : clientError_.isEmpty()                  ? phase
-                                                                     : phase + QStringLiteral(" · ") + clientError_);
-    clientStats_->setVisible(!clientStats_->text().isEmpty());
+    // 没在连、上回也是好好退出的，这一行就空着；没带密码的试连那一会儿状态栏说的是“正在查找对方…”
+    const bool idle = phase.isEmpty() && clientError_.isEmpty() && !client_.busy() && clientExit_ == 0;
+    clientStatus_->setText(idle || numberTrial_                            ? QString()
+                           : phase.isEmpty() && clientError_.isEmpty() ? client_.status()
+                           : phase.isEmpty() && ended                  ? clientError_
+                           : phase.isEmpty()                           ? tr("连接失败：%1").arg(clientError_)
+                           : clientError_.isEmpty()                    ? phase
+                                                                       : phase + QStringLiteral(" · ") + clientError_);
+    clientStatus_->setVisible(!clientStatus_->text().isEmpty());
+    status_->setVisible(!clientStatus_->text().isEmpty() || !message_->text().isEmpty());
     const bool controlled = hostPhase_ == "stream";
     hostStatus_->setText(controlled                                     ? tr("被控中 · %1 · %2").arg(hostPeerName_, hostPeer_)
                          : hostPhase_ == "listening"                    ? tr("等待连接")
@@ -2346,7 +2415,6 @@ void MainWindow::showStatus() {
                                                                         : host_.status());
     hostDetail_->setText(controlled ? permissionSummary(hostPerms_) : QString());
     hostDetail_->setVisible(controlled);
-    hostStats_->setVisible(!hostStats_->text().isEmpty());
     trustDevice_->setVisible(!hostTrustDevice_.isEmpty());
     if (!tray_) return;
     trayTrust_->setVisible(!hostTrustDevice_.isEmpty());
@@ -2391,7 +2459,6 @@ void MainWindow::updateProcesses() {
     pairDevice_->setToolTip(serviceTip);
     pairTemporary_->setToolTip(serviceTip);
     netdiag_->setEnabled(hostAvailable && !netdiagRunning_);
-    stopClient_->setEnabled(client_.busy());
     stopHost_->setEnabled(host_.busy() && !service);
     stopHost_->setToolTip(serviceTip);
     hostControl_->setEnabled(!host_.busy());
@@ -2400,7 +2467,6 @@ void MainWindow::updateProcesses() {
     showStatus();
     showFixed();
     showTemp();
-    hostBanner_->setVisible(host_.busy() && !service);
     showService();
     if (closing_ && !client_.busy() && !host_.busy())
         QTimer::singleShot(0, this, [this] { close(); });
@@ -2489,6 +2555,8 @@ void MainWindow::removeDevice() {
 }
 
 void MainWindow::refreshRecent() {
+    // 重建列表，这一轮已经报回来的状态跟着旧条目一起没了：正在问的话，这轮问完按新列表再问一轮
+    probeAgain_ = probeAgain_ || probing_;
     recent_->clear();
     QList<RecentConnection> entries = loadRecent(settings_);
     // 未分组的在前（不加组标题），其余按组名排；组内仍是最近优先
@@ -2564,7 +2632,7 @@ void MainWindow::exportDiagnostics() {
     const QString error = packDiagnostics(
         target,
         {{"core", coreDirectory_}, {"data", dataDirectory_}, {"logs", QDir(dataDirectory_).filePath("logs")}},
-        {{"version.txt", version}, {"ui/client.txt", clientLog_->toPlainText()}, {"ui/host.txt", hostLog_->toPlainText()}});
+        {{"version.txt", version}, {"ui/client.txt", clientLogLines_.join(u'\n')}, {"ui/host.txt", hostLogLines_.join(u'\n')}});
     QGuiApplication::restoreOverrideCursor();
     // 日志脱敏了，崩溃转储没有（可能带着会话临时密钥），主机名、设备名也留着：保存时就说，免得直接贴到公开的地方
     message(error.isEmpty() ? tr("诊断包已保存到 %1。崩溃转储原样放在里面，主机名、设备名也在，分享前先看一眼")
@@ -2644,7 +2712,8 @@ void MainWindow::showTotp(const QString &uri) {
 
 void MainWindow::message(const QString &text) {
     message_->setText(text);
-    status_->setVisible(!text.isEmpty());
+    message_->setVisible(!text.isEmpty());
+    status_->setVisible(!text.isEmpty() || !clientStatus_->text().isEmpty());
 }
 
 void MainWindow::closeEvent(QCloseEvent *event) {

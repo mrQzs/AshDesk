@@ -32,10 +32,6 @@
         <translation>Settings could not be read; backed up as %1 and defaults restored</translation>
     </message>
     <message>
-        <source>核心诊断</source>
-        <translation>Core diagnostics</translation>
-    </message>
-    <message>
         <source>确定</source>
         <translation>OK</translation>
     </message>
@@ -140,14 +136,6 @@
         <translation>direct</translation>
     </message>
     <message>
-        <source>测试图样</source>
-        <translation>Test pattern</translation>
-    </message>
-    <message>
-        <source>%1 fps · %2 Mb/s · 往返 %3 ms · 丢包 %4%</source>
-        <translation>%1 fps · %2 Mb/s · RTT %3 ms · loss %4%</translation>
-    </message>
-    <message>
         <source>无法创建临时目录：%1</source>
         <translation>Cannot create a temporary folder: %1</translation>
     </message>
@@ -234,14 +222,6 @@
         <translation>Connect</translation>
     </message>
     <message>
-        <source>会话</source>
-        <translation>Session</translation>
-    </message>
-    <message>
-        <source>被控端</source>
-        <translation>Host</translation>
-    </message>
-    <message>
         <source>设备</source>
         <translation>Devices</translation>
     </message>
@@ -262,10 +242,6 @@
         <translation>Device code, address or host name</translation>
     </message>
     <message>
-        <source>本机</source>
-        <translation>This device</translation>
-    </message>
-    <message>
         <source>本机网络地址</source>
         <translation>Local network addresses</translation>
     </message>
@@ -282,20 +258,12 @@
         <translation>Show the one-time password</translation>
     </message>
     <message>
-        <source>换一个临时密码</source>
-        <translation>New one-time password</translation>
-    </message>
-    <message>
         <source>设备代码已复制</source>
         <translation>Device code copied</translation>
     </message>
     <message>
         <source>设备代码和密码已复制</source>
         <translation>Device code and password copied</translation>
-    </message>
-    <message>
-        <source>管理被控端</source>
-        <translation>Manage host</translation>
     </message>
     <message>
         <source>最近</source>
@@ -312,18 +280,6 @@
     <message>
         <source>分组</source>
         <translation>Group</translation>
-    </message>
-    <message>
-        <source>尚未选择远程设备</source>
-        <translation>No remote device selected</translation>
-    </message>
-    <message>
-        <source>断开</source>
-        <translation>Disconnect</translation>
-    </message>
-    <message>
-        <source>远程画面在现有客户端窗口中显示。全屏：Ctrl+Alt+Enter。</source>
-        <translation>The remote screen appears in the client window. Full screen: Ctrl+Alt+Enter.</translation>
     </message>
     <message>
         <source>信任这台设备</source>
@@ -364,10 +320,6 @@
     <message>
         <source>配上的设备只能连接一次</source>
         <translation>A device paired with it can connect only once</translation>
-    </message>
-    <message>
-        <source>主机运行期间，仅批准你认识的设备。停止会结束本次主机进程。</source>
-        <translation>While the host runs, approve only devices you recognise. Stopping ends this host process.</translation>
     </message>
     <message>
         <source>添加设备</source>
@@ -787,6 +739,64 @@
         <translation>The other computer now trusts this device, but the key could not be saved: the password is still needed next time</translation>
     </message>
     <message>
+        <source>主导航</source>
+        <translation>Main navigation</translation>
+    </message>
+    <message>
+        <source>主页</source>
+        <translation>Home</translation>
+    </message>
+    <message>
+        <source>设备列表</source>
+        <translation>Devices</translation>
+    </message>
+    <message>
+        <source>基础设置</source>
+        <comment>nav</comment>
+        <translation>Settings</translation>
+    </message>
+    <message>
+        <source>高级设置</source>
+        <comment>nav</comment>
+        <translation>Advanced</translation>
+    </message>
+    <message>
+        <source>账号</source>
+        <translation>Account</translation>
+    </message>
+    <message>
+        <source>本设备</source>
+        <translation>This device</translation>
+    </message>
+    <message>
+        <source>更换密码</source>
+        <translation>Change password</translation>
+    </message>
+    <message>
+        <source>被控设置</source>
+        <translation>Host settings</translation>
+    </message>
+    <message>
+        <source>远程控制</source>
+        <translation>Remote control</translation>
+    </message>
+    <message>
+        <source>基础设置</source>
+        <translation>Basic settings</translation>
+    </message>
+    <message>
+        <source>基础设置分类</source>
+        <translation>Basic settings categories</translation>
+    </message>
+    <message>
+        <source>快捷键</source>
+        <translation>Shortcuts</translation>
+    </message>
+    <message>
+        <source>关于</source>
+        <translation>About</translation>
+    </message>
+    <message>
         <source>降低透明度</source>
         <translation>Reduce transparency</translation>
     </message>
@@ -799,8 +809,56 @@
         <translation>Reduce motion</translation>
     </message>
     <message>
+        <source>会话全屏等默认快捷键由客户端窗口处理；自定义快捷键即将提供。</source>
+        <translation>Default session shortcuts are handled by the client window; customizable shortcuts will be available soon.</translation>
+    </message>
+    <message>
+        <source>高级设置</source>
+        <translation>Advanced settings</translation>
+    </message>
+    <message>
+        <source>高级设置分类</source>
+        <translation>Advanced settings categories</translation>
+    </message>
+    <message>
+        <source>传输</source>
+        <translation>Transport</translation>
+    </message>
+    <message>
+        <source>端口转发</source>
+        <translation>Port forwarding</translation>
+    </message>
+    <message>
+        <source>权限</source>
+        <translation>Permissions</translation>
+    </message>
+    <message>
+        <source>连接记录</source>
+        <translation>Connection history</translation>
+    </message>
+    <message>
+        <source>被控时（别人连我）</source>
+        <translation>When being controlled</translation>
+    </message>
+    <message>
+        <source>控制别人时</source>
+        <translation>When controlling others</translation>
+    </message>
+    <message>
+        <source>还没有连接记录</source>
+        <translation>No connections yet</translation>
+    </message>
+    <message>
         <source>日志里的密钥和 IP 地址已去掉；崩溃转储、主机名和设备名仍在，不要公开发布</source>
         <translation>Keys and IP addresses are removed from logs; crash dumps, host names and device names remain — do not post publicly.</translation>
+    </message>
+    <message>
+        <source>登录后在多台设备间同步设备列表和设置</source>
+        <translation>Sign in to sync your device list and settings across devices</translation>
+    </message>
+    <message>
+        <source>账号与同步服务尚未开放。</source>
+        <translation>Account and sync services are not available yet.</translation>
     </message>
     <message>
         <source>设备代码是 9 位数字，例如 123 456 789</source>

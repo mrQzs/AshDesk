@@ -189,6 +189,17 @@ bool hasUnredactedSecrets(QStringView text) {
                        [text](const QRegularExpression &leftover) { return text.contains(leftover); });
 }
 
+void appendUiLog(QStringList &lines, QStringView output) {
+    if (lines.isEmpty()) lines.append(QString());
+    const QList<QStringView> parts = output.split(u'\n');
+    lines.last() += parts.first();
+    for (qsizetype i = 1; i < parts.size(); ++i) {
+        if (lines.last().endsWith(u'\r')) lines.last().chop(1);
+        lines.append(parts[i].toString());
+    }
+    if (lines.size() > kUiLogLines) lines.remove(0, lines.size() - kUiLogLines);
+}
+
 QString coreLogFile(const QString &directory, const QString &name) {
     const QDir folder(directory);
     folder.mkpath(QStringLiteral("."));

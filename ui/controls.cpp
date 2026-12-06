@@ -45,7 +45,38 @@ constexpr Symbol kSymbols[] = {
     {"copy", R"(<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>)"},
     {"eye", R"(<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/>)"},
     {"refresh", R"(<path d="M20 11a8 8 0 0 0-14.6-3.5M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.6 3.5M20 20v-4h-4"/>)"},
+    // 以下照 design/liquid-glass 的主导航（Main.dc.html）和设置子导航（Settings.dc.html、AdvancedSettings.dc.html）
+    {"home", R"(<path d="M3.5 10.5 12 3.5l8.5 7V19a1.5 1.5 0 0 1-1.5 1.5h-4v-6h-6v6H5A1.5 1.5 0 0 1 3.5 19Z"/>)"},
+    {"advanced", R"(<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>)"},
+    {"account", R"(<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/>)"},
+    {"gauge", R"(<path d="M4 17a8 8 0 1 1 16 0"/><path d="m12 17 4-5"/>)"},
+    {"volume", R"(<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4Z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>)"},
+    {"palette", R"(<path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.8 0-1.3-1.3-1.7-1.3-2.9 0-1 .8-1.6 1.8-1.6h2.2A4.5 4.5 0 0 0 21 10.3C21 6.2 17 3 12 3Z"/><path d="M7.5 11h.01M10 7.5h.01M14.5 7.5h.01"/>)"},
+    {"keyboard", R"(<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M9 10h.01M12 10h.01M15 10h.01M18 10h.01M7 14h10"/>)"},
+    {"info", R"(<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/>)"},
+    {"wifi", R"(<path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.6 16a5 5 0 0 1 6.8 0M12 19.5h.01"/>)"},
+    {"transport", R"(<path d="M4 8h13l-3-3M20 16H7l3 3"/>)"},
+    {"forward", R"(<path d="M4 12h12M12 7l5 5-5 5"/><path d="M20 5v14"/>)"},
+    {"shield", R"(<path d="m12 3 7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6Z"/>)"},
+    {"lock", R"(<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>)"},
+    {"history", R"(<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r=".6"/><circle cx="4" cy="12" r=".6"/><circle cx="4" cy="18" r=".6"/>)"},
+    {"diagnose", R"(<path d="M3 12h4l2-5 4 10 2-5h6"/>)"},
 };
+
+// NavButton 的两种样子（glass.css 的 .rail-btn、.subnav > button）。字号设计稿是 11.5 px，取整到 12
+constexpr QSize kRailButton{66, 58};
+constexpr int kRailIcon = 22;
+constexpr int kRailIconTop = 9;
+constexpr int kRailTextTop = 34;
+constexpr int kRailTextHeight = 16;
+constexpr int kRailTextPixels = 12;
+constexpr qreal kRailRadius = 14;
+constexpr int kSectionHeight = 38;
+constexpr int kSectionPadding = 12;
+constexpr int kSectionIcon = 20;
+constexpr int kSectionGap = 10;
+constexpr int kSectionTextPixels = 14;
+constexpr qreal kSectionRadius = 12;
 
 class SvgIconEngine final : public QIconEngine {
 public:
@@ -224,6 +255,73 @@ void ToggleSwitch::paintEvent(QPaintEvent *) {
         painter.setPen(QPen(on, 2));
         painter.setBrush(Qt::NoBrush);
         painter.drawRoundedRect(bar.adjusted(-2, -2, 2, 2), kTrackHeight / 2 + 2, kTrackHeight / 2 + 2);
+    }
+}
+
+NavButton::NavButton(const QString &text, const QString &symbol, Shape shape, QWidget *parent)
+    : QPushButton(text, parent), symbol_(symbol), shape_(shape) {
+    setCheckable(true);
+    setFocusPolicy(Qt::TabFocus);
+    setCursor(Qt::PointingHandCursor);
+    setAttribute(Qt::WA_Hover);
+    if (shape == Shape::Rail) {
+        setFixedSize(kRailButton);
+    } else {
+        setFixedHeight(kSectionHeight);
+    }
+}
+
+void NavButton::setColors(const Colors &colors) {
+    colors_ = colors;
+    icon_ = lineIcon(symbol_, colors.text, colors.selectedText);
+    hoverIcon_ = lineIcon(symbol_, colors.hoverText);
+    update();
+}
+
+// 样式表给所有控件定了字号，setFont 会被它盖掉：画字时自己定
+QFont NavButton::labelFont() const {
+    QFont label = font();
+    label.setPixelSize(shape_ == Shape::Rail ? kRailTextPixels : kSectionTextPixels);
+    label.setWeight(QFont::Medium);
+    return label;
+}
+
+QSize NavButton::sizeHint() const {
+    if (shape_ == Shape::Rail) {
+        return kRailButton;
+    }
+    const int label = QFontMetrics(labelFont()).horizontalAdvance(text());
+    return {kSectionPadding + kSectionIcon + kSectionGap + label + kSectionPadding, kSectionHeight};
+}
+
+QSize NavButton::minimumSizeHint() const { return sizeHint(); }
+
+void NavButton::paintEvent(QPaintEvent *) {
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const bool rail = shape_ == Shape::Rail;
+    const qreal radius = rail ? kRailRadius : kSectionRadius;
+    const bool selected = isChecked();
+    const bool hovered = !selected && underMouse();
+    if (selected) {
+        painter.setPen(colors_.selectedRim.alpha() > 0 ? QPen(colors_.selectedRim, 1) : QPen(Qt::NoPen));
+        painter.setBrush(colors_.selectedFill);
+        painter.drawRoundedRect(QRectF(rect()).adjusted(.5, .5, -.5, -.5), radius, radius);
+    }
+    const QRect glyph = rail ? QRect((width() - kRailIcon) / 2, kRailIconTop, kRailIcon, kRailIcon)
+                             : QRect(kSectionPadding, (height() - kSectionIcon) / 2, kSectionIcon, kSectionIcon);
+    (hovered ? hoverIcon_ : icon_).paint(&painter, glyph, Qt::AlignCenter, QIcon::Normal, selected ? QIcon::On : QIcon::Off);
+    const int textLeft = glyph.right() + 1 + kSectionGap;
+    const QRect area = rail ? QRect(2, kRailTextTop, width() - 4, kRailTextHeight)
+                            : QRect(textLeft, 0, width() - textLeft - kSectionPadding, height());
+    painter.setFont(labelFont());
+    painter.setPen(selected ? colors_.selectedText : hovered ? colors_.hoverText : colors_.text);
+    painter.drawText(area, int((rail ? Qt::AlignHCenter : Qt::AlignLeft) | Qt::AlignVCenter),
+                     painter.fontMetrics().elidedText(text(), Qt::ElideRight, area.width()));
+    if (property("focusVisible").toBool()) {
+        painter.setPen(QPen(colors_.ring, 2));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), radius - 1, radius - 1);
     }
 }
 
