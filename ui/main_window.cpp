@@ -21,17 +21,21 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFocusEvent>
 #include <QFontDatabase>
 #include <QFormLayout>
+#include <QGraphicsDropShadowEffect>
 #include <QGridLayout>
 #include <QHeaderView>
 #include <QHostInfo>
 #include <QInputDialog>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QNetworkInterface>
 #include <QPainter>
 #include <QProcess>
@@ -39,6 +43,7 @@
 #include <QRegularExpressionValidator>
 #include <QResizeEvent>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStackedWidget>
@@ -92,6 +97,28 @@ void markFocusVisible(QWidget *widget, bool visible) {
     // 自己画焦点环的（NavButton）重新抛光不一定重画
     target->update();
 }
+
+// QSS 里按动态属性选的样子，改了属性要重新抛光才换
+void setStyleFlag(QWidget *widget, const char *name, bool on) {
+    widget->setProperty(name, on);
+    widget->style()->unpolish(widget);
+    widget->style()->polish(widget);
+}
+
+// 装在 qApp 上，把每次鼠标按下按在了哪个控件上告诉 pressed；不拦事件
+class PressWatcher final : public QObject {
+public:
+    PressWatcher(std::function<void(QWidget *)> pressed, QObject *parent) : QObject(parent), pressed_(std::move(pressed)) {}
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        if (event->type() == QEvent::MouseButtonPress && watched->isWidgetType()) pressed_(static_cast<QWidget *>(watched));
+        return false;
+    }
+
+private:
+    std::function<void(QWidget *)> pressed_;
+};
 
 // Glass panels reserve their shadow in the contents margins, so the layout inside starts at the glass edge.
 template<typename Layout>
@@ -249,6 +276,10 @@ constexpr int kSubnavWidth = 172;             // 设置页左边的子导航
 constexpr int kAccountCardWidth = 400;
 constexpr int kHomeNarrowWidth = 960;         // 窗口窄于它时主页的两张卡片上下排（设计稿的注释）
 constexpr int kSettingsNarrowWidth = 760;     // 窗口窄于它时设置页的子导航放到内容上面（设计稿没画窄窗口的设置页，过渡做法）
+constexpr int kHistoryLimit = 5;              // 地址栏的历史列最近几台（设计稿注释 n-input）；“最近”列表照旧
+constexpr int kHistoryGap = 6;                // 历史浮层和地址栏之间（glass.css 的 .hist）
+constexpr int kHistoryEdge = 8;               // 历史浮层离窗口边上至少留这么多
+constexpr int kOptionRowHeight = 40;          // 远程控制卡片里「线路」「仅查看」这两行的最小高度（.opt-row）
 constexpr int kExitRejected = 3;              // 客户端核心的退出码：连接被明确拒绝，要人改了再连
 constexpr int kSessionEnded = 14;             // 连上过、会话结束了（对方断开、另一台设备接管、坏数据太多）：不是“连接失败”
 // 客户端按号码连没连上的原因（proto/client/client_session.c 的 PWE_*）里，问到密码就能再连的几种
@@ -318,7 +349,7 @@ QPushButton[role=primary] { background: @accent; color: #FFFFFF; border-color: @
 QPushButton[role=primary]:hover { background: @accentHover; }
 QPushButton[role=danger] { background: @danger; color: #FFFFFF; border-color: @danger; }
 QPushButton[role=primary]:disabled, QPushButton[role=danger]:disabled { background: @button; color: @muted; border-color: @strong; }
-QPushButton#connect { min-height: 38px; max-height: 38px; border-radius: 20px; padding: 0 22px; }
+QPushButton#connect { min-height: 46px; max-height: 46px; border-radius: 12px; padding: 0 28px; font-size: 15px; }
 QPushButton[role=link] { background: transparent; border: 0; padding: 0 4px; min-height: 26px; color: @accentText; font-size: 13px; }
 QPushButton#copyNumber, QPushButton#showPassword, QPushButton#newPassword, QPushButton#showFixed, QPushButton#showPasswordCode { background: transparent; border: 0; padding: 0 6px; }
 QPushButton#copyNumber { font-size: 18px; }
@@ -330,6 +361,7 @@ QLabel#localPassword { font-size: 16px; font-weight: 600; }
 QPushButton[focusVisible=true], QPushButton#copyNumber[focusVisible=true], QPushButton#showPassword[focusVisible=true],
 QPushButton#newPassword[focusVisible=true], QPushButton#showFixed[focusVisible=true],
 QPushButton#showPasswordCode[focusVisible=true] { border: 2px solid @ring; }
+QPushButton#connect[focusVisible=true] { min-height: 44px; max-height: 44px; padding: 0 27px; }
 QLineEdit, QComboBox, QSpinBox { background: @field; border: 1px solid @strong; border-radius: 8px; padding: 0 9px; min-height: 30px; }
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border: 2px solid @ring; padding: 0 8px; }
 QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled { color: @muted; }
@@ -340,7 +372,26 @@ QSpinBox::up-button:hover, QSpinBox::down-button:hover { background: @hover; }
 QComboBox::drop-down { subcontrol-origin: border; subcontrol-position: center right; width: 28px; border: 0; }
 QSpinBox::up-arrow { image: url(:/ashdesk/chevron-up.svg); width: 10px; height: 10px; }
 QSpinBox::down-arrow, QComboBox::down-arrow { image: url(:/ashdesk/chevron-down.svg); width: 10px; height: 10px; }
-QLineEdit#address, QLineEdit#address:focus { background: transparent; border: 0; padding: 0 4px; font-size: 17px; min-height: 40px; }
+QLineEdit#address { background: @content; border-radius: 12px; padding: 0 40px 0 14px; font-size: 17px; min-height: 46px; max-height: 46px; }
+QLineEdit#address:focus { padding: 0 39px 0 13px; }
+QLineEdit#address[invalid=true] { border: 2px solid @danger; padding: 0 39px 0 13px; min-height: 44px; max-height: 44px; }
+QPushButton#addressHistory { background: transparent; border: 0; border-radius: 8px; padding: 0; min-width: 32px; max-width: 32px; min-height: 32px; max-height: 32px; }
+QPushButton#addressHistory:hover, QPushButton#addressHistory:checked { background: @hover; }
+QPushButton#addressHistory[focusVisible=true] { border: 2px solid @ring; min-width: 28px; max-width: 28px; min-height: 28px; max-height: 28px; }
+QLabel#addressError { color: @dangerText; font-size: 12px; font-weight: 500; }
+QLabel#optionLabel { color: @muted; font-size: 13px; }
+QFrame#route { background: @hover; border-radius: 12px; }
+QFrame#route QPushButton { background: transparent; border: 0; border-radius: 9px; padding: 0 14px; min-height: 30px; max-height: 30px; color: @muted; }
+QFrame#route QPushButton:hover { color: @text; }
+QFrame#route QPushButton:checked { background: @segment; color: @text; }
+QFrame#route QPushButton:disabled { color: @faint; }
+QFrame#route QPushButton[focusVisible=true] { border: 2px solid @ring; padding: 0 12px; min-height: 26px; max-height: 26px; }
+QFrame#historyPopup { background: @solidPop; border: 1px solid @strong; border-radius: 14px; }
+QLabel#historyCaption { color: @muted; font-size: 12px; padding: 4px 10px 2px 10px; }
+QPushButton#historyItem { background: transparent; border: 0; border-radius: 9px; padding: 0; min-height: 44px; max-height: 44px; }
+QPushButton#historyItem:hover { background: @hover; }
+QLabel#historyName { font-weight: 600; }
+QLabel#historyDetail { color: @muted; font-size: 12px; }
 QComboBox QAbstractItemView { background: @field; border: 1px solid @strong; selection-background-color: @selected; selection-color: @text; }
 QListWidget#recent, QTableWidget#devices { background: transparent; border: 0; }
 QListWidget#recent::item { padding: 8px 6px; border-radius: 10px; }
@@ -384,7 +435,7 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     : QMainWindow(parent), settings_(settings), options_(DesktopOptions::load(settings)),
       coreDirectory_(coreDirectory.isEmpty() ? defaultCoreDirectory() : coreDirectory),
       dataDirectory_(dataDirectory.isEmpty() ? defaultDataDirectory() : dataDirectory),
-      client_(this), host_(this) {
+      sessionViewOnly_(options_.viewOnly), client_(this), host_(this) {
     setWindowTitle(tr("AshDesk · 极帧"));
     setObjectName("desktopWindow");
     client_.setObjectName("clientCore");
@@ -440,6 +491,9 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
         page->setAutoFillBackground(false);
         pages_->addWidget(scroll);
     }
+    // 历史浮层不跟着主页滚：一滚就收起
+    connect(qobject_cast<QScrollArea *>(pages_->widget(kHomePage))->verticalScrollBar(), &QScrollBar::valueChanged, this,
+            &MainWindow::closeHistoryPopup);
     column->addWidget(pages_, 1);
     status_ = new GlassPanel(GlassRole::Action, 14);
     status_->setObjectName("status");
@@ -644,29 +698,112 @@ QWidget *MainWindow::buildHome() {
     homeTop_->addWidget(remote, 1);
     auto *remoteCard = new QVBoxLayout(remote);
     remoteCard->setContentsMargins(18, 16, 18, 18);
-    remoteCard->setSpacing(10);
+    remoteCard->setSpacing(12);
     remoteCard->addWidget(label(tr("远程控制"), "cardTitle"));
-    auto *omnibox = new GlassPanel(GlassRole::Action, 29);
-    omnibox->setObjectName("omnibox");
-    omnibox->enableFocusRing();
-    omnibox->setFixedHeight(58 + omnibox->contentsMargins().top() + omnibox->contentsMargins().bottom());
-    remoteCard->addWidget(omnibox);
-    remoteCard->addStretch();
-    auto *search = new QHBoxLayout(omnibox);
-    search->setContentsMargins(20, 0, 10, 0);
-    search->setSpacing(6);
-    searchIcon_ = new IconView(20);
+    // 地址栏和「连接」一行，报错在下面一行（.peer、.field-err）
+    auto *peer = new QVBoxLayout;
+    peer->setSpacing(6);
+    auto *peerRow = new QHBoxLayout;
+    peerRow->setSpacing(8);
     address_ = new QLineEdit;
     address_->setObjectName("address");
-    address_->setAccessibleName(tr("对方的设备代码或地址"));
-    address_->setPlaceholderText(tr("对方设备代码、地址或主机名"));
-    address_->setClearButtonEnabled(true);
+    address_->setAccessibleName(tr("对方设备代码或 IP 地址"));
+    address_->setPlaceholderText(address_->accessibleName());
+    address_->installEventFilter(this);
+    // 时钟按钮在地址栏里面靠右（.peer-hist），地址栏右边留着它的位置。点它时焦点落在地址栏上
+    historyButton_ = button({}, "addressHistory");
+    historyButton_->setCheckable(true);
+    historyButton_->setCursor(Qt::ArrowCursor);
+    historyButton_->setIconSize(QSize(16, 16));
+    historyButton_->setAccessibleName(tr("最近连过的设备"));
+    historyButton_->setToolTip(historyButton_->accessibleName());
+    auto *inside = new QHBoxLayout(address_);
+    inside->setContentsMargins(0, 0, 6, 0);
+    inside->addStretch();
+    inside->addWidget(historyButton_);
     connect_ = button(tr("连接"), "connect", "primary");
-    search->addWidget(searchIcon_);
-    search->addWidget(address_, 1);
-    search->addWidget(connect_);
-    connect(connect_, &QPushButton::clicked, this, [this] { connectToAddress(address_->text()); });
-    connect(address_, &QLineEdit::returnPressed, this, [this] { connectToAddress(address_->text()); });
+    peerRow->addWidget(address_, 1);
+    peerRow->addWidget(connect_);
+    peer->addLayout(peerRow);
+    addressErrorRow_ = new QWidget;
+    auto *problem = new QHBoxLayout(addressErrorRow_);
+    problem->setContentsMargins(0, 0, 0, 0);
+    problem->setSpacing(6);
+    addressErrorIcon_ = new IconView(14);
+    addressError_ = label({}, "addressError");
+    problem->addWidget(addressErrorIcon_);
+    problem->addWidget(addressError_, 1);
+    addressErrorRow_->hide();
+    peer->addWidget(addressErrorRow_);
+    remoteCard->addLayout(peer);
+    const auto option = [remoteCard](const QString &text, QWidget *control) {
+        auto *row = new QHBoxLayout;
+        row->setSpacing(12);
+        auto *name = label(text, "optionLabel");
+        name->setMinimumHeight(kOptionRowHeight);
+        row->addWidget(name, 1);
+        row->addWidget(control);
+        remoteCard->addLayout(row);
+    };
+    // 线路要等核心能指定直连、中转才接上：先只有「自动」，另两档点不了
+    auto *route = new QFrame;
+    route->setObjectName("route");
+    route->setAccessibleName(tr("线路"));
+    auto *routes = new QHBoxLayout(route);
+    routes->setContentsMargins(3, 3, 3, 3);
+    routes->setSpacing(2);
+    auto *routeGroup = new QButtonGroup(route);
+    const QList<QPair<QString, QString>> routeChoices{
+        {tr("自动"), "routeAuto"}, {tr("仅直连"), "routeDirect"}, {tr("仅中转"), "routeRelay"}};
+    for (int i = 0; i < routeChoices.size(); ++i) {
+        QPushButton *choice = button(routeChoices[i].first, routeChoices[i].second);
+        choice->setCheckable(true);
+        choice->setChecked(i == 0);
+        choice->setEnabled(i == 0);
+        if (i > 0) choice->setToolTip(tr("功能稍后做"));
+        routeGroup->addButton(choice);
+        routes->addWidget(choice);
+    }
+    option(tr("线路"), route);
+    // 只管这一次连接，不存进设置；回到主页时照「默认仅查看」摆（showPage）
+    connectViewOnly_ = toggleSwitch("connectViewOnly", {}, options_.viewOnly);
+    connectViewOnly_->setAccessibleName(tr("仅查看"));
+    option(tr("仅查看"), connectViewOnly_);
+    remoteCard->addStretch();
+    historyPopup_ = new QFrame(surface_);
+    historyPopup_->setObjectName("historyPopup");
+    historyPopup_->setAccessibleName(historyButton_->accessibleName());
+    historyPopup_->hide();
+    auto *history = new QVBoxLayout(historyPopup_);
+    history->setContentsMargins(6, 6, 6, 6);
+    history->setSpacing(2);
+    history->addWidget(label(tr("最近连过"), "historyCaption"));
+    auto *shadow = new QGraphicsDropShadowEffect(historyPopup_);
+    shadow->setBlurRadius(36);
+    shadow->setOffset(0, 12);
+    shadow->setColor(rgba(0, 0, 0, .18));
+    historyPopup_->setGraphicsEffect(shadow);
+    pressWatcher_ = new PressWatcher(
+        [this](QWidget *target) {
+            if (target->window() != this || target == address_ || address_->isAncestorOf(target) || target == historyPopup_ ||
+                historyPopup_->isAncestorOf(target)) {
+                return;
+            }
+            closeHistoryPopup();
+            if (address_->hasFocus()) address_->clearFocus();
+        },
+        this);
+    connect(connect_, &QPushButton::clicked, this, &MainWindow::submitAddress);
+    connect(address_, &QLineEdit::returnPressed, this, &MainWindow::submitAddress);
+    connect(address_, &QLineEdit::textChanged, this, [this](const QString &text) {
+        if (!text.trimmed().isEmpty()) closeHistoryPopup();
+        if (addressErrorShown_) checkAddressInput();
+        else updateConnectState();
+    });
+    connect(historyButton_, &QPushButton::clicked, this, [this] {
+        if (historyPopup_->isHidden()) openHistoryPopup();
+        else closeHistoryPopup();
+    });
 
     layout->addSpacing(12);
     layout->addWidget(label(tr("最近"), "sectionTitle"));
@@ -681,6 +818,7 @@ QWidget *MainWindow::buildHome() {
     connect(recent_, &QListWidget::itemActivated, this, [this](QListWidgetItem *item) {
         if (!item->data(Qt::UserRole).isValid()) return;
         address_->setText(item->data(Qt::UserRole).toString());
+        sessionViewOnly_ = connectViewOnly_->isChecked();
         connectToAddress(address_->text());
     });
     auto *rename = new QAction(tr("重命名"), recent_);
@@ -750,7 +888,9 @@ QWidget *MainWindow::buildDevices() {
     connect(removeDevice_, &QPushButton::clicked, this, &MainWindow::removeDevice);
     connect(connectDevice_, &QPushButton::clicked, this, [this] {
         const int row = devices_->currentRow();
-        if (row >= 0) connectToAddress(devices_->item(row, 1)->text());
+        if (row < 0) return;
+        sessionViewOnly_ = options_.viewOnly;
+        connectToAddress(devices_->item(row, 1)->text());
     });
     connect(devices_, &QTableWidget::itemSelectionChanged, this, [this] {
         const bool selected = devices_->currentRow() >= 0;
@@ -1019,7 +1159,7 @@ QWidget *MainWindow::buildAdvancedSettings() {
     for (QCheckBox *option : {hostControl_, numberHost_, clipboard_, files_}) {
         controlled->addWidget(option);
     }
-    viewOnly_ = toggleSwitch("viewOnly", tr("客户端只看画面"), options_.viewOnly);
+    viewOnly_ = toggleSwitch("viewOnly", tr("默认仅查看"), options_.viewOnly);
     group("permClientGroup", tr("控制别人时"))->addWidget(viewOnly_);
 
     auto *history = label(tr("还没有连接记录"), "emptyState");
@@ -1180,6 +1320,7 @@ void MainWindow::saveOptions() {
     options_.clipboard = clipboard_->isChecked();
     options_.files = files_->isChecked();
     options_.viewOnly = viewOnly_->isChecked();
+    if (!client_.busy()) sessionViewOnly_ = options_.viewOnly;
     options_.metered = metered_->isChecked();
     options_.textTiles = textTiles_->isChecked();
     options_.hostControl = hostControl_->isChecked();
@@ -1271,6 +1412,11 @@ void MainWindow::applyTheme() {
                                   : (dark ? rgba(107, 188, 255, .16) : rgba(10, 116, 218, .13));
     const QColor content = glass ? (dark ? rgba(23, 28, 35, .88) : rgba(255, 255, 255, .86)) : field;
     const QColor ring(dark ? "#6BBCFF" : "#0A74DA");
+    const QColor dangerText(dark ? "#FF8A8A" : "#B4232A");
+    // 分段按钮选中的那一档：玻璃材质同选中底色，实色材质是实色卡面（glass.css 的 .seg）；点不了的按设计稿淡到 .6
+    const QColor segment = glass ? selected : QColor(dark ? "#1E242D" : "#FFFFFF");
+    QColor faint = muted;
+    faint.setAlphaF(.6f);
 
     QPalette palette;
     palette.setColor(QPalette::Window, window);
@@ -1294,9 +1440,9 @@ void MainWindow::applyTheme() {
     const QList<QPair<QString, QColor>> tokens{
         {"@accentHover", QColor("#0B67C2")}, {"@accentText", accentText}, {"@buttonHover", buttonHover},
         {"@selected", selected}, {"@content", content}, {"@window", window},
-        {"@button", buttonFill}, {"@accent", accent}, {"@danger", QColor("#D93036")}, {"@strong", strong},
-        {"@muted", muted}, {"@hover", hover}, {"@field", field}, {"@text", text}, {"@line", line},
-        {"@ring", ring}};
+        {"@button", buttonFill}, {"@accent", accent}, {"@dangerText", dangerText}, {"@danger", QColor("#D93036")},
+        {"@strong", strong}, {"@muted", muted}, {"@hover", hover}, {"@field", field}, {"@text", text}, {"@line", line},
+        {"@ring", ring}, {"@solidPop", QColor(dark ? "#1B2129" : "#FFFFFF")}, {"@segment", segment}, {"@faint", faint}};
     QString sheet = QString::fromUtf8(kStyleSheet);
     for (const auto &[key, color] : tokens) sheet.replace(key, css(color));
     setStyleSheet(sheet);
@@ -1315,7 +1461,8 @@ void MainWindow::applyTheme() {
     }
     railStatus_->setMutedColor(muted);
     logo_->setIcon(brandIcon(dark));
-    searchIcon_->setIcon(lineIcon("search", muted));
+    historyButton_->setIcon(lineIcon("clock", muted, text));
+    addressErrorIcon_->setIcon(lineIcon("alert", dangerText));
     recentIcon_ = lineIcon("monitor", muted);
     recentOnlineIcon_ = dotted(recentIcon_, recent_->iconSize(), QColor("#2EB872"), devicePixelRatioF());
     recentBusyIcon_ = dotted(recentIcon_, recent_->iconSize(), QColor("#F5A524"), devicePixelRatioF());
@@ -1329,6 +1476,11 @@ void MainWindow::applyTheme() {
 }
 
 void MainWindow::showPage(int index) {
+    closeHistoryPopup();
+    // 每次回到主页，「仅查看」照设置里的「默认仅查看」摆（正在连的那次不动）。先拨再切页：开关看不见时不滑
+    if (index == kHomePage && pages_->currentIndex() != kHomePage && !client_.busy()) {
+        connectViewOnly_->setChecked(options_.viewOnly);
+    }
     pages_->setCurrentIndex(index);
     navigation_[index]->setChecked(true);
     if (index == kHomePage) {
@@ -1344,6 +1496,7 @@ void MainWindow::openAdvancedSection(AdvancedSection section) {
 
 void MainWindow::resizeEvent(QResizeEvent *event) {
     QMainWindow::resizeEvent(event);
+    closeHistoryPopup();
     homeTop_->setDirection(width() < kHomeNarrowWidth ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
     const bool narrow = width() < kSettingsNarrowWidth;
     for (const auto &[wrap, subnav] : std::as_const(settingsWraps_)) {
@@ -1363,6 +1516,153 @@ void MainWindow::changeEvent(QEvent *event) {
     if (event->type() == QEvent::WindowStateChange) railStatus_->syncAnimation();
 }
 
+bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
+    if (watched != address_) return QMainWindow::eventFilter(watched, event);
+    switch (event->type()) {
+    case QEvent::FocusIn:
+        watchPresses();
+        break;
+    case QEvent::FocusOut:
+        // 弹出右键菜单不算离开
+        if (static_cast<QFocusEvent *>(event)->reason() != Qt::PopupFocusReason) {
+            closeHistoryPopup();
+            checkAddressInput();
+        }
+        watchPresses();
+        break;
+    case QEvent::MouseButtonPress:
+        if (static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton && address_->text().trimmed().isEmpty()) {
+            openHistoryPopup();
+        }
+        break;
+    case QEvent::KeyPress: {
+        const auto *key = static_cast<QKeyEvent *>(event);
+        if (key->key() == Qt::Key_Down && key->modifiers().testFlag(Qt::AltModifier)) {
+            openHistoryPopup();
+            return true;
+        }
+        if (key->key() == Qt::Key_Escape && !historyPopup_->isHidden()) {
+            closeHistoryPopup();
+            return true;
+        }
+        break;
+    }
+    default:
+        break;
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
+
+void MainWindow::updateConnectState() {
+    connect_->setEnabled(QFileInfo(coreProgram(false)).isExecutable() && !client_.busy() &&
+                         !address_->text().trimmed().isEmpty() && !addressErrorShown_);
+}
+
+bool MainWindow::checkAddressInput() {
+    const QString problem = validateConnectInput(address_->text(), options_.port);
+    const bool shown = !problem.isEmpty();
+    if (shown != addressErrorShown_) {
+        addressErrorShown_ = shown;
+        setStyleFlag(address_, "invalid", shown);
+        addressErrorRow_->setVisible(shown);
+    }
+    addressError_->setText(problem);
+    address_->setAccessibleDescription(problem);
+    updateConnectState();
+    return problem.isEmpty();
+}
+
+void MainWindow::submitAddress() {
+    if (!connect_->isEnabled()) return;
+    if (!checkAddressInput()) {
+        address_->setFocus();
+        return;
+    }
+    sessionViewOnly_ = connectViewOnly_->isChecked();
+    closeHistoryPopup();
+    connectToAddress(address_->text());
+}
+
+void MainWindow::openHistoryPopup() {
+    const QList<RecentConnection> entries = loadRecent(settings_).mid(0, kHistoryLimit);
+    if (entries.isEmpty() || !historyPopup_->isHidden()) return;
+    qDeleteAll(historyPopup_->findChildren<QPushButton *>("historyItem", Qt::FindDirectChildrenOnly));
+    const QColor muted = palette().color(QPalette::PlaceholderText);
+    QList<QPair<QLabel *, QString>> names;
+    for (const RecentConnection &entry : entries) {
+        // 行都不接受焦点：点下去时地址栏不失焦，不会先校验一次再被填进来的地址消掉
+        auto *row = new QPushButton;
+        row->setObjectName("historyItem");
+        row->setFocusPolicy(Qt::NoFocus);
+        auto *line = new QHBoxLayout(row);
+        line->setContentsMargins(10, 0, 10, 0);
+        line->setSpacing(10);
+        auto *icon = new IconView(16);
+        icon->setIcon(lineIcon("clock", muted));
+        line->addWidget(icon);
+        auto *name = label({}, "historyName");
+        name->setWordWrap(false);
+        line->addWidget(name, 1);
+        // 没起别名的那行只写一遍地址
+        const QString title = entry.alias.isEmpty() ? entry.address : entry.alias;
+        QString spoken = title;
+        if (!entry.alias.isEmpty()) {
+            auto *detail = label(entry.address, "historyDetail");
+            detail->setWordWrap(false);
+            line->addWidget(detail);
+            spoken += QStringLiteral(" · ") + entry.address;
+        }
+        row->setAccessibleName(spoken);
+        for (QWidget *part : row->findChildren<QWidget *>()) part->setAttribute(Qt::WA_TransparentForMouseEvents);
+        historyPopup_->layout()->addWidget(row);
+        names.append({name, title});
+        connect(row, &QPushButton::clicked, this, [this, address = entry.address] {
+            address_->setText(address);
+            closeHistoryPopup();
+            address_->setFocus();
+        });
+    }
+    historyPopup_->show();
+    historyPopup_->raise();
+    // 地址栏下面放得下就放下面，放不下而上面放得下就放上面；都放不下放在空处大的一边，从最后一行起少列几行（至少一行）
+    const QRect field(address_->mapTo(surface_, QPoint(0, 0)), address_->size());
+    const int below = surface_->height() - kHistoryEdge - (field.bottom() + 1 + kHistoryGap);
+    const int above = field.top() - kHistoryGap - kHistoryEdge;
+    const bool down = historyPopup_->sizeHint().height() <= below || below >= above;
+    const int room = std::max(down ? below : above, 0);
+    const QList<QPushButton *> rows = historyPopup_->findChildren<QPushButton *>("historyItem", Qt::FindDirectChildrenOnly);
+    for (qsizetype shown = rows.size(); shown > 1 && historyPopup_->sizeHint().height() > room;) {
+        rows[--shown]->hide();
+    }
+    const int popupHeight = std::min(historyPopup_->sizeHint().height(), room);
+    historyPopup_->setGeometry(field.left(), down ? field.bottom() + 1 + kHistoryGap : field.top() - kHistoryGap - popupHeight,
+                               field.width(), popupHeight);
+    historyPopup_->layout()->activate();
+    for (const auto &[name, title] : std::as_const(names)) {
+        name->setText(name->fontMetrics().elidedText(title, Qt::ElideRight, name->width()));
+    }
+    historyButton_->setChecked(true);
+    watchPresses();
+}
+
+void MainWindow::closeHistoryPopup() {
+    if (historyPopup_->isHidden()) return;
+    historyPopup_->hide();
+    historyButton_->setChecked(false);
+    watchPresses();
+}
+
+void MainWindow::watchPresses() {
+    if (address_->hasFocus() || !historyPopup_->isHidden()) qApp->installEventFilter(pressWatcher_);
+    else qApp->removeEventFilter(pressWatcher_);
+}
+
+DesktopOptions MainWindow::effectiveClientOptions() const {
+    DesktopOptions options = options_;
+    options.viewOnly = sessionViewOnly_;
+    return options;
+}
+
 void MainWindow::connectToAddress(const QString &address, const QString &totp) {
     NumberTarget target;
     if (parseNumberTarget(address, target)) {
@@ -1372,21 +1672,16 @@ void MainWindow::connectToAddress(const QString &address, const QString &totp) {
         return;
     }
     const int numbered = parseNumber(address, target.number);
-    if (numbered < 0) {
-        // 纯数字不往下当地址认：QUrl 会把它当成一个整数写的 IPv4 地址
-        message(tr("设备代码是 9 位数字，例如 123 456 789"));
-        address_->setFocus();
-        return;
-    }
     if (numbered > 0) {
         connectToNumber(target);
         return;
     }
+    // 主页地址栏里的先校验过了，走到这里还认不出的是“最近”、设备列表里手改过配置的地址。
+    // 纯数字不往下当地址认：QUrl 会把它当成一个整数写的 IPv4 地址
     Endpoint endpoint;
     QString error;
-    if (!parseEndpoint(address, options_.port, endpoint, error)) {
-        message(error);
-        address_->setFocus();
+    if (numbered < 0 || !parseEndpoint(address, options_.port, endpoint, error)) {
+        message(validateConnectInput(address, options_.port));
         return;
     }
     if (!authenticationReady() || client_.busy()) return;
@@ -1398,7 +1693,7 @@ void MainWindow::connectToAddress(const QString &address, const QString &totp) {
     pendingAddress_ = endpoint.address();
     pendingNumber_.clear();
     pendingDirect_ = {};
-    launchClient(clientArguments(endpoint, options_, totp));
+    launchClient(clientArguments(endpoint, effectiveClientOptions(), totp));
 }
 
 void MainWindow::connectToNumber(const NumberTarget &target) {
@@ -1410,7 +1705,7 @@ void MainWindow::connectToNumber(const NumberTarget &target) {
     pendingDirect_ = {};
     pendingPassword_ = target.password;
     numberTrial_ = target.password.isEmpty();
-    launchClient(numberArguments(target, options_));
+    launchClient(numberArguments(target, effectiveClientOptions()));
 }
 
 void MainWindow::connectDirect(const Endpoint &endpoint, const QString &password) {
@@ -1422,7 +1717,7 @@ void MainWindow::connectDirect(const Endpoint &endpoint, const QString &password
     pendingDirect_ = endpoint;
     pendingPassword_ = password;
     numberTrial_ = password.isEmpty();
-    launchClient(directArguments(endpoint, !password.isEmpty(), options_));
+    launchClient(directArguments(endpoint, !password.isEmpty(), effectiveClientOptions()));
 }
 
 QString MainWindow::askPassword(const QString &title, bool again) {
@@ -2473,7 +2768,7 @@ QString MainWindow::coreProgram(bool host) const {
 void MainWindow::updateProcesses() {
     const bool clientAvailable = QFileInfo(coreProgram(false)).isExecutable();
     const bool hostAvailable = QFileInfo(coreProgram(true)).isExecutable();
-    connect_->setEnabled(clientAvailable && !client_.busy());
+    updateConnectState();
     connect_->setToolTip(clientAvailable ? QString() : tr("未安装此平台的远程客户端核心"));
     // 主机归系统服务管时，这里起不了、停不了它，也不能另起一个带配对窗口的
     const bool service = host_.attached();
@@ -2607,6 +2902,7 @@ void MainWindow::refreshRecent() {
         auto *item = new QListWidgetItem(tr("尚无连接记录"), recent_);
         item->setFlags(Qt::NoItemFlags);
     }
+    historyButton_->setEnabled(!entries.isEmpty());
     probeRecent();
 }
 

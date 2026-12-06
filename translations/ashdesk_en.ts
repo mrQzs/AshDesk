@@ -4,16 +4,20 @@
 <context>
     <name>ashdesk</name>
     <message>
-        <source>请输入主机地址，例如 192.168.1.23:44100 或 [::1]:44100</source>
-        <translation>Enter a host address, e.g. 192.168.1.23:44100 or [::1]:44100</translation>
-    </message>
-    <message>
         <source>目标写成 主机:端口，IPv6 加方括号</source>
         <translation>Write each target as host:port, with IPv6 addresses in square brackets</translation>
     </message>
     <message>
         <source>端口要在 1～65535 之间</source>
-        <translation>Ports must be between 1 and 65535</translation>
+        <translation>The port must be between 1 and 65535</translation>
+    </message>
+    <message>
+        <source>地址写成 主机 或 主机:端口；IPv6 要带端口时加方括号，如 [2001:db8::1]:44100</source>
+        <translation>Write the address as host or host:port. Put IPv6 in brackets when you add a port, e.g. [2001:db8::1]:44100</translation>
+    </message>
+    <message>
+        <source>设备代码是 9 位数字</source>
+        <translation>A device code has 9 digits</translation>
     </message>
     <message>
         <source>不能填写通配符、未指定地址或链路本地元数据地址</source>
@@ -234,12 +238,8 @@
         <translation>This installation has no remote core; the interface, saved devices and settings are available.</translation>
     </message>
     <message>
-        <source>对方的设备代码或地址</source>
-        <translation>Device code or address of the other computer</translation>
-    </message>
-    <message>
-        <source>对方设备代码、地址或主机名</source>
-        <translation>Device code, address or host name</translation>
+        <source>对方设备代码或 IP 地址</source>
+        <translation>Device code or IP address</translation>
     </message>
     <message>
         <source>本机网络地址</source>
@@ -462,8 +462,8 @@
         <translation>The system key is the one imported with the core&apos;s --psk-import; the UI never stores key contents.</translation>
     </message>
     <message>
-        <source>客户端只看画面</source>
-        <translation>View only (client)</translation>
+        <source>默认仅查看</source>
+        <translation>View only by default</translation>
     </message>
     <message>
         <source>同步文本剪贴板</source>
@@ -859,10 +859,6 @@
     <message>
         <source>账号与同步服务尚未开放。</source>
         <translation>Account and sync services are not available yet.</translation>
-    </message>
-    <message>
-        <source>设备代码是 9 位数字，例如 123 456 789</source>
-        <translation>A device code has 9 digits, for example 123 456 789</translation>
     </message>
     <message>
         <source>临时密码或固定密码</source>
@@ -1367,6 +1363,38 @@
     <message>
         <source>等待核心正常清理；不会强制终止进程。</source>
         <translation>Waiting for the core to clean up; the process will not be killed.</translation>
+    </message>
+    <message>
+        <source>最近连过的设备</source>
+        <translation>Recently connected devices</translation>
+    </message>
+    <message>
+        <source>线路</source>
+        <translation>Route</translation>
+    </message>
+    <message>
+        <source>自动</source>
+        <translation>Auto</translation>
+    </message>
+    <message>
+        <source>仅直连</source>
+        <translation>Direct only</translation>
+    </message>
+    <message>
+        <source>仅中转</source>
+        <translation>Relay only</translation>
+    </message>
+    <message>
+        <source>功能稍后做</source>
+        <translation>Coming later</translation>
+    </message>
+    <message>
+        <source>仅查看</source>
+        <translation>View only</translation>
+    </message>
+    <message>
+        <source>最近连过</source>
+        <translation>Recent</translation>
     </message>
 </context>
 <context>
