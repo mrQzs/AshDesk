@@ -1139,7 +1139,7 @@ TEST(DesktopLanguage, EnglishCoversLiveStatusTrayPairedDevicesDiagnosticsAndDial
     control<QCheckBox>(window, "tempPassword")->click();
     host->consume("@ui temp on=0 keep=0\n");
     EXPECT_EQ(control<QLabel>(window, "message")->text(),
-              "The one-time password is off and no fixed password is set: only trusted devices can connect by number now");
+              "The one-time password is off and no fixed password is set: only trusted devices can connect by device code now");
     collect();
     for (const char *report : {"@ui temp on=0 keep=0 error=store\n", "@ui temp on=0 keep=0 error=locked\n", "@ui temp on=1 keep=0 error=off\n"}) {
         host->consume(report);
@@ -2289,20 +2289,20 @@ TEST(DesktopNumber, HomeShowsTheHostNumberAndPasswordAndConnectingByNumberAsksFo
     EXPECT_EQ(password->text(), masked);
     // 点号码复制出去的文字：连密码一起（密码遮着也一样），对方整句贴进地址栏就能认出来。
     // 这里不点：界面测试在 Windows 上跑的是真实平台，一点就把这台电脑的剪贴板改了
-    EXPECT_EQ(number->toolTip(), QStringLiteral("复制号码和密码"));
-    EXPECT_EQ(number->property("share").toString(), QStringLiteral("号码 123 456 789，密码 8765 4321"));
+    EXPECT_EQ(number->toolTip(), QStringLiteral("复制设备代码和密码"));
+    EXPECT_EQ(number->property("share").toString(), QStringLiteral("设备代码 123 456 789，密码 8765 4321"));
     ashdesk::NumberTarget shared;
     EXPECT_TRUE(ashdesk::parseNumberTarget(number->property("share").toString(), shared));
     EXPECT_EQ(shared.number, "123456789");
     EXPECT_EQ(shared.password, "87654321");
     // 主机报号码还没在信令服务器上登记上：状态栏说明、号码变灰；登记上了恢复
     host->consume("@ui number id=123456789 online=0\n");
-    EXPECT_EQ(message->text(), QStringLiteral("没连上信令服务器，别人暂时用不了本机号码"));
+    EXPECT_EQ(message->text(), QStringLiteral("没连上信令服务器，别人暂时用不了本机的设备代码"));
     EXPECT_TRUE(number->property("offline").toBool());
     EXPECT_EQ(number->toolTip(), message->text());
     host->consume("@ui number id=123456789 online=1\n");
     EXPECT_FALSE(number->property("offline").toBool());
-    EXPECT_EQ(number->toolTip(), QStringLiteral("复制号码和密码"));
+    EXPECT_EQ(number->toolTip(), QStringLiteral("复制设备代码和密码"));
     // 带配对窗口重启主机：核心这时不开连接密码，号码还在、密码那几样收起来
     control<QPushButton>(window, "nav2")->click();
     control<QPushButton>(window, "pairTemporary")->click();
@@ -2312,7 +2312,7 @@ TEST(DesktopNumber, HomeShowsTheHostNumberAndPasswordAndConnectingByNumberAsksFo
     EXPECT_TRUE(reveal->isHidden());
     EXPECT_TRUE(renew->isHidden());
     // 没有连接密码：只复制号码
-    EXPECT_EQ(number->toolTip(), QStringLiteral("复制号码"));
+    EXPECT_EQ(number->toolTip(), QStringLiteral("复制设备代码"));
     EXPECT_EQ(number->property("share").toString(), "123456789");
     // 主机停了：换回机器名
     control<QPushButton>(window, "stopHost")->click();
@@ -2360,10 +2360,10 @@ TEST(DesktopNumber, HomeShowsTheHostNumberAndPasswordAndConnectingByNumberAsksFo
         }
         if (prompts == 1) {
             EXPECT_EQ(dialog->windowTitle(), "987 654 321");
-            EXPECT_EQ(code->accessibleName(), QStringLiteral("对方的连接密码"));
+            EXPECT_EQ(code->accessibleName(), QStringLiteral("临时密码或固定密码"));
             EXPECT_EQ(code->placeholderText(), code->accessibleName());
             // “显示”读屏叫得出名字；按下露出来，再按遮回去
-            EXPECT_EQ(reveal->accessibleName(), QStringLiteral("显示连接密码"));
+            EXPECT_EQ(reveal->accessibleName(), QStringLiteral("显示密码"));
             EXPECT_EQ(reveal->toolTip(), reveal->accessibleName());
             EXPECT_TRUE(reveal->isCheckable());
             reveal->click();
@@ -2450,7 +2450,7 @@ TEST(DesktopNumber, HomeShowsTheHostNumberAndPasswordAndConnectingByNumberAsksFo
     control<QPushButton>(window, "nav0")->click();
     control<QLineEdit>(window, "address")->setText("12345678");
     control<QPushButton>(window, "connect")->click();
-    EXPECT_EQ(message->text(), QStringLiteral("号码是 9 位数字，例如 123 456 789"));
+    EXPECT_EQ(message->text(), QStringLiteral("设备代码是 9 位数字，例如 123 456 789"));
     EXPECT_EQ(cores.calls().size(), launched);
     // 密码框里点取消：只有那一次不带密码的试连，之后不再起核心，人留在连接页
     control<QLineEdit>(window, "address")->setText("987654321");
@@ -2915,7 +2915,7 @@ TEST(DesktopTrust, PasswordSessionOffersTrustOnTheHostPageAndInTheTrayAndReports
     answer(QMessageBox::Cancel);
     trust->click();
     ASSERT_EQ(questions.size(), 1);
-    EXPECT_EQ(questions[0], QStringLiteral("信任 Laptop？以后它按号码连接本机不用输密码，可以在设备页吊销。"));
+    EXPECT_EQ(questions[0], QStringLiteral("信任 Laptop？以后它按设备代码连接本机不用输密码，可以在设备页吊销。"));
     QTest::qWait(kSettleMs);
     EXPECT_TRUE(requests().isEmpty());
     // 确认了才发，带着这一台的设备号。主机答成了：状态栏说一声；它随后把 phase 那一行带着 trust=0 再发一遍，入口收起
@@ -3048,7 +3048,7 @@ TEST(DesktopFixedPassword, SecurityTabSetsAndClearsItThroughTheRunningHostAndExp
     EXPECT_FALSE(input->isEnabled());
     EXPECT_FALSE(set->isEnabled());
     EXPECT_TRUE(state->text().isEmpty());
-    EXPECT_EQ(input->toolTip(), QStringLiteral("这个主机没开连接密码，用不了固定密码"));
+    EXPECT_EQ(input->toolTip(), QStringLiteral("这个主机没开密码连接，用不了固定密码"));
     EXPECT_EQ(set->toolTip(), input->toolTip());
     ASSERT_TRUE(stop());
     numberHost->setChecked(true);
@@ -3096,8 +3096,8 @@ TEST(DesktopFixedPassword, SecurityTabSetsAndClearsItThroughTheRunningHostAndExp
     const QList<QPair<QByteArray, QString>> failures{
         {"set=0 error=weak", QStringLiteral("固定密码要 8–64 个英文字母、数字或符号，不能只有数字、空格和连字符")},
         {"set=1 error=store", QStringLiteral("固定密码没能存取，原因见被控端的日志")},
-        {"set=0 error=off", QStringLiteral("这个主机没开连接密码，用不了固定密码")},
-        {"set=0 error=renumbered", QStringLiteral("本机换了号码，原来的固定密码作废了，请重新设置")},
+        {"set=0 error=off", QStringLiteral("这个主机没开密码连接，用不了固定密码")},
+        {"set=0 error=renumbered", QStringLiteral("本机换了设备代码，原来的固定密码作废了，请重新设置")},
         {"set=1 error=locked", QStringLiteral("固定密码没有改成（locked）")}};
     for (const auto &[report, text] : failures) {
         host->consume("@ui fixed " + report + "\n");
@@ -3167,7 +3167,7 @@ TEST(DesktopTempPassword, SwitchesFollowTheRunningHostAndTheHomePageDropsThePass
         return waitUntil([&] { return !message->text().isEmpty(); });
     };
     const QString saved = QStringLiteral("设置已保存");
-    const QString bothOff = QStringLiteral("临时密码关着，也没设固定密码：现在只有信任过的设备能用号码连进来");
+    const QString bothOff = QStringLiteral("临时密码关着，也没设固定密码：现在只有信任过的设备能用设备代码连进来");
     control<QPushButton>(window, "nav4")->click();
     control<QTabWidget>(window, "settingsTabs")->setCurrentIndex(3);
 
@@ -3187,7 +3187,7 @@ TEST(DesktopTempPassword, SwitchesFollowTheRunningHostAndTheHomePageDropsThePass
     ASSERT_TRUE(start());
     EXPECT_FALSE(temp->isEnabled());
     EXPECT_FALSE(keep->isEnabled());
-    EXPECT_EQ(temp->toolTip(), QStringLiteral("这个主机没开连接密码，用不了临时密码"));
+    EXPECT_EQ(temp->toolTip(), QStringLiteral("这个主机没开密码连接，用不了临时密码"));
     EXPECT_EQ(keep->toolTip(), temp->toolTip());
     ASSERT_TRUE(stop());
     numberHost->setChecked(true);
@@ -3220,7 +3220,7 @@ TEST(DesktopTempPassword, SwitchesFollowTheRunningHostAndTheHomePageDropsThePass
     EXPECT_TRUE(reveal->isHidden());
     EXPECT_TRUE(renew->isHidden());
     EXPECT_EQ(number->text(), "123 456 789");
-    EXPECT_EQ(number->toolTip(), QStringLiteral("复制号码"));
+    EXPECT_EQ(number->toolTip(), QStringLiteral("复制设备代码"));
     EXPECT_EQ(number->property("share").toString(), "123456789");
     snapshot(window, "security-temp-off");
     control<QPushButton>(window, "nav0")->click();
@@ -3236,7 +3236,7 @@ TEST(DesktopTempPassword, SwitchesFollowTheRunningHostAndTheHomePageDropsThePass
     EXPECT_TRUE(keep->isChecked());
     EXPECT_FALSE(password->isHidden());
     EXPECT_FALSE(renew->isHidden());
-    EXPECT_EQ(number->property("share").toString(), QStringLiteral("号码 123 456 789，密码 1357 2468"));
+    EXPECT_EQ(number->property("share").toString(), QStringLiteral("设备代码 123 456 789，密码 1357 2468"));
     // 改回用过就换
     ASSERT_TRUE(change(keep));
     EXPECT_EQ(message->text(), saved);
@@ -3257,7 +3257,7 @@ TEST(DesktopTempPassword, SwitchesFollowTheRunningHostAndTheHomePageDropsThePass
     EXPECT_TRUE(temp->isEnabled());
     // 主机说没开连接密码（error=off，行里是默认值，不是它的设置）：开关收起来，和没报过一样
     host->consume("@ui temp on=1 keep=0 error=off\n");
-    EXPECT_EQ(message->text(), QStringLiteral("这个主机没开连接密码，用不了临时密码"));
+    EXPECT_EQ(message->text(), QStringLiteral("这个主机没开密码连接，用不了临时密码"));
     EXPECT_FALSE(temp->isEnabled());
     EXPECT_FALSE(keep->isEnabled());
     EXPECT_EQ(temp->toolTip(), message->text());
@@ -3290,6 +3290,122 @@ TEST(DesktopTempPassword, SwitchesFollowTheRunningHostAndTheHomePageDropsThePass
     EXPECT_EQ(message->text(), QStringLiteral("固定密码已设置"));
     ASSERT_TRUE(stop());
     window.close();
+}
+
+// 界面上统一叫“设备代码 / 临时密码 / 固定密码”，中英文都是。连接页复制出去的那一句（share）贴回地址栏要认得出设备代码和密码：
+// 译文里不能有地址才有的 . : @ /，比如写成 “Device code: …”，parseNumberTarget 就把整句当成地址了
+TEST(DesktopTerminology, ChineseAndEnglishScreensUseDeviceCodeOneTimeAndFixedPasswordAndShareParsesBack) {
+    const struct Wording {
+        int language;
+        QRegularExpression old;
+        QStringList expected;
+        QString share;
+    } wordings[]{
+        {1, QRegularExpression(QStringLiteral("号码|连接密码")),
+         {QStringLiteral("允许用设备代码连接"), QStringLiteral("复制设备代码和密码"), QStringLiteral("本机设备代码，点一下复制"),
+          QStringLiteral("显示临时密码"), QStringLiteral("临时密码或固定密码"), QStringLiteral("显示密码"),
+          QStringLiteral("信任 Laptop？以后它按设备代码连接本机不用输密码，可以在设备页吊销。"),
+          QStringLiteral("设备代码是 9 位数字，例如 123 456 789"), QStringLiteral("没连上信令服务器，别人暂时用不了本机的设备代码"),
+          QStringLiteral("本机换了设备代码，原来的固定密码作废了，请重新设置"), QStringLiteral("这个主机没开密码连接，用不了固定密码"),
+          QStringLiteral("这个主机没开密码连接，用不了临时密码")},
+         QStringLiteral("设备代码 123 456 789，密码 1234 5678")},
+        {2, QRegularExpression(QStringLiteral("\\bnumbers?\\b|connection password"), QRegularExpression::CaseInsensitiveOption),
+         {"Allow connecting by device code", "Copy device code and password", "This computer's device code. Click to copy",
+          "Show the one-time password", "One-time or fixed password", "Show password",
+          "Trust Laptop? It can then connect to this computer by device code without a password. You can revoke it on the Devices page.",
+          "A device code has 9 digits, for example 123 456 789",
+          "No connection to the rendezvous server: others cannot reach this computer by its device code for now",
+          "This computer got a new device code, so the old fixed password no longer works. Set it again",
+          "This host does not accept passwords, so a fixed password cannot be used",
+          "This host does not accept passwords, so a one-time password cannot be used"},
+         "Device code 123 456 789, password 1234 5678"}};
+    const struct Chinese {
+        ~Chinese() { ashdesk::useLanguage(1); }
+    } restore;
+    constexpr int kPromptPollMs = 20;
+    for (const Wording &wording : wordings) {
+        ashdesk::useLanguage(wording.language);
+        const FakeCores cores;
+        QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+        ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+        window.show();
+        auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+        auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+        auto *number = control<QPushButton>(window, "copyNumber");
+        auto *address = control<QLineEdit>(window, "address");
+        QStringList texts;
+        // screenTexts 不收读屏的补充说明，复制按钮上“点一下复制”那句在那里
+        const auto collect = [&] {
+            texts << screenTexts(window);
+            for (const auto *widget : window.findChildren<QWidget *>()) {
+                texts << widget->accessibleDescription();
+            }
+        };
+        control<QPushButton>(window, "nav2")->click();
+        control<QPushButton>(window, "startHost")->click();
+        ASSERT_TRUE(waitUntil([&] { return number->text() == "123 456 789" && !control<QLabel>(window, "localPassword")->text().isEmpty(); }));
+        // 复制出去的那一句照界面语言写，贴回去认得出来。不点“复制”：一点就把这台电脑的剪贴板改了
+        const QString share = number->property("share").toString();
+        EXPECT_EQ(share, wording.share);
+        ashdesk::NumberTarget target;
+        EXPECT_TRUE(ashdesk::parseNumberTarget(share, target)) << share.toStdString();
+        EXPECT_EQ(target.number, "123456789");
+        EXPECT_EQ(target.password, "12345678");
+        collect();
+
+        // 信任这台设备的确认框
+        host->consume("@ui phase=stream peer=192.0.2.7:50000 name=Laptop perms=control trust=1 dev=00112233445566778899aabbccddeeff\n");
+        QTimer::singleShot(0, &window, [&texts] {
+            auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            ASSERT_NE(dialog, nullptr);
+            texts << screenTexts(*dialog);
+            dialog->button(QMessageBox::Cancel)->click();
+        });
+        control<QPushButton>(window, "trustDevice")->click();
+        host->consume("@ui phase=listening\n");
+
+        // 状态栏和提示里的几句：不是 9 位的数字、没连上信令服务器、本机换了设备代码、主机没开密码连接
+        control<QPushButton>(window, "nav0")->click();
+        address->setText("12345678");
+        control<QPushButton>(window, "connect")->click();
+        collect();
+        for (const char *report : {"@ui number id=123456789 online=0\n", "@ui fixed set=0 error=renumbered\n",
+                                   "@ui fixed set=0 error=off\n", "@ui temp on=1 keep=0 error=off\n"}) {
+            host->consume(report);
+            collect();
+        }
+
+        // 按设备代码连、对方要密码时的密码框。取消以后显示的失败原因是核心给的原话，不归界面管，不收
+        bool asked = false;
+        QTimer poller;
+        QObject::connect(&poller, &QTimer::timeout, &window, [&] {
+            auto *dialog = window.findChild<QDialog *>("passwordPrompt");
+            if (dialog == nullptr || !dialog->isVisible()) {
+                return;
+            }
+            asked = true;
+            texts << screenTexts(*dialog);
+            dialog->reject();
+        });
+        poller.start(kPromptPollMs);
+        address->setText("987 654 321");
+        control<QPushButton>(window, "connect")->click();
+        ASSERT_TRUE(waitUntil([&] { return asked && !client->busy(); }));
+        poller.stop();
+
+        for (const QString &text : std::as_const(texts)) {
+            EXPECT_FALSE(text.contains(wording.old)) << text.toStdString();
+        }
+        for (const QString &text : wording.expected) {
+            EXPECT_TRUE(texts.contains(text)) << text.toStdString();
+        }
+        if (wording.language == 2) {
+            expectNoChinese(texts);
+        }
+        control<QPushButton>(window, "stopHost")->click();
+        ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+        window.close();
+    }
 }
 
 TEST(DesktopNetdiag, ItemsFillInAsTheCoreReportsAndTheRendezvousServerIsRemembered) {

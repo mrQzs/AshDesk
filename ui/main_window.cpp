@@ -530,8 +530,8 @@ QWidget *MainWindow::buildHome() {
     searchIcon_ = new IconView(20);
     address_ = new QLineEdit;
     address_->setObjectName("address");
-    address_->setAccessibleName(tr("对方的号码或地址"));
-    address_->setPlaceholderText(tr("对方号码、地址或主机名"));
+    address_->setAccessibleName(tr("对方的设备代码或地址"));
+    address_->setPlaceholderText(tr("对方设备代码、地址或主机名"));
     address_->setClearButtonEnabled(true);
     connect_ = button(tr("连接"), "connect", "primary");
     search->addWidget(searchIcon_);
@@ -569,18 +569,18 @@ QWidget *MainWindow::buildHome() {
     number->setContentsMargins(0, 0, 0, 0);
     number->setSpacing(kLocalNumberSpacing);
     copyNumber_ = iconButton({}, "copyNumber", "", "copy");
-    copyNumber_->setAccessibleDescription(tr("本机号码，点一下复制"));
-    copyNumber_->setToolTip(tr("复制号码"));
+    copyNumber_->setAccessibleDescription(tr("本机设备代码，点一下复制"));
+    copyNumber_->setToolTip(tr("复制设备代码"));
     localPassword_ = label({}, "localPassword");
     localPassword_->setWordWrap(false);
-    localPassword_->setAccessibleDescription(tr("连接密码"));
-    localPassword_->setToolTip(tr("连接密码"));
+    localPassword_->setAccessibleDescription(tr("临时密码"));
+    localPassword_->setToolTip(tr("临时密码"));
     showPassword_ = iconButton({}, "showPassword", "", "eye");
     showPassword_->setCheckable(true);
-    showPassword_->setAccessibleName(tr("显示连接密码"));
+    showPassword_->setAccessibleName(tr("显示临时密码"));
     showPassword_->setToolTip(showPassword_->accessibleName());
     newPassword_ = iconButton({}, "newPassword", "", "refresh");
-    newPassword_->setAccessibleName(tr("换一个连接密码"));
+    newPassword_->setAccessibleName(tr("换一个临时密码"));
     newPassword_->setToolTip(newPassword_->accessibleName());
     number->addWidget(copyNumber_);
     number->addSpacing(kLocalPasswordGap);
@@ -592,7 +592,7 @@ QWidget *MainWindow::buildHome() {
     localNumber_->hide();
     connect(copyNumber_, &QPushButton::clicked, this, [this] {
         QGuiApplication::clipboard()->setText(copyNumber_->property("share").toString());
-        message(hostPassword_.isEmpty() ? tr("号码已复制") : tr("号码和密码已复制"));
+        message(hostPassword_.isEmpty() ? tr("设备代码已复制") : tr("设备代码和密码已复制"));
     });
     connect(showPassword_, &QPushButton::toggled, this, [this] { showLocal(); });
     connect(newPassword_, &QPushButton::clicked, this, [this] { host_.send(QStringLiteral("password new")); });
@@ -694,7 +694,7 @@ QWidget *MainWindow::buildHost() {
     hostControl_->setObjectName("hostControl");
     hostControl_->setChecked(options_.hostControl);
     form->addWidget(hostControl_);
-    numberHost_ = new ToggleSwitch(tr("允许用本机号码连接"));
+    numberHost_ = new ToggleSwitch(tr("允许用设备代码连接"));
     numberHost_->setObjectName("numberHost");
     numberHost_->setChecked(options_.numberHost);
     form->addWidget(numberHost_);
@@ -1279,7 +1279,7 @@ void MainWindow::connectToAddress(const QString &address, const QString &totp) {
     const int numbered = parseNumber(address, target.number);
     if (numbered < 0) {
         // 纯数字不往下当地址认：QUrl 会把它当成一个整数写的 IPv4 地址
-        message(tr("号码是 9 位数字，例如 123 456 789"));
+        message(tr("设备代码是 9 位数字，例如 123 456 789"));
         address_->setFocus();
         return;
     }
@@ -1342,7 +1342,7 @@ QString MainWindow::askPassword(const QString &title, bool again) {
     }
     auto *code = new QLineEdit;
     code->setObjectName("passwordCode");
-    code->setAccessibleName(tr("对方的连接密码"));
+    code->setAccessibleName(tr("临时密码或固定密码"));
     code->setPlaceholderText(code->accessibleName());
     // 默认遮着，同连接页上本机的密码；遮着时复制、拖出照 QLineEdit::Password 的默认（不让）
     code->setEchoMode(QLineEdit::Password);
@@ -1351,7 +1351,7 @@ QString MainWindow::askPassword(const QString &title, bool again) {
     reveal->setCheckable(true);
     reveal->setIcon(lineIcon("eye", palette().color(QPalette::WindowText), {}, palette().color(QPalette::Disabled, QPalette::WindowText)));
     reveal->setIconSize(QSize(kButtonIcon, kButtonIcon));
-    reveal->setAccessibleName(tr("显示连接密码"));
+    reveal->setAccessibleName(tr("显示密码"));
     reveal->setToolTip(reveal->accessibleName());
     connect(reveal, &QPushButton::toggled, code, [code](bool shown) { code->setEchoMode(shown ? QLineEdit::Normal : QLineEdit::Password); });
     layout->addWidget(code, 1, 0);
@@ -1407,14 +1407,14 @@ void MainWindow::showLocal() {
     localAddress_->setVisible(!numbered);
     localNumber_->setVisible(numbered);
     copyNumber_->setText(groupDigits(hostNumber_));
-    QString tip = password ? tr("复制号码和密码") : tr("复制号码");
+    QString tip = password ? tr("复制设备代码和密码") : tr("复制设备代码");
     if (hostOffline_) {
-        tip = tr("没连上信令服务器，别人暂时用不了本机号码");
+        tip = tr("没连上信令服务器，别人暂时用不了本机的设备代码");
     }
     copyNumber_->setToolTip(tip);
     // 点号码复制出去的文字：开着连接密码就连密码一起，对方把这一句整个贴进地址栏就能连（parseNumberTarget）
     copyNumber_->setProperty(
-        "share", password ? tr("号码 %1，密码 %2").arg(groupDigits(hostNumber_), groupDigits(hostPassword_)) : hostNumber_);
+        "share", password ? tr("设备代码 %1，密码 %2").arg(groupDigits(hostNumber_), groupDigits(hostPassword_)) : hostNumber_);
     if (copyNumber_->property("offline").toBool() != hostOffline_) {
         copyNumber_->setProperty("offline", hostOffline_);
         copyNumber_->style()->unpolish(copyNumber_);
@@ -1573,7 +1573,7 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         hostNumber_ = message.value("id");
         const bool offline = message.value("online") == "0";
         if (offline && !hostOffline_) {
-            this->message(tr("没连上信令服务器，别人暂时用不了本机号码"));
+            this->message(tr("没连上信令服务器，别人暂时用不了本机的设备代码"));
         }
         hostOffline_ = offline;
         showLocal();
@@ -1666,7 +1666,7 @@ void MainWindow::offerService() {
     }
     settings_.setValue("service/offered", true);
     if (confirm(this, tr("系统服务"),
-                tr("装成系统服务？关掉远程桌面以后、锁屏、登录界面、重启后没人登录时都能连进来。要管理员授权一次，本机号码会换成服务的号码。"),
+                tr("装成系统服务？关掉远程桌面以后、锁屏、登录界面、重启后没人登录时都能连进来。要管理员授权一次，本机的设备代码会换成服务的设备代码。"),
                 tr("安装"))) {
         installService();
     }
@@ -1677,7 +1677,7 @@ void MainWindow::installService() {
     const std::optional<QStringList> arguments =
         serviceHostArguments(options_, programData.isEmpty() ? QString() : QDir(programData).filePath(QStringLiteral("AshDesk")));
     if (!arguments) {
-        message(tr("系统服务读不到你账户里存的共享密钥和二次验证密钥：改用号码连接或密钥文件、关掉二次验证后再装"));
+        message(tr("系统服务读不到你账户里存的共享密钥和二次验证密钥：改用设备代码连接或密钥文件、关掉二次验证后再装"));
         return;
     }
     // 自己起的主机占着端口和号码：先停，hostFinished 里接着装
@@ -1800,7 +1800,7 @@ void MainWindow::listSessionPermissions() {
 void MainWindow::trustPeer() {
     // 确认框转着自己的事件循环，开着的时候会话可能换了人（新的 phase 行照常进来）：先记下弹框这一刻的设备号
     const QString device = hostTrustDevice_;
-    if (confirm(this, tr("信任这台设备"), tr("信任 %1？以后它按号码连接本机不用输密码，可以在设备页吊销。").arg(hostPeerName_),
+    if (confirm(this, tr("信任这台设备"), tr("信任 %1？以后它按设备代码连接本机不用输密码，可以在设备页吊销。").arg(hostPeerName_),
                 tr("信任"))) {
         host_.send(QStringLiteral("trust ") + device);
     }
@@ -1836,9 +1836,9 @@ void MainWindow::fixedReported(const CoreMessage &fixed) {
     } else if (error == "off") {
         // 这个主机根本没有连接密码：行里的 set 说明不了什么，这一行收起来，和没报过一样
         hostFixed_.reset();
-        message(tr("这个主机没开连接密码，用不了固定密码"));
+        message(tr("这个主机没开密码连接，用不了固定密码"));
     } else if (error == "renumbered") {
-        message(tr("本机换了号码，原来的固定密码作废了，请重新设置"));
+        message(tr("本机换了设备代码，原来的固定密码作废了，请重新设置"));
     } else if (!error.isEmpty()) {
         message(tr("固定密码没有改成（%1）").arg(error));
     } else if (asked) {
@@ -1857,7 +1857,7 @@ void MainWindow::tempReported(const CoreMessage &temp) {
     if (error == "off") {
         // 同固定密码：这个主机没有连接密码，行里的两个值是默认的，不是它的设置
         hostTempOn_.reset();
-        message(tr("这个主机没开连接密码，用不了临时密码"));
+        message(tr("这个主机没开密码连接，用不了临时密码"));
     } else if (error == "store") {
         message(tr("临时密码的设置没能保存，原因见被控端的日志"));
     } else if (!error.isEmpty()) {
@@ -1874,7 +1874,7 @@ void MainWindow::showTemp() {
     const bool on = hostTempOn_.value_or(false);
     // 同固定密码那一行：主机在跑并且开着连接密码才会报（@ui temp），没报过就没处改
     const QString tip = known          ? QString()
-                        : host_.busy() ? tr("这个主机没开连接密码，用不了临时密码")
+                        : host_.busy() ? tr("这个主机没开密码连接，用不了临时密码")
                                        : tr("主机在运行时才能设置临时密码");
     // setChecked 不发 clicked：照主机报的摆开关，不会又发一遍命令
     tempPassword_->setChecked(on);
@@ -1888,7 +1888,7 @@ void MainWindow::showTemp() {
 QString MainWindow::passwordsOffNotice() const {
     const bool tempOff = hostTempOn_.has_value() && !*hostTempOn_;
     const bool fixedOff = hostFixed_.has_value() && !*hostFixed_;
-    return tempOff && fixedOff ? tr("临时密码关着，也没设固定密码：现在只有信任过的设备能用号码连进来") : QString();
+    return tempOff && fixedOff ? tr("临时密码关着，也没设固定密码：现在只有信任过的设备能用设备代码连进来") : QString();
 }
 
 void MainWindow::showFixed() {
@@ -1896,7 +1896,7 @@ void MainWindow::showFixed() {
     const bool set = hostFixed_.value_or(false);
     // 主机在跑并且开着连接密码才会报固定密码设没设（@ui fixed）；没报过就没处设
     const QString tip = known          ? QString()
-                        : host_.busy() ? tr("这个主机没开连接密码，用不了固定密码")
+                        : host_.busy() ? tr("这个主机没开密码连接，用不了固定密码")
                                        : tr("主机在运行时才能设置固定密码");
     fixedState_->setText(!known ? QString() : set ? tr("已设置") : tr("未设置"));
     fixedPassword_->setEnabled(known);
@@ -2059,7 +2059,7 @@ void MainWindow::transferIdentity(bool out) {
         return;
     }
     if (!out && QMessageBox::question(this, tr("导入身份"),
-                                      tr("导入以后这台电脑用导进来的号码、设备和密钥，原来的改名留底。两台电脑别同时用这份身份：同一个号码会在信令上互相抢。继续？")) !=
+                                      tr("导入以后这台电脑用导进来的设备代码、设备和密钥，原来的改名留底。两台电脑别同时用这份身份：同一个设备代码会在信令上互相抢。继续？")) !=
                     QMessageBox::Yes) {
         return;
     }
@@ -2078,7 +2078,7 @@ void MainWindow::transferIdentity(bool out) {
         [this, out, result](int) {
             const QString why = result->value("text");
             if (result->value("ok") == "1") {
-                message(out ? tr("身份已导出（%1 个文件）。拿到这个文件和口令的人就能用这台电脑的号码和设备，收好").arg(result->value("n"))
+                message(out ? tr("身份已导出（%1 个文件）。拿到这个文件和口令的人就能用这台电脑的设备代码和设备，收好").arg(result->value("n"))
                             : tr("身份已导入（%1 个文件），原来的改名留底").arg(result->value("n")));
             } else {
                 message((out ? tr("身份没能导出：%1") : tr("身份没能导入：%1")).arg(why.isEmpty() ? tr("核心没起来") : why));

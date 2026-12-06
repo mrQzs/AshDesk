@@ -150,9 +150,10 @@ endforeach()
 qt_add_resources(ashdesk_widgets "ashdesk_icons" PREFIX "/ashdesk" BASE ui/icons
   FILES ui/icons/chevron-up.svg ui/icons/chevron-down.svg ${ASHDESK_APP_ICON_PNGS})
 # 界面源文字是中文。translations/*.ts 用 lupdate 更新（cmake --build <dir> --target update_translations），
-# 再补译文；.qm 由构建生成并嵌进资源 :/i18n，不入库
+# 再补译文；.qm 由构建生成并嵌进资源 :/i18n，不入库。不留删掉的源文（-no-obsolete），
+# 不记源码行号（-locations none：改别处的代码不会连带改 .ts，几条分支同时改文案也不冲突）
 qt_add_translations(TARGETS ashdesk_widgets TS_FILES translations/ashdesk_en.ts RESOURCE_PREFIX /i18n
-  LUPDATE_OPTIONS -source-language zh_CN)
+  LUPDATE_OPTIONS -source-language zh_CN -no-obsolete -locations none)
 target_compile_options(ashdesk_widgets PRIVATE ${ASHDESK_WARN})
 add_executable(ashdesk WIN32 MACOSX_BUNDLE ui/main.cpp)
 target_include_directories(ashdesk PRIVATE ${PROJECT_BINARY_DIR}/version)   # main.cpp 要版本号
