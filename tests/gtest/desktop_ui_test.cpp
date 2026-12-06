@@ -1317,6 +1317,23 @@ TEST(DesktopStatus, SessionAndHostPagesShowWhatTheCoreReports) {
     window.close();
 }
 
+// 连上以后会话结束了（对方电脑上断开、另一台设备接管、坏数据太多）：核心报 error=14、退出码 3。
+// 照核心的原话显示，不加“连接失败：”（别的原因照旧加，见 DesktopTotp）
+TEST(DesktopStatus, SessionEndedAfterConnectingIsNotShownAsAConnectionFailure) {
+    const FakeCores cores;
+    cores.write("ended.txt", QStringLiteral("@ui error=14 text=对方电脑上断开了这次会话\n").toUtf8());
+    cores.storeKey();                            // 按地址连走共享密钥
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *status = control<QLabel>(window, "clientStatus");
+    control<QLineEdit>(window, "address")->setText("192.0.2.9:44100");
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return status->text() == QStringLiteral("对方电脑上断开了这次会话"); })) << status->text().toStdString();
+    EXPECT_FALSE(control<ashdesk::CoreProcess>(window, "clientCore")->busy());
+    window.close();
+}
+
 // 借鉴设计 A2：装了系统服务时界面不自己起主机，接到服务的 \\.\pipe\<服务名>.ui 上。这里用 QLocalServer 扮服务
 TEST(DesktopService, HostRunByTheServiceIsShownAndDrivenThroughItsPipe) {
 #ifndef Q_OS_WIN
