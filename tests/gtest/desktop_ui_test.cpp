@@ -3045,6 +3045,25 @@ TEST(DesktopProcess, StartupFailureDoesNotLeaveABusySession) {
     EXPECT_TRUE(process.status().contains("23"));
 }
 
+// 核心还在跑时被销毁（关窗口时「最近」的探测还没回来）：QProcess 析构时杀掉核心、还会发 finished，
+// 那时 CoreProcess 别的成员已经析构了，不再处理、不再往外报
+TEST(DesktopProcess, DestroyedWhileTheCoreRunsReportsNothingMore) {
+    QString output;
+    bool launched = false;
+    int reports = 0;
+    {
+        ashdesk::CoreProcess process;
+        QObject::connect(&process, &ashdesk::CoreProcess::output, &process, [&](const QString &text) { output += text; });
+        QObject::connect(&process, &ashdesk::CoreProcess::launched, &process, [&] { launched = true; });
+        ASSERT_TRUE(process.start(QCoreApplication::applicationFilePath(), {"--process-fixture"}));
+        ASSERT_TRUE(waitUntil([&] { return launched && output.contains("ready"); }));
+        QObject::connect(&process, &ashdesk::CoreProcess::changed, &process, [&] { ++reports; });
+        QObject::connect(&process, &ashdesk::CoreProcess::output, &process, [&] { ++reports; });
+        QObject::connect(&process, &ashdesk::CoreProcess::finished, &process, [&] { ++reports; });
+    }
+    EXPECT_EQ(reports, 0);
+}
+
 TEST(DesktopStatus, ControlLinesAreUnescapedAndKeptOutOfTheLogAcrossChunkBoundaries) {
     ashdesk::CoreProcess process;
     QStringList events;
