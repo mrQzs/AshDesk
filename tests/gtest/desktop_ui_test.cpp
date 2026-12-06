@@ -3142,6 +3142,25 @@ TEST(DesktopProcess, DestroyedWhileTheCoreRunsReportsNothingMore) {
     EXPECT_EQ(reports, 0);
 }
 
+// 接着系统服务时被销毁（窗口没经过 closeEvent 就没了）：QLocalSocket 析构时断开管道还会发 disconnected，
+// 那时 CoreProcess 别的成员已经析构了，不再处理、不再往外报。QLocalServer 扮服务
+TEST(DesktopProcess, DestroyedWhileAttachedToTheServiceReportsNothingMore) {
+#ifndef Q_OS_WIN
+    GTEST_SKIP() << "The system service exists only on Windows";
+#endif
+    const QString service = QStringLiteral("AshDeskSvcGone%1").arg(QCoreApplication::applicationPid());
+    QLocalServer server;
+    ASSERT_TRUE(server.listen(service + ".ui"));
+    int reports = 0;
+    {
+        ashdesk::CoreProcess process;
+        ASSERT_TRUE(process.attach(service));
+        QObject::connect(&process, &ashdesk::CoreProcess::changed, &process, [&] { ++reports; });
+        QObject::connect(&process, &ashdesk::CoreProcess::finished, &process, [&] { ++reports; });
+    }
+    EXPECT_EQ(reports, 0);
+}
+
 TEST(DesktopStatus, ControlLinesAreUnescapedAndKeptOutOfTheLogAcrossChunkBoundaries) {
     ashdesk::CoreProcess process;
     QStringList events;

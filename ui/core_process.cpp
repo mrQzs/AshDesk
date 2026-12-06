@@ -74,9 +74,13 @@ CoreProcess::CoreProcess(QObject *parent) : QObject(parent), status_(tr("未启�
     connect(&service_, &QLocalSocket::disconnected, this, [this] { detach(tr("系统服务断开了"), -1); });
 }
 
-// 核心还在跑就被销毁（关窗口时「最近」的探测还没回来）：QProcess 析构时杀掉它、等它退出，还会发 finished，
-// 那时这里别的成员已经析构了，槽里碰不得：先断开
-CoreProcess::~CoreProcess() { process_.disconnect(this); }
+// 核心还在跑、还接着服务就被销毁（关窗口时「最近」的探测还没回来；窗口没经过 closeEvent 就没了）：QProcess 析构时
+// 杀掉核心、等它退出，还会发 finished；QLocalSocket 析构时断开管道，还会发 disconnected。那时这里别的成员已经析构了，
+// 槽里碰不得：先断开
+CoreProcess::~CoreProcess() {
+    process_.disconnect(this);
+    service_.disconnect(this);
+}
 
 bool CoreProcess::attach(const QString &serviceName) {
 #ifdef Q_OS_WIN
