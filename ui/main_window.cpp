@@ -1943,7 +1943,7 @@ void MainWindow::cancelConnecting() {
     userCancelled_ = true;
     // 状态栏不再停在取消前的那一步：核心退出以前说“正在停止”
     clientPhase_.clear();
-    client_.stop();
+    client_.stopWithin(kCancelGrace);
 }
 
 void MainWindow::rememberPending() {

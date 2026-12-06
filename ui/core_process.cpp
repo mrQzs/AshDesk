@@ -44,6 +44,9 @@ static QString unescape(QStringView value) {
 
 CoreProcess::CoreProcess(QObject *parent) : QObject(parent), status_(tr("未启动")) {
     process_.setProcessChannelMode(QProcess::MergedChannels);
+    // stopWithin 的强行终止。进程一结束（没能启动、退出了）就停掉，不然会杀到接着起的下一个
+    killTimer_.setSingleShot(true);
+    connect(&killTimer_, &QTimer::timeout, this, [this] { process_.kill(); });
     connect(&process_, &QProcess::started, this, [this] {
         if (stopping_) stop();
         else {
@@ -54,10 +57,12 @@ CoreProcess::CoreProcess(QObject *parent) : QObject(parent), status_(tr("未启�
     connect(&process_, &QProcess::readyReadStandardOutput, this, [this] { consume(process_.readAllStandardOutput()); });
     connect(&process_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart) return;
+        killTimer_.stop();
         setStatus(tr("无法启动：") + process_.errorString());
         emit finished(-1);
     });
     connect(&process_, &QProcess::finished, this, [this](int code, QProcess::ExitStatus exitStatus) {
+        killTimer_.stop();
         consume(process_.readAllStandardOutput());
         if (!pending_.isEmpty()) emit output(std::exchange(pending_, {}));
         const bool normal = exitStatus == QProcess::NormalExit;
@@ -177,6 +182,11 @@ void CoreProcess::stop() {
         process_.write("stop\n");
         process_.closeWriteChannel();
     }
+}
+
+void CoreProcess::stopWithin(std::chrono::milliseconds timeout) {
+    stop();
+    if (process_.state() != QProcess::NotRunning) killTimer_.start(timeout);
 }
 
 void CoreProcess::send(const QString &command) {
