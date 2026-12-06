@@ -5,6 +5,7 @@
 //         打印 probe.txt 里 addr= 是其中之一的行（没有 addr= 的行照打）后退出，有 probe.hold 时先等它被删掉；
 //         --device-perm / --revoke：直接退出；
 //   客户端（带 --host）：先报 handshake；有 totp.txt 而 --totp 的值和它不同时报 error=5、退出码 3；
+//         有 reject.txt 时照它报（没连上的原因，比如对方不再信任这台设备的 error=2）、退出码 3；
 //         有 hold.txt 时就停在这里等命令（后面的阶段由测试自己喂）；否则报 stream
 //         （带 --socks5 / --forward 时先照 fwd.txt 报本机转发入口开没开起来）；
 //         有 ended.txt 时接着照它报（会话中途结束的那一行 @ui error=14）、退出码 3，没有就等命令；
@@ -15,7 +16,8 @@
 //         没给密码、对方也不记得：真客户端这时先问信令服务（password_precheck），不报阶段，以退出码 3 结束。
 //         信令服务怎么答由 presence.txt 安排（照真客户端的原话写那一行 @ui error=…），没安排就是“收密码”：error=30；
 //         之后报 lookup；offline 报 error=26；revoked 而没给密码报 error=29；给了密码、对方不记得、
-//         有 password.txt 而密码和它不同报 error=20（有 wrong.txt 就改报它里面的那一行），都是退出码 3；否则报 stream 后等命令；
+//         有 password.txt 而密码和它不同报 error=20（有 wrong.txt 就改报它里面的那一行），密码过了、有 totp.txt 而 --totp 的值
+//         和它不同报 error=5，都是退出码 3；否则报 stream，有 ended.txt 时接着照它报、退出码 3，没有就等命令；
 //   主机：带 --capture idd 时报 need driver=vdisplay 后以 1 退出（真主机打不开虚拟屏驱动时就是这样，见 proto/host/host_vd.c）；
 //         工作目录里有 noscreen.txt 时报 need screen=1 后以 1 退出（真主机在采不到屏幕的会话里就是这样，见 proto/host/host_capture.c）；
 //         否则报 listening，带 --pair / --pair-temp 时再报配对码，带 --number / --password 时报号码 / 连接密码
@@ -205,7 +207,14 @@ int connectByNumber(int argc, char **argv) {
         reply("wrong.txt", "@ui error=20 text=wrong\\spassword");
         return 3;
     }
+    std::string code;
+    std::ifstream("totp.txt") >> code;
+    if (!code.empty() && valueOf(argc, argv, "--totp") != code) {
+        line("@ui error=5 text=totp\\srequired");
+        return 3;
+    }
     line("@ui phase=stream path=relay secure=1 reconnects=0");
+    if (printLines("ended.txt", "@ui ") > 0) return 3;
     return serve();
 }
 
@@ -248,6 +257,7 @@ int run(int argc, char **argv) {
             line("@ui error=5 text=totp\\srequired");
             return 3;
         }
+        if (printLines("reject.txt", "@ui ") > 0) return 3;
         if (std::ifstream("hold.txt").good()) {
             return serve();
         }

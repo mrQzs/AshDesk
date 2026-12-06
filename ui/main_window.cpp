@@ -25,7 +25,6 @@
 #include <QFontDatabase>
 #include <QFormLayout>
 #include <QGraphicsDropShadowEffect>
-#include <QGridLayout>
 #include <QHeaderView>
 #include <QHostInfo>
 #include <QInputDialog>
@@ -40,7 +39,6 @@
 #include <QPainter>
 #include <QProcess>
 #include <QPushButton>
-#include <QRegularExpressionValidator>
 #include <QResizeEvent>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -63,6 +61,7 @@
 #include <algorithm>
 #include <memory>
 #include <utility>
+#include <variant>
 
 namespace ashdesk {
 namespace {
@@ -264,6 +263,50 @@ QString clientPhaseText(const QString &phase, const QString &path) {
 constexpr QLatin1String kConnectPhases[] = {QLatin1String("lookup"),    QLatin1String("handshake"), QLatin1String("accept"),
                                             QLatin1String("negotiate"), QLatin1String("configure"), QLatin1String("stream")};
 
+// 「输入密码」浮层上那一行原因（文案表 DS-04）；头一回要密码（Needed）不写
+constexpr std::pair<PasswordReason, const char *> kPasswordNotes[] = {
+    {PasswordReason::Wrong, QT_TRANSLATE_NOOP("ashdesk", "密码不对")},
+    {PasswordReason::Replaced, QT_TRANSLATE_NOOP("ashdesk", "错太多次，对方已换了临时密码")},
+    {PasswordReason::Spent, QT_TRANSLATE_NOOP("ashdesk", "这个临时密码只能用一次，已经失效")},
+    {PasswordReason::Untrusted, QT_TRANSLATE_NOOP("ashdesk", "对方不再信任这台设备，请输入密码")},
+    {PasswordReason::Format, QT_TRANSLATE_NOOP("ashdesk", "密码格式不对")},
+    {PasswordReason::KindOff, QT_TRANSLATE_NOOP("ashdesk", "对方没开这种密码，换另一种试试")},
+    {PasswordReason::CodeNeeded, QT_TRANSLATE_NOOP("ashdesk", "对方开了二次验证，请输入动态码")},
+    {PasswordReason::CodeWrong, QT_TRANSLATE_NOOP("ashdesk", "动态码不对")}};
+
+// 「连接失败」浮层（设计稿 MainConnectFailed.dc.html、文案表 DS-04）：warn 是琥珀色，不然是红色；retry 给「重试」，
+// diagnose 给「去诊断」，都不给的只有「关闭」。要等一会儿的那句按要等几秒现写
+struct Failure {
+    FailureReason reason;
+    const char *title;
+    const char *body;
+    bool warn, retry, diagnose;
+};
+constexpr Failure kFailures[] = {
+    {FailureReason::OnlyTrusted, QT_TRANSLATE_NOOP("ashdesk", "对方只接受已信任的设备"),
+     QT_TRANSLATE_NOOP("ashdesk", "对方没开临时密码和固定密码，只有已信任的设备能连。"), true, false, false},
+    {FailureReason::RateLimited, QT_TRANSLATE_NOOP("ashdesk", "要等一会儿再试"), nullptr, true, false, false},
+    {FailureReason::Rejected, QT_TRANSLATE_NOOP("ashdesk", "对方拒绝了"), QT_TRANSLATE_NOOP("ashdesk", "对方点了拒绝，或者没有及时确认。"),
+     true, false, false},
+    {FailureReason::Offline, QT_TRANSLATE_NOOP("ashdesk", "找不到对方"), QT_TRANSLATE_NOOP("ashdesk", "对方不在线，或者设备代码不对。"),
+     true, false, false},
+    {FailureReason::AddressSilent, QT_TRANSLATE_NOOP("ashdesk", "这个地址没有回应"),
+     QT_TRANSLATE_NOOP("ashdesk", "检查地址和端口，或者确认对方开着 AshDesk。"), true, false, false},
+    {FailureReason::SignalSilent, QT_TRANSLATE_NOOP("ashdesk", "信令服务器没回应"), QT_TRANSLATE_NOOP("ashdesk", "可能是网络问题，稍后重试。"),
+     false, true, false},
+    {FailureReason::PeerSilent, QT_TRANSLATE_NOOP("ashdesk", "对方没回应"), QT_TRANSLATE_NOOP("ashdesk", "可能是网络问题，稍后重试。"),
+     false, true, false},
+    {FailureReason::Handshake, QT_TRANSLATE_NOOP("ashdesk", "加密握手没有完成"), QT_TRANSLATE_NOOP("ashdesk", "握手失败或验证出错。"),
+     false, true, false},
+    {FailureReason::Display, QT_TRANSLATE_NOOP("ashdesk", "本机没法显示画面"),
+     QT_TRANSLATE_NOOP("ashdesk", "解码或显示出错，诊断里能看到原因。"), false, false, true}};
+
+// 用过的密码、动态码：字先写成 0 再清掉。同一份数据还有别处在用时 fill 只写得到自己这份
+void wipe(QString &secret) {
+    secret.fill(QChar(0));
+    secret.clear();
+}
+
 // 主导航的五页，侧栏上从上到下
 enum Page { kHomePage, kDevicesPage, kBasicSettingsPage, kAdvancedSettingsPage, kAccountPage };
 
@@ -286,16 +329,50 @@ constexpr int kHistoryEdge = 8;               // 历史浮层离窗口边上至�
 constexpr int kOptionRowHeight = 40;          // 远程控制卡片里「线路」「仅查看」这两行的最小高度（.opt-row）
 constexpr int kDialogWidth = 440;             // 浮层的宽，不算玻璃的阴影边距（glass.css 的 .dlg）
 constexpr int kStepHeight = 38;               // 连接中浮层每一步的最小高度（.step-v）
-constexpr int kExitRejected = 3;              // 客户端核心的退出码：连接被明确拒绝，要人改了再连
+constexpr int kLongestWaitInSeconds = 120;    // 试得太频繁时要等的超过 2 分钟就按分钟说（MainConnectFailed.dc.html）
+constexpr int kRateLimited = 23;              // 客户端核心报的原因：试得太频繁，要等一会儿（带 wait=秒）
 constexpr int kSessionEnded = 14;             // 连上过、会话结束了（对方断开、另一台设备接管、坏数据太多）：不是“连接失败”
-// 客户端按号码连没连上的原因（proto/client/client_session.c 的 PWE_*）里，问到密码就能再连的几种
-constexpr int kPasswordWrong = 20;            // 密码不对
-constexpr int kPasswordReplaced = 22;         // 错太多次，对方已经换了密码
-constexpr int kPasswordSpent = 25;            // 连上以后断了，密码只管一次
-constexpr int kPasswordForgotten = 29;        // 对方不再信任这台设备：记住的密钥被吊销了
-constexpr int kPasswordNeeded = 30;           // 没给密码，对方也没记住这台设备
-constexpr int kPasswordFormat = 31;           // 密码的格式不对
-constexpr int kPasswordKindOff = 32;          // 对方没开这一种密码（关了临时密码，或没设固定密码），另一种也许能用
+constexpr int kPasswordSpent = 25;            // 一次性的临时密码连上以后断了线、已经失效：连上过也还要再问密码
+
+// 遮罩正中的一张浮层（glass.css 的 .dlg）：440 宽，四边留白同设计稿，各块之间隔 16。先藏着，showSheet 时才露出来
+GlassPanel *addSheet(QWidget *overlay, const QString &name) {
+    auto *sheet = new GlassPanel(GlassRole::Popup, 22);
+    sheet->setObjectName(name);
+    const QMargins shadow = sheet->contentsMargins();
+    sheet->setFixedWidth(kDialogWidth + shadow.left() + shadow.right());
+    sheet->hide();
+    static_cast<QVBoxLayout *>(overlay->layout())->addWidget(sheet, 0, Qt::AlignCenter);
+    auto *layout = new QVBoxLayout(sheet);
+    layout->setContentsMargins(22, 20, 22, 20);
+    layout->setSpacing(16);
+    return sheet;
+}
+
+// 浮层头上（.dlg-head）：40×40 的圆角图标块，右边是标题，下面一行小字
+struct SheetHead {
+    QWidget *badge;
+    IconView *icon;
+    QLabel *title;
+    QLabel *detail;
+};
+SheetHead addSheetHead(QWidget *sheet) {
+    const SheetHead head{new QWidget, new IconView(20), label({}, "dialogTitle"), label({}, "dialogDetail")};
+    head.badge->setObjectName("dialogIcon");
+    head.badge->setFixedSize(40, 40);
+    auto *badgeLayout = new QVBoxLayout(head.badge);
+    badgeLayout->setContentsMargins(0, 0, 0, 0);
+    badgeLayout->addWidget(head.icon, 0, Qt::AlignCenter);
+    auto *row = new QHBoxLayout;
+    row->setSpacing(12);
+    row->addWidget(head.badge);
+    auto *names = new QVBoxLayout;
+    names->setSpacing(0);
+    names->addWidget(head.title);
+    names->addWidget(head.detail);
+    row->addLayout(names, 1);
+    static_cast<QVBoxLayout *>(sheet->layout())->addLayout(row);
+    return head;
+}
 
 // “最近”列表里在线的主机：图标右下角叠一个圆点（绿 = 在线，琥珀 = 正在被控），白边让它在深浅底上都分得清
 QIcon dotted(const QIcon &base, const QSize &size, const QColor &color, qreal ratio) {
@@ -405,6 +482,21 @@ QLabel#dialogDetail, QLabel#stepNote { color: @muted; font-size: 12px; }
 QLabel#stepText { color: @muted; }
 QLabel#stepText[step=done] { color: @text; }
 QLabel#stepText[step=active] { color: @text; font-weight: 600; }
+QWidget#dialogIcon[tone=warn] { background: @warnSoft; }
+QWidget#dialogIcon[tone=error] { background: @dangerSoft; }
+QFrame#passwordReason { background: @warnNote; border-radius: 10px; }
+QLabel#passwordReasonText { color: @warnText; font-size: 13px; font-weight: 500; }
+QLabel#fieldLabel { color: @muted; font-size: 13px; }
+QLabel#codeLabel, QLabel#codeHint { color: @muted; font-size: 12px; }
+QLineEdit#passwordEdit { background: @content; border-radius: 10px; padding: 0 44px 0 12px; min-height: 40px; max-height: 40px; }
+QLineEdit#passwordEdit:focus, QLineEdit#passwordEdit[invalid=true] { padding: 0 43px 0 11px; }
+QLineEdit#passwordEdit[invalid=true] { border: 2px solid @danger; }
+QPushButton#togglePasswordEcho { background: transparent; border: 0; border-radius: 9px; padding: 0; min-width: 32px; max-width: 32px; min-height: 32px; max-height: 32px; }
+QPushButton#togglePasswordEcho:hover { background: @hover; }
+QPushButton#togglePasswordEcho[focusVisible=true] { border: 2px solid @ring; min-width: 28px; max-width: 28px; min-height: 28px; max-height: 28px; }
+QLineEdit[role=digit] { background: @content; border-radius: 10px; padding: 0; font-size: 22px; font-weight: 600; }
+QLineEdit[role=digit]:focus { padding: 0; }
+QLineEdit[role=digit][invalid=true] { border-color: @danger; }
 QComboBox QAbstractItemView { background: @field; border: 1px solid @strong; selection-background-color: @selected; selection-color: @text; }
 QListWidget#recent, QTableWidget#devices { background: transparent; border: 0; }
 QListWidget#recent::item { padding: 8px 6px; border-radius: 10px; }
@@ -529,6 +621,8 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     body->addLayout(column, 1);
     setCentralWidget(surface_);
     buildConnecting();
+    buildPasswordSheet();
+    buildFailureSheet();
 
     connect(group, &QButtonGroup::idClicked, this, &MainWindow::showPage);
     connect(&client_, &CoreProcess::changed, this, &MainWindow::updateProcesses);
@@ -1430,6 +1524,7 @@ void MainWindow::applyTheme() {
     const QColor content = glass ? (dark ? rgba(23, 28, 35, .88) : rgba(255, 255, 255, .86)) : field;
     const QColor ring(dark ? "#6BBCFF" : "#0A74DA");
     const QColor dangerText(dark ? "#FF8A8A" : "#B4232A");
+    const QColor warnText(dark ? "#FFC255" : "#8A5600");
     // 分段按钮选中的那一档：玻璃材质同选中底色，实色材质是实色卡面（glass.css 的 .seg）；点不了的按设计稿淡到 .6
     const QColor segment = glass ? selected : QColor(dark ? "#1E242D" : "#FFFFFF");
     QColor faint = muted;
@@ -1458,7 +1553,9 @@ void MainWindow::applyTheme() {
         {"@accentHover", QColor("#0B67C2")}, {"@accentText", accentText}, {"@buttonHover", buttonHover},
         {"@accentSoft", dark ? rgba(107, 188, 255, .16) : rgba(10, 116, 218, .13)},
         {"@selected", selected}, {"@content", content}, {"@window", window},
-        {"@button", buttonFill}, {"@accent", accent}, {"@dangerText", dangerText}, {"@danger", QColor("#D93036")},
+        {"@button", buttonFill}, {"@accent", accent}, {"@dangerText", dangerText}, {"@dangerSoft", rgba(217, 48, 54, .14)},
+        {"@danger", QColor("#D93036")}, {"@warnText", warnText}, {"@warnSoft", rgba(217, 138, 0, .16)},
+        {"@warnNote", rgba(217, 138, 0, .12)},
         {"@strong", strong}, {"@muted", muted}, {"@hover", hover}, {"@field", field}, {"@text", text}, {"@line", line},
         {"@ring", ring}, {"@solidPop", QColor(dark ? "#1B2129" : "#FFFFFF")}, {"@segment", segment}, {"@faint", faint},
         {"@scrim", dark ? rgba(0, 0, 0, .45) : rgba(14, 18, 23, .26)}};
@@ -1483,6 +1580,12 @@ void MainWindow::applyTheme() {
     historyButton_->setIcon(lineIcon("clock", muted, text));
     addressErrorIcon_->setIcon(lineIcon("alert", dangerText));
     connectingIcon_->setIcon(lineIcon("monitor", accentText));
+    passwordIcon_->setIcon(lineIcon("lock", accentText));
+    revealPassword_->setIcon(lineIcon("eye", muted, text));
+    warnIcon_ = lineIcon("warning", warnText);
+    errorIcon_ = lineIcon("warning", dangerText);
+    passwordNoteIcon_->setIcon(warnIcon_);
+    failureIcon_->setIcon(failureBadge_->property("tone").toString() == QLatin1String("warn") ? warnIcon_ : errorIcon_);
     for (StepSpinner *mark : findChildren<StepSpinner *>()) {
         mark->setLineColor(strong);
     }
@@ -1542,7 +1645,11 @@ void MainWindow::changeEvent(QEvent *event) {
 
 void MainWindow::keyPressEvent(QKeyEvent *event) {
     if (event->matches(QKeySequence::Cancel) && modalOverlay_->isVisible()) {
-        cancelConnecting();
+        if (connectingDialog_->isHidden()) {
+            dismissSheet();
+        } else {
+            cancelConnecting();
+        }
         return;
     }
     QMainWindow::keyPressEvent(event);
@@ -1550,10 +1657,24 @@ void MainWindow::keyPressEvent(QKeyEvent *event) {
 
 bool MainWindow::focusNextPrevChild(bool next) {
     if (!modalOverlay_->isVisible()) return QMainWindow::focusNextPrevChild(next);
-    // 浮层里能接焦点的只有「取消」。焦点多半本来就在它上面、不会动，按了 Tab 也照样亮出焦点环
-    cancelConnect_->setFocus(next ? Qt::TabFocusReason : Qt::BacktabFocusReason);
+    // 只在露着的那张浮层里转：照 Tab 顺序挑出它里面看得见、点得了、Tab 能到的控件
+    QList<QWidget *> stops;
+    for (GlassPanel *sheet : {connectingDialog_, passwordSheet_, failureSheet_}) {
+        if (sheet->isHidden()) continue;
+        for (QWidget *each = sheet->nextInFocusChain(); each != sheet; each = each->nextInFocusChain()) {
+            if (sheet->isAncestorOf(each) && each->isVisible() && each->isEnabled() && (each->focusPolicy() & Qt::TabFocus)) {
+                stops.append(each);
+            }
+        }
+    }
+    if (stops.isEmpty()) return true;
+    // 连接中那张只有「取消」，焦点多半本来就在它上面、不会动：按了 Tab 也照样亮出焦点环
+    const qsizetype at = stops.indexOf(focusWidget());
+    QWidget *target = at < 0 ? (next ? stops.constFirst() : stops.constLast())
+                             : stops[(at + (next ? 1 : stops.size() - 1)) % stops.size()];
+    target->setFocus(next ? Qt::TabFocusReason : Qt::BacktabFocusReason);
     setAttribute(Qt::WA_KeyboardFocusChange);
-    markFocusVisible(cancelConnect_, true);
+    markFocusVisible(target, true);
     return true;
 }
 
@@ -1709,12 +1830,12 @@ void MainWindow::connectToAddress(const QString &address, const QString &totp) {
     if (parseNumberTarget(address, target)) {
         // 对方复制过来的“号码 + 密码”：直接连，地址栏里只留号码，密码不留在屏幕上
         address_->setText(groupDigits(target.number));
-        connectToNumber(target);
+        connectToNumber(target, totp);
         return;
     }
     const int numbered = parseNumber(address, target.number);
     if (numbered > 0) {
-        connectToNumber(target);
+        connectToNumber(target, totp);
         return;
     }
     // 主页地址栏里的先校验过了，走到这里还认不出的是“最近”、设备列表里手改过配置的地址。
@@ -1728,16 +1849,18 @@ void MainWindow::connectToAddress(const QString &address, const QString &totp) {
     if (!authenticationReady() || client_.busy()) return;
     // 没存过共享密钥、也没选密钥文件：按号码认，号码从对方的发现应答拿，要密码就问（docs/CrossDesk借鉴设计.md CD10）
     if (options_.authentication != 1 && !QFileInfo::exists(QDir(dataDirectory_).filePath("psk.dpapi"))) {
-        connectDirect(endpoint, {});
+        connectDirect(endpoint, {}, totp);
         return;
     }
     pendingAddress_ = endpoint.address();
     pendingNumber_.clear();
     pendingDirect_ = {};
+    wipe(lastPassword_);
+    lastCode_ = totp;
     launchClient(clientArguments(endpoint, effectiveClientOptions(), totp));
 }
 
-void MainWindow::connectToNumber(const NumberTarget &target) {
+void MainWindow::connectToNumber(const NumberTarget &target, const QString &totp) {
     if (client_.busy()) {
         return;
     }
@@ -1745,11 +1868,13 @@ void MainWindow::connectToNumber(const NumberTarget &target) {
     pendingNumber_ = target.number;
     pendingDirect_ = {};
     pendingPassword_ = target.password;
+    lastPassword_ = target.password;
+    lastCode_ = totp;
     numberTrial_ = target.password.isEmpty();
-    launchClient(numberArguments(target, effectiveClientOptions()));
+    launchClient(numberArguments(target, effectiveClientOptions(), totp));
 }
 
-void MainWindow::connectDirect(const Endpoint &endpoint, const QString &password) {
+void MainWindow::connectDirect(const Endpoint &endpoint, const QString &password, const QString &totp) {
     if (client_.busy()) {
         return;
     }
@@ -1757,98 +1882,82 @@ void MainWindow::connectDirect(const Endpoint &endpoint, const QString &password
     pendingNumber_.clear();
     pendingDirect_ = endpoint;
     pendingPassword_ = password;
+    lastPassword_ = password;
+    lastCode_ = totp;
     numberTrial_ = password.isEmpty();
-    launchClient(directArguments(endpoint, !password.isEmpty(), effectiveClientOptions()));
+    launchClient(directArguments(endpoint, !password.isEmpty(), effectiveClientOptions(), totp));
 }
 
-QString MainWindow::askPassword(const QString &title, bool again) {
-    QDialog dialog(this);
-    dialog.setObjectName("passwordPrompt");
-    dialog.setWindowTitle(title);
-    dialog.setMinimumWidth(kPasswordPromptWidth);
-    // 两列：密码框和它的“显示”按钮占一行，原因和下面的按钮占满两列
-    auto *layout = new QGridLayout(&dialog);
-    if (again && !clientError_.isEmpty()) {
-        layout->addWidget(label(clientError_, "passwordHint"), 0, 0, 1, 2);
+void MainWindow::connectAgain(const QString &password, const QString &totp) {
+    if (!pendingNumber_.isEmpty()) {
+        connectToNumber({pendingNumber_, password}, totp);
+    } else if (!pendingDirect_.host.isEmpty()) {
+        connectDirect(pendingDirect_, password, totp);
+    } else {
+        connectToAddress(pendingAddress_, totp);
     }
-    auto *code = new QLineEdit;
-    code->setObjectName("passwordCode");
-    code->setAccessibleName(tr("临时密码或固定密码"));
-    code->setPlaceholderText(code->accessibleName());
-    // 默认遮着，同主页上本机的密码；遮着时复制、拖出照 QLineEdit::Password 的默认（不让）
-    code->setEchoMode(QLineEdit::Password);
-    // 不用 iconButton：对话框用完就没了，留在换主题时重画图标的那张表（icons_）里就是野指针。图标照现在的配色画一次
-    auto *reveal = button({}, "showPasswordCode");
-    reveal->setCheckable(true);
-    reveal->setIcon(lineIcon("eye", palette().color(QPalette::WindowText), {}, palette().color(QPalette::Disabled, QPalette::WindowText)));
-    reveal->setIconSize(QSize(kButtonIcon, kButtonIcon));
-    reveal->setAccessibleName(tr("显示密码"));
-    reveal->setToolTip(reveal->accessibleName());
-    connect(reveal, &QPushButton::toggled, code, [code](bool shown) { code->setEchoMode(shown ? QLineEdit::Normal : QLineEdit::Password); });
-    layout->addWidget(code, 1, 0);
-    layout->addWidget(reveal, 1, 1);
-    auto *actions = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    QPushButton *accept = actions->button(QDialogButtonBox::Ok);
-    accept->setText(tr("连接"));
-    accept->setEnabled(false);
-    actions->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
-    layout->addWidget(actions, 2, 0, 1, 2);
-    connect(code, &QLineEdit::textChanged, accept,
-            [accept](const QString &text) { accept->setEnabled(!parsePassword(text).isEmpty()); });
-    connect(actions, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(actions, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    return dialog.exec() == QDialog::Accepted ? parsePassword(code->text()) : QString();
 }
 
 void MainWindow::launchClient(const QStringList &arguments) {
-    if (!client_.start(coreProgram(false), arguments + QStringList{"--log", coreLog("client")})) {
-        pendingPassword_.clear();
-        numberTrial_ = false;
-        message(client_.status());
-        return;
-    }
+    // 上一次的结果先清掉：Windows 上程序没能跑起来时 QProcess 在 start 里当场就报完了，clientFinished 已经走过
     clientLogLines_.clear();
     clientError_.clear();
     clientErrorCode_ = 0;
+    clientErrorWait_ = 0;
     clientExit_ = 0;
+    streamed_ = false;
+    if (!client_.start(coreProgram(false), arguments + QStringList{"--log", coreLog("client")})) {
+        wipe(pendingPassword_);
+        numberTrial_ = false;
+        showStatus();
+        message(client_.status());
+        return;
+    }
     showStatus();
     message({});
-    // Windows 上程序没能跑起来时 QProcess 在 start 里当场就报完了，clientFinished 已经走过
     if (client_.busy()) openConnecting();
+}
+
+void MainWindow::showSheet(GlassPanel *sheet) {
+    // 焦点在要藏起来的那张上时先拿掉：不然 Qt 藏它时把焦点挪去下一个控件，会落到遮罩下面
+    if (QWidget *focus = focusWidget(); focus && modalOverlay_->isAncestorOf(focus)) focus->clearFocus();
+    for (GlassPanel *each : {connectingDialog_, passwordSheet_, failureSheet_}) each->setVisible(each == sheet);
+    if (!modalOverlay_->isHidden()) return;
+    focusBeforeModal_ = focusWidget();
+    modalOverlay_->setGeometry(surface_->rect());
+    modalOverlay_->show();
+    modalOverlay_->raise();
+}
+
+void MainWindow::closeOverlay() {
+    if (modalOverlay_->isHidden()) return;
+    // 先把焦点还回去再收起：焦点还在浮层里时收起，Qt 会把它挪到别处
+    if (focusBeforeModal_ && focusBeforeModal_->isVisible()) focusBeforeModal_->setFocus(Qt::OtherFocusReason);
+    modalOverlay_->hide();
+}
+
+QString MainWindow::pendingName() const {
+    for (const RecentConnection &entry : loadRecent(settings_)) {
+        if (entry.address == pendingAddress_ && !entry.alias.isEmpty()) return entry.alias;
+    }
+    for (int row = 0; row < devices_->rowCount(); ++row) {
+        if (devices_->item(row, 1)->text() == pendingAddress_) return devices_->item(row, 0)->text();
+    }
+    return {};
 }
 
 void MainWindow::buildConnecting() {
     modalOverlay_ = new QWidget(surface_);
     modalOverlay_->setObjectName("modalOverlay");
     modalOverlay_->hide();
-    auto *center = new QVBoxLayout(modalOverlay_);
-    connectingDialog_ = new GlassPanel(GlassRole::Popup, 22);
-    connectingDialog_->setObjectName("connectingDialog");
-    const QMargins shadow = connectingDialog_->contentsMargins();
-    connectingDialog_->setFixedWidth(kDialogWidth + shadow.left() + shadow.right());
-    center->addWidget(connectingDialog_, 0, Qt::AlignCenter);
-    auto *layout = new QVBoxLayout(connectingDialog_);
-    layout->setContentsMargins(22, 20, 22, 20);
-    layout->setSpacing(16);
-    // 头上：浅蓝底的显示器图标，名字，有名字时下面一行是地址（.dlg-head）
-    auto *head = new QHBoxLayout;
-    head->setSpacing(12);
-    auto *badge = new QWidget;
-    badge->setObjectName("dialogIcon");
-    badge->setFixedSize(40, 40);
-    auto *badgeLayout = new QVBoxLayout(badge);
-    badgeLayout->setContentsMargins(0, 0, 0, 0);
-    connectingIcon_ = new IconView(20);
-    badgeLayout->addWidget(connectingIcon_, 0, Qt::AlignCenter);
-    head->addWidget(badge);
-    auto *names = new QVBoxLayout;
-    names->setSpacing(0);
-    connectingTitle_ = label({}, "dialogTitle");
-    connectingTarget_ = label({}, "dialogDetail");
-    names->addWidget(connectingTitle_);
-    names->addWidget(connectingTarget_);
-    head->addLayout(names, 1);
-    layout->addLayout(head);
+    modalOverlay_->setLayout(new QVBoxLayout);
+    connectingDialog_ = addSheet(modalOverlay_, "connectingDialog");
+    auto *layout = static_cast<QVBoxLayout *>(connectingDialog_->layout());
+    // 头上：浅蓝底的显示器图标，名字，有名字时下面一行是地址
+    const SheetHead head = addSheetHead(connectingDialog_);
+    connectingIcon_ = head.icon;
+    connectingTitle_ = head.title;
+    connectingTarget_ = head.detail;
     auto *steps = new QVBoxLayout;
     steps->setSpacing(2);
     for (const QLatin1String phase : kConnectPhases) {
@@ -1883,13 +1992,7 @@ void MainWindow::buildConnecting() {
 
 void MainWindow::openConnecting() {
     // 标题是“最近”里起的别名、设备列表里收藏时起的名字，下面一行写地址；都没有就只写地址
-    QString name;
-    for (const RecentConnection &entry : loadRecent(settings_)) {
-        if (entry.address == pendingAddress_ && !entry.alias.isEmpty()) name = entry.alias;
-    }
-    for (int row = 0; name.isEmpty() && row < devices_->rowCount(); ++row) {
-        if (devices_->item(row, 1)->text() == pendingAddress_) name = devices_->item(row, 0)->text();
-    }
+    const QString name = pendingName();
     connectingTitle_->setText(name.isEmpty() ? pendingAddress_ : name);
     connectingTarget_->setText(pendingAddress_);
     connectingTarget_->setVisible(!name.isEmpty());
@@ -1898,10 +2001,7 @@ void MainWindow::openConnecting() {
         if (kConnectPhases[i] == QLatin1String("accept")) connectSteps_[i]->hide();
     }
     showConnectingPhase();
-    focusBeforeModal_ = focusWidget();
-    modalOverlay_->setGeometry(surface_->rect());
-    modalOverlay_->show();
-    modalOverlay_->raise();
+    showSheet(connectingDialog_);
     cancelConnect_->setFocus(Qt::OtherFocusReason);
 }
 
@@ -1929,21 +2029,219 @@ void MainWindow::showConnectingPhase() {
                                                                                   : tr("已连接"));
 }
 
-void MainWindow::closeConnecting() {
-    if (modalOverlay_->isHidden()) return;
-    // 先把焦点还回去再收起：焦点还在浮层里时收起，Qt 会把它挪到别处
-    if (focusBeforeModal_ && focusBeforeModal_->isVisible()) focusBeforeModal_->setFocus(Qt::OtherFocusReason);
-    modalOverlay_->hide();
-}
-
 void MainWindow::cancelConnecting() {
-    closeConnecting();
+    closeOverlay();
+    forgetCredentials();
     showPage(kHomePage);
     if (!client_.busy()) return;
     userCancelled_ = true;
     // 状态栏不再停在取消前的那一步：核心退出以前说“正在停止”
     clientPhase_.clear();
     client_.stop();
+}
+
+void MainWindow::buildPasswordSheet() {
+    passwordSheet_ = addSheet(modalOverlay_, "passwordDialog");
+    auto *layout = static_cast<QVBoxLayout *>(passwordSheet_->layout());
+    const SheetHead head = addSheetHead(passwordSheet_);
+    passwordIcon_ = head.icon;
+    passwordTitle_ = head.title;
+    passwordTarget_ = head.detail;
+    // 原因（.srow-note）：琥珀色底，前面一个三角感叹号
+    passwordNote_ = new QFrame;
+    passwordNote_->setObjectName("passwordReason");
+    auto *noteLayout = new QHBoxLayout(passwordNote_);
+    noteLayout->setContentsMargins(12, 8, 12, 8);
+    noteLayout->setSpacing(8);
+    passwordNoteIcon_ = new IconView(16);
+    passwordNoteText_ = label({}, "passwordReasonText");
+    noteLayout->addWidget(passwordNoteIcon_);
+    noteLayout->addWidget(passwordNoteText_, 1);
+    layout->addWidget(passwordNote_);
+    // 密码（.f、.pw-row）：标签在上；等宽字，框里右边嵌着显示密码的眼睛
+    passwordField_ = new QWidget;
+    auto *field = new QVBoxLayout(passwordField_);
+    field->setContentsMargins(0, 0, 0, 0);
+    field->setSpacing(6);
+    auto *caption = label(tr("密码"), "fieldLabel");
+    passwordEdit_ = new QLineEdit;
+    passwordEdit_->setObjectName("passwordEdit");
+    // 读屏念的同框里的提示，比上面的“密码”两个字说得清楚
+    passwordEdit_->setAccessibleName(tr("临时密码或固定密码"));
+    passwordEdit_->setPlaceholderText(passwordEdit_->accessibleName());
+    // 默认遮着，同主页上本机的密码；遮着时复制、拖出照 QLineEdit::Password 的默认（不让）
+    passwordEdit_->setEchoMode(QLineEdit::Password);
+    QFont mono = passwordEdit_->font();
+    mono.setFamilies({QStringLiteral("Cascadia Mono"), QStringLiteral("SF Mono"), QStringLiteral("Consolas")});
+    mono.setStyleHint(QFont::Monospace);
+    mono.setLetterSpacing(QFont::PercentageSpacing, 108);
+    passwordEdit_->setFont(mono);
+    caption->setBuddy(passwordEdit_);
+    revealPassword_ = button({}, "togglePasswordEcho");
+    revealPassword_->setCheckable(true);
+    revealPassword_->setCursor(Qt::ArrowCursor);
+    revealPassword_->setIconSize(QSize(kButtonIcon, kButtonIcon));
+    revealPassword_->setAccessibleName(tr("显示密码"));
+    revealPassword_->setToolTip(revealPassword_->accessibleName());
+    auto *inside = new QHBoxLayout(passwordEdit_);
+    inside->setContentsMargins(0, 0, 4, 0);
+    inside->addStretch();
+    inside->addWidget(revealPassword_);
+    field->addWidget(caption);
+    field->addWidget(passwordEdit_);
+    layout->addWidget(passwordField_);
+    // 动态码（.otp6）：标签、6 格、下面一行说明
+    codeField_ = new QWidget;
+    auto *codeLayout = new QVBoxLayout(codeField_);
+    codeLayout->setContentsMargins(0, 0, 0, 0);
+    codeLayout->setSpacing(6);
+    codeInput_ = new CodeInput;
+    codeInput_->setObjectName("otp6");
+    codeInput_->setAccessibleName(tr("动态码"));
+    codeLayout->addWidget(label(codeInput_->accessibleName(), "codeLabel"));
+    codeLayout->addWidget(codeInput_);
+    codeLayout->addWidget(label(tr("验证器 App 里的 6 位数字"), "codeHint"));
+    layout->addWidget(codeField_);
+    auto *actions = new QHBoxLayout;
+    actions->setSpacing(8);
+    actions->addStretch();
+    auto *cancel = button(tr("取消"), "cancelPassword");
+    submitPassword_ = button(tr("连接"), "submitPassword", "primary");
+    actions->addWidget(cancel);
+    actions->addWidget(submitPassword_);
+    layout->addLayout(actions);
+
+    connect(revealPassword_, &QPushButton::toggled, this, [this](bool shown) {
+        passwordEdit_->setEchoMode(shown ? QLineEdit::Normal : QLineEdit::Password);
+        revealPassword_->setAccessibleName(shown ? tr("隐藏密码") : tr("显示密码"));
+        revealPassword_->setToolTip(revealPassword_->accessibleName());
+    });
+    connect(passwordEdit_, &QLineEdit::textEdited, this, [this] {
+        // 说过密码不对、格式不对的红边，一改就消
+        if (passwordEdit_->property("invalid").toBool()) setStyleFlag(passwordEdit_, "invalid", false);
+    });
+    connect(passwordEdit_, &QLineEdit::textChanged, this, &MainWindow::updatePasswordReady);
+    connect(passwordEdit_, &QLineEdit::returnPressed, this, &MainWindow::submitPassword);
+    connect(codeInput_, &CodeInput::edited, this, &MainWindow::updatePasswordReady);
+    connect(codeInput_, &CodeInput::returnPressed, this, &MainWindow::submitPassword);
+    connect(cancel, &QPushButton::clicked, this, &MainWindow::dismissSheet);
+    connect(submitPassword_, &QPushButton::clicked, this, &MainWindow::submitPassword);
+}
+
+void MainWindow::askPassword(PasswordReason reason) {
+    const bool code = reason == PasswordReason::CodeNeeded || reason == PasswordReason::CodeWrong;
+    // 要动态码时，带着密码来的密码已经对了，留在框里（遮着）；没带密码的（信任过的设备、共享密钥）只问动态码
+    const bool password = !code || !lastPassword_.isEmpty();
+    passwordTitle_->setText(password ? tr("输入密码") : tr("二次验证"));
+    const QString name = pendingName();
+    passwordTarget_->setText(name.isEmpty() ? pendingAddress_ : name + QStringLiteral(" · ") + pendingAddress_);
+    passwordSheet_->setAccessibleName(passwordTitle_->text());
+    const auto *note = std::find_if(std::begin(kPasswordNotes), std::end(kPasswordNotes),
+                                    [reason](const auto &entry) { return entry.first == reason; });
+    const bool noted = note != std::end(kPasswordNotes);
+    passwordNoteText_->setText(noted ? QCoreApplication::translate("ashdesk", note->second) : QString());
+    passwordNote_->setVisible(noted);
+    passwordField_->setVisible(password);
+    passwordEdit_->setText(code ? lastPassword_ : QString());
+    setStyleFlag(passwordEdit_, "invalid", reason == PasswordReason::Wrong || reason == PasswordReason::Format);
+    revealPassword_->setChecked(false);
+    codeField_->setVisible(code);
+    // 动态码不对：刚填的 6 位还在格子里，描上红边
+    if (reason == PasswordReason::CodeWrong) {
+        codeInput_->setInvalid(true);
+    } else {
+        codeInput_->clear();
+    }
+    updatePasswordReady();
+    showSheet(passwordSheet_);
+    if (code) {
+        codeInput_->setFocus(Qt::OtherFocusReason);
+    } else {
+        passwordEdit_->setFocus(Qt::OtherFocusReason);
+    }
+}
+
+void MainWindow::updatePasswordReady() {
+    submitPassword_->setEnabled((passwordField_->isHidden() || !parsePassword(passwordEdit_->text()).isEmpty()) &&
+                                (codeField_->isHidden() || !codeInput_->code().isEmpty()));
+}
+
+void MainWindow::submitPassword() {
+    if (!submitPassword_->isEnabled()) return;
+    const QString password = passwordField_->isHidden() ? QString() : parsePassword(passwordEdit_->text());
+    const QString code = codeField_->isHidden() ? QString() : codeInput_->code();
+    closeOverlay();
+    connectAgain(password, code);
+}
+
+void MainWindow::buildFailureSheet() {
+    failureSheet_ = addSheet(modalOverlay_, "connectFailedDialog");
+    auto *layout = static_cast<QVBoxLayout *>(failureSheet_->layout());
+    const SheetHead head = addSheetHead(failureSheet_);
+    failureBadge_ = head.badge;
+    failureIcon_ = head.icon;
+    failureTitle_ = head.title;
+    failureTarget_ = head.detail;
+    failureBody_ = label({}, "failBody");
+    layout->addWidget(failureBody_);
+    auto *actions = new QHBoxLayout;
+    actions->setSpacing(8);
+    actions->addStretch();
+    closeFailure_ = button(tr("关闭"), "closeFail");
+    retryConnect_ = button(tr("重试"), "retryConnect", "primary");
+    openDiagnostics_ = button(tr("去诊断"), "openDiagnostics", "primary");
+    actions->addWidget(closeFailure_);
+    actions->addWidget(retryConnect_);
+    actions->addWidget(openDiagnostics_);
+    layout->addLayout(actions);
+    connect(closeFailure_, &QPushButton::clicked, this, &MainWindow::dismissSheet);
+    connect(retryConnect_, &QPushButton::clicked, this, [this] {
+        closeOverlay();
+        connectAgain(lastPassword_, {});
+    });
+    connect(openDiagnostics_, &QPushButton::clicked, this, [this] {
+        closeOverlay();
+        forgetCredentials();
+        openAdvancedSection(AdvancedSection::Diagnostics);
+    });
+}
+
+void MainWindow::showFailure(FailureReason reason) {
+    const Failure &failure = *std::find_if(std::begin(kFailures), std::end(kFailures),
+                                           [reason](const Failure &entry) { return entry.reason == reason; });
+    failureBadge_->setProperty("tone", failure.warn ? "warn" : "error");
+    failureBadge_->style()->unpolish(failureBadge_);
+    failureBadge_->style()->polish(failureBadge_);
+    failureIcon_->setIcon(failure.warn ? warnIcon_ : errorIcon_);
+    failureTitle_->setText(QCoreApplication::translate("ashdesk", failure.title));
+    // 这个地址没有回应：说的就是这个地址，不带名字
+    const QString name = reason == FailureReason::AddressSilent ? QString() : pendingName();
+    failureTarget_->setText(name.isEmpty() ? pendingAddress_ : name + QStringLiteral(" · ") + pendingAddress_);
+    failureBody_->setText(reason != FailureReason::RateLimited ? QCoreApplication::translate("ashdesk", failure.body)
+                          : clientErrorWait_ > kLongestWaitInSeconds
+                              ? tr("试得太频繁，约 %1 分钟后再试。").arg(qRound(clientErrorWait_ / 60.0))
+                              : tr("试得太频繁，%n 秒后再试。", nullptr, clientErrorWait_));
+    failureSheet_->setAccessibleName(failureTitle_->text());
+    failureSheet_->setAccessibleDescription(failureBody_->text());
+    retryConnect_->setVisible(failure.retry);
+    openDiagnostics_->setVisible(failure.diagnose);
+    showSheet(failureSheet_);
+    QPushButton *focus = failure.retry ? retryConnect_ : failure.diagnose ? openDiagnostics_ : closeFailure_;
+    focus->setFocus(Qt::OtherFocusReason);
+}
+
+void MainWindow::dismissSheet() {
+    closeOverlay();
+    forgetCredentials();
+    showPage(kHomePage);
+    address_->setFocus(Qt::OtherFocusReason);
+}
+
+void MainWindow::forgetCredentials() {
+    wipe(lastPassword_);
+    wipe(lastCode_);
+    passwordEdit_->setText({});
+    codeInput_->clear();
 }
 
 void MainWindow::rememberPending() {
@@ -1984,31 +2282,6 @@ void MainWindow::showLocal() {
         part->setVisible(password);
     }
     localPassword_->setText(showPassword_->isChecked() ? groupDigits(hostPassword_) : QStringLiteral("•••• ••••"));
-}
-
-// 主机要二次验证码时客户端报 error=5 并以退出码 3 结束：问到码就带着它重连，码不对会再回到这里；取消就停在失败状态
-void MainWindow::retryWithTotp() {
-    QDialog dialog(this);
-    dialog.setObjectName("totpPrompt");
-    dialog.setWindowTitle(tr("二次验证"));
-    dialog.setMinimumWidth(320);
-    auto *layout = new QVBoxLayout(&dialog);
-    auto *code = new QLineEdit;
-    code->setObjectName("totpCode");
-    code->setAccessibleName(tr("验证器上的 6–8 位验证码"));
-    code->setPlaceholderText(code->accessibleName());
-    code->setValidator(new QRegularExpressionValidator(QRegularExpression(QStringLiteral("\\d{6,8}")), code));
-    layout->addWidget(code);
-    auto *actions = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    QPushButton *accept = actions->button(QDialogButtonBox::Ok);
-    accept->setText(tr("连接"));
-    accept->setEnabled(false);
-    actions->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
-    layout->addWidget(actions);
-    connect(code, &QLineEdit::textChanged, accept, [accept, code] { accept->setEnabled(code->hasAcceptableInput()); });
-    connect(actions, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(actions, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    if (dialog.exec() == QDialog::Accepted) connectToAddress(pendingAddress_, code->text());
 }
 
 void MainWindow::startHost(Pairing pairing) {
@@ -2077,14 +2350,19 @@ void MainWindow::clientMessage(const CoreMessage &message) {
     if (message.topic == "phase") {
         clientPhase_ = message.value("phase");
         clientPath_ = message.value("path");
+        // 报过的问题过去了（握手 3 s 没完成的提醒之类），核心再退出时不按它算
         clientError_.clear();
+        clientErrorCode_ = 0;
+        clientErrorWait_ = 0;
         if (std::exchange(numberTrial_, false)) {
             // 没带密码的试连过了核心那一关：对方认得这台设备，这才是真的在连
             rememberPending();
         }
         if (!modalOverlay_->isHidden()) showConnectingPhase();
         if (clientPhase_ == QLatin1String("stream")) {
-            closeConnecting();
+            streamed_ = true;
+            forgetCredentials();
+            closeOverlay();
         } else {
             // 用户一按键、点鼠标，提到前台的准许就可能作废：第一帧以前每到一步都再给一次
             client_.allowForeground();
@@ -2092,6 +2370,7 @@ void MainWindow::clientMessage(const CoreMessage &message) {
     } else if (message.topic == "error") {
         clientErrorCode_ = message.value("error").toInt();
         clientError_ = message.value("text");
+        clientErrorWait_ = clientErrorCode_ == kRateLimited ? retryWaitSeconds(message.value("wait"), clientError_) : 0;
     } else if (message.topic == "remembered") {
         this->message(message.value("remembered") == "1" ? tr("对方已信任这台设备，下次连接不用密码")
                                                          : tr("对方已信任这台设备，但密钥没能存下来，下次连接还要密码"));
@@ -2478,39 +2757,53 @@ void MainWindow::showFixed() {
 void MainWindow::clientFinished(int code) {
     const bool cancelled = std::exchange(userCancelled_, false);
     numberTrial_ = false;
-    pendingPassword_.clear();
+    wipe(pendingPassword_);
     clientPhase_.clear();
-    closeConnecting();
-    if (cancelled) {
-        // 自己点了「取消」：核心怎么退出的都不算连接失败，状态栏空着，也不问密码、验证码
-        clientError_.clear();
-        clientErrorCode_ = 0;
+    // 自己点了「取消」、正在关窗口：核心怎么退出的都不算没连上。连上过的会话结束了也不算，
+    // 只有一次性的临时密码连上以后断了线（25）还要再问密码
+    ClientFailure failure;
+    if (!cancelled && !closing_ && (!streamed_ || clientErrorCode_ == kPasswordSpent)) {
+        const bool numbered = !pendingNumber_.isEmpty() || !pendingDirect_.host.isEmpty();
+        failure = classifyClientFailure(code, clientErrorCode_, numbered, !lastCode_.isEmpty());
     }
-    clientExit_ = cancelled ? 0 : code;
+    // 动态码用一次就作废，再连要新的
+    wipe(lastCode_);
+    if (std::holds_alternative<std::monostate>(failure)) {
+        forgetCredentials();
+        closeOverlay();
+        if (cancelled) {
+            // 状态栏空着，不算连接失败
+            clientError_.clear();
+            clientErrorCode_ = 0;
+        }
+        clientExit_ = cancelled ? 0 : code;
+        showStatus();
+        return;
+    }
+    // 浮层上说了为什么，状态栏不再说一遍
+    clientError_.clear();
+    clientErrorCode_ = 0;
+    clientExit_ = 0;
     showStatus();
-    if (cancelled) return;
-    // 对话框自己转事件循环，不能在核心的退出信号里直接开
-    if (code == 3 && clientErrorCode_ == 5 && !closing_) QTimer::singleShot(0, this, &MainWindow::retryWithTotp);
-    // 按号码连没连上、问到密码就能再连的几种，取消就停在失败状态：
-    // 没给密码而对方收密码、只是没记住这台设备（30）直接问；密码不对、对方换了密码、密码只管一次的会话断了、
-    // 对方不再信任这台设备、密码格式不对、对方没开这一种密码（另一种也许能用），带着核心给的原因问。
-    // 对方两种密码都没开（21）、不在线（26）这些问了密码也没用，照实显示在状态栏
-    const bool again = clientErrorCode_ == kPasswordWrong || clientErrorCode_ == kPasswordReplaced || clientErrorCode_ == kPasswordSpent ||
-                       clientErrorCode_ == kPasswordForgotten || clientErrorCode_ == kPasswordFormat || clientErrorCode_ == kPasswordKindOff;
-    const bool numbered = !pendingNumber_.isEmpty() || !pendingDirect_.host.isEmpty();
-    if (code == kExitRejected && (again || clientErrorCode_ == kPasswordNeeded) && numbered && !closing_) {
-        QTimer::singleShot(0, this, [this, again] {
-            const QString password = askPassword(pendingNumber_.isEmpty() ? pendingAddress_ : groupDigits(pendingNumber_), again);
-            if (password.isEmpty()) {
-                return;
-            }
-            if (pendingNumber_.isEmpty()) {
-                connectDirect(pendingDirect_, password);
-            } else {
-                connectToNumber({pendingNumber_, password});
-            }
-        });
+    if (const auto *asked = std::get_if<PasswordReason>(&failure)) {
+        // 密码不对这一类，刚才的密码作废；要动态码时密码已经对了，留着
+        if (*asked != PasswordReason::CodeNeeded && *asked != PasswordReason::CodeWrong) wipe(lastPassword_);
+        if (*asked == PasswordReason::Untrusted && pendingNumber_.isEmpty() && pendingDirect_.host.isEmpty()) {
+            // 按地址用共享密钥连、对方不再信任这台设备：问到密码以后按号码认（--by-number）再连
+            QString error;
+            parseEndpoint(pendingAddress_, options_.port, pendingDirect_, error);
+        }
+        askPassword(*asked);
+        return;
     }
+    const FailureReason reason = std::get<FailureReason>(failure);
+    // 网络、握手的问题点「重试」还用刚才的密码，别的用不上了
+    if (reason != FailureReason::SignalSilent && reason != FailureReason::PeerSilent && reason != FailureReason::Handshake) {
+        wipe(lastPassword_);
+    }
+    passwordEdit_->setText({});
+    codeInput_->clear();
+    showFailure(reason);
 }
 
 void MainWindow::hostFinished() {

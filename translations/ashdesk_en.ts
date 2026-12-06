@@ -163,6 +163,109 @@
         <source>已连接 · 直连</source>
         <translation>Connected · Direct</translation>
     </message>
+    <message>
+        <source>密码不对</source>
+        <translation>Wrong password</translation>
+    </message>
+    <message>
+        <source>错太多次，对方已换了临时密码</source>
+        <translation>Too many attempts. They changed their one-time password.</translation>
+    </message>
+    <message>
+        <source>这个临时密码只能用一次，已经失效</source>
+        <translation>This one-time password works only once and has expired.</translation>
+    </message>
+    <message>
+        <source>对方不再信任这台设备，请输入密码</source>
+        <translation>They no longer trust this device. Enter a password.</translation>
+    </message>
+    <message>
+        <source>密码格式不对</source>
+        <translation>Invalid password format</translation>
+    </message>
+    <message>
+        <source>对方没开这种密码，换另一种试试</source>
+        <translation>They don&apos;t accept this kind of password. Try the other one.</translation>
+    </message>
+    <message>
+        <source>对方开了二次验证，请输入动态码</source>
+        <translation>Two-step verification is on. Enter the code.</translation>
+    </message>
+    <message>
+        <source>动态码不对</source>
+        <translation>Wrong verification code</translation>
+    </message>
+    <message>
+        <source>对方只接受已信任的设备</source>
+        <translation>They only accept trusted devices</translation>
+    </message>
+    <message>
+        <source>对方没开临时密码和固定密码，只有已信任的设备能连。</source>
+        <translation>They have no one-time or fixed password. Only trusted devices can connect.</translation>
+    </message>
+    <message>
+        <source>要等一会儿再试</source>
+        <translation>Try again later</translation>
+    </message>
+    <message>
+        <source>对方拒绝了</source>
+        <translation>They declined</translation>
+    </message>
+    <message>
+        <source>对方点了拒绝，或者没有及时确认。</source>
+        <translation>They declined, or didn&apos;t confirm in time.</translation>
+    </message>
+    <message>
+        <source>找不到对方</source>
+        <translation>Device not found</translation>
+    </message>
+    <message>
+        <source>对方不在线，或者设备代码不对。</source>
+        <translation>The device is offline, or the device code is wrong.</translation>
+    </message>
+    <message>
+        <source>这个地址没有回应</source>
+        <translation>No response from this address</translation>
+    </message>
+    <message>
+        <source>检查地址和端口，或者确认对方开着 AshDesk。</source>
+        <translation>Check the address and port, or make sure AshDesk is running there.</translation>
+    </message>
+    <message>
+        <source>信令服务器没回应</source>
+        <translation>The signaling server is not responding</translation>
+    </message>
+    <message>
+        <source>可能是网络问题，稍后重试。</source>
+        <translation>Possibly a network problem. Try again shortly.</translation>
+    </message>
+    <message>
+        <source>对方没回应</source>
+        <translation>The device is not responding</translation>
+    </message>
+    <message>
+        <source>加密握手没有完成</source>
+        <translation>The secure handshake didn&apos;t complete</translation>
+    </message>
+    <message>
+        <source>握手失败或验证出错。</source>
+        <translation>The handshake or verification failed.</translation>
+    </message>
+    <message>
+        <source>本机没法显示画面</source>
+        <translation>Can&apos;t display the remote screen</translation>
+    </message>
+    <message>
+        <source>解码或显示出错，诊断里能看到原因。</source>
+        <translation>Decoding or display failed. Diagnostics shows why.</translation>
+    </message>
+</context>
+<context>
+    <name>ashdesk::CodeInput</name>
+    <message>
+        <source>第 %1 位</source>
+        <translation>Digit %1</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::CoreProcess</name>
@@ -704,11 +807,7 @@
     </message>
     <message>
         <source>二次验证</source>
-        <translation>Two-factor verification</translation>
-    </message>
-    <message>
-        <source>验证器上的 6–8 位验证码</source>
-        <translation>6–8 digit code from your authenticator</translation>
+        <translation>Two-step verification</translation>
     </message>
     <message>
         <source>重启主机会结束当前会话，继续？</source>
@@ -1399,6 +1498,45 @@
     <message>
         <source>对方电脑上会弹出确认</source>
         <translation>They&apos;ll see a prompt on their screen</translation>
+    </message>
+    <message>
+        <source>密码</source>
+        <translation>Password</translation>
+    </message>
+    <message>
+        <source>动态码</source>
+        <translation>Verification code</translation>
+    </message>
+    <message>
+        <source>验证器 App 里的 6 位数字</source>
+        <translation>The 6 digits in your authenticator app</translation>
+    </message>
+    <message>
+        <source>隐藏密码</source>
+        <translation>Hide password</translation>
+    </message>
+    <message>
+        <source>输入密码</source>
+        <translation>Enter password</translation>
+    </message>
+    <message>
+        <source>重试</source>
+        <translation>Retry</translation>
+    </message>
+    <message>
+        <source>去诊断</source>
+        <translation>Open diagnostics</translation>
+    </message>
+    <message>
+        <source>试得太频繁，约 %1 分钟后再试。</source>
+        <translation>Too many attempts. Try again in about %1 minutes.</translation>
+    </message>
+    <message numerus="yes">
+        <source>试得太频繁，%n 秒后再试。</source>
+        <translation>
+            <numerusform>Too many attempts. Try again in %n second.</numerusform>
+            <numerusform>Too many attempts. Try again in %n seconds.</numerusform>
+        </translation>
     </message>
 </context>
 <context>
