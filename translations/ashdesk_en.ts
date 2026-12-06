@@ -108,36 +108,12 @@
         <translation>, </translation>
     </message>
     <message>
-        <source>正在查找主机</source>
-        <translation>Looking up the host</translation>
-    </message>
-    <message>
         <source>正在握手</source>
         <translation>Handshaking</translation>
     </message>
     <message>
         <source>正在协商</source>
         <translation>Negotiating</translation>
-    </message>
-    <message>
-        <source>等待首帧</source>
-        <translation>Waiting for the first frame</translation>
-    </message>
-    <message>
-        <source>已连接 · %1</source>
-        <translation>Connected · %1</translation>
-    </message>
-    <message>
-        <source>中转</source>
-        <translation>relayed</translation>
-    </message>
-    <message>
-        <source>TCP 中转</source>
-        <translation>TCP relay</translation>
-    </message>
-    <message>
-        <source>直连</source>
-        <translation>direct</translation>
     </message>
     <message>
         <source>无法创建临时目录：%1</source>
@@ -162,6 +138,30 @@
     <message>
         <source>无法写入 %1</source>
         <translation>Cannot write %1</translation>
+    </message>
+    <message>
+        <source>正在查找对方</source>
+        <translation>Finding the device</translation>
+    </message>
+    <message>
+        <source>等待对方接受</source>
+        <translation>Waiting for them to accept</translation>
+    </message>
+    <message>
+        <source>等待第一帧画面</source>
+        <translation>Waiting for the first frame</translation>
+    </message>
+    <message>
+        <source>已连接 · 中转</source>
+        <translation>Connected · Relay</translation>
+    </message>
+    <message>
+        <source>已连接 · TCP 中转</source>
+        <translation>Connected · TCP relay</translation>
+    </message>
+    <message>
+        <source>已连接 · 直连</source>
+        <translation>Connected · Direct</translation>
     </message>
 </context>
 <context>
@@ -701,10 +701,6 @@
     <message>
         <source>临时密码用过以后不换</source>
         <translation>Keep the one-time password after use</translation>
-    </message>
-    <message>
-        <source>正在查找对方…</source>
-        <translation>Looking up the other computer…</translation>
     </message>
     <message>
         <source>二次验证</source>
@@ -1395,6 +1391,14 @@
     <message>
         <source>最近连过</source>
         <translation>Recent</translation>
+    </message>
+    <message>
+        <source>已连接</source>
+        <translation>Connected</translation>
+    </message>
+    <message>
+        <source>对方电脑上会弹出确认</source>
+        <translation>They&apos;ll see a prompt on their screen</translation>
     </message>
 </context>
 <context>

@@ -126,6 +126,33 @@ private:
     QTimer tip_;
 };
 
+// 连接中浮层里每一步前面的圈（设计稿 glass.css 的 .step-v .si、.spin）：还没到是一圈细线，正在做是转着的一段弧，
+// 做完是蓝底白勾。看得见、又没开“减少动态效果”时才转，不转时弧停在正上方
+class StepSpinner final : public QWidget {
+    Q_OBJECT
+public:
+    enum class State { Pending, Active, Done };
+    explicit StepSpinner(QWidget *parent = nullptr);
+    void setState(State state);
+    State state() const { return state_; }
+    // 细线的颜色，跟着主题换
+    void setLineColor(const QColor &line);
+    // 给测试看的：弧在不在转
+    bool animating() const;
+
+protected:
+    void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
+    void paintEvent(QPaintEvent *event) override;
+
+private:
+    void syncAnimation();
+
+    State state_ = State::Pending;
+    QColor line_;
+    QVariantAnimation *spin_;
+};
+
 // Paints an icon at the current device pixel ratio, so it stays crisp across screens.
 class IconView final : public QWidget {
     Q_OBJECT

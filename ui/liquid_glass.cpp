@@ -40,8 +40,8 @@ QColor rgba(int red, int green, int blue, qreal alpha) {
 
 struct Tokens {
     QColor base0, base1, blobBlue, blobSlate, high, low, blue, blue2, slate, glow;
-    QColor background, tintNavigation, tintAction, solidNavigation, solidAction;
-    QColor line, strongLine, rim, rim2, sheen, shadow;
+    QColor background, tintNavigation, tintAction, tintPopup, solidNavigation, solidAction, solidPopup;
+    QColor line, line2, strongLine, rim, rim2, sheen, shadow;
     float specular, backSpecular;
 };
 
@@ -50,18 +50,18 @@ const Tokens &tokens(bool dark) {
         QColor(0xEE, 0xF2, 0xF6), QColor(0xDC, 0xE2, 0xEA), rgba(10, 155, 255, .26), rgba(110, 125, 145, .30),
         rgba(255, 255, 255, .95), rgba(160, 172, 190, .55), rgba(10, 155, 255, .70), rgba(10, 155, 255, .40),
         rgba(43, 52, 64, .16), rgba(10, 155, 255, .45),
-        QColor(0xE8, 0xEC, 0xF1), rgba(250, 252, 255, .30), rgba(250, 252, 255, .40), QColor(0xF6, 0xF8, 0xFA),
-        QColor(0xFF, 0xFF, 0xFF),
-        rgba(22, 27, 34, .10), rgba(0, 0, 0, .55), rgba(255, 255, 255, .95), rgba(255, 255, 255, .20),
+        QColor(0xE8, 0xEC, 0xF1), rgba(250, 252, 255, .30), rgba(250, 252, 255, .40), rgba(250, 252, 255, .72),
+        QColor(0xF6, 0xF8, 0xFA), QColor(0xFF, 0xFF, 0xFF), QColor(0xFF, 0xFF, 0xFF),
+        rgba(22, 27, 34, .10), rgba(22, 27, 34, .16), rgba(0, 0, 0, .55), rgba(255, 255, 255, .95), rgba(255, 255, 255, .20),
         rgba(255, 255, 255, .50), rgba(15, 25, 40, .16), .60f, .30f};
     static const Tokens night{
         QColor(0x11, 0x17, 0x20), QColor(0x0A, 0x0E, 0x13), rgba(10, 155, 255, .24), rgba(120, 135, 160, .16),
         rgba(215, 225, 238, .26), rgba(140, 150, 165, .06), rgba(10, 155, 255, .80), rgba(10, 155, 255, .45),
         rgba(120, 135, 155, .14), rgba(10, 155, 255, .45),
-        QColor(0x0E, 0x12, 0x17), rgba(30, 36, 46, .38), rgba(30, 36, 46, .46), QColor(0x14, 0x19, 0x20),
-        QColor(0x1B, 0x21, 0x29),
-        rgba(233, 237, 242, .09), rgba(255, 255, 255, .60), rgba(255, 255, 255, .32), rgba(255, 255, 255, .05),
-        rgba(255, 255, 255, .14), rgba(0, 0, 0, .45), .30f, .14f};
+        QColor(0x0E, 0x12, 0x17), rgba(30, 36, 46, .38), rgba(30, 36, 46, .46), rgba(26, 31, 39, .80),
+        QColor(0x14, 0x19, 0x20), QColor(0x1B, 0x21, 0x29), QColor(0x1B, 0x21, 0x29),
+        rgba(233, 237, 242, .09), rgba(233, 237, 242, .16), rgba(255, 255, 255, .60), rgba(255, 255, 255, .32),
+        rgba(255, 255, 255, .05), rgba(255, 255, 255, .14), rgba(0, 0, 0, .45), .30f, .14f};
     return dark ? night : light;
 }
 
@@ -370,7 +370,9 @@ void GlassPanel::buildShape(const ShapeKey &key) {
     {
         QPainter painter(&overlay_);
         painter.setRenderHint(QPainter::Antialiasing);
-        painter.fillRect(box, role_ == GlassRole::Navigation ? palette.tintNavigation : palette.tintAction);
+        painter.fillRect(box, role_ == GlassRole::Navigation ? palette.tintNavigation
+                              : role_ == GlassRole::Action   ? palette.tintAction
+                                                             : palette.tintPopup);
         paintRadial(painter, {.18 * box.width(), -.25 * box.height()}, {1.4 * box.width(), .9 * box.height()},
                     palette.sheen, .55);
         QLinearGradient rim = cssLinear(box, 160);
@@ -391,9 +393,10 @@ void GlassPanel::buildShape(const ShapeKey &key) {
     const float scale = float(dpr);
     const float hx = float(w) / 2, hy = float(h) / 2;
     const float r = float(radius) * scale;
-    const float roleBevel = role_ == GlassRole::Navigation ? 14.f : 12.f;
+    // glass.js 的 ROLE：斜面宽、玻璃厚度
+    const float roleBevel = role_ == GlassRole::Navigation ? 14.f : role_ == GlassRole::Action ? 12.f : 10.f;
     const float bevel = std::min({roleBevel * scale, hx, hy});
-    const float base = (role_ == GlassRole::Navigation ? 8.f : 7.f) * scale;
+    const float base = (role_ == GlassRole::Navigation ? 8.f : role_ == GlassRole::Action ? 7.f : 5.f) * scale;
     const float limit = kMaxShift * scale;
     const float core = std::max(r, bevel);
     edges_.clear();
@@ -504,8 +507,11 @@ void GlassPanel::compose(GlassSurface &glass, QPoint origin) {
 
 void GlassPanel::paintSolid(QPainter &painter, bool dark, bool highContrast) const {
     const Tokens &t = tokens(dark);
-    painter.setPen(QPen(highContrast ? t.strongLine : t.line, 1));
-    painter.setBrush(role_ == GlassRole::Navigation ? t.solidNavigation : t.solidAction);
+    // 浮层压在遮罩上，描深一点的边（glass.css 的 --line-2）
+    painter.setPen(QPen(highContrast ? t.strongLine : role_ == GlassRole::Popup ? t.line2 : t.line, 1));
+    painter.setBrush(role_ == GlassRole::Navigation ? t.solidNavigation
+                     : role_ == GlassRole::Action   ? t.solidAction
+                                                    : t.solidPopup);
     painter.drawRoundedRect(QRectF(contentsRect()).adjusted(.5, .5, -.5, -.5), radius_, radius_);
 }
 
