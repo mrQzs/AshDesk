@@ -42,6 +42,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
+#include <QToolTip>
 #include <QUdpSocket>
 #include <algorithm>
 #include <array>
@@ -1808,7 +1809,7 @@ TEST(DesktopWidgets, NavButtonsKeepTheDesignSizeAndReadOutTheirText) {
 }
 
 // 侧栏照设计稿（glass.css 的 .rail）：净宽 80，上面四项、最下面账号，都是 66×58 的图标加文字，读屏名就是上面的字；
-// 最下面留着连接状态的位置（UI-G7）。点哪项进哪页，同时只有一项选中
+// 最下面是连接状态（UI-G7）。点哪项进哪页，同时只有一项选中
 TEST(DesktopNavigation, RailMatchesLiquidGlassGeometryAndSwitchesFiveTopLevelPages) {
     QTemporaryDir directory;
     QSettings settings(directory.filePath("desktop.ini"), QSettings::IniFormat);
@@ -1832,7 +1833,7 @@ TEST(DesktopNavigation, RailMatchesLiquidGlassGeometryAndSwitchesFiveTopLevelPag
     }
     auto *status = control<QWidget>(window, "railStatus");
     EXPECT_TRUE(status->isVisible());
-    EXPECT_EQ(status->size(), QSize(72, 38));
+    EXPECT_EQ(status->width(), 80);
     EXPECT_LT(items[4]->geometry().bottom(), status->geometry().top());
     auto *pages = control<QStackedWidget>(window, "pages");
     EXPECT_EQ(pages->count(), 5);
@@ -1967,6 +1968,262 @@ TEST(DesktopNavigation, SettingsSplitIntoBasicFiveAndAdvancedSevenSubsectionsAnd
         }
     }
     EXPECT_LT(at("advSubnav").y(), at("advStack").y());
+    window.close();
+}
+
+// 侧栏最下面的连接状态（RailStatus.dc.html、CopyTable.dc.html 的 DS-01）：每一种的圆点、下面的字、读屏读的整句说明。
+// 绿、红两种圆点外面有一圈 .22 的淡光晕；重连中的圆点不动时没有那一圈；“已关闭”是空心的
+TEST(DesktopRailStatus, EachStateHasItsDotWordAndSentence) {
+    using State = ashdesk::RailStatus::State;
+    const QColor ok(0x1F, 0xB2, 0x6B), warn(0xD9, 0x8A, 0x00), danger(0xD9, 0x30, 0x36), muted(0x58, 0x62, 0x72);
+    constexpr int kHaloAlpha = 56;
+    const struct Case {
+        State state;
+        QString text, sentence;
+        QColor dot;  // 空心的没有
+        int halo;
+    } cases[]{
+        {State::Ready, QStringLiteral("就绪"), QStringLiteral("已连上信令服务器，别人可以用设备代码连你"), ok, kHaloAlpha},
+        {State::ReadyLan, QStringLiteral("就绪"), QStringLiteral("主机运行中，只能按地址连接"), ok, kHaloAlpha},
+        {State::Offline, QStringLiteral("未连上"), QStringLiteral("没连上信令服务器，别人暂时用不了本机的设备代码"), danger, kHaloAlpha},
+        {State::Reconnecting, QStringLiteral("重连中"), QStringLiteral("正在重新连接信令服务器…"), warn, 0},
+        {State::Off, QStringLiteral("已关闭"), QStringLiteral("已关闭远程控制，别人连不进来"), QColor(), 0},
+        {State::Stopped, QStringLiteral("已停止"), QStringLiteral("主机没在运行，别人连不进来"), danger, kHaloAlpha},
+        {State::ServiceOn, QStringLiteral("服务运行"), QStringLiteral("主机由系统服务运行，锁屏和重启后也能连"), ok, kHaloAlpha},
+    };
+    ashdesk::RailStatus status;
+    status.setMutedColor(muted);
+    EXPECT_EQ(status.text(), QStringLiteral("已停止"));
+    EXPECT_EQ(status.focusPolicy(), Qt::NoFocus);
+    for (const Case &expected : cases) {
+        status.setState(expected.state);
+        EXPECT_EQ(status.text(), expected.text) << expected.text.toStdString();
+        EXPECT_EQ(status.accessibleName(), expected.sentence) << expected.text.toStdString();
+        EXPECT_FALSE(status.animating());
+        status.resize(status.sizeHint());
+        EXPECT_EQ(status.width(), 80);
+        QImage image(status.size(), QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        status.render(&image, QPoint(), QRegion(), QWidget::DrawChildren);
+        // 圆点 10×10，圆心在 (40, 12)；(40, 5) 在圆点外、光晕里；(40, 8) 在空心圈的那 2 px 上
+        const QColor center = image.pixelColor(40, 12);
+        if (expected.dot.isValid()) {
+            EXPECT_EQ(center, expected.dot) << expected.text.toStdString();
+        } else {
+            EXPECT_EQ(center.alpha(), 0) << expected.text.toStdString();
+            EXPECT_GT(image.pixelColor(40, 8).alpha(), 200) << expected.text.toStdString();
+        }
+        EXPECT_NEAR(image.pixelColor(40, 5).alpha(), expected.halo, 2) << expected.text.toStdString();
+    }
+}
+
+// 侧栏连接状态跟着本机自己起的主机走：没在跑是“已停止”；带设备代码起来以后信令服务器答应了（online=1）才是“就绪”，
+// 那之前、换了号码以后都是一闪一闪的“重连中”，答“没连上”（online=0）是“未连上”。停了再起，上一回答应过的不算数。
+// 没开“允许用设备代码连接”时起的主机也是“就绪”，但说明不说连上了信令，只说能按地址连
+TEST(DesktopRailStatus, LocalHostAndItsSignalingDriveTheState) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    auto *number = control<QPushButton>(window, "copyNumber");
+    auto *status = control<ashdesk::RailStatus>(window, "railStatus");
+    const auto shows = [&](const QString &text, const QString &sentence) {
+        EXPECT_EQ(status->text(), text) << status->text().toStdString();
+        EXPECT_EQ(status->accessibleName(), sentence) << status->accessibleName().toStdString();
+    };
+    const QString registering = QStringLiteral("正在重新连接信令服务器…");
+    const QString registered = QStringLiteral("已连上信令服务器，别人可以用设备代码连你");
+    shows(QStringLiteral("已停止"), QStringLiteral("主机没在运行，别人连不进来"));
+    EXPECT_FALSE(status->animating());
+
+    window.goOnline();
+    ASSERT_TRUE(waitUntil([&] { return number->text() == "123 456 789"; }));
+    shows(QStringLiteral("重连中"), registering);
+    EXPECT_TRUE(status->animating());
+    host->consume("@ui number id=123456789 online=1\n");
+    shows(QStringLiteral("就绪"), registered);
+    EXPECT_FALSE(status->animating());
+    host->consume("@ui number id=123456789 online=0\n");
+    shows(QStringLiteral("未连上"), QStringLiteral("没连上信令服务器，别人暂时用不了本机的设备代码"));
+    EXPECT_FALSE(status->animating());
+    // 号码被别人占了，主机换一个再去登记
+    host->consume("@ui number id=987654321\n");
+    shows(QStringLiteral("重连中"), registering);
+    host->consume("@ui number id=987654321 online=1\n");
+    shows(QStringLiteral("就绪"), registered);
+
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    shows(QStringLiteral("已停止"), QStringLiteral("主机没在运行，别人连不进来"));
+    window.goOnline();
+    ASSERT_TRUE(waitUntil([&] { return number->text() == "123 456 789"; }));
+    shows(QStringLiteral("重连中"), registering);
+
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    control<QCheckBox>(window, "numberHost")->setChecked(false);
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+    shows(QStringLiteral("就绪"), QStringLiteral("主机运行中，只能按地址连接"));
+    EXPECT_FALSE(status->animating());
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
+// 主机归系统服务管时（QLocalServer 扮服务）：服务报代理没在跑（agent=0）是“已停止”；新代理起来、信令服务器答应之前
+// 一直是“重连中”，不先亮绿点；答应了是“服务运行”，答“没连上”是“未连上”。服务的主机没开设备代码（报了阶段、不报号码）
+// 时就是“服务运行”。服务那头断了是“已停止”
+TEST(DesktopRailStatus, ServiceHostTurnsGreenOnlyAfterTheSignalingServerAnswers) {
+#ifndef Q_OS_WIN
+    GTEST_SKIP() << "The system service exists only on Windows";
+#endif
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    const QString service = QStringLiteral("AshDeskSvcRail%1").arg(QCoreApplication::applicationPid());
+    settings.setValue("serviceName", service);
+    QLocalServer server;
+    ASSERT_TRUE(server.listen(service + ".ui"));
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    ASSERT_TRUE(waitUntil([&] { return server.hasPendingConnections(); }));
+    QLocalSocket *pipe = server.nextPendingConnection();
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    auto *status = control<ashdesk::RailStatus>(window, "railStatus");
+    ASSERT_TRUE(waitUntil([&] { return host->attached(); }));
+    const auto becomes = [&](const QByteArray &line, const QString &text) {
+        pipe->write(line);
+        return waitUntil([&] { return status->text() == text; });
+    };
+
+    EXPECT_TRUE(becomes("@ui service agent=0\n", QStringLiteral("已停止")));
+    EXPECT_EQ(status->accessibleName(), QStringLiteral("主机没在运行，别人连不进来"));
+    EXPECT_TRUE(becomes("@ui service agent=4242\n", QStringLiteral("重连中")));
+    pipe->write("@ui number id=123456789\n");
+    ASSERT_TRUE(waitUntil([&] { return control<QPushButton>(window, "copyNumber")->text() == "123 456 789"; }));
+    EXPECT_EQ(status->text(), QStringLiteral("重连中"));
+    EXPECT_TRUE(becomes("@ui number id=123456789 online=1\n", QStringLiteral("服务运行")));
+    EXPECT_EQ(status->accessibleName(), QStringLiteral("主机由系统服务运行，锁屏和重启后也能连"));
+    EXPECT_TRUE(becomes("@ui number id=123456789 online=0\n", QStringLiteral("未连上")));
+    // 服务换了代理：上一个代理登记的不算数
+    EXPECT_TRUE(becomes("@ui service agent=4243\n", QStringLiteral("重连中")));
+    EXPECT_TRUE(becomes("@ui phase=listening\n", QStringLiteral("服务运行")));
+
+    server.close();
+    pipe->disconnectFromServer();
+    ASSERT_TRUE(waitUntil([&] { return !host->attached(); }));
+    EXPECT_EQ(status->text(), QStringLiteral("已停止"));
+    window.close();
+}
+
+// 重连中的圆点往外扩：开了“减少动态效果”、窗口最小化或收起来时不动，回来接着动。鼠标停满 0.5 s 才在右边出整句说明，
+// 不到 0.5 s 就移开的不出；移开就收
+TEST(DesktopRailStatus, PulseRestsWhileUnseenOrReducedAndTheSentenceWaitsHalfASecond) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    auto *status = control<ashdesk::RailStatus>(window, "railStatus");
+    window.goOnline();
+    ASSERT_TRUE(waitUntil([&] { return status->text() == QStringLiteral("重连中"); }));
+    EXPECT_TRUE(status->animating());
+    auto *motion = control<ashdesk::ToggleSwitch>(window, "reduceMotion");
+    motion->click();
+    EXPECT_FALSE(status->animating());
+    motion->click();
+    EXPECT_TRUE(status->animating());
+    window.showMinimized();
+    EXPECT_FALSE(status->animating());
+    QTest::qWait(50);
+    EXPECT_FALSE(status->animating());
+    window.showNormal();
+    EXPECT_TRUE(waitUntil([&] { return status->animating(); }));
+    window.hide();
+    EXPECT_FALSE(status->animating());
+    window.show();
+    EXPECT_TRUE(status->animating());
+
+    const QPointF inside(40, 12);
+    QEnterEvent enter(inside, inside, status->mapToGlobal(inside));
+    QEvent leave(QEvent::Leave);
+    QCoreApplication::sendEvent(status, &enter);
+    QTest::qWait(200);
+    QCoreApplication::sendEvent(status, &leave);
+    QTest::qWait(600);
+    EXPECT_FALSE(QToolTip::isVisible());
+    QCoreApplication::sendEvent(status, &enter);
+    QTest::qWait(300);
+    EXPECT_FALSE(QToolTip::isVisible());
+    ASSERT_TRUE(waitUntil([] { return QToolTip::isVisible(); }));
+    EXPECT_EQ(QToolTip::text(), QStringLiteral("正在重新连接信令服务器…"));
+    QCoreApplication::sendEvent(status, &leave);
+    EXPECT_TRUE(waitUntil([] { return !QToolTip::isVisible(); }));
+
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    EXPECT_FALSE(status->animating());
+    window.close();
+}
+
+// 英文照设计稿文案表。侧栏 80 宽，字那一栏按 72 折行；一个词比 72 还宽（Linux 上 DejaVu Sans 的“Reconnecting”）就伸到两边，
+// 整个画出来，也不碰侧栏的边。最小的 640×480 窗口里，字最多、折成两行的“Remote control off”也不出侧栏
+TEST(DesktopRailStatus, EnglishWordsFitTheRailEvenInTheSmallestWindow) {
+    const struct English {
+        English() { ashdesk::useLanguage(2); }
+        ~English() { ashdesk::useLanguage(1); }
+    } english;
+    using State = ashdesk::RailStatus::State;
+    const struct Case {
+        State state;
+        const char *text, *sentence;
+    } cases[]{
+        {State::Ready, "Ready", "Connected to the signaling server. Others can reach you by device code."},
+        {State::ReadyLan, "Ready", "The host is running. Connect by address only."},
+        {State::Offline, "Offline", "Not connected to the signaling server. Others can't use this device code for now."},
+        {State::Reconnecting, "Reconnecting", "Reconnecting to the signaling server…"},
+        {State::Off, "Remote control off", "Remote control is off. No one can connect."},
+        {State::Stopped, "Stopped", "The host isn't running. No one can connect."},
+        {State::ServiceOn, "Service on", "The host runs as a system service and stays reachable when locked or after a restart."},
+    };
+    QTemporaryDir directory;
+    QSettings settings(directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, directory.path());
+    window.show();
+    window.resize(640, 480);
+    QTest::qWait(30);
+    auto *rail = control<QWidget>(window, "navigation");
+    auto *account = control<QPushButton>(window, "nav4");
+    auto *status = control<ashdesk::RailStatus>(window, "railStatus");
+    for (const Case &expected : cases) {
+        status->setState(expected.state);
+        rail->layout()->activate();
+        EXPECT_EQ(status->text(), QString::fromUtf8(expected.text));
+        EXPECT_EQ(status->accessibleName(), QString::fromUtf8(expected.sentence));
+        expectNoChinese(screenTexts(window));
+        EXPECT_EQ(status->width(), 80);
+        EXPECT_LT(account->geometry().bottom(), status->geometry().top()) << expected.text;
+        EXPECT_LE(status->geometry().bottom(), rail->contentsRect().bottom()) << expected.text;
+        QImage image(status->size(), QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        status->render(&image, QPoint(), QRegion(), QWidget::DrawChildren);
+        // 字从 y = 23 起（圆点上留 7、圆点 10、再隔 6）。有字的列从 left 到 right，要有最宽那行字那么宽：在 72 那栏的边上被裁掉的不够宽
+        int left = image.width(), right = -1;
+        for (int y = 23; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                if (qAlpha(image.pixel(x, y)) == 0) continue;
+                left = std::min(left, x);
+                right = std::max(right, x);
+            }
+        }
+        QFont font = status->font();
+        font.setPixelSize(11);
+        const int widest = QFontMetrics(font).boundingRect(QRect(0, 0, 72, 1000), Qt::TextWordWrap, status->text()).width();
+        EXPECT_GE(right - left + 1, widest - 3) << expected.text << " is cut";
+        EXPECT_GT(left, 0) << expected.text << " reaches the left edge of the rail";
+        EXPECT_LT(right, image.width() - 1) << expected.text << " reaches the right edge of the rail";
+    }
     window.close();
 }
 
@@ -3850,7 +4107,7 @@ TEST(DesktopTerminology, ChineseAndEnglishScreensUseDeviceCodeOneTimeAndFixedPas
           "Show the one-time password", "One-time or fixed password", "Show password",
           "Trust Laptop? It can then connect to this computer by device code without a password. You can revoke it on the Devices page.",
           "A device code has 9 digits, for example 123 456 789",
-          "No connection to the rendezvous server: others cannot reach this computer by its device code for now",
+          "Not connected to the signaling server. Others can't use this device code for now.",
           "This computer got a new device code, so the old fixed password no longer works. Set it again",
           "This host does not accept passwords, so a fixed password cannot be used",
           "This host does not accept passwords, so a one-time password cannot be used"},

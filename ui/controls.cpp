@@ -4,6 +4,7 @@
 #include <QIconEngine>
 #include <QPainter>
 #include <QSvgRenderer>
+#include <QToolTip>
 #include <QVariantAnimation>
 #include <algorithm>
 #include <array>
@@ -77,6 +78,30 @@ constexpr int kSectionIcon = 20;
 constexpr int kSectionGap = 10;
 constexpr int kSectionTextPixels = 14;
 constexpr qreal kSectionRadius = 12;
+
+// RailStatus（glass.css 的 .rail-st、.presence、@keyframes pingw）。占满侧栏的宽，字那一栏是 .st-t 的 max-width 72，
+// 按它折行；一个词比 72 还宽时像网页那样伸到两边，不裁掉：11 px 的“Reconnecting”在中文 Windows 默认的微软雅黑 UI 里
+// 有 72.1 px，在 Linux 常用的 DejaVu Sans 里有 75 px。字号设计稿是 11.5 px（Qt 取整成 12），取 11，尽量不出那一栏
+constexpr int kStatusWidth = 80;
+constexpr int kStatusTextWidth = 72;
+constexpr int kStatusTextPixels = 11;
+constexpr int kStatusTextFlags = Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap | Qt::TextDontClip;
+constexpr int kDot = 10;
+constexpr int kDotTop = 7;                            // 脉冲扩到圆点外 7 px：上面留出来，不然被控件的边裁掉
+constexpr int kStatusTextTop = kDotTop + kDot + 6;    // 圆点和字隔 6（.rail-st 的 gap）
+constexpr int kStatusBottom = 4;                      // .rail-st 的 margin-bottom
+constexpr qreal kHalo = 3;
+constexpr qreal kHaloOpacity = .22;
+constexpr qreal kOffRing = 2;                         // “已关闭”是空心的，圆点里面描 2 px
+constexpr qreal kPulseReach = 7;                      // pingw：前 70% 从 0 扩到 7 px、不透明度 .55 降到 0，后 30% 不画
+constexpr qreal kPulseOpacity = .55;
+constexpr qreal kPulseGrowing = .7;
+constexpr int kPulseMs = 1600;
+constexpr int kTipDelayMs = 500;                      // canvas.json：悬停 0.5 秒后显示整句说明
+constexpr int kTipGap = 6;
+constexpr QColor kOk(0x1F, 0xB2, 0x6B);
+constexpr QColor kWarn(0xD9, 0x8A, 0x00);
+constexpr QColor kDanger(0xD9, 0x30, 0x36);
 
 class SvgIconEngine final : public QIconEngine {
 public:
@@ -323,6 +348,139 @@ void NavButton::paintEvent(QPaintEvent *) {
         painter.setBrush(Qt::NoBrush);
         painter.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), radius - 1, radius - 1);
     }
+}
+
+RailStatus::RailStatus(QWidget *parent) : QWidget(parent), pulse_(new QVariantAnimation(this)) {
+    setObjectName("railStatus");
+    setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    pulse_->setStartValue(0.0);
+    pulse_->setEndValue(1.0);
+    pulse_->setDuration(kPulseMs);
+    pulse_->setLoopCount(-1);
+    const QRect pulseArea = QRectF((kStatusWidth - kDot) / 2.0, kDotTop, kDot, kDot)
+                                .adjusted(-kPulseReach, -kPulseReach, kPulseReach, kPulseReach)
+                                .toAlignedRect();
+    connect(pulse_, &QVariantAnimation::valueChanged, this, [this, pulseArea] { update(pulseArea); });
+    tip_.setSingleShot(true);
+    tip_.setInterval(kTipDelayMs);
+    connect(&tip_, &QTimer::timeout, this,
+            [this] { QToolTip::showText(mapToGlobal(QPoint(width() + kTipGap, kDotTop)), accessibleName(), this, rect()); });
+    refresh();
+}
+
+void RailStatus::setState(State state) {
+    if (state == state_) return;
+    state_ = state;
+    refresh();
+}
+
+void RailStatus::refresh() {
+    // 照设计稿文案表（CopyTable.dc.html 的 DS-01）；ReadyLan 那句设计稿没有
+    const auto [brief, sentence] = [this]() -> std::pair<QString, QString> {
+        if (state_ == State::Ready) return {tr("就绪"), tr("已连上信令服务器，别人可以用设备代码连你")};
+        if (state_ == State::ReadyLan) return {tr("就绪"), tr("主机运行中，只能按地址连接")};
+        if (state_ == State::Offline) return {tr("未连上"), tr("没连上信令服务器，别人暂时用不了本机的设备代码")};
+        if (state_ == State::Reconnecting) return {tr("重连中"), tr("正在重新连接信令服务器…")};
+        if (state_ == State::Off) return {tr("已关闭"), tr("已关闭远程控制，别人连不进来")};
+        if (state_ == State::Stopped) return {tr("已停止"), tr("主机没在运行，别人连不进来")};
+        return {tr("服务运行"), tr("主机由系统服务运行，锁屏和重启后也能连")};
+    }();
+    text_ = brief;
+    setAccessibleName(sentence);
+    updateGeometry();
+    update();
+    syncAnimation();
+}
+
+void RailStatus::setMutedColor(const QColor &muted) {
+    muted_ = muted;
+    update();
+}
+
+void RailStatus::syncAnimation() {
+    // 最小化时收到的隐藏是窗口系统发的，isVisible() 还是 true
+    const bool run = state_ == State::Reconnecting && isVisible() && !window()->isMinimized() && !reduceMotion();
+    if (run == animating()) return;
+    if (run) {
+        pulse_->start();
+    } else {
+        pulse_->stop();
+        update();
+    }
+}
+
+bool RailStatus::animating() const { return pulse_->state() == QAbstractAnimation::Running; }
+
+// 样式表给所有控件定了字号，setFont 会被它盖掉：画字时自己定
+QFont RailStatus::textFont() const {
+    QFont label = font();
+    label.setPixelSize(kStatusTextPixels);
+    return label;
+}
+
+QSize RailStatus::sizeHint() const {
+    const QRect lines =
+        QFontMetrics(textFont()).boundingRect(QRect(0, 0, kStatusTextWidth, QWIDGETSIZE_MAX), kStatusTextFlags, text_);
+    return {kStatusWidth, kStatusTextTop + lines.height() + kStatusBottom};
+}
+
+void RailStatus::enterEvent(QEnterEvent *event) {
+    tip_.start();
+    QWidget::enterEvent(event);
+}
+
+void RailStatus::leaveEvent(QEvent *event) {
+    tip_.stop();
+    QToolTip::hideText();
+    QWidget::leaveEvent(event);
+}
+
+void RailStatus::showEvent(QShowEvent *event) {
+    syncAnimation();
+    QWidget::showEvent(event);
+}
+
+void RailStatus::hideEvent(QHideEvent *event) {
+    tip_.stop();
+    QToolTip::hideText();
+    syncAnimation();
+    QWidget::hideEvent(event);
+}
+
+void RailStatus::paintEvent(QPaintEvent *) {
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const QRectF dot((width() - kDot) / 2.0, kDotTop, kDot, kDot);
+    if (state_ == State::Off) {
+        painter.setPen(QPen(muted_, kOffRing));
+        painter.drawEllipse(dot.adjusted(kOffRing / 2, kOffRing / 2, -kOffRing / 2, -kOffRing / 2));
+    } else {
+        const QColor color = state_ == State::Reconnecting                           ? kWarn
+                             : state_ == State::Offline || state_ == State::Stopped ? kDanger
+                                                                                    : kOk;
+        // 圆点外一圈：平时是淡淡的光晕，重连中换成往外扩、越扩越淡的一圈
+        qreal reach = kHalo;
+        qreal opacity = kHaloOpacity;
+        if (state_ == State::Reconnecting) {
+            const qreal growth = pulse_->currentValue().toReal() / kPulseGrowing;
+            reach = animating() && growth < 1 ? kPulseReach * growth : 0;
+            opacity = kPulseOpacity * (1 - growth);
+        }
+        painter.setPen(Qt::NoPen);
+        if (reach > 0) {
+            QColor ring = color;
+            ring.setAlphaF(float(opacity));
+            painter.setBrush(ring);
+            painter.drawEllipse(dot.adjusted(-reach, -reach, reach, reach));
+        }
+        painter.setBrush(color);
+        painter.drawEllipse(dot);
+    }
+    painter.setPen(muted_);
+    painter.setFont(textFont());
+    painter.drawText(QRect((width() - kStatusTextWidth) / 2, kStatusTextTop, kStatusTextWidth,
+                           height() - kStatusTextTop - kStatusBottom),
+                     kStatusTextFlags, text_);
 }
 
 IconView::IconView(int extent, QWidget *parent) : QWidget(parent), extent_(extent) {

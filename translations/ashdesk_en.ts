@@ -576,7 +576,7 @@
     </message>
     <message>
         <source>信令服务器</source>
-        <translation>Rendezvous server</translation>
+        <translation>Signaling server</translation>
     </message>
     <message>
         <source>开始诊断</source>
@@ -878,7 +878,7 @@
     </message>
     <message>
         <source>没连上信令服务器，别人暂时用不了本机的设备代码</source>
-        <translation>No connection to the rendezvous server: others cannot reach this computer by its device code for now</translation>
+        <translation>Not connected to the signaling server. Others can&apos;t use this device code for now.</translation>
     </message>
     <message>
         <source>设备代码 %1，密码 %2</source>
@@ -1142,7 +1142,7 @@
     </message>
     <message>
         <source>导入以后这台电脑用导进来的设备代码、设备和密钥，原来的改名留底。两台电脑别同时用这份身份：同一个设备代码会在信令上互相抢。继续？</source>
-        <translation>After importing, this computer uses the imported device code, devices and keys; the current files are kept as backups. Do not use the same identity on two computers at once: they would fight over the device code on the rendezvous server. Continue?</translation>
+        <translation>After importing, this computer uses the imported device code, devices and keys; the current files are kept as backups. Do not use the same identity on two computers at once: they would fight over the device code on the signaling server. Continue?</translation>
     </message>
     <message>
         <source>身份已导出（%1 个文件）。拿到这个文件和口令的人就能用这台电脑的设备代码和设备，收好</source>
@@ -1166,7 +1166,7 @@
     </message>
     <message>
         <source>信令服务没有回答</source>
-        <translation>The rendezvous server did not answer</translation>
+        <translation>The signaling server did not answer</translation>
     </message>
     <message>
         <source>离线</source>
@@ -1367,6 +1367,61 @@
     <message>
         <source>等待核心正常清理；不会强制终止进程。</source>
         <translation>Waiting for the core to clean up; the process will not be killed.</translation>
+    </message>
+</context>
+<context>
+    <name>ashdesk::RailStatus</name>
+    <message>
+        <source>就绪</source>
+        <translation>Ready</translation>
+    </message>
+    <message>
+        <source>已连上信令服务器，别人可以用设备代码连你</source>
+        <translation>Connected to the signaling server. Others can reach you by device code.</translation>
+    </message>
+    <message>
+        <source>主机运行中，只能按地址连接</source>
+        <translation>The host is running. Connect by address only.</translation>
+    </message>
+    <message>
+        <source>未连上</source>
+        <translation>Offline</translation>
+    </message>
+    <message>
+        <source>没连上信令服务器，别人暂时用不了本机的设备代码</source>
+        <translation>Not connected to the signaling server. Others can&apos;t use this device code for now.</translation>
+    </message>
+    <message>
+        <source>重连中</source>
+        <translation>Reconnecting</translation>
+    </message>
+    <message>
+        <source>正在重新连接信令服务器…</source>
+        <translation>Reconnecting to the signaling server…</translation>
+    </message>
+    <message>
+        <source>已关闭</source>
+        <translation>Remote control off</translation>
+    </message>
+    <message>
+        <source>已关闭远程控制，别人连不进来</source>
+        <translation>Remote control is off. No one can connect.</translation>
+    </message>
+    <message>
+        <source>已停止</source>
+        <translation>Stopped</translation>
+    </message>
+    <message>
+        <source>主机没在运行，别人连不进来</source>
+        <translation>The host isn&apos;t running. No one can connect.</translation>
+    </message>
+    <message>
+        <source>服务运行</source>
+        <translation>Service on</translation>
+    </message>
+    <message>
+        <source>主机由系统服务运行，锁屏和重启后也能连</source>
+        <translation>The host runs as a system service and stays reachable when locked or after a restart.</translation>
     </message>
 </context>
 </TS>

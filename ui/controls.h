@@ -4,6 +4,7 @@
 #include <QIcon>
 #include <QLayout>
 #include <QPushButton>
+#include <QTimer>
 
 class QVariantAnimation;
 
@@ -86,6 +87,43 @@ private:
     Shape shape_;
     Colors colors_;
     QIcon icon_, hoverIcon_;
+};
+
+// 侧栏最下面的连接状态（设计稿 RailStatus.dc.html，glass.css 的 .rail-st、.presence）：上面一个圆点，下面两到四个字；
+// 鼠标停 0.5 s 在右边出一整句说明，移开就收，不能点。读屏名就是那句说明
+class RailStatus final : public QWidget {
+    Q_OBJECT
+public:
+    // ReadyLan：主机在跑、没开“允许用设备代码连接”，只能按地址连。圆点和字同 Ready，说明不同（设计稿没画这一种）
+    enum class State { Ready, ReadyLan, Offline, Reconnecting, Off, Stopped, ServiceOn };
+    explicit RailStatus(QWidget *parent = nullptr);
+    void setState(State state);
+    // “已关闭”的空心圈和下面的字用次要文字的颜色，跟着主题换
+    void setMutedColor(const QColor &muted);
+    // 重连中的圆点往外一圈圈地扩：看得见、又没开“减少动态效果”时才动。拨了“减少动态效果”、窗口最小化或还原以后调一下
+    void syncAnimation();
+    QSize sizeHint() const override;
+    // 给测试看的：圆点下面的字（整句说明是读屏名）、脉冲在不在动
+    const QString &text() const { return text_; }
+    bool animating() const;
+
+protected:
+    void enterEvent(QEnterEvent *event) override;
+    void leaveEvent(QEvent *event) override;
+    void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
+    void paintEvent(QPaintEvent *event) override;
+
+private:
+    // 字、读屏名、高度、圆点都照 state_ 重来
+    void refresh();
+    QFont textFont() const;
+
+    State state_ = State::Stopped;
+    QString text_;
+    QColor muted_;
+    QVariantAnimation *pulse_;
+    QTimer tip_;
 };
 
 // Paints an icon at the current device pixel ratio, so it stays crisp across screens.
