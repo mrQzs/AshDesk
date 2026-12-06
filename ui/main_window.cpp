@@ -816,7 +816,8 @@ QWidget *MainWindow::buildHome() {
     seeThrough(recent_);
     recentBox->addWidget(recent_);
     connect(recent_, &QListWidget::itemActivated, this, [this](QListWidgetItem *item) {
-        if (!item->data(Qt::UserRole).isValid()) return;
+        // 正连着的时候连不了别的，什么都不动：问到密码、验证码再连的那一次还要用这次会话的「仅查看」
+        if (!item->data(Qt::UserRole).isValid() || client_.busy()) return;
         address_->setText(item->data(Qt::UserRole).toString());
         sessionViewOnly_ = connectViewOnly_->isChecked();
         connectToAddress(address_->text());

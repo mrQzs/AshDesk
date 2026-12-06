@@ -2661,6 +2661,55 @@ TEST(DesktopConnectCard, ViewOnlyToggleAppliesToCurrentSessionIncludingPasswordR
     window.close();
 }
 
+// 正连着的时候从“最近”里打开另一台：连不了，什么都不动。开关拨过了也不算数，问到密码再连的那一次照旧是这次会话的「仅查看」
+TEST(DesktopConnectCard, RecentEntryActivatedWhileConnectingLeavesTheSessionAlone) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::saveRecent(settings, {{"123 456 789", {}, {}}});
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    auto *viewOnly = control<QCheckBox>(window, "connectViewOnly");
+    auto *address = control<QLineEdit>(window, "address");
+    auto *recent = control<QListWidget>(window, "recent");
+    int prompts = 0;
+    QTimer poller;
+    QObject::connect(&poller, &QTimer::timeout, &window, [&] {
+        auto *dialog = window.findChild<QDialog *>("passwordPrompt");
+        if (dialog == nullptr || !dialog->isVisible()) {
+            return;
+        }
+        ++prompts;
+        control<QLineEdit>(*dialog, "passwordCode")->setText("11112222");
+        dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+    });
+    constexpr int kPromptPollMs = 20;
+    poller.start(kPromptPollMs);
+
+    viewOnly->click();
+    ASSERT_TRUE(viewOnly->isChecked());
+    address->setText("987 654 321");
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(client->busy());
+    // 不带密码的试连还没结束：拨掉开关，从“最近”里打开另一台
+    viewOnly->click();
+    ASSERT_EQ(recent->item(0)->data(Qt::UserRole).toString(), "123 456 789");
+    recent->setCurrentRow(0);
+    QTest::keyClick(recent, Qt::Key_Return);
+    EXPECT_EQ(address->text(), "987 654 321");
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "clientStatus")->text() == QStringLiteral("已连接 · 中转"); }));
+    EXPECT_EQ(prompts, 1);
+    const QStringList calls = cores.connections();
+    ASSERT_EQ(calls.size(), 2);
+    for (const QString &call : calls) {
+        EXPECT_TRUE(call.startsWith("--connect 987654321@")) << call.toStdString();
+        EXPECT_TRUE(call.split(' ').contains("--no-input")) << call.toStdString();
+    }
+    client->stop();
+    EXPECT_TRUE(waitUntil([&] { return !client->busy(); }));
+    window.close();
+}
+
 TEST(DesktopProcess, PipeStopExitsNormallyAndCapturesDiagnostics) {
     ashdesk::CoreProcess process;
     QString output;
