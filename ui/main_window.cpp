@@ -1018,6 +1018,9 @@ QWidget *MainWindow::buildSettings() {
     tools->addWidget(pack);
     tools->addStretch();
     support->addLayout(tools);
+    auto *packNote = label(tr("日志里的密钥和 IP 地址已去掉；崩溃转储、主机名和设备名仍在，不要公开发布"), "muted");
+    pack->setAccessibleDescription(packNote->text());
+    support->addWidget(packNote);
     netdiagResults_ = new QWidget;
     netdiagResults_->setObjectName("netdiagResults");
     auto *results = new QFormLayout(netdiagResults_);

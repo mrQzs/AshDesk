@@ -152,6 +152,14 @@
         <translation>Cannot create a temporary folder: %1</translation>
     </message>
     <message>
+        <source>脱敏校验未通过，已取消打包</source>
+        <translation>Redaction check failed; packing canceled</translation>
+    </message>
+    <message>
+        <source>无法读取 %1</source>
+        <translation>Cannot read %1</translation>
+    </message>
+    <message>
         <source>无法写入临时目录 %1</source>
         <translation>Cannot write to temporary folder %1</translation>
     </message>
@@ -789,6 +797,10 @@
     <message>
         <source>减少动态效果</source>
         <translation>Reduce motion</translation>
+    </message>
+    <message>
+        <source>日志里的密钥和 IP 地址已去掉；崩溃转储、主机名和设备名仍在，不要公开发布</source>
+        <translation>Keys and IP addresses are removed from logs; crash dumps, host names and device names remain — do not post publicly.</translation>
     </message>
     <message>
         <source>设备代码是 9 位数字，例如 123 456 789</source>
