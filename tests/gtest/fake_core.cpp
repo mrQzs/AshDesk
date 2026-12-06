@@ -1,8 +1,11 @@
 // 界面测试用的假核心：测试把它复制成 adrd_host / adrd_client 放进临时目录，由真实的 MainWindow / CoreProcess 拉起。
 // 只照 docs/核心接口.md 和界面用到的命令行约定打印状态行，不含业务逻辑：
 //   每次调用把参数追加进工作目录的 calls.txt；
-//   --devices / --netdiag / --probe：原样打印工作目录的 devices.txt / netdiag.txt / probe.txt 后退出；--device-perm / --revoke：直接退出；
-//   客户端（带 --host）：有 totp.txt 而 --totp 的值和它不同时报 error=5、退出码 3，否则报 stream；
+//   --devices / --netdiag：原样打印工作目录的 devices.txt / netdiag.txt 后退出；--probe 地址,…：照真客户端只报问到的地址，
+//         打印 probe.txt 里 addr= 是其中之一的行（没有 addr= 的行照打）后退出，有 probe.hold 时先等它被删掉；
+//         --device-perm / --revoke：直接退出；
+//   客户端（带 --host）：有 totp.txt 而 --totp 的值和它不同时报 error=5、退出码 3，否则报 stream
+//         （带 --socks5 / --forward 时先照 fwd.txt 报本机转发入口开没开起来）；
 //         有 ended.txt 时接着照它报（会话中途结束的那一行 @ui error=14）、退出码 3，没有就等命令；
 //   客户端（带 --connect 按号码连，或 --host … --by-number 按地址连、按号码认），顺序照真客户端（proto/client/client_session.c 的 known_or_password）：
 //         --password -：先从 stdin 读一行当密码，记进工作目录的 stdin.txt；
@@ -68,6 +71,29 @@ int printLines(const char *file, const std::string &prefix) {
         }
     }
     return count;
+}
+
+// --probe 地址,地址,…：probe.txt 里只打印问到的地址的那几行（真客户端一次最多问 16 个，问几个答几个）。
+// 工作目录里有 probe.hold 时先等它被删掉（最多 10 秒）再答：测试拿它让一轮问停在半路上
+int probe(int argc, char **argv) {
+    constexpr int kHoldPolls = 1000;
+    constexpr std::chrono::milliseconds kHoldPoll{10};
+    std::error_code ignored;
+    for (int poll = 0; poll < kHoldPolls && std::filesystem::exists("probe.hold", ignored); ++poll) {
+        std::this_thread::sleep_for(kHoldPoll);
+    }
+    std::string wanted;
+    for (int i = 1; i + 1 < argc; ++i)
+        if (std::strcmp(argv[i], "--probe") == 0) wanted = ',' + std::string(argv[i + 1]) + ',';
+    std::ifstream input("probe.txt");
+    std::string text;
+    while (std::getline(input, text)) {
+        const size_t at = text.find(" addr=");
+        const size_t end = at == std::string::npos ? at : text.find(' ', at + 6);
+        if (at == std::string::npos || wanted.find(',' + text.substr(at + 6, end == std::string::npos ? end : end - at - 6) + ',') != std::string::npos)
+            line(text);
+    }
+    return 0;
 }
 
 // 测试安排了答复（工作目录里的 file）就照它说，没有就说 fallback
@@ -206,7 +232,7 @@ int run(int argc, char **argv) {
     if (has(argc, argv, "--devices")) return print("devices.txt");
     if (has(argc, argv, "--netdiag")) return print("netdiag.txt");
     if (has(argc, argv, "--probe")) {
-        return print("probe.txt");
+        return probe(argc, argv);
     }
     if (has(argc, argv, "--device-perm") || has(argc, argv, "--revoke")) return 0;
     // 按地址连、按号码认（--host … --by-number）：真客户端拿到号码以后同按号码连，这里不分
@@ -221,6 +247,8 @@ int run(int argc, char **argv) {
             line("@ui error=5 text=totp\\srequired");
             return 3;
         }
+        // 真客户端收到 STREAM_START 就开本机的转发入口、报 @ui fwd，推流阶段那一行要等下一次状态上报（最多 500 ms）
+        if (has(argc, argv, "--socks5") || has(argc, argv, "--forward")) printLines("fwd.txt", "@ui ");
         line("@ui phase=stream path=direct secure=1 reconnects=0");
         if (printLines("ended.txt", "@ui ") > 0) return 3;
         return serve();

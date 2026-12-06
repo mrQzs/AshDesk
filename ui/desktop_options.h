@@ -59,13 +59,20 @@ bool parseEndpoint(const QString &text, int defaultPort, Endpoint &endpoint, QSt
 // totp：主机要二次验证时用户输入的验证码，空 = 不带。options.language 定下的界面语言不是中文时带 --lang en（判定同 useLanguage）
 QStringList clientArguments(const Endpoint &endpoint, const DesktopOptions &options, const QString &totp = {});
 
+// 「主机允许转发到」（主机的 --forward-allow）合不合规则，同核心的 proto/common/adp_fwd.c（fw_parse_one、fw_addr_safe），
+// 两边的单测用同一张样本表：逗号分隔的 主机:端口，最多 16 条；端口 1–65535；IPv6 写在方括号里、不带 %作用域；
+// 主机名是可见 ASCII，不能有 *；不能是未指定地址、组播、广播、链路本地（169.254.169.254 这类云主机元数据也在里面）、fd00:ec2::254。
+// 空串合规，就是不允许对方转发到任何目标。list 里不能有空白（设置页存之前去掉）。不合规时 error 拿到给用户看的原因
+bool validForwardAllow(const QString &list, QString *error = nullptr);
+
 // 主机启动参数还要知道的两件事：数据目录里有没有存过共享密钥、号码存在哪个文件
 struct HostStore {
     bool storedKey = true;
     QString numberFile;
 };
 // 号码连接开着时带 --rendezvous、--number、--password（配对窗口和连接密码只能开一个，带配对窗口时不带 --password）；
-// 这时没存过共享密钥也能启动（不带 --psk-stored），因为对方靠密码或已配对的设备密钥进来
+// 这时没存过共享密钥也能启动（不带 --psk-stored），因为对方靠密码或已配对的设备密钥进来。
+// 允许转发到不合规（手改过配置文件）时不带 --forward-allow：带了主机起不来，不带就是一个都不允许
 QStringList hostArguments(const DesktopOptions &options, Pairing pairing = Pairing::None, const HostStore &store = {});
 // 装成系统服务时服务里那个主机的参数：同 hostArguments，号码文件和日志放在 directory（SYSTEM 用的 ProgramData\AshDesk），
 // --ui-control 由服务自己加。服务里的主机是 SYSTEM，读不到这个账户加密存的共享密钥和二次验证密钥：
