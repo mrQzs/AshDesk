@@ -16,16 +16,26 @@ constexpr int kCoreLogKeep = 3;
 
 using DiagnosticEntries = QList<QPair<QString, QString>>;
 
-// 隐藏 --psk / --pair 的值、配对码和 32 位以上的十六进制串（密钥）；IP 地址换成只留类别的占位，
-// 如 <ipv4-private>、<ipv6-loopback>（类别：loopback、private、link-local、public；0.0.0.0 和 :: 原样保留）
+// 诊断包里的文本先过这一道：
+// - 换成 <已隐藏>：URL 里的账号密码和 token、key 这类查询参数，otpauth://，Authorization / Proxy-Authorization 头，命令行的
+//   --psk、--pair、--password、--proxy-*、--server-key 和 --totp 的码，password fixed 命令，JSON 和 key=value 里的代理账号、
+//   服务器密钥，配对码、临时密码、固定密码的提示，32 位以上的十六进制串（密钥）
+// - 路径：用户主目录换成 <user-home>（后面的相对路径留着），UNC 共享换成 <unc-share>，--psk-file 这类密钥文件的路径和别的
+//   盘符路径换成 <path>（末段带扩展名的留文件名）；Windows、Program Files、ProgramData 下的和命名管道不动
+// - IP 地址换成只留类别的占位，如 <ipv4-private>、<ipv6-loopback>（类别：loopback、private、link-local、public；0.0.0.0 和 ::
+//   原样保留）
 QString redactSecrets(QString text);
+// 脱敏以后还认得出来的秘密：URL 里的账号、otpauth://、认证头、32 位以上的十六进制串、非系统目录的盘符路径、/Users /home 下的
+// 主目录、UNC 共享。打包前每份文本都查一遍
+bool hasUnredactedSecrets(QStringView text);
 // 返回 directory/<name>.log 给核心的 --log 用：目录不存在就建；文件超过 kCoreLogLimit 时先轮换成
 // <name>.1.log（原来的 .1 变 .2，依此类推，超出 kCoreLogKeep 的删掉）
 QString coreLogFile(const QString &directory, const QString &name);
 // 写 zip 用的 bsdtar：Windows 10 1803 起自带的那个（PATH 里 Git 带的 GNU tar 写不了 zip，所以写全路径），macOS 自带的 tar 本身就是 bsdtar
 QString zipTool();
-// folders 是“条目前缀 → 目录”，从中收最新的崩溃 dump、*.log 和 caps.json；texts 是“条目名 → 文本”。
-// 设备表、密钥等 *.dpapi 一律不收。成功返回空串，否则返回给用户看的原因。
+// folders 是“条目前缀 → 目录”，从中收最新的崩溃 dump、*.log 和 caps.json（符号链接不跟）；texts 是“条目名 → 文本”。
+// 设备表、密钥等 *.dpapi 一律不收。文本都脱敏；有文件读不出来、脱敏后复查还有秘密时整个不打。
+// 成功返回空串，否则返回给用户看的原因。
 QString packDiagnostics(const QString &target, const DiagnosticEntries &folders, const DiagnosticEntries &texts);
 
 } // namespace ashdesk

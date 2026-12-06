@@ -8,20 +8,56 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QTemporaryDir>
+#include <algorithm>
+#include <iterator>
+#include <optional>
 
 namespace ashdesk {
 namespace {
 
-// dump 是二进制，原样带上；文本日志只取末尾，再脱敏
-QByteArray readEntry(const QFileInfo &info) {
+// 路径规则和 hasUnredactedSecrets 共用。盘符前面不能连着字母数字；分隔符是 \、/ 和 JSON 里转义成的 \\（// 不算，那是 URL）；
+// 路径段里是 Windows 文件名允许的字符，再除去空白和引号
+const QString kDrive = QStringLiteral(R"re((?<![A-Za-z0-9_])[A-Za-z]:)re");
+const QString kSeparator = QStringLiteral(R"re((?:\\\\|\\|/(?!/)))re");
+const QString kSegment = QStringLiteral(R"re([^\\/:*?"<>|\r\n\s'"])re");
+// 系统目录不算：C:\Windows\System32\…、C:\Program Files\… 里没有个人的东西，留着好查问题
+const QString kNotSystem = QStringLiteral(R"re((?!(?:Windows|Program Files(?: \(x86\))?|ProgramData)(?:\\\\|[\\/]|[\s'"]|$)))re");
+// 前面连着主机名、端口或 IPv6 的 ] 时是 URL 里的路径（https://example.com/Users/…），不算
+const QString kUnixHome = QStringLiteral(R"re((?<![A-Za-z0-9_.\-\]])/(?:Users|home)/)re");
+// \\服务器\共享。\\.\pipe\… 这样的设备路径不算；JSON 路径的开头换成 <user-home> 以后，后面的 \\ 前面连着 >，也不算
+const QString kUnc = QStringLiteral(R"re((?<![A-Za-z0-9_:>/\\])\\\\(?:\\\\)?(?![.?]\\))re") + kSegment +
+                     QStringLiteral(R"re(+\\(?:\\)?)re") + kSegment + QLatin1Char('+');
+
+// 跑着的这个账户的主目录，三种写法（JSON 里的 \\、\、/）。后面紧跟着文件名里能有的字符时不算：主目录是 C:\Users\Al 时，
+// C:\Users\Alice 交给后面的通用规则，不能只换掉前半截
+QRegularExpression ownHome() {
+    const QString home = QDir::cleanPath(QDir::homePath());
+    if (home.size() <= 3) return {}; // 主目录是 / 或 C:/ 时不换
+    QStringList forms;
+    for (const QLatin1StringView separator : {QLatin1StringView(R"(\\)"), QLatin1StringView(R"(\)"), QLatin1StringView("/")})
+        forms << QRegularExpression::escape(QString(home).replace(QLatin1Char('/'), separator));
+    const QString pattern = QStringLiteral("(?:") + forms.join(QLatin1Char('|')) + QStringLiteral(R"re()(?![^\\/\s"':*?<>|]))re");
+#ifdef Q_OS_WIN
+    return QRegularExpression(pattern, QRegularExpression::CaseInsensitiveOption);
+#else
+    return QRegularExpression(pattern);
+#endif
+}
+
+// dump 是二进制，原样带上；文本日志只取末尾。打不开时返回 std::nullopt
+std::optional<QByteArray> readEntry(const QFileInfo &info) {
     QFile file(info.filePath());
-    if (!file.open(QIODevice::ReadOnly)) return {};
-    if (info.suffix() == QLatin1String("dmp")) return file.readAll();
-    if (file.size() > kDiagnosticLogTail) {
-        file.seek(file.size() - kDiagnosticLogTail);
-        file.readLine(); // 从下一整行开始，不切开 UTF-8 字符
+    if (!file.open(QIODevice::ReadOnly)) return std::nullopt;
+    if (info.suffix() == QLatin1String("dmp") || file.size() <= kDiagnosticLogTail) return file.readAll();
+    file.seek(file.size() - kDiagnosticLogTail);
+    const QByteArray tail = file.readAll();
+    // 从下一整行开始，不切开 UTF-8 字符。整段只有一行时（坏文件、二进制起了 .log 的名字）不能整份丢掉，从第一个完整的字符开始
+    qsizetype start = tail.indexOf('\n') + 1;
+    if (start == 0 || start == tail.size()) {
+        start = 0;
+        while (start < tail.size() && (uchar(tail.at(start)) & 0xC0) == 0x80) ++start;
     }
-    return redactSecrets(QString::fromUtf8(file.readAll())).toUtf8();
+    return tail.mid(start);
 }
 
 bool writeEntry(const QDir &stage, const QString &name, const QByteArray &data) {
@@ -59,18 +95,98 @@ QString redactAddresses(const QString &text, const QRegularExpression &candidate
 } // namespace
 
 QString redactSecrets(QString text) {
-    static const QRegularExpression option(QStringLiteral(R"((--(?:psk|pair)\s+)(?!-)\S+)"));
-    static const QRegularExpression code(QStringLiteral(R"((配对码[：:]\s*)\d{3}\s*\d{3})"));
+    constexpr auto caseless = QRegularExpression::CaseInsensitiveOption;
+    // URL 里的账号密码取到 authority 里最后一个 @：密码里有 @ : 也不漏；没有 scheme:// 的“设备代码@地址”不动
+    static const QRegularExpression otpauth(QStringLiteral(R"re(otpauth://[^\s"'<>]*)re"), caseless);
+    static const QRegularExpression userinfo(QStringLiteral(R"re(((?:https?|socks(?:5h?|4a?)?|wss?)://)[^/\s?#"')>]+@)re"), caseless);
+    static const QRegularExpression query(
+        QStringLiteral(R"re(([?&](?:token|access_token|refresh_token|auth|secret|password|passwd|pwd|api_key|apikey|key|rikey)=)[^&#\s"']+)re"),
+        caseless);
+    static const QRegularExpression header(
+        QStringLiteral(R"re(((?:Proxy-)?Authorization\s*:\s*(?:Basic|Bearer|Negotiate|NTLM)\s+)\S+)re"), caseless);
+    // Digest 的参数带引号（username="…", response="…"），整行都换
+    static const QRegularExpression digest(QStringLiteral(R"re(((?:Proxy-)?Authorization\s*:\s*Digest\s+)[^\r\n]+)re"), caseless);
+    // --password - 是从标准输入读，--pair --port 的 --port 是下一个选项，都不动
+    static const QRegularExpression option(QStringLiteral(
+        R"re((--(?:psk|pair|password|passwd|proxy-user|proxy-pass|proxy-password|proxy-auth|server-key)(?:\s+|=))(?!-(?:\s|$)|--)\S+)re"));
+    static const QRegularExpression keyFile(QStringLiteral(
+        R"re((--(?:psk-file|key-file|identity-export|identity-import|identity-dir)(?:\s+|=))(?!-(?:\s|$)|--)(?:"[^"]+"|'[^']+'|\S+))re"));
+    // 只换 6～8 位的码：--totp pair / session 是模式名
+    static const QRegularExpression totp(QStringLiteral(R"re((--totp(?:\s+|=))\d{6,8}\b)re"));
+    static const QRegularExpression fixed(QStringLiteral(R"re((password\s+fixed\s+)\S[^\r\n]*)re"));
+    static const QRegularExpression json(
+        QStringLiteral(
+            R"re(("(?:proxy_?(?:user(?:name)?|pass(?:word)?|auth)|password|passwd|secret|server_?key|access_?token|refresh_?token)"\s*:\s*")[^"]*")re"),
+        caseless);
+    static const QRegularExpression setting(
+        QStringLiteral(R"re((\b(?:proxy[_-]?(?:user(?:name)?|pass(?:word)?|auth)|server[_-]?key)\s*=\s*)(?!<已隐藏>)[^\s,;]+)re"), caseless);
+    static const QRegularExpression code(
+        QStringLiteral(R"re(((?:配对码|临时密码|固定密码|连接密码)[：:]\s*)(?!<已隐藏>)(?:\d{3,5}(?:\s+\d{3,5})+|\S+))re"));
     static const QRegularExpression hex(QStringLiteral("[0-9A-Fa-f]{32,}"));
+    // 用户主目录换成 <user-home>，后面的相对路径留着好查；名字里可以有空格（C:\Users\John Doe\…）
+    static const QRegularExpression home = ownHome();
+    static const QRegularExpression windowsHome(kDrive + kSeparator + QStringLiteral("(?:Users|Documents and Settings)") + kSeparator +
+                                                    QStringLiteral(R"re((?:[^\\/:*?"<>|\r\n]+?(?=[\\/])|)re") + kSegment +
+                                                    QStringLiteral("+)"),
+                                                caseless);
+    static const QRegularExpression unixHome(kUnixHome + QStringLiteral(R"re((?:[^/\r\n"']+?(?=/)|[^/\r\n\s"']+))re"));
+    static const QRegularExpression rootHome(QStringLiteral(R"re((?<![A-Za-z0-9_.\-\]])/root(?=/|[\s"']|$))re"));
+    static const QRegularExpression unc(kUnc);
+    // 别的盘符路径：末段有扩展名（点不在头尾）的留文件名，如 <path>\adrd_host.exe；D:\dir.v2\logs、D:\x\.gitignore 整段换掉。
+    // 末尾的前瞻把路径钉到尽头，免得停在 dir.v2 这样带点的目录上
+    static const QRegularExpression file(kDrive + QStringLiteral("(?=") + kSeparator + kNotSystem + QStringLiteral(")(?:") + kSeparator +
+                                             kSegment + QStringLiteral("+)*(") + kSeparator +
+                                             QStringLiteral(R"re()([^.\\/:*?"<>|\r\n\s'"])re") + kSegment +
+                                             QStringLiteral(R"re(*\.[^.\\/:*?"<>|\r\n\s'"]+)(?=$|[:*?"<>|\r\n\s'"]))re"),
+                                         caseless);
+    static const QRegularExpression folder(kDrive + kSeparator + kNotSystem + kSegment + QStringLiteral("+(?:") + kSeparator + kSegment +
+                                               QStringLiteral("+)*") + kSeparator + QLatin1Char('?'),
+                                           caseless);
     // IPv6 末尾可以嵌一段 IPv4（::ffff:192.0.2.1），所以先换 IPv6
     static const QRegularExpression ipv6(QStringLiteral(
         R"((?<![0-9A-Za-z:.])(?:[0-9A-Fa-f]{0,4}:){2,7}(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f]{0,4})(?![0-9A-Za-z:.]))"));
     static const QRegularExpression ipv4(QStringLiteral(R"((?<![0-9A-Za-z.])\d{1,3}(?:\.\d{1,3}){3}(?![0-9A-Za-z]|\.\d))"));
+    // 先换凭据和密钥，再换路径和地址：后面的规则会把 URL、命令行拆碎
     const QString hidden = QStringLiteral("<已隐藏>");
-    text.replace(option, QStringLiteral("\\1") + hidden);
-    text.replace(code, QStringLiteral("\\1") + hidden);
+    const QString kept = QStringLiteral("\\1") + hidden;
+    text.replace(otpauth, QStringLiteral("otpauth://") + hidden);
+    text.replace(userinfo, kept + QLatin1Char('@'));
+    text.replace(query, kept);
+    text.replace(header, kept);
+    text.replace(digest, kept);
+    text.replace(option, kept);
+    text.replace(keyFile, QStringLiteral("\\1<path>"));
+    text.replace(totp, kept);
+    text.replace(fixed, kept);
+    text.replace(json, kept + QLatin1Char('"'));
+    text.replace(setting, kept);
+    text.replace(code, kept);
     text.replace(hex, hidden);
+    const QString userHome = QStringLiteral("<user-home>");
+    if (!home.pattern().isEmpty()) text.replace(home, userHome);
+    text.replace(windowsHome, userHome);
+    text.replace(unixHome, userHome);
+    text.replace(rootHome, userHome);
+    text.replace(unc, QStringLiteral("<unc-share>"));
+    text.replace(file, QStringLiteral("<path>\\1\\2"));
+    text.replace(folder, QStringLiteral("<path>"));
     return redactAddresses(redactAddresses(text, ipv6), ipv4);
+}
+
+bool hasUnredactedSecrets(QStringView text) {
+    constexpr auto caseless = QRegularExpression::CaseInsensitiveOption;
+    static const QRegularExpression leftovers[]{
+        QRegularExpression(QStringLiteral(R"re((?:https?|socks(?:5h?|4a?)?|wss?)://(?!<已隐藏>@)[^/\s?#"')>]+@)re"), caseless),
+        QRegularExpression(QStringLiteral("otpauth://(?!<已隐藏>)"), caseless),
+        QRegularExpression(QStringLiteral(R"re((?:Proxy-)?Authorization\s*:\s*(?:Basic|Bearer|Digest|Negotiate|NTLM)\s+(?!<已隐藏>)\S+)re"),
+                           caseless),
+        QRegularExpression(QStringLiteral("[0-9A-Fa-f]{32,}")),
+        QRegularExpression(kDrive + kSeparator + kNotSystem + kSegment + QLatin1Char('+'), caseless),
+        QRegularExpression(kUnixHome + QStringLiteral(R"re([^/\r\n\s"']+)re")),
+        QRegularExpression(kUnc),
+    };
+    return std::any_of(std::begin(leftovers), std::end(leftovers),
+                       [text](const QRegularExpression &leftover) { return text.contains(leftover); });
 }
 
 QString coreLogFile(const QString &directory, const QString &name) {
@@ -102,19 +218,35 @@ QString packDiagnostics(const QString &target, const DiagnosticEntries &folders,
     const QDir root(stage.path());
     QStringList entries;
     bool written = true;
-    for (const auto &[name, text] : texts) {
-        written = written && writeEntry(root, name, redactSecrets(text).toUtf8());
+    const auto add = [&](const QString &name, const QByteArray &data) {
+        written = written && writeEntry(root, name, data);
         entries << name;
+    };
+    // 脱敏完再查一遍，查出漏网的就整个不打，已经暂存的随 stage 删掉
+    const auto redacted = [](const QString &text) -> std::optional<QByteArray> {
+        const QString clean = redactSecrets(text);
+        if (hasUnredactedSecrets(clean)) return std::nullopt;
+        return clean.toUtf8();
+    };
+    const QString leaked = QCoreApplication::translate("ashdesk", "脱敏校验未通过，已取消打包");
+    for (const auto &[name, text] : texts) {
+        const std::optional<QByteArray> data = redacted(text);
+        if (!data) return leaked;
+        add(name, *data);
     }
     const QStringList patterns{QStringLiteral("*-crash-*.dmp"), QStringLiteral("*.log"), QStringLiteral("caps.json")};
     for (const auto &[prefix, path] : folders) {
         const QDir folder(path);
         for (const QString &pattern : patterns) {
-            const QFileInfoList newest = folder.entryInfoList({pattern}, QDir::Files, QDir::Time);
+            // 不跟符号链接：日志目录里放一个链接就能把目录外的文件带进包里
+            const QFileInfoList newest = folder.entryInfoList({pattern}, QDir::Files | QDir::NoSymLinks, QDir::Time);
             for (const QFileInfo &file : newest.mid(0, kDiagnosticFiles)) {
-                const QString name = prefix + QLatin1Char('/') + file.fileName();
-                written = written && writeEntry(root, name, readEntry(file));
-                entries << name;
+                std::optional<QByteArray> data = readEntry(file);
+                if (!data)
+                    return QCoreApplication::translate("ashdesk", "无法读取 %1").arg(QDir::toNativeSeparators(file.filePath()));
+                if (file.suffix() != QLatin1String("dmp")) data = redacted(QString::fromUtf8(*data));
+                if (!data) return leaked;
+                add(prefix + QLatin1Char('/') + file.fileName(), *data);
             }
         }
     }
@@ -131,11 +263,18 @@ QString packDiagnostics(const QString &target, const DiagnosticEntries &folders,
     if (!tar.waitForFinished(60000) || tar.exitStatus() != QProcess::NormalExit || tar.exitCode() != 0) {
         const QString reason = tar.error() == QProcess::UnknownError ? QString::fromLocal8Bit(tar.readAll()).trimmed()
                                                                       : tar.errorString();
+        // 超时的 tar 还开着暂存的文件：先杀掉等它退出，stage 才删得掉（不杀的话 QProcess 析构时先打一条告警再杀，最多等 30 s）
+        if (tar.state() != QProcess::NotRunning) {
+            tar.kill();
+            tar.waitForFinished(3000);
+        }
         return QCoreApplication::translate("ashdesk", "打包失败：%1").arg(reason);
     }
     QFile::remove(target);
-    if (!QFile::copy(root.filePath(QStringLiteral("pack.zip")), target))
+    if (!QFile::copy(root.filePath(QStringLiteral("pack.zip")), target)) {
+        QFile::remove(target); // 复制到一半失败时不留半个包
         return QCoreApplication::translate("ashdesk", "无法写入 %1").arg(QDir::toNativeSeparators(target));
+    }
     return {};
 }
 

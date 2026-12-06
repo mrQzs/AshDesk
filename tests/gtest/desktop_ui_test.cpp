@@ -1020,6 +1020,190 @@ TEST(DesktopDiagnostics, CoreLogRotatesOnceItPassesTheLimitAndKeepsTheNewestFew)
     EXPECT_EQ(marker("client.log"), "z");
 }
 
+namespace {
+
+struct Redaction {
+    QString raw;
+    QString redacted;
+    bool flagged; // 打包前的复查（hasUnredactedSecrets）对原样的这一句报不报
+};
+
+} // namespace
+
+// 代理和服务器的账号密码、认证头、二次验证（otpauth:// 和 --totp 的码）、命令行和配置里的密码、提示行里的临时密码都换成占位；
+// 不是秘密的照旧：--password - 是从标准输入读，--totp session 是模式名，按设备代码连的“设备代码@地址”不是 URL 里的账号
+TEST(DesktopDiagnostics, RedactsProxyUrlsHeadersTotpAndCliCredentials) {
+    const Redaction cases[]{
+        {"http://alice:P@ss:w0rd!@10.10.1.5:8080/api?token=sec99&mode=1",
+         "http://<已隐藏>@<ipv4-private>:8080/api?token=<已隐藏>&mode=1", true},
+        {R"(socks5h://corp\\bob:123456@proxy.corp.local:1080)", "socks5h://<已隐藏>@proxy.corp.local:1080", true},
+        {"socks5://useronly@[2001:db8::9]:1080", "socks5://<已隐藏>@[<ipv6-public>]:1080", true},
+        {"wss://relay.example/ws?rikey=0a1b2c&mode=1", "wss://relay.example/ws?rikey=<已隐藏>&mode=1", false},
+        {"Proxy-Authorization: Basic YWxpY2U6cGFzcw== code=407", "Proxy-Authorization: Basic <已隐藏> code=407", true},
+        {"Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig", "Authorization: Bearer <已隐藏>", true},
+        {R"(Proxy-Authorization: Digest username="bob", realm="corp", response="6629fae49393a05397450978507c4ef1")",
+         "Proxy-Authorization: Digest <已隐藏>", true},
+        {"TOTP-URI otpauth://totp/AshDesk:alice@pc?secret=JBSWY3DPEHPK3PXP&issuer=AshDesk", "TOTP-URI otpauth://<已隐藏>", true},
+        {"--password Summer-2026", "--password <已隐藏>", false},
+        {"--proxy-password=Summer-2026 --proxy-user alice", "--proxy-password=<已隐藏> --proxy-user <已隐藏>", false},
+        {"--password - --ui-control", "--password - --ui-control", false},
+        {"--totp 246810", "--totp <已隐藏>", false},
+        {"--totp session", "--totp session", false},
+        {"--server-key EXAMPLE+KEY+not+a+real+key+0000000000000=", "--server-key <已隐藏>", false},
+        {"password fixed MyFixed#2026", "password fixed <已隐藏>", false},
+        {R"({"proxy_password": "hunter2", "proxy": "corp"})", R"({"proxy_password": "<已隐藏>", "proxy": "corp"})", false},
+        {"proxy_user=alice; server_key = abc123", "proxy_user=<已隐藏>; server_key = <已隐藏>", false},
+        {"临时密码：4829 1735", "临时密码：<已隐藏>", false},
+        {"固定密码: MyFixed#2026", "固定密码: <已隐藏>", false},
+        {"--connect 482113905@5.253.17.21:44200", "--connect 482113905@<ipv4-public>:44200", false},
+    };
+    for (const Redaction &line : cases) {
+        EXPECT_EQ(ashdesk::redactSecrets(line.raw), line.redacted) << line.raw.toStdString();
+        EXPECT_EQ(ashdesk::hasUnredactedSecrets(line.raw), line.flagged) << line.raw.toStdString();
+        EXPECT_FALSE(ashdesk::hasUnredactedSecrets(line.redacted)) << line.redacted.toStdString();
+    }
+}
+
+// 本机路径：用户主目录换成 <user-home>（后面的相对路径留着好查），UNC 共享换成 <unc-share>，别的盘符路径只留带扩展名的文件名；
+// 系统目录、命名管道、URL 里的 /Users /home 不动
+TEST(DesktopDiagnostics, RedactsCrossPlatformPathsWhilePreservingSystemAndPipeNames) {
+    const Redaction cases[]{
+        {R"(C:\Users\Wang\AppData\Local\AshDesk\data\logs\host.log)", R"(<user-home>\AppData\Local\AshDesk\data\logs\host.log)", true},
+        {R"(C:\Users\John Doe\Desktop\a.zip)", R"(<user-home>\Desktop\a.zip)", true},
+        {R"("C:\\Users\\Wang\\AppData\\Local\\AshDesk\\caps.json")", R"("<user-home>\\AppData\\Local\\AshDesk\\caps.json")", true},
+        {"file:///C:/Users/Wang/test.log", "file:///<user-home>/test.log", true},
+        {R"(D:\Documents and Settings\Wang\x.txt)", R"(<user-home>\x.txt)", true},
+        {"/Users/alice.chen/Library/Logs/ashdesk.log", "<user-home>/Library/Logs/ashdesk.log", true},
+        {"/home/dev_ops/.config/ashdesk/host.log", "<user-home>/.config/ashdesk/host.log", true},
+        {"/root/.config/ashdesk/host.log", "<user-home>/.config/ashdesk/host.log", false},
+        {R"(D:\私人目录\虚拟桌面\adrd_host.exe)", R"(<path>\adrd_host.exe)", true},
+        {R"(workingDir=D:\私人目录\虚拟桌面)", "workingDir=<path>", true},
+        {R"(D:\dir.v2\logs)", "<path>", true},
+        {R"(D:\x\.gitignore)", "<path>", true},
+        {R"(C:\tools\custom_dir)", "<path>", true},
+        {R"("C:\\tools\\ashdesk\\app.log")", R"("<path>\\app.log")", true},
+        {R"(\\corp-nas\secret-share\keys\prod.psk)", R"(<unc-share>\keys\prod.psk)", true},
+        {R"(--psk-file E:\客户密钥.key)", "--psk-file <path>", true},
+        {R"(C:\Windows\System32\tar.exe)", R"(C:\Windows\System32\tar.exe)", false},
+        {R"(C:\Program Files (x86)\Vendor\tool.exe)", R"(C:\Program Files (x86)\Vendor\tool.exe)", false},
+        {R"(\\.\pipe\AshDeskSvc.ui)", R"(\\.\pipe\AshDeskSvc.ui)", false},
+        {"https://example.com/Users/guide", "https://example.com/Users/guide", false},
+        {"http://[::1]:8080/home/status", "http://[<ipv6-loopback>]:8080/home/status", false},
+    };
+    for (const Redaction &line : cases) {
+        EXPECT_EQ(ashdesk::redactSecrets(line.raw), line.redacted) << line.raw.toStdString();
+        EXPECT_EQ(ashdesk::hasUnredactedSecrets(line.raw), line.flagged) << line.raw.toStdString();
+        EXPECT_FALSE(ashdesk::hasUnredactedSecrets(line.redacted)) << line.redacted.toStdString();
+    }
+    // 跑测试的这个账户自己的主目录，不管它在哪儿；名字比它多一个字的别的目录不能只换掉前半截
+    const QString home = QDir::cleanPath(QDir::homePath());
+    EXPECT_EQ(ashdesk::redactSecrets(QDir::toNativeSeparators(home + "/logs/x.log")),
+              "<user-home>" + QDir::toNativeSeparators("/logs/x.log"));
+    const QString longer = ashdesk::redactSecrets(QDir::toNativeSeparators(home + "2/x.log"));
+    EXPECT_FALSE(longer.contains(QDir(home).dirName() + "2")) << longer.toStdString();
+    EXPECT_FALSE(longer.startsWith("<user-home>2")) << longer.toStdString();
+}
+
+// 日志目录里的符号链接不跟：不然一个链接就能把目录外的文件带进包里。Windows 上要用 CreateSymbolicLinkW（QFile::link 建的是
+// .lnk 快捷方式），没有建符号链接的权限（不是管理员、没开开发者模式）时只查超长的那一行。
+// 末尾 2 MiB 里一个换行都没有（坏文件、二进制起了 .log 的名字）：不能整份变成空的，从第一个完整的 UTF-8 字符开始留
+TEST(DesktopDiagnostics, PackSkipsSymlinksAndHandlesLongSingleLineWithoutNewline) {
+    QTemporaryDir directory;
+    const QDir root(directory.path());
+    ASSERT_TRUE(root.mkpath("core") && root.mkpath("out"));
+    const auto write = [&](const QString &name, const QByteArray &data) {
+        QFile file(root.filePath(name));
+        ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+        ASSERT_EQ(file.write(data), data.size());
+    };
+    QByteArray line = QByteArray("汉").repeated(ashdesk::kDiagnosticLogTail / 3 + 1000) + " http://u:p@192.168.1.9:8080 结束";
+    // 让末尾 2 MiB 从一个汉字的中间开始
+    while ((uchar(line.at(line.size() - ashdesk::kDiagnosticLogTail)) & 0xC0) != 0x80) line += ' ';
+    write("core/long.log", line);
+    write("secret.txt", "outside-the-folder secret");
+#ifdef Q_OS_WIN
+    const std::wstring link = QDir::toNativeSeparators(root.filePath("core/leak.log")).toStdWString();
+    const std::wstring secret = QDir::toNativeSeparators(root.filePath("secret.txt")).toStdWString();
+    const bool linked = CreateSymbolicLinkW(link.c_str(), secret.c_str(), SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE) != 0;
+    const DWORD error = linked ? DWORD(ERROR_SUCCESS) : GetLastError();
+    if (!linked) {
+        ASSERT_EQ(error, DWORD(ERROR_PRIVILEGE_NOT_HELD));
+        std::printf("[ note ] no privilege to create a symbolic link here: only the long line is checked\n");
+    }
+#else
+    const bool linked = QFile::link(root.filePath("secret.txt"), root.filePath("core/leak.log"));
+    ASSERT_TRUE(linked);
+#endif
+    if (linked) {
+        ASSERT_TRUE(QFileInfo(root.filePath("core/leak.log")).isSymbolicLink());
+    }
+    const QString target = root.filePath("pack.zip");
+    ASSERT_EQ(ashdesk::packDiagnostics(target, {{"core", root.filePath("core")}}, {}), QString());
+    QProcess tar;
+    tar.start(ashdesk::zipTool(), {"-tf", target});
+    ASSERT_TRUE(tar.waitForFinished(30000));
+    EXPECT_EQ(QString::fromUtf8(tar.readAllStandardOutput()).trimmed(), "core/long.log");
+    tar.start(ashdesk::zipTool(), {"-xf", target, "-C", root.filePath("out")});
+    ASSERT_TRUE(tar.waitForFinished(30000));
+    QFile stored(root.filePath("out/core/long.log"));
+    ASSERT_TRUE(stored.open(QIODevice::ReadOnly));
+    const QByteArray content = stored.readAll();
+    EXPECT_GE(content.size(), ashdesk::kDiagnosticLogTail - 2);
+    EXPECT_TRUE(content.startsWith("汉汉"));
+    EXPECT_EQ(QString::fromUtf8(content).toUtf8(), content) << "not valid UTF-8";
+    EXPECT_TRUE(content.trimmed().endsWith("http://<已隐藏>@<ipv4-private>:8080 结束"));
+}
+
+// 有一份日志读不出来（被别的程序独占着、没有读权限）：整个不打，说是哪个文件，不往包里放个空文件
+TEST(DesktopDiagnostics, UnreadableLogCancelsThePackAndNamesTheFile) {
+    QTemporaryDir directory;
+    const QDir root(directory.path());
+    ASSERT_TRUE(root.mkpath("core"));
+    const QString log = root.filePath("core/host.log");
+    {
+        QFile file(log);
+        ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+        ASSERT_EQ(file.write("log line\n"), 9);
+    }
+#ifdef Q_OS_WIN
+    // 别的程序开着它，不许别人读
+    const HANDLE held = CreateFileW(QDir::toNativeSeparators(log).toStdWString().c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING,
+                                    FILE_ATTRIBUTE_NORMAL, nullptr);
+    ASSERT_NE(held, INVALID_HANDLE_VALUE);
+    const struct Holder {
+        HANDLE handle;
+        ~Holder() { CloseHandle(handle); }
+    } holder{held};
+#else
+    ASSERT_TRUE(QFile::setPermissions(log, {}));
+    if (QFile(log).open(QIODevice::ReadOnly)) GTEST_SKIP() << "root reads the file whatever its permissions";
+#endif
+    const QString target = root.filePath("pack.zip");
+    EXPECT_EQ(ashdesk::packDiagnostics(target, {{"core", root.filePath("core")}}, {{"version.txt", "AshDesk test"}}),
+              "无法读取 " + QDir::toNativeSeparators(log));
+    EXPECT_FALSE(QFile::exists(target));
+}
+
+// 设置 → 诊断：打包之前就说清楚包里去掉了什么、还留着什么（设计稿的原句），读屏软件在“打包诊断”按钮上也读这一句
+TEST(DesktopDiagnostics, SettingsSayWhatThePackStillHoldsBeforePacking) {
+    const struct Chinese {
+        ~Chinese() { ashdesk::useLanguage(1); }
+    } restore;
+    for (const auto &[language, note] :
+         {std::pair{1, QStringLiteral("日志里的密钥和 IP 地址已去掉；崩溃转储、主机名和设备名仍在，不要公开发布")},
+          std::pair{2, QStringLiteral("Keys and IP addresses are removed from logs; crash dumps, host names and device names remain "
+                                      "— do not post publicly.")}}) {
+        ashdesk::useLanguage(language);
+        QTemporaryDir directory;
+        QSettings settings(directory.filePath("desktop.ini"), QSettings::IniFormat);
+        ashdesk::MainWindow window(settings, directory.path());
+        const QList<QLabel *> labels = window.findChildren<QLabel *>();
+        EXPECT_TRUE(std::any_of(labels.begin(), labels.end(), [&](const QLabel *label) { return label->text() == note; }))
+            << language;
+        EXPECT_EQ(control<QPushButton>(window, "packDiagnostics")->accessibleDescription(), note);
+    }
+}
+
 TEST(DesktopLanguage, EnglishLeavesNoChineseOnScreenAndTheChoicePersists) {
     QTemporaryDir directory;
     const QString path = directory.filePath("desktop.ini");
