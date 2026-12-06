@@ -211,6 +211,13 @@ void CoreProcess::consume(const QByteArray &bytes) {
 
 bool CoreProcess::busy() const { return attached_ || process_.state() != QProcess::NotRunning; }
 QString CoreProcess::status() const { return status_; }
+
+void CoreProcess::allowForeground() const {
+#ifdef Q_OS_WIN
+    if (process_.state() == QProcess::Running) AllowSetForegroundWindow(DWORD(process_.processId()));
+#endif
+}
+
 void CoreProcess::setStatus(const QString &status) {
     status_ = status;
     emit changed();

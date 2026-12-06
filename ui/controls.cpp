@@ -106,6 +106,17 @@ constexpr QColor kOk(0x1F, 0xB2, 0x6B);
 constexpr QColor kWarn(0xD9, 0x8A, 0x00);
 constexpr QColor kDanger(0xD9, 0x30, 0x36);
 
+// StepSpinner（glass.css 的 .step-v .si、.spin、@keyframes spin）：圈 22×22，转着的那圈 20×20 摆在正中，线都是 2 px；
+// 勾照设计稿 24×24 的路径缩到 13×13，线宽 2.6
+constexpr int kStepMark = 22;
+constexpr qreal kStepLine = 2;
+constexpr qreal kSpinInset = 1;
+constexpr int kSpinMs = 800;
+constexpr qreal kCheckSide = 13;
+constexpr qreal kCheckBox = 24;
+constexpr qreal kCheckStroke = 2.6;
+constexpr QColor kAccent(0x0A, 0x74, 0xDA);
+
 class SvgIconEngine final : public QIconEngine {
 public:
     SvgIconEngine(const QByteArray &off, const QByteArray &on, const QByteArray &disabled)
@@ -484,6 +495,79 @@ void RailStatus::paintEvent(QPaintEvent *) {
     painter.drawText(QRect((width() - kStatusTextWidth) / 2, kStatusTextTop, kStatusTextWidth,
                            height() - kStatusTextTop - kStatusBottom),
                      kStatusTextFlags, text_);
+}
+
+StepSpinner::StepSpinner(QWidget *parent) : QWidget(parent), spin_(new QVariantAnimation(this)) {
+    setFixedSize(kStepMark, kStepMark);
+    spin_->setStartValue(0.0);
+    spin_->setEndValue(360.0);
+    spin_->setDuration(kSpinMs);
+    spin_->setLoopCount(-1);
+    connect(spin_, &QVariantAnimation::valueChanged, this, [this] { update(); });
+}
+
+void StepSpinner::setState(State state) {
+    if (state == state_) return;
+    state_ = state;
+    update();
+    syncAnimation();
+}
+
+void StepSpinner::setLineColor(const QColor &line) {
+    line_ = line;
+    update();
+}
+
+void StepSpinner::syncAnimation() {
+    const bool run = state_ == State::Active && isVisible() && !reduceMotion();
+    if (run == animating()) return;
+    if (run) {
+        spin_->start();
+    } else {
+        spin_->stop();
+        update();
+    }
+}
+
+bool StepSpinner::animating() const { return spin_->state() == QAbstractAnimation::Running; }
+
+void StepSpinner::showEvent(QShowEvent *event) {
+    syncAnimation();
+    QWidget::showEvent(event);
+}
+
+void StepSpinner::hideEvent(QHideEvent *event) {
+    syncAnimation();
+    QWidget::hideEvent(event);
+}
+
+void StepSpinner::paintEvent(QPaintEvent *) {
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const QRectF box(0, 0, kStepMark, kStepMark);
+    if (state_ == State::Done) {
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(kAccent);
+        painter.drawEllipse(box);
+        painter.translate((kStepMark - kCheckSide) / 2, (kStepMark - kCheckSide) / 2);
+        painter.scale(kCheckSide / kCheckBox, kCheckSide / kCheckBox);
+        painter.setPen(QPen(Qt::white, kCheckStroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.setBrush(Qt::NoBrush);
+        const QPointF check[] = {{5, 12.5}, {9.5, 17}, {19, 7.5}};
+        painter.drawPolyline(check, 3);
+        return;
+    }
+    const qreal inset = (state_ == State::Active ? kSpinInset : 0) + kStepLine / 2;
+    const QRectF ring = box.adjusted(inset, inset, -inset, -inset);
+    painter.setPen(QPen(line_, kStepLine));
+    painter.setBrush(Qt::NoBrush);
+    painter.drawEllipse(ring);
+    if (state_ == State::Active) {
+        // 弧是圈上面的四分之一（border-top），顺时针转
+        const qreal turned = animating() ? spin_->currentValue().toReal() : 0;
+        painter.setPen(QPen(kAccent, kStepLine, Qt::SolidLine, Qt::FlatCap));
+        painter.drawArc(ring, qRound((45 - turned) * 16), 90 * 16);
+    }
 }
 
 IconView::IconView(int extent, QWidget *parent) : QWidget(parent), extent_(extent) {

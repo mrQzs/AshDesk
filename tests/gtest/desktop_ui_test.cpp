@@ -154,6 +154,47 @@ QStringList screenTexts(const QWidget &root) {
     return texts;
 }
 
+// 连接中浮层（设计稿 DS-03）上 phase 那一步：那一行、行上的字、前面的圈
+struct ConnectStep {
+    QWidget *row;
+    QLabel *text;
+    ashdesk::StepSpinner *mark;
+};
+
+ConnectStep connectStep(QWidget &window, const char *phase) {
+    auto *row = control<QWidget>(window, (std::string(phase) + "Step").c_str());
+    return {row, row->findChild<QLabel *>("stepText"), row->findChild<ashdesk::StepSpinner *>()};
+}
+
+// 浮层开着时正在转的那一步的字；浮层没开时为空
+QString connectingNow(QWidget &window) {
+    const auto *dialog = window.findChild<QWidget *>("connectingDialog");
+    if (dialog == nullptr || !dialog->isVisible()) {
+        return {};
+    }
+    for (const auto *mark : dialog->findChildren<ashdesk::StepSpinner *>()) {
+        if (mark->state() == ashdesk::StepSpinner::State::Active) {
+            return mark->parentWidget()->findChild<QLabel *>("stepText")->text();
+        }
+    }
+    return {};
+}
+
+// 浮层上看得见的各步，从上往下，后面跟着它的样子：+ 打了勾，* 正在转，- 还没到。如 "lookup+ handshake* negotiate- configure- stream-"
+QString connectingSteps(QWidget &window) {
+    using State = ashdesk::StepSpinner::State;
+    QStringList steps;
+    for (const char *phase : {"lookup", "handshake", "accept", "negotiate", "configure", "stream"}) {
+        const ConnectStep step = connectStep(window, phase);
+        if (step.row->isHidden()) {
+            continue;
+        }
+        const State state = step.mark->state();
+        steps << QString::fromLatin1(phase) + QLatin1Char(state == State::Done ? '+' : state == State::Active ? '*' : '-');
+    }
+    return steps.join(' ');
+}
+
 // 核心的原始输出（CoreProcess::output，@ui 行不在其中），从建好这个对象起接下来的都收着
 class CoreOutput {
 public:
@@ -576,7 +617,7 @@ TEST(DesktopSettings, HostSettingsChangesRestartRunningHostUniformly) {
     control<QPushButton>(window, "nav3")->click();
     control<QPushButton>(window, "advNav3")->click();
     control<QComboBox>(window, "totp")->setCurrentIndex(1);
-    EXPECT_EQ(message->text(), QStringLiteral("请先在设置 → 安全中生成二次验证密钥。"));
+    EXPECT_EQ(message->text(), QStringLiteral("请先在高级设置 → 安全中生成二次验证密钥。"));
     EXPECT_TRUE(stays(5));
     EXPECT_TRUE(control<ashdesk::CoreProcess>(window, "hostCore")->busy());
     ASSERT_TRUE(QDir(cores.directory.path()).mkpath("data"));
@@ -1541,7 +1582,7 @@ TEST(DesktopLanguage, EnglishCoversLiveStatusTrayPairedDevicesDiagnosticsAndDial
     passwordPoller.start(kPromptPollMs);
     control<QLineEdit>(window, "address")->setText("987 654 321");
     control<QPushButton>(window, "connect")->click();
-    EXPECT_EQ(control<QLabel>(window, "message")->text(), "Looking up the other computer…");
+    EXPECT_EQ(connectingNow(window), "Finding the device");
     collect();
     ASSERT_TRUE(waitUntil([&] { return asked && !client->busy(); }));
     EXPECT_EQ(control<QLabel>(window, "clientStatus")->text(), "Connection failed: Enter the other computer's connection password");
@@ -2661,6 +2702,297 @@ TEST(DesktopConnectCard, ViewOnlyToggleAppliesToCurrentSessionIncludingPasswordR
     window.close();
 }
 
+// 正连着的时候从“最近”里打开另一台：连不了，什么都不动。开关拨过了也不算数，问到密码再连的那一次照旧是这次会话的「仅查看」
+TEST(DesktopConnectCard, RecentEntryActivatedWhileConnectingLeavesTheSessionAlone) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::saveRecent(settings, {{"123 456 789", {}, {}}});
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    auto *viewOnly = control<QCheckBox>(window, "connectViewOnly");
+    auto *address = control<QLineEdit>(window, "address");
+    auto *recent = control<QListWidget>(window, "recent");
+    int prompts = 0;
+    QTimer poller;
+    QObject::connect(&poller, &QTimer::timeout, &window, [&] {
+        auto *dialog = window.findChild<QDialog *>("passwordPrompt");
+        if (dialog == nullptr || !dialog->isVisible()) {
+            return;
+        }
+        ++prompts;
+        control<QLineEdit>(*dialog, "passwordCode")->setText("11112222");
+        dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+    });
+    constexpr int kPromptPollMs = 20;
+    poller.start(kPromptPollMs);
+
+    viewOnly->click();
+    ASSERT_TRUE(viewOnly->isChecked());
+    address->setText("987 654 321");
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(client->busy());
+    // 不带密码的试连还没结束：拨掉开关，从“最近”里打开另一台
+    viewOnly->click();
+    ASSERT_EQ(recent->item(0)->data(Qt::UserRole).toString(), "123 456 789");
+    recent->setCurrentRow(0);
+    QTest::keyClick(recent, Qt::Key_Return);
+    EXPECT_EQ(address->text(), "987 654 321");
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "clientStatus")->text() == QStringLiteral("已连接 · 中转"); }));
+    EXPECT_EQ(prompts, 1);
+    const QStringList calls = cores.connections();
+    ASSERT_EQ(calls.size(), 2);
+    for (const QString &call : calls) {
+        EXPECT_TRUE(call.startsWith("--connect 987654321@")) << call.toStdString();
+        EXPECT_TRUE(call.split(' ').contains("--no-input")) << call.toStdString();
+    }
+    client->stop();
+    EXPECT_TRUE(waitUntil([&] { return !client->busy(); }));
+    window.close();
+}
+
+// 连接中浮层（设计稿 MainConnecting.dc.html）：一点「连接」就弹出来，标题是起的别名、下面一行是地址，焦点进了浮层出不去。
+// 核心报到哪一步，那一步就转、它前面的都打勾（按地址连没有 lookup，报来握手时第一步也算做完了）；「等待对方接受」报了
+// 才插进来，转着时下面多一行小字，也可能在协商之后才来；哪一步都可能跳过，不认识的阶段不动。第一帧上屏（stream）当场收起，
+// 最后一步写上走的哪条路，焦点回到连之前的地方；连上以后核心重连再报阶段，不再弹出来
+TEST(DesktopConnecting, StagesFollowTheCoreAndTheOverlayClosesOnTheFirstFrame) {
+    const FakeCores cores;
+    cores.storeKey();
+    cores.write("hold.txt", "1");
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::saveRecent(settings, {{"192.0.2.10:44100", QStringLiteral("书房电脑"), {}}});
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    auto *dialog = control<QWidget>(window, "connectingDialog");
+    auto *status = control<QLabel>(window, "clientStatus");
+    auto *address = control<QLineEdit>(window, "address");
+    auto *cancel = control<QPushButton>(window, "cancelConnect");
+    const auto report = [&](const char *phase, const char *path = "direct") {
+        client->consume(QByteArray("@ui phase=") + phase + " path=" + path + " secure=1 reconnects=0\n");
+    };
+    const auto held = [&] {
+        return waitUntil([&] { return connectingSteps(window) == "lookup+ handshake* negotiate- configure- stream-"; });
+    };
+    const auto hangUp = [&] {
+        client->stop();
+        EXPECT_TRUE(waitUntil([&] { return !client->busy(); }));
+    };
+
+    EXPECT_FALSE(dialog->isVisible());
+    address->setText("192.0.2.10:44100");
+    address->setFocus();
+    auto *connectButton = control<QPushButton>(window, "connect");
+    connectButton->click();
+    ASSERT_TRUE(dialog->isVisible());
+    // 遮罩盖住整个窗口：点主页上的东西点到的是遮罩
+    auto *overlay = control<QWidget>(window, "modalOverlay");
+    for (QWidget *below : {static_cast<QWidget *>(connectButton), static_cast<QWidget *>(address)}) {
+        const QWidget *hit = window.childAt(below->mapTo(&window, below->rect().center()));
+        EXPECT_TRUE(hit == overlay || overlay->isAncestorOf(hit)) << below->objectName().toStdString();
+    }
+    EXPECT_EQ(control<QLabel>(*dialog, "dialogTitle")->text(), QStringLiteral("书房电脑"));
+    EXPECT_EQ(dialog->accessibleName(), QStringLiteral("书房电脑"));
+    auto *target = control<QLabel>(*dialog, "dialogDetail");
+    EXPECT_FALSE(target->isHidden());
+    EXPECT_EQ(target->text(), "192.0.2.10:44100");
+    EXPECT_EQ(window.focusWidget(), cancel);
+    EXPECT_FALSE(cancel->property("focusVisible").toBool());
+    QTest::keyClick(cancel, Qt::Key_Tab);
+    EXPECT_EQ(window.focusWidget(), cancel);
+    EXPECT_TRUE(cancel->property("focusVisible").toBool());
+    QTest::keyClick(cancel, Qt::Key_Tab, Qt::ShiftModifier);
+    EXPECT_EQ(window.focusWidget(), cancel);
+    const QList<QPair<const char *, QString>> names{
+        {"lookup", QStringLiteral("正在查找对方")},       {"handshake", QStringLiteral("正在握手")},
+        {"accept", QStringLiteral("等待对方接受")},       {"negotiate", QStringLiteral("正在协商")},
+        {"configure", QStringLiteral("等待第一帧画面")}, {"stream", QStringLiteral("已连接")}};
+    for (const auto &[phase, name] : names) {
+        EXPECT_EQ(connectStep(window, phase).text->text(), name) << phase;
+    }
+    EXPECT_EQ(connectingSteps(window), "lookup* handshake- negotiate- configure- stream-");
+    EXPECT_TRUE(connectStep(window, "lookup").mark->animating());
+    ASSERT_TRUE(held()) << connectingSteps(window).toStdString();
+    EXPECT_FALSE(connectStep(window, "lookup").mark->animating());
+    EXPECT_TRUE(connectStep(window, "handshake").mark->animating());
+    EXPECT_EQ(status->text(), QStringLiteral("正在握手"));
+
+    report("accept");
+    EXPECT_EQ(connectingSteps(window), "lookup+ handshake+ accept* negotiate- configure- stream-");
+    auto *note = control<QLabel>(*dialog, "stepNote");
+    EXPECT_FALSE(note->isHidden());
+    EXPECT_EQ(note->text(), QStringLiteral("对方电脑上会弹出确认"));
+    EXPECT_EQ(status->text(), QStringLiteral("等待对方接受"));
+    // 窗口最小时六步连着小字整个在窗口里，没被切掉
+    window.resize(640, 480);
+    QTest::qWait(30);
+    EXPECT_TRUE(overlay->rect().contains(dialog->geometry())) << overlay->width() << 'x' << overlay->height();
+    EXPECT_GE(dialog->height(), dialog->minimumSizeHint().height());
+    report("negotiate");
+    EXPECT_EQ(connectingSteps(window), "lookup+ handshake+ accept+ negotiate* configure- stream-");
+    EXPECT_TRUE(note->isHidden());
+    report("configure");
+    EXPECT_EQ(connectingSteps(window), "lookup+ handshake+ accept+ negotiate+ configure* stream-");
+    report("later");
+    EXPECT_EQ(connectingSteps(window), "lookup+ handshake+ accept+ negotiate+ configure* stream-");
+    EXPECT_TRUE(dialog->isVisible());
+    report("stream", "relay");
+    EXPECT_FALSE(dialog->isVisible());
+    EXPECT_EQ(connectingSteps(window), "lookup+ handshake+ accept+ negotiate+ configure+ stream+");
+    EXPECT_EQ(connectStep(window, "stream").text->text(), QStringLiteral("已连接 · 中转"));
+    EXPECT_FALSE(connectStep(window, "configure").mark->animating());
+    EXPECT_EQ(status->text(), QStringLiteral("已连接 · 中转"));
+    EXPECT_EQ(window.focusWidget(), address);
+    client->consume("@ui phase=handshake path=relay secure=1 reconnects=1\n");
+    EXPECT_FALSE(dialog->isVisible());
+    hangUp();
+
+    // 再连一次从头来过：「等待对方接受」又不在了，最后一步回到“已连接”。这次协商到一半才要人点同意，点了接着协商，
+    // 也没报等第一帧
+    connectButton->click();
+    ASSERT_TRUE(dialog->isVisible());
+    EXPECT_EQ(connectingSteps(window), "lookup* handshake- negotiate- configure- stream-");
+    EXPECT_EQ(connectStep(window, "stream").text->text(), QStringLiteral("已连接"));
+    ASSERT_TRUE(held()) << connectingSteps(window).toStdString();
+    report("negotiate");
+    EXPECT_EQ(connectingSteps(window), "lookup+ handshake+ negotiate* configure- stream-");
+    report("accept");
+    EXPECT_EQ(connectingSteps(window), "lookup+ handshake+ accept* negotiate- configure- stream-");
+    report("negotiate");
+    EXPECT_EQ(connectingSteps(window), "lookup+ handshake+ accept+ negotiate* configure- stream-");
+    report("stream");
+    EXPECT_FALSE(dialog->isVisible());
+    EXPECT_EQ(connectStep(window, "stream").text->text(), QStringLiteral("已连接 · 直连"));
+    hangUp();
+    window.close();
+}
+
+// 「取消」和 Esc（设计稿：立刻停止这次连接，回到主页）。从设备列表发起也回主页；客户端核心停掉、只起过那一次，退出以后
+// 不问密码、验证码，状态栏也不说连接失败：不带密码的试连（对方没记住这台设备，假核心马上说要密码）点「取消」如此，
+// 等对方点同意时按 Esc 也如此，这时才报来的第一帧不算数。没点取消的试连照旧：浮层先收起再弹密码框，留在原来那页。
+// 浮层没开时 Esc 什么都不做
+TEST(DesktopConnecting, CancelGoesHomeAndAsksNothingWhileAFailureHandsOverToThePasswordPrompt) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    settings.beginWriteArray("devices", 1);
+    settings.setArrayIndex(0);
+    settings.setValue("name", "Studio");
+    settings.setValue("address", "192.0.2.20:44100");
+    settings.endArray();
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    auto *dialog = control<QWidget>(window, "connectingDialog");
+    auto *pages = control<QStackedWidget>(window, "pages");
+    auto *status = control<QLabel>(window, "clientStatus");
+    int prompts = 0;
+    bool overlaid = false;
+    int promptPage = -1;
+    QTimer poller;
+    QObject::connect(&poller, &QTimer::timeout, &window, [&] {
+        for (const char *name : {"passwordPrompt", "totpPrompt"}) {
+            auto *prompt = window.findChild<QDialog *>(name);
+            if (prompt != nullptr && prompt->isVisible()) {
+                ++prompts;
+                overlaid = overlaid || dialog->isVisible();
+                promptPage = pages->currentIndex();
+                prompt->reject();
+            }
+        }
+    });
+    constexpr int kPromptPollMs = 20;
+    constexpr int kSettleMs = 100;
+    poller.start(kPromptPollMs);
+    const auto fromDevices = [&] {
+        control<QPushButton>(window, "nav1")->click();
+        control<QTableWidget>(window, "devices")->selectRow(0);
+        control<QPushButton>(window, "connectDevice")->click();
+    };
+    const auto settled = [&] {
+        const bool stopped = waitUntil([&] { return !client->busy(); });
+        QTest::qWait(kSettleMs);
+        return stopped;
+    };
+
+    control<QPushButton>(window, "nav1")->click();
+    QTest::keyClick(&window, Qt::Key_Escape);
+    EXPECT_EQ(pages->currentIndex(), 1);
+
+    fromDevices();
+    ASSERT_TRUE(dialog->isVisible());
+    EXPECT_EQ(control<QLabel>(*dialog, "dialogTitle")->text(), "Studio");
+    EXPECT_EQ(control<QLabel>(*dialog, "dialogDetail")->text(), "192.0.2.20:44100");
+    control<QPushButton>(*dialog, "cancelConnect")->click();
+    EXPECT_FALSE(dialog->isVisible());
+    EXPECT_EQ(pages->currentIndex(), 0);
+    ASSERT_TRUE(settled());
+    EXPECT_EQ(prompts, 0);
+    EXPECT_TRUE(status->text().isEmpty()) << status->text().toStdString();
+    ASSERT_EQ(cores.connections().size(), 1);
+    EXPECT_TRUE(cores.connections()[0].startsWith("--host 192.0.2.20 --port 44100 --by-number --ui-control"))
+        << cores.connections()[0].toStdString();
+
+    // 存了共享密钥：按地址连，假核心报完握手就停住
+    cores.storeKey();
+    cores.write("hold.txt", "1");
+    fromDevices();
+    ASSERT_TRUE(dialog->isVisible());
+    ASSERT_TRUE(waitUntil([&] { return connectingNow(window) == QStringLiteral("正在握手"); }));
+    client->consume("@ui phase=accept path=direct secure=1 reconnects=0\n");
+    EXPECT_EQ(connectingNow(window), QStringLiteral("等待对方接受"));
+    QTest::keyClick(control<QPushButton>(*dialog, "cancelConnect"), Qt::Key_Escape);
+    EXPECT_FALSE(dialog->isVisible());
+    EXPECT_EQ(pages->currentIndex(), 0);
+    EXPECT_EQ(status->text(), QStringLiteral("正在停止"));
+    client->consume("@ui phase=stream path=direct secure=1 reconnects=0\n");
+    EXPECT_FALSE(dialog->isVisible());
+    EXPECT_EQ(pages->currentIndex(), 0);
+    EXPECT_EQ(status->text(), QStringLiteral("正在停止"));
+    ASSERT_TRUE(settled());
+    EXPECT_EQ(prompts, 0);
+    EXPECT_TRUE(status->text().isEmpty()) << status->text().toStdString();
+    ASSERT_EQ(cores.connections().size(), 2);
+    EXPECT_TRUE(cores.connections()[1].startsWith("--host 192.0.2.20 --port 44100 --ui-control --psk-stored"))
+        << cores.connections()[1].toStdString();
+
+    cores.remove("data/psk.dpapi");
+    cores.remove("hold.txt");
+    fromDevices();
+    ASSERT_TRUE(dialog->isVisible());
+    ASSERT_TRUE(waitUntil([&] { return prompts == 1 && !client->busy(); }));
+    EXPECT_FALSE(overlaid);
+    EXPECT_EQ(promptPage, 1);
+    EXPECT_FALSE(dialog->isVisible());
+    EXPECT_EQ(cores.connections().size(), 3);
+    window.close();
+}
+
+// 开了“减少动态效果”：正在做的那一步照样标出来，弧停着不转
+TEST(DesktopConnecting, SpinnerRestsWhenMotionIsReduced) {
+    // 这个开关管整个程序：测完关掉，不带进后面的测试
+    const struct Moving {
+        ~Moving() { ashdesk::setReduceMotion(false); }
+    } restore;
+    const FakeCores cores;
+    cores.storeKey();
+    cores.write("hold.txt", "1");
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    control<ashdesk::ToggleSwitch>(window, "reduceMotion")->click();
+    ASSERT_TRUE(ashdesk::reduceMotion());
+    control<QLineEdit>(window, "address")->setText("192.0.2.10:44100");
+    control<QPushButton>(window, "connect")->click();
+    EXPECT_EQ(connectingSteps(window), "lookup* handshake- negotiate- configure- stream-");
+    EXPECT_FALSE(connectStep(window, "lookup").mark->animating());
+    ASSERT_TRUE(waitUntil([&] { return connectingSteps(window) == "lookup+ handshake* negotiate- configure- stream-"; }));
+    EXPECT_FALSE(connectStep(window, "handshake").mark->animating());
+    client->stop();
+    EXPECT_TRUE(waitUntil([&] { return !client->busy(); }));
+    window.close();
+}
+
 TEST(DesktopProcess, PipeStopExitsNormallyAndCapturesDiagnostics) {
     ashdesk::CoreProcess process;
     QString output;
@@ -2730,17 +3062,17 @@ TEST(DesktopStatus, SessionAndHostPagesShowWhatTheCoreReports) {
     auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
     auto *clientStatus = control<QLabel>(window, "clientStatus");
     const CoreOutput clientOutput(client);
-    const QList<QPair<QByteArray, QString>> phases{{"lookup", QStringLiteral("正在查找主机")},
+    const QList<QPair<QByteArray, QString>> phases{{"lookup", QStringLiteral("正在查找对方")},
                                                    {"handshake", QStringLiteral("正在握手")},
                                                    {"negotiate", QStringLiteral("正在协商")},
-                                                   {"configure", QStringLiteral("等待首帧")}};
+                                                   {"configure", QStringLiteral("等待第一帧画面")}};
     for (const auto &[phase, text] : phases) {
         client->consume("@ui phase=" + phase + " path=direct secure=1 reconnects=0\n");
         EXPECT_EQ(clientStatus->text(), text);
     }
     EXPECT_EQ(window.findChild<QLabel *>("clientStats"), nullptr);
     client->consume("@ui error=10 text=握手\\s3\\ss\\s未完成\n");
-    EXPECT_EQ(clientStatus->text(), QStringLiteral("等待首帧 · 握手 3 s 未完成"));
+    EXPECT_EQ(clientStatus->text(), QStringLiteral("等待第一帧画面 · 握手 3 s 未完成"));
     client->consume("@ui phase=stream path=direct secure=1 reconnects=0\nplain log line\n"
                     "@ui stats fps=59.8 lat_ms=4.2 rtt_ms=1.6 mbps=0.10 loss=0.0 path=relay enc=1 cap=1 perms=127 state=0\n");
     EXPECT_EQ(clientStatus->text(), QStringLiteral("已连接 · 中转"));
@@ -3116,7 +3448,7 @@ TEST(DesktopTotp, HostModeReachesTheCoreAndTheClientAsksForACodeUntilItIsAccepte
     // 主机要二次验证却还没生成密钥：不拉起核心，直接说明
     control<QPushButton>(window, "startHost")->click();
     EXPECT_FALSE(control<ashdesk::CoreProcess>(window, "hostCore")->busy());
-    EXPECT_EQ(control<QLabel>(window, "message")->text(), QStringLiteral("请先在设置 → 安全中生成二次验证密钥。"));
+    EXPECT_EQ(control<QLabel>(window, "message")->text(), QStringLiteral("请先在高级设置 → 安全中生成二次验证密钥。"));
 
     auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
     auto *status = control<QLabel>(window, "clientStatus");
@@ -3574,7 +3906,7 @@ TEST(DesktopNumber, HomeShowsTheHostNumberAndPasswordAndConnectingByNumberAsksFo
             EXPECT_EQ(code->echoMode(), QLineEdit::Password);
             EXPECT_EQ(pages->currentIndex(), 0);
             EXPECT_TRUE(visited.isEmpty());
-            // “正在查找对方…”到弹密码框为止
+            // 状态栏下面那行提示空着
             EXPECT_TRUE(message->text().isEmpty()) << message->text().toStdString();
             // 试连不算连过：还没进“最近”
             EXPECT_TRUE(ashdesk::loadRecent(settings).isEmpty());
@@ -3601,8 +3933,8 @@ TEST(DesktopNumber, HomeShowsTheHostNumberAndPasswordAndConnectingByNumberAsksFo
     QObject::connect(pages, &QStackedWidget::currentChanged, &window, [&](int page) { visited << page; });
     control<QLineEdit>(window, "address")->setText("987-654-321");
     control<QPushButton>(window, "connect")->click();
-    // 试连这一段：真客户端在问信令服务对方在不在、收不收密码（几十毫秒，信令服务不回话时一秒多）。人还在主页，状态栏说一声
-    EXPECT_EQ(message->text(), QStringLiteral("正在查找对方…"));
+    // 试连这一段：真客户端在问信令服务对方在不在、收不收密码（几十毫秒，信令服务不回话时一秒多）。人还在主页，连接中浮层停在第一步
+    EXPECT_EQ(connectingNow(window), QStringLiteral("正在查找对方"));
     EXPECT_EQ(pages->currentIndex(), 0);
     ASSERT_TRUE(waitUntil([&] { return status->text() == QStringLiteral("已连接 · 中转"); })) << status->text().toStdString();
     EXPECT_EQ(prompts, 2);
@@ -3718,10 +4050,10 @@ TEST(DesktopNumber, RememberedDeviceConnectsWithoutAPasswordAndTheReasonDecidesW
         return QStringLiteral("@ui error=%1 text=%2\n").arg(QString::number(code), QString(text).replace(u' ', QStringLiteral("\\s"))).toUtf8();
     };
 
-    // 对方记得这台设备：一次启动、不带密码、不问，直接连上；连上了才进“最近”，状态栏那句“正在查找对方…”换成连接的阶段，不切页
+    // 对方记得这台设备：一次启动、不带密码、不问，直接连上；连上了才进“最近”，连接中浮层从第一步往下走，不切页
     cores.write("known.txt", "trusted");
     connectTo("987 654 321");
-    EXPECT_EQ(message->text(), QStringLiteral("正在查找对方…"));
+    EXPECT_EQ(connectingNow(window), QStringLiteral("正在查找对方"));
     ASSERT_TRUE(waitUntil(connected)) << status->text().toStdString();
     EXPECT_TRUE(message->text().isEmpty()) << message->text().toStdString();
     EXPECT_TRUE(hints.isEmpty());
@@ -3798,7 +4130,7 @@ TEST(DesktopNumber, RememberedDeviceConnectsWithoutAPasswordAndTheReasonDecidesW
     EXPECT_EQ(cores.calls().size(), before + 1);
 
     // 对方没记住这台设备：真客户端先问信令服务（不叫醒对方），在报任何阶段之前就有结论。不在线（26）、两种密码都没开（21）
-    // 不问密码：“正在查找对方…”收起，状态栏照实显示，不切页。27 真客户端的试连里报不出来（信令服务不回话也报 30），
+    // 不问密码：连接中浮层收起，状态栏照实显示，不切页。27 真客户端的试连里报不出来（信令服务不回话也报 30），
     // 这里借它验“别的原因一样照实显示”
     cores.remove("known.txt");
     const QList<QPair<int, QString>> trialFailures{
@@ -3808,7 +4140,7 @@ TEST(DesktopNumber, RememberedDeviceConnectsWithoutAPasswordAndTheReasonDecidesW
         cores.write("presence.txt", reasonLine(code, text));
         before = cores.calls().size();
         connectTo("987654321");
-        EXPECT_EQ(message->text(), QStringLiteral("正在查找对方…")) << code;
+        EXPECT_EQ(connectingNow(window), QStringLiteral("正在查找对方")) << code;
         EXPECT_EQ(pages->currentIndex(), 0) << code;
         ASSERT_TRUE(waitUntil([&] { return cores.calls().size() == before + 1 && !client->busy(); })) << code;
         QTest::qWait(kSettleMs);
@@ -4117,7 +4449,7 @@ TEST(DesktopTrust, PasswordSessionOffersTrustOnTheHostPageAndInTheTrayAndReports
     answer(QMessageBox::Cancel);
     trust->click();
     ASSERT_EQ(questions.size(), 1);
-    EXPECT_EQ(questions[0], QStringLiteral("信任 Laptop？以后它按设备代码连接本机不用输密码，可以在设备页吊销。"));
+    EXPECT_EQ(questions[0], QStringLiteral("信任 Laptop？以后它按设备代码连接本机不用输密码，可以在设备列表里撤销。"));
     QTest::qWait(kSettleMs);
     EXPECT_TRUE(requests().isEmpty());
     // 确认了才发，带着这一台的设备号。主机答成了：状态栏说一声；它随后把 phase 那一行带着 trust=0 再发一遍，入口收起
@@ -4297,7 +4629,7 @@ TEST(DesktopFixedPassword, SecurityTabSetsAndClearsItThroughTheRunningHostAndExp
     // 没开连接密码（off）的主机报的 set 说明不了什么：这一行收起来，和没报过一样
     const QList<QPair<QByteArray, QString>> failures{
         {"set=0 error=weak", QStringLiteral("固定密码要 8–64 个英文字母、数字或符号，不能只有数字、空格和连字符")},
-        {"set=1 error=store", QStringLiteral("固定密码没能存取，原因见被控端的日志")},
+        {"set=1 error=store", QStringLiteral("固定密码没能存取，原因写在主机日志里（高级设置 → 诊断 → 打包诊断）")},
         {"set=0 error=off", QStringLiteral("这个主机没开密码连接，用不了固定密码")},
         {"set=0 error=renumbered", QStringLiteral("本机换了设备代码，原来的固定密码作废了，请重新设置")},
         {"set=1 error=locked", QStringLiteral("固定密码没有改成（locked）")}};
@@ -4448,7 +4780,7 @@ TEST(DesktopTempPassword, SwitchesFollowTheRunningHostAndTheHomePageDropsThePass
     // 主机存不下来（error=store）：设置没改，开关照主机报的原值摆回去，状态栏说明
     cores.write("temp-store.txt", "1");
     ASSERT_TRUE(change(temp));
-    EXPECT_EQ(message->text(), QStringLiteral("临时密码的设置没能保存，原因见被控端的日志"));
+    EXPECT_EQ(message->text(), QStringLiteral("临时密码的设置没能保存，原因写在主机日志里（高级设置 → 诊断 → 打包诊断）"));
     EXPECT_EQ(sent("password temp off"), 2);
     EXPECT_TRUE(temp->isChecked());
     EXPECT_FALSE(password->isHidden());
@@ -4506,7 +4838,7 @@ TEST(DesktopTerminology, ChineseAndEnglishScreensUseDeviceCodeOneTimeAndFixedPas
         {1, QRegularExpression(QStringLiteral("号码|连接密码")),
          {QStringLiteral("允许用设备代码连接"), QStringLiteral("复制设备代码和密码"), QStringLiteral("本机设备代码，点一下复制"),
           QStringLiteral("显示临时密码"), QStringLiteral("临时密码或固定密码"), QStringLiteral("显示密码"),
-          QStringLiteral("信任 Laptop？以后它按设备代码连接本机不用输密码，可以在设备页吊销。"),
+          QStringLiteral("信任 Laptop？以后它按设备代码连接本机不用输密码，可以在设备列表里撤销。"),
           QStringLiteral("设备代码是 9 位数字"), QStringLiteral("没连上信令服务器，别人暂时用不了本机的设备代码"),
           QStringLiteral("本机换了设备代码，原来的固定密码作废了，请重新设置"), QStringLiteral("这个主机没开密码连接，用不了固定密码"),
           QStringLiteral("这个主机没开密码连接，用不了临时密码")},
@@ -4514,7 +4846,7 @@ TEST(DesktopTerminology, ChineseAndEnglishScreensUseDeviceCodeOneTimeAndFixedPas
         {2, QRegularExpression(QStringLiteral("\\bnumbers?\\b|connection password"), QRegularExpression::CaseInsensitiveOption),
          {"Allow connecting by device code", "Copy device code and password", "This computer's device code. Click to copy",
           "Show the one-time password", "One-time or fixed password", "Show password",
-          "Trust Laptop? It can then connect to this computer by device code without a password. You can revoke it on the Devices page.",
+          "Trust Laptop? It can connect to this computer by device code without a password. You can undo this in the device list.",
           "A device code has 9 digits",
           "Not connected to the signaling server. Others can't use this device code for now.",
           "This computer got a new device code, so the old fixed password no longer works. Set it again",
