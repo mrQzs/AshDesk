@@ -1134,7 +1134,9 @@ TEST(DesktopDiagnostics, PackSkipsSymlinksAndHandlesLongSingleLineWithoutNewline
     const bool linked = QFile::link(root.filePath("secret.txt"), root.filePath("core/leak.log"));
     ASSERT_TRUE(linked);
 #endif
-    if (linked) ASSERT_TRUE(QFileInfo(root.filePath("core/leak.log")).isSymbolicLink());
+    if (linked) {
+        ASSERT_TRUE(QFileInfo(root.filePath("core/leak.log")).isSymbolicLink());
+    }
     const QString target = root.filePath("pack.zip");
     ASSERT_EQ(ashdesk::packDiagnostics(target, {{"core", root.filePath("core")}}, {}), QString());
     QProcess tar;
