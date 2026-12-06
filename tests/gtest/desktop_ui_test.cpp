@@ -4388,8 +4388,8 @@ TEST(DesktopFailure, RetryWaitComesFromWaitOrElseFromTheText) {
 }
 
 // 6 格动态码（设计稿 glass.css 的 .otp6）：一格一位，打一位跳到下一格，字母、符号不收；退格清这一格，空着就退回上一格清掉它；
-// 左右键换格；粘贴一整串（全角、夹着空格也认）从第一格填满，不够 6 位的从贴的那一格往后填；描了红边，改了哪一格就消；
-// 回车往外说一声；clear 清空、消红边，不算改动
+// 左右键换格，Home、End 跳到第一格、最后一格（选中那一格，接着粘贴不会连着格里原来那一位）；粘贴一整串（全角、夹着空格也认）
+// 从第一格填满，不够 6 位的从贴的那一格往后填；描了红边，改了哪一格就消；回车往外说一声；clear 清空、消红边，不算改动
 TEST(DesktopCodeInput, OneDigitPerBoxWithBackspaceArrowsAndPaste) {
     ashdesk::CodeInput input;
     int edits = 0;
@@ -4424,6 +4424,14 @@ TEST(DesktopCodeInput, OneDigitPerBoxWithBackspaceArrowsAndPaste) {
     typeKeys(input, "978");
     EXPECT_EQ(input.code(), "123978");
     EXPECT_EQ(input.focusWidget(), box(5));
+    QTest::keyClick(input.focusWidget(), Qt::Key_Home);
+    EXPECT_EQ(input.focusWidget(), box(0));
+    EXPECT_EQ(box(0)->selectedText(), "1");
+    QTest::keyClick(input.focusWidget(), Qt::Key_End);
+    EXPECT_EQ(input.focusWidget(), box(5));
+    EXPECT_EQ(box(5)->selectedText(), "8");
+    box(5)->insert(QStringLiteral("246813"));
+    EXPECT_EQ(input.code(), "246813");
 
     auto *third = box(2);
     third->selectAll();

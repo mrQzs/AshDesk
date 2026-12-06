@@ -679,6 +679,11 @@ bool CodeInput::eventFilter(QObject *watched, QEvent *event) {
         step(std::clamp<qsizetype>(key->key() == Qt::Key_Left ? at - 1 : at + 1, 0, boxes_.size() - 1));
         return true;
     }
+    // 留在这一格里只挪光标的话，再粘贴会连着格里原来那一位一起填
+    if (key->key() == Qt::Key_Home || key->key() == Qt::Key_End) {
+        step(key->key() == Qt::Key_Home ? 0 : boxes_.size() - 1);
+        return true;
+    }
     // 粘贴、全选这些快捷键照常
     if (key->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) return false;
     const QString digits = asciiDigits(key->text());
