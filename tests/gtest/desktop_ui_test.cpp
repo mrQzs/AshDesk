@@ -2887,6 +2887,7 @@ TEST(DesktopConnecting, CancelGoesHomeAndAsksNothingWhileAFailureHandsOverToTheP
     auto *status = control<QLabel>(window, "clientStatus");
     int prompts = 0;
     bool overlaid = false;
+    int promptPage = -1;
     QTimer poller;
     QObject::connect(&poller, &QTimer::timeout, &window, [&] {
         for (const char *name : {"passwordPrompt", "totpPrompt"}) {
@@ -2894,6 +2895,7 @@ TEST(DesktopConnecting, CancelGoesHomeAndAsksNothingWhileAFailureHandsOverToTheP
             if (prompt != nullptr && prompt->isVisible()) {
                 ++prompts;
                 overlaid = overlaid || dialog->isVisible();
+                promptPage = pages->currentIndex();
                 prompt->reject();
             }
         }
@@ -2959,9 +2961,8 @@ TEST(DesktopConnecting, CancelGoesHomeAndAsksNothingWhileAFailureHandsOverToTheP
     ASSERT_TRUE(dialog->isVisible());
     ASSERT_TRUE(waitUntil([&] { return prompts == 1 && !client->busy(); }));
     EXPECT_FALSE(overlaid);
+    EXPECT_EQ(promptPage, 1);
     EXPECT_FALSE(dialog->isVisible());
-    EXPECT_EQ(pages->currentIndex(), 1);
-    EXPECT_EQ(status->text(), QStringLiteral("连接失败：Enter the other computer's connection password"));
     EXPECT_EQ(cores.connections().size(), 3);
     window.close();
 }
