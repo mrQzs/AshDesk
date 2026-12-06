@@ -245,7 +245,6 @@ constexpr int kPassphraseMin = 8;              // 身份导出的口令至少几
 constexpr int kButtonIcon = 18;               // 图标按钮里图标的边长
 constexpr int kFixedPasswordWidth = 120;      // 高级设置 → 安全里固定密码输入框的最小宽度
 constexpr int kRailWidth = 80;
-constexpr QSize kRailStatus(72, 38);          // 侧栏最下面连接状态的位置
 constexpr int kSubnavWidth = 172;             // 设置页左边的子导航
 constexpr int kAccountCardWidth = 400;
 constexpr int kHomeNarrowWidth = 960;         // 窗口窄于它时主页的两张卡片上下排（设计稿的注释）
@@ -401,8 +400,7 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     rail->setAccessibleName(tr("主导航"));
     rail->setFixedWidth(kRailWidth + rail->contentsMargins().left() + rail->contentsMargins().right());
     auto *navLayout = new QVBoxLayout(rail);
-    // 左右留 4：里面净宽 72，正好放下最下面的连接状态
-    navLayout->setContentsMargins(4, 12, 4, 12);
+    navLayout->setContentsMargins(0, 12, 0, 12);
     navLayout->setSpacing(4);
     logo_ = new IconView(30);
     logo_->setFixedSize(44, 44);
@@ -424,10 +422,8 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
         navLayout->addWidget(item, 0, Qt::AlignHCenter);
         navigation_.append(item);
     }
-    auto *railStatus = new QWidget;
-    railStatus->setObjectName("railStatus");
-    railStatus->setFixedSize(kRailStatus);
-    navLayout->addWidget(railStatus, 0, Qt::AlignHCenter);
+    railStatus_ = new RailStatus;
+    navLayout->addWidget(railStatus_);
     body->addWidget(rail);
 
     auto *column = new QVBoxLayout;
@@ -1231,6 +1227,7 @@ void MainWindow::applyTheme() {
     if (options_.reduceMotion) {
         for (auto *toggle : findChildren<ToggleSwitch *>()) toggle->snap();
     }
+    railStatus_->syncAnimation();
     QStyleHints *hints = QGuiApplication::styleHints();
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
     {
@@ -1316,6 +1313,7 @@ void MainWindow::applyTheme() {
     for (NavButton *item : findChildren<NavButton *>()) {
         item->setColors(navigation);
     }
+    railStatus_->setMutedColor(muted);
     logo_->setIcon(brandIcon(dark));
     searchIcon_->setIcon(lineIcon("search", muted));
     recentIcon_ = lineIcon("monitor", muted);
@@ -1357,6 +1355,12 @@ void MainWindow::resizeEvent(QResizeEvent *event) {
             subnav->setFixedWidth(kSubnavWidth + subnav->contentsMargins().left() + subnav->contentsMargins().right());
         }
     }
+}
+
+void MainWindow::changeEvent(QEvent *event) {
+    QMainWindow::changeEvent(event);
+    // 最小化、还原只告诉窗口自己。侧栏状态收到的显示事件可能赶在还原之前，那时窗口还算最小化，它的脉冲就不会再动了
+    if (event->type() == QEvent::WindowStateChange) railStatus_->syncAnimation();
 }
 
 void MainWindow::connectToAddress(const QString &address, const QString &totp) {
@@ -1497,15 +1501,16 @@ void MainWindow::showLocal() {
     localNumber_->setVisible(numbered);
     copyNumber_->setText(groupDigits(hostNumber_));
     QString tip = password ? tr("复制设备代码和密码") : tr("复制设备代码");
-    if (hostOffline_) {
+    const bool offline = hostOnline_ == false;
+    if (offline) {
         tip = tr("没连上信令服务器，别人暂时用不了本机的设备代码");
     }
     copyNumber_->setToolTip(tip);
     // 点号码复制出去的文字：开着连接密码就连密码一起，对方把这一句整个贴进地址栏就能连（parseNumberTarget）
     copyNumber_->setProperty(
         "share", password ? tr("设备代码 %1，密码 %2").arg(groupDigits(hostNumber_), groupDigits(hostPassword_)) : hostNumber_);
-    if (copyNumber_->property("offline").toBool() != hostOffline_) {
-        copyNumber_->setProperty("offline", hostOffline_);
+    if (copyNumber_->property("offline").toBool() != offline) {
+        copyNumber_->setProperty("offline", offline);
         copyNumber_->style()->unpolish(copyNumber_);
         copyNumber_->style()->polish(copyNumber_);
     }
@@ -1554,11 +1559,12 @@ void MainWindow::startHost(Pairing pairing) {
         return;
     }
     const QStringList arguments = hostArguments(options_, pairing, hostStore());
+    // 在 start 前记下：start 里就报状态，侧栏的“就绪”是哪一种看带没带 --number
+    appliedHostArgs_ = arguments;
     if (!host_.start(coreProgram(true), QStringList(arguments) << "--log" << coreLog("host"))) {
         message(host_.status());
         return;
     }
-    appliedHostArgs_ = arguments;
     hostPairing_ = pairing;
     offeredDrivers_.clear();
     hostLogLines_.clear();
@@ -1657,11 +1663,13 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         showPairing(message);
     } else if (message.topic == "number") {
         hostNumber_ = message.value("id");
-        const bool offline = message.value("online") == "0";
-        if (offline && !hostOffline_) {
+        const QString online = message.value("online");
+        const bool offline = online == "0";
+        if (offline && hostOnline_ != false) {
             this->message(tr("没连上信令服务器，别人暂时用不了本机的设备代码"));
         }
-        hostOffline_ = offline;
+        // 没带 online= 的是刚起来、换了号码，还在登记
+        hostOnline_ = online == "1" ? std::optional(true) : offline ? std::optional(false) : std::nullopt;
         showLocal();
     } else if (message.topic == "password") {
         // 临时密码关着时主机报的 code 是空的：主页收起密码，复制只给号码
@@ -1673,7 +1681,7 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         clearHostSession();
         hostNumber_.clear();
         hostPassword_.clear();
-        hostOffline_ = false;
+        hostOnline_.reset();
         hostFixed_.reset();
         hostTempOn_.reset();
         showLocal();
@@ -2032,7 +2040,7 @@ void MainWindow::hostFinished() {
     clearHostSession();
     hostNumber_.clear();
     hostPassword_.clear();
-    hostOffline_ = false;
+    hostOnline_.reset();
     hostFixed_.reset();
     hostTempOn_.reset();
     showLocal();
@@ -2416,6 +2424,7 @@ void MainWindow::showStatus() {
     hostDetail_->setText(controlled ? permissionSummary(hostPerms_) : QString());
     hostDetail_->setVisible(controlled);
     trustDevice_->setVisible(!hostTrustDevice_.isEmpty());
+    railStatus_->setState(railState());
     if (!tray_) return;
     trayTrust_->setVisible(!hostTrustDevice_.isEmpty());
     trayDisconnect_->setEnabled(controlled);
@@ -2426,6 +2435,23 @@ void MainWindow::showStatus() {
     if (trayControlled_ != controlled) tray_->setIcon(trayIcon(controlled));
     trayControlled_ = controlled;
     tray_->setVisible(host_.busy());
+}
+
+// 从上往下第一条对上的算数
+RailStatus::State MainWindow::railState() const {
+    using State = RailStatus::State;
+    // 服务报 agent=0：代理刚退出、熔断中或者没有控制台会话，主机这时没在跑
+    if (!host_.busy() || (host_.attached() && serviceAgent_ == "0")) return State::Stopped;
+    if (!hostAccepting_) return State::Off;
+    if (hostOnline_ == false) return State::Offline;
+    if (host_.attached()) {
+        // 服务的主机按装服务时的参数跑，这里不知道它开没开设备代码：报了号码的等 online=1，没报号码就报了阶段的是没开。
+        // 刚换了代理、号码和阶段都还没报的也算还在登记
+        return hostOnline_ == true || (hostNumber_.isEmpty() && !hostPhase_.isEmpty()) ? State::ServiceOn
+                                                                                       : State::Reconnecting;
+    }
+    if (!appliedHostArgs_.contains(QStringLiteral("--number"))) return State::ReadyLan;
+    return hostOnline_ == true ? State::Ready : State::Reconnecting;
 }
 
 bool MainWindow::authenticationReady() {

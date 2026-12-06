@@ -1,5 +1,6 @@
 #pragma once
 
+#include "controls.h"
 #include "core_process.h"
 #include "desktop_options.h"
 #include <QDateTime>
@@ -30,8 +31,6 @@ namespace ashdesk {
 
 class GlassPanel;
 class GlassSurface;
-class IconView;
-class NavButton;
 
 class MainWindow final : public QMainWindow {
     Q_OBJECT
@@ -51,6 +50,7 @@ public:
 protected:
     void closeEvent(QCloseEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
+    void changeEvent(QEvent *event) override;
 
 private:
     // 基础设置、高级设置左边子导航的各栏，顺序同设计稿
@@ -101,6 +101,8 @@ private:
     QString coreLog(const QString &name) const;
     void updateProcesses();
     void showStatus();
+    // 侧栏最下面的连接状态该是哪一种
+    RailStatus::State railState() const;
     void clientMessage(const CoreMessage &message);
     void hostMessage(const CoreMessage &message);
     void clientFinished(int code);
@@ -180,8 +182,10 @@ private:
     bool numberTrial_ = false;
     // 主机核心报来的本机号码、当前的连接密码；主机停了就清空
     QString hostNumber_, hostPassword_;
-    // 主机报号码还没在信令服务器上登记上：别人暂时找不到这台电脑
-    bool hostOffline_ = false;
+    // 主机报的号码在信令服务器上登记上了没有（@ui number 的 online=）；刚起来、换了号码还没报 online= 时为空
+    std::optional<bool> hostOnline_;
+    // 允许远程控制（设计稿的 D-3，批次 9 才有这个开关，现在一直开着）：关了主机照样在跑，只是不接受来访，侧栏显示“已关闭”
+    bool hostAccepting_ = true;
     // 主机报的固定密码设没设（@ui fixed）；没报过（主机没在跑、没开连接密码）时为空
     std::optional<bool> hostFixed_;
     // 界面刚发了设置 / 清除固定密码，下一条 @ui fixed 是它的结果
@@ -248,6 +252,7 @@ private:
     QStringList probeRound_, probeQueue_;  // 这一轮要问的全部地址、其中还没问的
     QList<QPair<QAbstractButton *, QString>> icons_;
     QList<NavButton *> navigation_;
+    RailStatus *railStatus_ = nullptr;
     QStackedWidget *pages_ = nullptr;
     // 主页的两张卡片、两页设置的子导航和内容面板：窗口窄了改成上下排（resizeEvent），子导航那时不再定宽
     QBoxLayout *homeTop_ = nullptr;
