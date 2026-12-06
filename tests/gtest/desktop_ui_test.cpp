@@ -111,6 +111,8 @@ struct FakeCores {
     // 假核心每次被拉起时记下的参数，一次一行。界面给“最近”列表问在线状态的那几次（--probe）什么时候来不一定，另算
     QStringList calls() const { return invocations(false); }
     QStringList probes() const { return invocations(true); }
+    // 其中去连对方的客户端（按地址连的 --host …、按号码连的 --connect …）；主机、读设备表这些不算
+    QStringList connections() const { return calls().filter(QRegularExpression(QStringLiteral("^--(host|connect) "))); }
 
     // 按号码连的假客户端从 stdin 读到的密码（--password -），一次一行
     QStringList typed() const {
@@ -2302,6 +2304,363 @@ TEST(DesktopWidgets, FocusRingAppearsOnlyAfterKeyboardNavigation) {
     window.close();
 }
 
+// 远程控制卡片的地址栏（MainConnectInput.dc.html）：打字时不报错，离开地址栏（鼠标点到卡片空白处也算）、点「连接」或回车才校验；
+// 报了错以后每改一个字都重判，错着时「连接」点不了。空着不报错、「连接」点不了，回车也不起核心
+TEST(DesktopConnectCard, ValidationWaitsForBlurOrSubmitThenClearsLiveOnEdit) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    window.activateWindow();
+    if (!QTest::qWaitForWindowActive(&window)) {
+        GTEST_SKIP() << "Window manager refused activation";
+    }
+    auto *address = control<QLineEdit>(window, "address");
+    auto *connect = control<QPushButton>(window, "connect");
+    auto *error = control<QLabel>(window, "addressError");
+    auto *card = control<QWidget>(window, "remoteControl");
+    const QString code = QStringLiteral("设备代码是 9 位数字");
+    const QString port = QStringLiteral("端口要在 1～65535 之间");
+    const QString format = QStringLiteral("地址写成 主机 或 主机:端口；IPv6 要带端口时加方括号，如 [2001:db8::1]:44100");
+    EXPECT_EQ(address->accessibleName(), QStringLiteral("对方设备代码或 IP 地址"));
+    EXPECT_EQ(address->placeholderText(), address->accessibleName());
+
+    // 空着：「连接」点不了，回车、离开都不报错
+    EXPECT_FALSE(connect->isEnabled());
+    address->setFocus();
+    QTest::keyClick(address, Qt::Key_Return);
+    QTest::mouseClick(card, Qt::LeftButton);
+    EXPECT_FALSE(address->hasFocus());
+    EXPECT_FALSE(error->isVisible());
+    EXPECT_FALSE(address->property("invalid").toBool());
+
+    // 打字时不报；鼠标点卡片空白处，地址栏失焦，这才报，读屏也读得到。「连接」跟着点不了
+    address->setFocus();
+    QTest::keyClicks(address, "12345678");
+    EXPECT_FALSE(error->isVisible());
+    EXPECT_TRUE(connect->isEnabled());
+    QTest::mouseClick(card, Qt::LeftButton);
+    EXPECT_FALSE(address->hasFocus());
+    EXPECT_TRUE(error->isVisible());
+    EXPECT_EQ(error->text(), code);
+    EXPECT_EQ(address->accessibleDescription(), code);
+    EXPECT_TRUE(address->property("invalid").toBool());
+    EXPECT_FALSE(connect->isEnabled());
+
+    // 报了错以后不等失焦：补上一位就对了，错当场消掉
+    address->setFocus();
+    address->end(false);
+    QTest::keyClick(address, Qt::Key_9);
+    EXPECT_EQ(address->text(), "123456789");
+    EXPECT_TRUE(address->hasFocus());
+    EXPECT_FALSE(error->isVisible());
+    EXPECT_FALSE(address->property("invalid").toBool());
+    EXPECT_TRUE(address->accessibleDescription().isEmpty());
+    EXPECT_TRUE(connect->isEnabled());
+
+    // 点侧栏也算离开：侧栏的按钮不接受鼠标焦点，又在页面的滚动区外面，点它焦点本来不动
+    QTest::keyClick(address, Qt::Key_Backspace);
+    EXPECT_FALSE(error->isVisible());
+    QTest::mouseClick(control<QPushButton>(window, "nav0"), Qt::LeftButton);
+    EXPECT_FALSE(address->hasFocus());
+    EXPECT_TRUE(error->isVisible());
+    EXPECT_EQ(error->text(), code);
+    EXPECT_EQ(control<QStackedWidget>(window, "pages")->currentIndex(), 0);
+
+    // 点「连接」、按回车、用鼠标按「连接」都当场校验，不起核心；点「连接」报的错把焦点放回地址栏
+    address->setText("123456789");
+    EXPECT_FALSE(error->isVisible());
+    address->setText("023456789");
+    EXPECT_FALSE(error->isVisible());
+    connect->click();
+    EXPECT_EQ(error->text(), code);
+    EXPECT_TRUE(error->isVisible());
+    EXPECT_TRUE(address->hasFocus());
+    address->setText("192.168.1.10:7000");
+    EXPECT_FALSE(error->isVisible());
+    address->setText("192.168.1.10:70000");
+    EXPECT_FALSE(error->isVisible());
+    QTest::keyClick(address, Qt::Key_Return);
+    EXPECT_TRUE(error->isVisible());
+    EXPECT_EQ(error->text(), port);
+    address->setText("192.168.1.10:7000");
+    address->setText("https://host");
+    ASSERT_TRUE(connect->isEnabled());
+    QTest::mouseClick(connect, Qt::LeftButton);
+    EXPECT_TRUE(error->isVisible());
+    EXPECT_EQ(error->text(), format);
+    EXPECT_FALSE(control<ashdesk::CoreProcess>(window, "clientCore")->busy());
+
+    // 三种错各几例，和能连的几种写法（裸 IPv6、主机名、对方复制来的“设备代码 + 密码”整句）：离开地址栏时判
+    const struct {
+        QString text;
+        QString problem;
+    } samples[]{{"023456789", code},
+                {"192.168.1.10:70000", port},
+                {"[2001:db8::1]:0", port},
+                {"2001:db8::1:44100", format},
+                {"https://host", format},
+                {"2001:db8::1", {}},
+                {"nas.local", {}},
+                {"192.0.2.9:44100", {}},
+                {QStringLiteral("设备代码 987 654 321，密码 2468 1357"), {}}};
+    for (const auto &[text, problem] : samples) {
+        address->setFocus();
+        address->setText(text);
+        QTest::mouseClick(card, Qt::LeftButton);
+        EXPECT_EQ(error->isVisible(), !problem.isEmpty()) << text.toStdString();
+        EXPECT_EQ(error->text(), problem) << text.toStdString();
+        EXPECT_EQ(address->property("invalid").toBool(), !problem.isEmpty()) << text.toStdString();
+        EXPECT_EQ(connect->isEnabled(), problem.isEmpty()) << text.toStdString();
+    }
+    EXPECT_TRUE(cores.connections().isEmpty()) << cores.connections().join('\n').toStdString();
+    window.close();
+}
+
+// 地址栏里的历史（MainConnectInput.dc.html）：点空地址栏、点时钟或按 Alt+↓ 打开，列最近连过的 5 台，起了别名的另写地址；
+// 点一台只填进地址栏、不连。打字、按 Esc、点别处、换页都收起。窗口最小（640×480，两张卡片上下排）时也整个在窗口里。
+// 没连过的：时钟点不了，点空地址栏、按 Alt+↓ 都不打开
+TEST(DesktopConnectCard, HistoryDropdownShowsLatestFiveFillsInputAndFitsMinimumWindow) {
+    const FakeCores cores;
+    {
+        QSettings fresh(cores.directory.filePath("fresh.ini"), QSettings::IniFormat);
+        ashdesk::MainWindow window(fresh, cores.directory.path(), cores.directory.filePath("data"));
+        window.show();
+        window.activateWindow();
+        if (!QTest::qWaitForWindowActive(&window)) {
+            GTEST_SKIP() << "Window manager refused activation";
+        }
+        auto *address = control<QLineEdit>(window, "address");
+        EXPECT_FALSE(control<QPushButton>(window, "addressHistory")->isEnabled());
+        QTest::mouseClick(address, Qt::LeftButton);
+        EXPECT_TRUE(address->hasFocus());
+        QTest::keyClick(address, Qt::Key_Down, Qt::AltModifier);
+        EXPECT_TRUE(control<QWidget>(window, "historyPopup")->isHidden());
+        window.close();
+    }
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::saveRecent(settings, {{"192.0.2.1:44100", {}, {}},
+                                   {"482 113 905", QStringLiteral("设计部"), {}},
+                                   {"nas.local", {}, {}},
+                                   {"192.0.2.4:44100", "Laptop", {}},
+                                   {"[2001:db8::5]:44100", {}, {}},
+                                   {"192.0.2.6:44100", {}, {}},
+                                   {"192.0.2.7:44100", {}, {}}});
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    window.activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(&window));
+    auto *address = control<QLineEdit>(window, "address");
+    auto *clock = control<QPushButton>(window, "addressHistory");
+    auto *popup = control<QWidget>(window, "historyPopup");
+    auto *card = control<QWidget>(window, "remoteControl");
+    auto *error = control<QLabel>(window, "addressError");
+    const auto rows = [&] {
+        QList<QPushButton *> shown;
+        for (QPushButton *row : popup->findChildren<QPushButton *>("historyItem")) {
+            if (row->isVisibleTo(popup)) {
+                shown << row;
+            }
+        }
+        return shown;
+    };
+    const auto names = [&] {
+        QStringList result;
+        for (const QPushButton *row : rows()) {
+            result << row->accessibleName();
+        }
+        return result;
+    };
+    EXPECT_TRUE(clock->isEnabled());
+    EXPECT_EQ(clock->accessibleName(), QStringLiteral("最近连过的设备"));
+    EXPECT_EQ(clock->toolTip(), clock->accessibleName());
+
+    // 点进空地址栏：打开，焦点留在地址栏。最新的 5 台，没起别名的只写一遍地址
+    QTest::mouseClick(address, Qt::LeftButton);
+    EXPECT_TRUE(popup->isVisible());
+    EXPECT_TRUE(clock->isChecked());
+    EXPECT_TRUE(address->hasFocus());
+    EXPECT_EQ(names(), (QStringList{"192.0.2.1:44100", QStringLiteral("设计部 · 482 113 905"), "nas.local",
+                                    "Laptop · 192.0.2.4:44100", "[2001:db8::5]:44100"}));
+    for (const QPushButton *row : rows()) {
+        const bool named = row->accessibleName().contains(QStringLiteral(" · "));
+        EXPECT_EQ(row->findChild<QLabel *>("historyDetail") != nullptr, named) << row->accessibleName().toStdString();
+        EXPECT_EQ(row->focusPolicy(), Qt::NoFocus);
+    }
+    // Esc 收起，焦点还在地址栏
+    QTest::keyClick(address, Qt::Key_Escape);
+    EXPECT_FALSE(popup->isVisible());
+    EXPECT_FALSE(clock->isChecked());
+    EXPECT_TRUE(address->hasFocus());
+    // Alt+↓ 打开；打一个字收起，删掉了也不自己再打开
+    QTest::keyClick(address, Qt::Key_Down, Qt::AltModifier);
+    EXPECT_TRUE(popup->isVisible());
+    QTest::keyClick(address, Qt::Key_1);
+    EXPECT_FALSE(popup->isVisible());
+    QTest::keyClick(address, Qt::Key_Backspace);
+    EXPECT_TRUE(address->text().isEmpty());
+    EXPECT_FALSE(popup->isVisible());
+    // 时钟点一下打开、再点收起；打开着点卡片别处：收起，地址栏也失焦（空着不报错）
+    QTest::mouseClick(clock, Qt::LeftButton);
+    EXPECT_TRUE(popup->isVisible());
+    QTest::mouseClick(clock, Qt::LeftButton);
+    EXPECT_FALSE(popup->isVisible());
+    QTest::mouseClick(clock, Qt::LeftButton);
+    ASSERT_TRUE(popup->isVisible());
+    QTest::mouseClick(card, Qt::LeftButton);
+    EXPECT_FALSE(popup->isVisible());
+    EXPECT_FALSE(address->hasFocus());
+    EXPECT_FALSE(error->isVisible());
+    // 换页收起
+    QTest::mouseClick(clock, Qt::LeftButton);
+    ASSERT_TRUE(popup->isVisible());
+    control<QPushButton>(window, "nav1")->click();
+    EXPECT_FALSE(popup->isVisible());
+    control<QPushButton>(window, "nav0")->click();
+
+    // 点第 2 台：只把它的设备代码填进地址栏（不连），收起，焦点在地址栏；之前报着的错跟着消掉
+    address->setFocus();
+    address->setText("12345678");
+    QTest::mouseClick(card, Qt::LeftButton);
+    ASSERT_TRUE(error->isVisible());
+    QTest::mouseClick(clock, Qt::LeftButton);
+    ASSERT_EQ(rows().size(), 5);
+    QTest::mouseClick(rows()[1], Qt::LeftButton);
+    EXPECT_EQ(address->text(), "482 113 905");
+    EXPECT_FALSE(popup->isVisible());
+    EXPECT_TRUE(address->hasFocus());
+    EXPECT_FALSE(error->isVisible());
+    EXPECT_FALSE(control<ashdesk::CoreProcess>(window, "clientCore")->busy());
+    EXPECT_TRUE(cores.connections().isEmpty()) << cores.connections().join('\n').toStdString();
+
+    // 最小窗口：地址栏滚进来以后打开，浮层整个在窗口里、不盖住地址栏，至少列一台，列出的行不被切掉
+    window.resize(640, 480);
+    QTest::qWait(30);
+    auto *scroll = qobject_cast<QScrollArea *>(control<QStackedWidget>(window, "pages")->currentWidget());
+    ASSERT_NE(scroll, nullptr);
+    scroll->ensureWidgetVisible(address);
+    QTest::qWait(10);
+    QTest::mouseClick(clock, Qt::LeftButton);
+    ASSERT_TRUE(popup->isVisible());
+    auto *surface = window.findChild<ashdesk::GlassSurface *>();
+    ASSERT_NE(surface, nullptr);
+    const QRect field(address->mapTo(surface, QPoint(0, 0)), address->size());
+    EXPECT_TRUE(surface->rect().contains(popup->geometry()))
+        << popup->geometry().y() << "+" << popup->height() << " in " << surface->height();
+    EXPECT_FALSE(popup->geometry().intersects(field));
+    EXPECT_FALSE(rows().isEmpty());
+    for (const QPushButton *row : rows()) {
+        EXPECT_TRUE(popup->rect().contains(row->geometry())) << row->accessibleName().toStdString();
+    }
+    window.close();
+}
+
+// 「仅查看」只管这一次连接：默认照「高级设置 → 权限 → 默认仅查看」，主页上拨动不写进设置。按点「连接」（或在“最近”里打开）那一刻的
+// 开关连，问到密码再连也照它。连着的时候开关不动；回到主页时照设置摆
+TEST(DesktopConnectCard, ViewOnlyToggleAppliesToCurrentSessionIncludingPasswordRetryWithoutSavingToSettings) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    auto *status = control<QLabel>(window, "clientStatus");
+    auto *viewOnly = control<QCheckBox>(window, "connectViewOnly");
+    auto *byDefault = control<QCheckBox>(window, "viewOnly");
+    auto *address = control<QLineEdit>(window, "address");
+    int prompts = 0;
+    QTimer poller;
+    QObject::connect(&poller, &QTimer::timeout, &window, [&] {
+        auto *dialog = window.findChild<QDialog *>("passwordPrompt");
+        if (dialog == nullptr || !dialog->isVisible()) {
+            return;
+        }
+        ++prompts;
+        control<QLineEdit>(*dialog, "passwordCode")->setText("11112222");
+        dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+    });
+    constexpr int kPromptPollMs = 20;
+    poller.start(kPromptPollMs);
+    const QString byNumber = "--connect 987654321@" + ashdesk::signalServer({});
+    // 按设备代码连：对方不认得这台设备，先不带密码试连、问到密码再连。返回这一次起的核心的参数，各拆成一个个参数
+    const auto connectOnce = [&](const std::function<void()> &start) {
+        const qsizetype before = cores.connections().size();
+        start();
+        EXPECT_TRUE(waitUntil([&] { return status->text() == QStringLiteral("已连接 · 中转"); })) << status->text().toStdString();
+        QList<QStringList> launched;
+        for (const QString &call : cores.connections().mid(before)) {
+            launched << call.split(' ');
+        }
+        return launched;
+    };
+    const auto hangUp = [&] {
+        client->stop();
+        EXPECT_TRUE(waitUntil([&] { return !client->busy(); }));
+    };
+    const auto fromHome = [&] {
+        address->setText("987 654 321");
+        control<QPushButton>(window, "connect")->click();
+    };
+
+    // 设置里「默认仅查看」关着，主页的开关也关着；拨开只管这一次，设置里不变
+    EXPECT_FALSE(byDefault->isChecked());
+    EXPECT_EQ(byDefault->text(), QStringLiteral("默认仅查看"));
+    EXPECT_FALSE(viewOnly->isChecked());
+    EXPECT_EQ(viewOnly->accessibleName(), QStringLiteral("仅查看"));
+    viewOnly->click();
+    ASSERT_TRUE(viewOnly->isChecked());
+    EXPECT_FALSE(byDefault->isChecked());
+    EXPECT_FALSE(ashdesk::DesktopOptions::load(settings).viewOnly);
+    // 试连、问到密码再连，两次都只看
+    const QList<QStringList> watched = connectOnce(fromHome);
+    EXPECT_EQ(prompts, 1);
+    ASSERT_EQ(watched.size(), 2);
+    EXPECT_TRUE(watched[0].join(' ').startsWith(byNumber + " --ui-control")) << watched[0].join(' ').toStdString();
+    EXPECT_TRUE(watched[1].join(' ').startsWith(byNumber + " --password - --ui-control")) << watched[1].join(' ').toStdString();
+    for (const QStringList &call : watched) {
+        EXPECT_TRUE(call.contains("--no-input")) << call.join(' ').toStdString();
+    }
+    EXPECT_FALSE(ashdesk::DesktopOptions::load(settings).viewOnly);
+    // 连着的时候去设置再回来，开关不动；断开以后再回主页，照设置摆回关着
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "nav0")->click();
+    EXPECT_TRUE(viewOnly->isChecked());
+    hangUp();
+    EXPECT_TRUE(viewOnly->isChecked());
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "nav0")->click();
+    EXPECT_FALSE(viewOnly->isChecked());
+    // 关着连：两次都能控制
+    const QList<QStringList> controlled = connectOnce(fromHome);
+    ASSERT_EQ(controlled.size(), 2);
+    for (const QStringList &call : controlled) {
+        EXPECT_FALSE(call.contains("--no-input")) << call.join(' ').toStdString();
+    }
+    hangUp();
+
+    // 设置里打开「默认仅查看」：存进设置，回主页开关开着。主页上拨掉、从“最近”里打开：只这一次能控制，设置里还开着
+    control<QPushButton>(window, "nav3")->click();
+    byDefault->setChecked(true);
+    EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).viewOnly);
+    control<QPushButton>(window, "nav0")->click();
+    EXPECT_TRUE(viewOnly->isChecked());
+    viewOnly->click();
+    auto *recent = control<QListWidget>(window, "recent");
+    ASSERT_EQ(recent->item(0)->data(Qt::UserRole).toString(), "987 654 321");
+    const QList<QStringList> once = connectOnce([&] {
+        recent->setCurrentRow(0);
+        QTest::keyClick(recent, Qt::Key_Return);
+    });
+    EXPECT_EQ(prompts, 3);
+    ASSERT_EQ(once.size(), 2);
+    for (const QStringList &call : once) {
+        EXPECT_FALSE(call.contains("--no-input")) << call.join(' ').toStdString();
+    }
+    EXPECT_TRUE(byDefault->isChecked());
+    EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).viewOnly);
+    hangUp();
+    window.close();
+}
+
 TEST(DesktopProcess, PipeStopExitsNormallyAndCapturesDiagnostics) {
     ashdesk::CoreProcess process;
     QString output;
@@ -3293,7 +3652,7 @@ TEST(DesktopNumber, HomeShowsTheHostNumberAndPasswordAndConnectingByNumberAsksFo
     control<QPushButton>(window, "nav0")->click();
     control<QLineEdit>(window, "address")->setText("12345678");
     control<QPushButton>(window, "connect")->click();
-    EXPECT_EQ(message->text(), QStringLiteral("设备代码是 9 位数字，例如 123 456 789"));
+    EXPECT_EQ(control<QLabel>(window, "addressError")->text(), QStringLiteral("设备代码是 9 位数字"));
     EXPECT_EQ(cores.calls().size(), launched);
     // 密码框里点取消：只有那一次不带密码的试连，之后不再起核心，人留在主页
     control<QLineEdit>(window, "address")->setText("987654321");
@@ -4148,7 +4507,7 @@ TEST(DesktopTerminology, ChineseAndEnglishScreensUseDeviceCodeOneTimeAndFixedPas
          {QStringLiteral("允许用设备代码连接"), QStringLiteral("复制设备代码和密码"), QStringLiteral("本机设备代码，点一下复制"),
           QStringLiteral("显示临时密码"), QStringLiteral("临时密码或固定密码"), QStringLiteral("显示密码"),
           QStringLiteral("信任 Laptop？以后它按设备代码连接本机不用输密码，可以在设备页吊销。"),
-          QStringLiteral("设备代码是 9 位数字，例如 123 456 789"), QStringLiteral("没连上信令服务器，别人暂时用不了本机的设备代码"),
+          QStringLiteral("设备代码是 9 位数字"), QStringLiteral("没连上信令服务器，别人暂时用不了本机的设备代码"),
           QStringLiteral("本机换了设备代码，原来的固定密码作废了，请重新设置"), QStringLiteral("这个主机没开密码连接，用不了固定密码"),
           QStringLiteral("这个主机没开密码连接，用不了临时密码")},
          QStringLiteral("设备代码 123 456 789，密码 1234 5678")},
@@ -4156,7 +4515,7 @@ TEST(DesktopTerminology, ChineseAndEnglishScreensUseDeviceCodeOneTimeAndFixedPas
          {"Allow connecting by device code", "Copy device code and password", "This computer's device code. Click to copy",
           "Show the one-time password", "One-time or fixed password", "Show password",
           "Trust Laptop? It can then connect to this computer by device code without a password. You can revoke it on the Devices page.",
-          "A device code has 9 digits, for example 123 456 789",
+          "A device code has 9 digits",
           "Not connected to the signaling server. Others can't use this device code for now.",
           "This computer got a new device code, so the old fixed password no longer works. Set it again",
           "This host does not accept passwords, so a fixed password cannot be used",

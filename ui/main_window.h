@@ -16,6 +16,7 @@ class QAction;
 class QBoxLayout;
 class QCheckBox;
 class QComboBox;
+class QFrame;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -51,6 +52,8 @@ protected:
     void closeEvent(QCloseEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     void changeEvent(QEvent *event) override;
+    // 主页的地址栏：离开时校验，点进空框或按 Alt+↓ 打开历史，Esc 收起
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     // 基础设置、高级设置左边子导航的各栏，顺序同设计稿
@@ -76,6 +79,20 @@ private:
     void syncHostSettings();
     void applyTheme();
     void showPage(int index);
+    // 主页远程控制卡片（设计稿 MainConnectInput.dc.html）。「连接」在没装核心、正在连、地址栏空着或报着错时不能点
+    void updateConnectState();
+    // 照 validateConnectInput 校验地址栏，不对就把框标红、下面写原因；返回能不能连
+    bool checkAddressInput();
+    // 点「连接」或在地址栏回车：先校验，这次的「仅查看」取卡片上的开关
+    void submitAddress();
+    // 地址栏下面（放不下就上面）最近连过的 5 台：点一行只填进地址栏，不连
+    void openHistoryPopup();
+    void closeHistoryPopup();
+    // 地址栏有焦点或历史开着时才在 qApp 上看鼠标按在哪：按在这两样外面就收起历史、让地址栏失焦（失焦时校验）。
+    // 按钮都只接受 Tab 焦点，侧栏、状态栏又不在页面的滚动区里，不这样的话点它们地址栏不会失焦
+    void watchPresses();
+    // 客户端核心这次用的选项：「仅查看」用这次连接定下的 sessionViewOnly_，别的同设置
+    DesktopOptions effectiveClientOptions() const;
     void connectToAddress(const QString &address, const QString &totp = {});
     // 按号码连（号码连接设计 N3 / N4）。target 里没有密码：先不带密码试一次，对方信任过这台设备就直接连上；
     // 核心说要密码（error=30）或对方不再信任这台设备（29），clientFinished 里问到密码再带着它来一次
@@ -180,6 +197,11 @@ private:
     QString pendingPassword_;
     // 按号码连、没带密码的那次试连：核心报了阶段（对方认得这台设备）才算真的在连，那时才记进“最近”、在状态栏报阶段
     bool numberTrial_ = false;
+    // 这次连接要不要只看画面（--no-input）：主页、“最近”列表发起时取卡片上的「仅查看」，设备列表发起时取设置里的
+    // 「默认仅查看」；问到密码、验证码以后再连的那一次沿用它
+    bool sessionViewOnly_;
+    // 地址栏下面正报着错：报着错时每改一个字都再校验一次，改对或删空就收起
+    bool addressErrorShown_ = false;
     // 主机核心报来的本机号码、当前的连接密码；主机停了就清空
     QString hostNumber_, hostPassword_;
     // 主机报的号码在信令服务器上登记上了没有（@ui number 的 online=）；刚起来、换了号码还没报 online= 时为空
@@ -245,7 +267,8 @@ private:
     GlassSurface *surface_ = nullptr;
     GlassPanel *status_ = nullptr;
     IconView *logo_ = nullptr;
-    IconView *searchIcon_ = nullptr;
+    IconView *addressErrorIcon_ = nullptr;
+    QObject *pressWatcher_ = nullptr;
     QIcon recentIcon_, recentOnlineIcon_, recentBusyIcon_;
     bool probing_ = false;
     bool probeAgain_ = false;              // 这一轮还没问完列表就变了：问完按新列表再问一轮
@@ -288,6 +311,11 @@ private:
     QCheckBox *tempPassword_ = nullptr;
     QCheckBox *tempKeep_ = nullptr;
     QLabel *message_ = nullptr;
+    QLabel *addressError_ = nullptr;
+    QWidget *addressErrorRow_ = nullptr;
+    QPushButton *historyButton_ = nullptr;
+    QFrame *historyPopup_ = nullptr;
+    QCheckBox *connectViewOnly_ = nullptr;
     QLabel *localName_ = nullptr;
     QLabel *localAddress_ = nullptr;
     QLabel *localPassword_ = nullptr;

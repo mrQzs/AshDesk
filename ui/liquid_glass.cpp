@@ -1,6 +1,5 @@
 #include "liquid_glass.h"
 
-#include <QApplication>
 #include <QElapsedTimer>
 #include <QLinearGradient>
 #include <QPaintEvent>
@@ -42,7 +41,7 @@ QColor rgba(int red, int green, int blue, qreal alpha) {
 struct Tokens {
     QColor base0, base1, blobBlue, blobSlate, high, low, blue, blue2, slate, glow;
     QColor background, tintNavigation, tintAction, solidNavigation, solidAction;
-    QColor line, strongLine, rim, rim2, sheen, shadow, ring;
+    QColor line, strongLine, rim, rim2, sheen, shadow;
     float specular, backSpecular;
 };
 
@@ -54,7 +53,7 @@ const Tokens &tokens(bool dark) {
         QColor(0xE8, 0xEC, 0xF1), rgba(250, 252, 255, .30), rgba(250, 252, 255, .40), QColor(0xF6, 0xF8, 0xFA),
         QColor(0xFF, 0xFF, 0xFF),
         rgba(22, 27, 34, .10), rgba(0, 0, 0, .55), rgba(255, 255, 255, .95), rgba(255, 255, 255, .20),
-        rgba(255, 255, 255, .50), rgba(15, 25, 40, .16), QColor(0x0A, 0x74, 0xDA), .60f, .30f};
+        rgba(255, 255, 255, .50), rgba(15, 25, 40, .16), .60f, .30f};
     static const Tokens night{
         QColor(0x11, 0x17, 0x20), QColor(0x0A, 0x0E, 0x13), rgba(10, 155, 255, .24), rgba(120, 135, 160, .16),
         rgba(215, 225, 238, .26), rgba(140, 150, 165, .06), rgba(10, 155, 255, .80), rgba(10, 155, 255, .45),
@@ -62,7 +61,7 @@ const Tokens &tokens(bool dark) {
         QColor(0x0E, 0x12, 0x17), rgba(30, 36, 46, .38), rgba(30, 36, 46, .46), QColor(0x14, 0x19, 0x20),
         QColor(0x1B, 0x21, 0x29),
         rgba(233, 237, 242, .09), rgba(255, 255, 255, .60), rgba(255, 255, 255, .32), rgba(255, 255, 255, .05),
-        rgba(255, 255, 255, .14), rgba(0, 0, 0, .45), QColor(0x6B, 0xBC, 0xFF), .30f, .14f};
+        rgba(255, 255, 255, .14), rgba(0, 0, 0, .45), .30f, .14f};
     return dark ? night : light;
 }
 
@@ -302,14 +301,6 @@ GlassPanel::GlassPanel(GlassRole role, int radius, QWidget *parent)
     setContentsMargins(kShadowMargins);
 }
 
-void GlassPanel::enableFocusRing() {
-    if (focusRing_) return;
-    focusRing_ = true;
-    connect(qApp, &QApplication::focusChanged, this, [this](QWidget *previous, QWidget *current) {
-        if (isAncestorOf(previous) || isAncestorOf(current)) update();
-    });
-}
-
 qsizetype GlassPanel::cacheBytes() const {
     return overlay_.sizeInBytes() + panel_.sizeInBytes() + qsizetype(edges_.capacity() * sizeof(ad_glass_edge)) +
         qsizetype(rim_.capacity() * sizeof(QRgb));
@@ -327,7 +318,6 @@ void GlassPanel::paintEvent(QPaintEvent *) {
         glass->ensureBackdrop();
         paintGlass(painter, *glass);
     }
-    if (focusRing_ && isAncestorOf(QApplication::focusWidget())) paintFocusRing(painter, dark);
 }
 
 void GlassPanel::hideEvent(QHideEvent *event) {
@@ -517,12 +507,6 @@ void GlassPanel::paintSolid(QPainter &painter, bool dark, bool highContrast) con
     painter.setPen(QPen(highContrast ? t.strongLine : t.line, 1));
     painter.setBrush(role_ == GlassRole::Navigation ? t.solidNavigation : t.solidAction);
     painter.drawRoundedRect(QRectF(contentsRect()).adjusted(.5, .5, -.5, -.5), radius_, radius_);
-}
-
-void GlassPanel::paintFocusRing(QPainter &painter, bool dark) const {
-    painter.setPen(QPen(tokens(dark).ring, 2));
-    painter.setBrush(Qt::NoBrush);
-    painter.drawRoundedRect(QRectF(contentsRect()).adjusted(-1, -1, 1, 1), radius_ + 1, radius_ + 1);
 }
 
 void GlassPanel::release() {

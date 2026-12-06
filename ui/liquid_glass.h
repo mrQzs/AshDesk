@@ -60,7 +60,6 @@ class GlassPanel final : public QWidget {
     Q_OBJECT
 public:
     GlassPanel(GlassRole role, int radius, QWidget *parent = nullptr);
-    void enableFocusRing();
     qsizetype cacheBytes() const;
 
 protected:
@@ -84,12 +83,10 @@ private:
     void buildShape(const ShapeKey &key);
     void compose(GlassSurface &surface, QPoint origin);
     void paintSolid(QPainter &painter, bool dark, bool highContrast) const;
-    void paintFocusRing(QPainter &painter, bool dark) const;
     void release();
 
     GlassRole role_;
     int radius_;
-    bool focusRing_ = false;
     ShapeKey shape_;
     std::vector<ad_glass_edge> edges_;
     // Shadow pixels under the edges whose cover is below 255, in edge order.
