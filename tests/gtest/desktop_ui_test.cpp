@@ -220,6 +220,12 @@ void pasteCode(QWidget &input, const QString &text) {
     first->insert(text);
 }
 
+// 窗口起的核心（客户端、主机、问“最近”在不在的探测）都停了
+bool coresIdle(QWidget &window) {
+    const QList<ashdesk::CoreProcess *> cores = window.findChildren<ashdesk::CoreProcess *>();
+    return std::none_of(cores.begin(), cores.end(), [](const ashdesk::CoreProcess *core) { return core->busy(); });
+}
+
 // 核心的原始输出（CoreProcess::output，@ui 行不在其中），从建好这个对象起接下来的都收着
 class CoreOutput {
 public:
@@ -2989,6 +2995,78 @@ TEST(DesktopConnecting, CancelGoesHomeAndAsksNothingWhileAFailureHandsOverToTheP
     EXPECT_EQ(promptPage, 1);
     EXPECT_FALSE(dialog->isVisible());
     EXPECT_EQ(cores.connections().size(), 3);
+    window.close();
+}
+
+// 「取消」要 fail-closed：核心卡住了（不理 stop，stdin 关了也不走），过了 kCancelGrace 还在就强行终止。
+// 收场和别的取消一样：回主页、遮罩收起、不问密码、不说没连上，状态栏不停在“正在停止”，核心只起过这一次
+TEST(DesktopConnecting, CancelKillsACoreThatIgnoresStopAndEndsLikeAnyCancel) {
+    constexpr int kSettleMs = 100;
+    const FakeCores cores;
+    cores.storeKey();
+    cores.write("hold.txt", "1");
+    cores.write("nostop.txt", "1");
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    auto *status = control<QLabel>(window, "clientStatus");
+    QList<int> exits;
+    QObject::connect(client, &ashdesk::CoreProcess::finished, &window, [&](int code) { exits << code; });
+    control<QLineEdit>(window, "address")->setText("192.0.2.9:44100");
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return connectingNow(window) == QStringLiteral("正在握手"); }));
+    QTest::keyClick(control<QPushButton>(window, "cancelConnect"), Qt::Key_Escape);
+    EXPECT_EQ(status->text(), QStringLiteral("正在停止"));
+    QTest::qWait(static_cast<int>(ashdesk::kCancelGrace.count() * 4 / 5));
+    EXPECT_TRUE(client->busy());
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    EXPECT_EQ(exits, QList<int>{-1});
+    QTest::qWait(kSettleMs);
+    EXPECT_EQ(control<QStackedWidget>(window, "pages")->currentIndex(), 0);
+    EXPECT_FALSE(control<QWidget>(window, "modalOverlay")->isVisible());
+    EXPECT_EQ(QApplication::activeModalWidget(), nullptr);
+    EXPECT_TRUE(status->text().isEmpty()) << status->text().toStdString();
+    EXPECT_EQ(cores.connections().size(), 1);
+    ASSERT_TRUE(waitUntil([&] { return coresIdle(window); }));
+    window.close();
+}
+
+// 好好的核心「取消」以后自己退出（退出码 0），用不着强行终止；马上再连的那一个，上一次取消的时限到了也不杀它
+TEST(DesktopConnecting, CancelLetsAHealthyCoreExitByItselfAndSparesTheNextOne) {
+    constexpr int kSettleMs = 100;
+    const FakeCores cores;
+    cores.storeKey();
+    cores.write("hold.txt", "1");
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    auto *cancel = control<QPushButton>(window, "cancelConnect");
+    QList<int> exits;
+    QObject::connect(client, &ashdesk::CoreProcess::finished, &window, [&](int code) { exits << code; });
+    const auto connectNow = [&] {
+        control<QPushButton>(window, "connect")->click();
+        return waitUntil([&] { return connectingNow(window) == QStringLiteral("正在握手"); });
+    };
+    control<QLineEdit>(window, "address")->setText("192.0.2.9:44100");
+    ASSERT_TRUE(connectNow());
+    QElapsedTimer clock;
+    clock.start();
+    cancel->click();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    EXPECT_LT(clock.elapsed(), ashdesk::kCancelGrace.count());
+    EXPECT_EQ(exits, QList<int>{0});
+
+    ASSERT_TRUE(connectNow());
+    QTest::qWait(static_cast<int>(ashdesk::kCancelGrace.count()) + kSettleMs);
+    EXPECT_TRUE(client->busy());
+    EXPECT_EQ(exits, QList<int>{0});
+    cancel->click();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    EXPECT_EQ(exits, (QList<int>{0, 0}));
+    EXPECT_EQ(cores.connections().size(), 2);
+    ASSERT_TRUE(waitUntil([&] { return coresIdle(window); }));
     window.close();
 }
 

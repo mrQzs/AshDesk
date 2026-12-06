@@ -34,6 +34,11 @@ namespace ashdesk {
 class GlassPanel;
 class GlassSurface;
 
+// 「取消」以后等客户端核心自己退出多久，过了就强行终止（fail-closed：不能界面上取消了，核心还在后台接着连）。
+// 核心在 --ui-control 下每 100 ms 看一次 stdin，看到 stop 或 stdin 关了就关窗口收尾，好好的客户端 1 s 内就退了；
+// 留 3 倍，机器忙、收尾慢一点的不至于被误杀
+constexpr std::chrono::milliseconds kCancelGrace{3000};
+
 class MainWindow final : public QMainWindow {
     Q_OBJECT
 public:

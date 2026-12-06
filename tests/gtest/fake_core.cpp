@@ -23,7 +23,9 @@
 //         否则报 listening，带 --pair / --pair-temp 时再报配对码，带 --number / --password 时报号码 / 连接密码
 //         （带 --password 时先报固定密码设没设：工作目录里有 fixed.txt 就是设着；再报临时密码的设置：temp.txt 里有 off 就是关着、
 //         有 keep 就是用过以后不换，关着时报的密码是空的），然后等命令。
-// 等命令时把收到的每条命令回显成一行日志，收到 stop 或管道关闭就退出。会答复的命令（答复的格式照 proto/host/host_main.c）：
+// 等命令时把收到的每条命令回显成一行日志，收到 stop 或管道关闭就退出；工作目录里有 nostop.txt 时照卡住的核心，
+// 这两样都不理，等着被强行终止（没人终止的话 1 分钟后自己退出，免得测试出了错留下进程）。
+// 会答复的命令（答复的格式照 proto/host/host_main.c）：
 //   password new：另报一个新密码（临时密码关着时是空的）；password fixed 密码 / password fixed-clear：报 fixed set=1 / set=0；
 //   password temp on|off|keep|rotate：照真主机的 temp_set 报 temp on= keep=，开关变了另报一个密码。没带 --password 起的报 error=off、
 //   工作目录里有 temp-store.txt 时报 error=store，这两种时设置不变；
@@ -171,6 +173,10 @@ int serve(Passwords passwords = {false, true, false}) {
         } else if (startsWith(command, "device-perm ")) {
             reply("device-perm.txt", "@ui device-perm ok=1");
         }
+    }
+    if (std::ifstream("nostop.txt").good()) {
+        constexpr std::chrono::minutes kStuck{1};
+        std::this_thread::sleep_for(kStuck);
     }
     return 0;
 }
