@@ -623,8 +623,8 @@
         <translation>Settings saved</translation>
     </message>
     <message>
-        <source>请先在设置 → 安全中选择有效的密钥文件。</source>
-        <translation>Choose a valid key file in Settings → Security first.</translation>
+        <source>请先在高级设置 → 安全中选择有效的密钥文件。</source>
+        <translation>Choose a valid key file in Advanced settings → Security first.</translation>
     </message>
     <message>
         <source>未安装此平台的远程客户端核心</source>
@@ -719,8 +719,8 @@
         <translation>Restarting the host ends the current session. Continue?</translation>
     </message>
     <message>
-        <source>请先在设置 → 安全中生成二次验证密钥。</source>
-        <translation>Generate a two-factor key in Settings → Security first.</translation>
+        <source>请先在高级设置 → 安全中生成二次验证密钥。</source>
+        <translation>Generate a two-factor key in Advanced settings → Security first.</translation>
     </message>
     <message>
         <source>对方已信任这台设备，下次连接不用密码</source>
@@ -905,8 +905,8 @@
         <translation> The driver is a self-signed development build: installing it adds its signing certificate to this computer&apos;s trusted certificates.</translation>
     </message>
     <message>
-        <source>驱动已经装过，主机仍然用不了它，原因见被控端的日志</source>
-        <translation>The driver was installed, but the host still cannot use it; see the log on the Host page</translation>
+        <source>驱动已经装过，主机仍然用不了它，原因写在主机日志里（高级设置 → 诊断 → 打包诊断）</source>
+        <translation>The driver was installed, but the host still cannot use it. The reason is in the host log (Advanced settings → Diagnostics → Export diagnostics)</translation>
     </message>
     <message>
         <source>安装驱动</source>
@@ -1041,8 +1041,8 @@
         <translation>A fixed password needs 8–64 letters, digits or symbols, and not only digits, spaces and hyphens</translation>
     </message>
     <message>
-        <source>固定密码没能存取，原因见被控端的日志</source>
-        <translation>The fixed password could not be read or saved; see the host log for the reason</translation>
+        <source>固定密码没能存取，原因写在主机日志里（高级设置 → 诊断 → 打包诊断）</source>
+        <translation>The fixed password could not be read or saved. The reason is in the host log (Advanced settings → Diagnostics → Export diagnostics)</translation>
     </message>
     <message>
         <source>固定密码没有改成（%1）</source>
@@ -1057,8 +1057,8 @@
         <translation>Fixed password cleared</translation>
     </message>
     <message>
-        <source>临时密码的设置没能保存，原因见被控端的日志</source>
-        <translation>The one-time password setting could not be saved; see the host log for the reason</translation>
+        <source>临时密码的设置没能保存，原因写在主机日志里（高级设置 → 诊断 → 打包诊断）</source>
+        <translation>The one-time password setting could not be saved. The reason is in the host log (Advanced settings → Diagnostics → Export diagnostics)</translation>
     </message>
     <message>
         <source>临时密码的设置没有改成（%1）</source>
@@ -1117,8 +1117,8 @@
         <translation>The service cannot read the shared key and the two-step verification key stored in your account: switch to device-code connection or a key file and turn off two-step verification, then install</translation>
     </message>
     <message>
-        <source>信任 %1？以后它按设备代码连接本机不用输密码，可以在设备页吊销。</source>
-        <translation>Trust %1? It can then connect to this computer by device code without a password. You can revoke it on the Devices page.</translation>
+        <source>信任 %1？以后它按设备代码连接本机不用输密码，可以在设备列表里撤销。</source>
+        <translation>Trust %1? It can connect to this computer by device code without a password. You can undo this in the device list.</translation>
     </message>
     <message>
         <source>这个主机没开密码连接，用不了固定密码</source>

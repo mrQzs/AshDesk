@@ -576,7 +576,7 @@ TEST(DesktopSettings, HostSettingsChangesRestartRunningHostUniformly) {
     control<QPushButton>(window, "nav3")->click();
     control<QPushButton>(window, "advNav3")->click();
     control<QComboBox>(window, "totp")->setCurrentIndex(1);
-    EXPECT_EQ(message->text(), QStringLiteral("请先在设置 → 安全中生成二次验证密钥。"));
+    EXPECT_EQ(message->text(), QStringLiteral("请先在高级设置 → 安全中生成二次验证密钥。"));
     EXPECT_TRUE(stays(5));
     EXPECT_TRUE(control<ashdesk::CoreProcess>(window, "hostCore")->busy());
     ASSERT_TRUE(QDir(cores.directory.path()).mkpath("data"));
@@ -3116,7 +3116,7 @@ TEST(DesktopTotp, HostModeReachesTheCoreAndTheClientAsksForACodeUntilItIsAccepte
     // 主机要二次验证却还没生成密钥：不拉起核心，直接说明
     control<QPushButton>(window, "startHost")->click();
     EXPECT_FALSE(control<ashdesk::CoreProcess>(window, "hostCore")->busy());
-    EXPECT_EQ(control<QLabel>(window, "message")->text(), QStringLiteral("请先在设置 → 安全中生成二次验证密钥。"));
+    EXPECT_EQ(control<QLabel>(window, "message")->text(), QStringLiteral("请先在高级设置 → 安全中生成二次验证密钥。"));
 
     auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
     auto *status = control<QLabel>(window, "clientStatus");
@@ -4117,7 +4117,7 @@ TEST(DesktopTrust, PasswordSessionOffersTrustOnTheHostPageAndInTheTrayAndReports
     answer(QMessageBox::Cancel);
     trust->click();
     ASSERT_EQ(questions.size(), 1);
-    EXPECT_EQ(questions[0], QStringLiteral("信任 Laptop？以后它按设备代码连接本机不用输密码，可以在设备页吊销。"));
+    EXPECT_EQ(questions[0], QStringLiteral("信任 Laptop？以后它按设备代码连接本机不用输密码，可以在设备列表里撤销。"));
     QTest::qWait(kSettleMs);
     EXPECT_TRUE(requests().isEmpty());
     // 确认了才发，带着这一台的设备号。主机答成了：状态栏说一声；它随后把 phase 那一行带着 trust=0 再发一遍，入口收起
@@ -4297,7 +4297,7 @@ TEST(DesktopFixedPassword, SecurityTabSetsAndClearsItThroughTheRunningHostAndExp
     // 没开连接密码（off）的主机报的 set 说明不了什么：这一行收起来，和没报过一样
     const QList<QPair<QByteArray, QString>> failures{
         {"set=0 error=weak", QStringLiteral("固定密码要 8–64 个英文字母、数字或符号，不能只有数字、空格和连字符")},
-        {"set=1 error=store", QStringLiteral("固定密码没能存取，原因见被控端的日志")},
+        {"set=1 error=store", QStringLiteral("固定密码没能存取，原因写在主机日志里（高级设置 → 诊断 → 打包诊断）")},
         {"set=0 error=off", QStringLiteral("这个主机没开密码连接，用不了固定密码")},
         {"set=0 error=renumbered", QStringLiteral("本机换了设备代码，原来的固定密码作废了，请重新设置")},
         {"set=1 error=locked", QStringLiteral("固定密码没有改成（locked）")}};
@@ -4448,7 +4448,7 @@ TEST(DesktopTempPassword, SwitchesFollowTheRunningHostAndTheHomePageDropsThePass
     // 主机存不下来（error=store）：设置没改，开关照主机报的原值摆回去，状态栏说明
     cores.write("temp-store.txt", "1");
     ASSERT_TRUE(change(temp));
-    EXPECT_EQ(message->text(), QStringLiteral("临时密码的设置没能保存，原因见被控端的日志"));
+    EXPECT_EQ(message->text(), QStringLiteral("临时密码的设置没能保存，原因写在主机日志里（高级设置 → 诊断 → 打包诊断）"));
     EXPECT_EQ(sent("password temp off"), 2);
     EXPECT_TRUE(temp->isChecked());
     EXPECT_FALSE(password->isHidden());
@@ -4506,7 +4506,7 @@ TEST(DesktopTerminology, ChineseAndEnglishScreensUseDeviceCodeOneTimeAndFixedPas
         {1, QRegularExpression(QStringLiteral("号码|连接密码")),
          {QStringLiteral("允许用设备代码连接"), QStringLiteral("复制设备代码和密码"), QStringLiteral("本机设备代码，点一下复制"),
           QStringLiteral("显示临时密码"), QStringLiteral("临时密码或固定密码"), QStringLiteral("显示密码"),
-          QStringLiteral("信任 Laptop？以后它按设备代码连接本机不用输密码，可以在设备页吊销。"),
+          QStringLiteral("信任 Laptop？以后它按设备代码连接本机不用输密码，可以在设备列表里撤销。"),
           QStringLiteral("设备代码是 9 位数字"), QStringLiteral("没连上信令服务器，别人暂时用不了本机的设备代码"),
           QStringLiteral("本机换了设备代码，原来的固定密码作废了，请重新设置"), QStringLiteral("这个主机没开密码连接，用不了固定密码"),
           QStringLiteral("这个主机没开密码连接，用不了临时密码")},
@@ -4514,7 +4514,7 @@ TEST(DesktopTerminology, ChineseAndEnglishScreensUseDeviceCodeOneTimeAndFixedPas
         {2, QRegularExpression(QStringLiteral("\\bnumbers?\\b|connection password"), QRegularExpression::CaseInsensitiveOption),
          {"Allow connecting by device code", "Copy device code and password", "This computer's device code. Click to copy",
           "Show the one-time password", "One-time or fixed password", "Show password",
-          "Trust Laptop? It can then connect to this computer by device code without a password. You can revoke it on the Devices page.",
+          "Trust Laptop? It can connect to this computer by device code without a password. You can undo this in the device list.",
           "A device code has 9 digits",
           "Not connected to the signaling server. Others can't use this device code for now.",
           "This computer got a new device code, so the old fixed password no longer works. Set it again",

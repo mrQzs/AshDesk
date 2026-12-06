@@ -1891,7 +1891,7 @@ HostStore MainWindow::hostStore() const {
 
 bool MainWindow::totpReady() {
     if (options_.totp != 0 && !QFileInfo::exists(QDir(dataDirectory_).filePath("totp.dpapi"))) {
-        message(tr("请先在设置 → 安全中生成二次验证密钥。"));
+        message(tr("请先在高级设置 → 安全中生成二次验证密钥。"));
         return false;
     }
     return true;
@@ -2015,7 +2015,7 @@ void MainWindow::offerDriver(const QString &driver) {
         question += tr("驱动是开发版自签的，安装时会把它的签名证书加进本机信任的证书。");
     }
     offeredDrivers_ << driver;
-    if (installedDrivers_.contains(driver)) message(tr("驱动已经装过，主机仍然用不了它，原因见被控端的日志"));
+    if (installedDrivers_.contains(driver)) message(tr("驱动已经装过，主机仍然用不了它，原因写在主机日志里（高级设置 → 诊断 → 打包诊断）"));
     else if (confirm(this, tr("安装驱动"), question, tr("安装"))) installDriver(driver);
 }
 
@@ -2189,7 +2189,7 @@ void MainWindow::listSessionPermissions() {
 void MainWindow::trustPeer() {
     // 确认框转着自己的事件循环，开着的时候会话可能换了人（新的 phase 行照常进来）：先记下弹框这一刻的设备号
     const QString device = hostTrustDevice_;
-    if (confirm(this, tr("信任这台设备"), tr("信任 %1？以后它按设备代码连接本机不用输密码，可以在设备页吊销。").arg(hostPeerName_),
+    if (confirm(this, tr("信任这台设备"), tr("信任 %1？以后它按设备代码连接本机不用输密码，可以在设备列表里撤销。").arg(hostPeerName_),
                 tr("信任"))) {
         host_.send(QStringLiteral("trust ") + device);
     }
@@ -2221,7 +2221,7 @@ void MainWindow::fixedReported(const CoreMessage &fixed) {
     if (error == "weak") {
         message(tr("固定密码要 8–64 个英文字母、数字或符号，不能只有数字、空格和连字符"));
     } else if (error == "store") {
-        message(tr("固定密码没能存取，原因见被控端的日志"));
+        message(tr("固定密码没能存取，原因写在主机日志里（高级设置 → 诊断 → 打包诊断）"));
     } else if (error == "off") {
         // 这个主机根本没有连接密码：行里的 set 说明不了什么，这一行收起来，和没报过一样
         hostFixed_.reset();
@@ -2248,7 +2248,7 @@ void MainWindow::tempReported(const CoreMessage &temp) {
         hostTempOn_.reset();
         message(tr("这个主机没开密码连接，用不了临时密码"));
     } else if (error == "store") {
-        message(tr("临时密码的设置没能保存，原因见被控端的日志"));
+        message(tr("临时密码的设置没能保存，原因写在主机日志里（高级设置 → 诊断 → 打包诊断）"));
     } else if (!error.isEmpty()) {
         message(tr("临时密码的设置没有改成（%1）").arg(error));
     } else if (asked) {
@@ -2751,7 +2751,7 @@ RailStatus::State MainWindow::railState() const {
 
 bool MainWindow::authenticationReady() {
     if (options_.authentication == 1 && !QFileInfo(options_.keyFile).isFile()) {
-        message(tr("请先在设置 → 安全中选择有效的密钥文件。"));
+        message(tr("请先在高级设置 → 安全中选择有效的密钥文件。"));
         return false;
     }
     return true;
