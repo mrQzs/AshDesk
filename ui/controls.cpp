@@ -62,6 +62,9 @@ constexpr Symbol kSymbols[] = {
     {"lock", R"(<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>)"},
     {"history", R"(<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r=".6"/><circle cx="4" cy="12" r=".6"/><circle cx="4" cy="18" r=".6"/>)"},
     {"diagnose", R"(<path d="M3 12h4l2-5 4 10 2-5h6"/>)"},
+    // 远程控制卡片：地址栏里“最近连过的设备”、输入不对时的提示（MainConnectInput.dc.html）
+    {"clock", R"(<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>)"},
+    {"alert", R"(<circle cx="12" cy="12" r="8.5"/><path d="M12 8v5M12 16h.01"/>)"},
 };
 
 // NavButton 的两种样子（glass.css 的 .rail-btn、.subnav > button）。字号设计稿是 11.5 px，取整到 12

@@ -4,16 +4,20 @@
 <context>
     <name>ashdesk</name>
     <message>
-        <source>请输入主机地址，例如 192.168.1.23:44100 或 [::1]:44100</source>
-        <translation>Enter a host address, e.g. 192.168.1.23:44100 or [::1]:44100</translation>
-    </message>
-    <message>
         <source>目标写成 主机:端口，IPv6 加方括号</source>
         <translation>Write each target as host:port, with IPv6 addresses in square brackets</translation>
     </message>
     <message>
         <source>端口要在 1～65535 之间</source>
-        <translation>Ports must be between 1 and 65535</translation>
+        <translation>The port must be between 1 and 65535</translation>
+    </message>
+    <message>
+        <source>地址写成 主机 或 主机:端口；IPv6 要带端口时加方括号，如 [2001:db8::1]:44100</source>
+        <translation>Write the address as host or host:port. Put IPv6 in brackets when you add a port, e.g. [2001:db8::1]:44100</translation>
+    </message>
+    <message>
+        <source>设备代码是 9 位数字</source>
+        <translation>A device code has 9 digits</translation>
     </message>
     <message>
         <source>不能填写通配符、未指定地址或链路本地元数据地址</source>

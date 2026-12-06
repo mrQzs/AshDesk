@@ -61,6 +61,7 @@ struct DesktopOptions {
 // 主机带着哪种配对窗口启动：Device 配对新设备，Temporary 临时口令（配上的设备只管一次会话）
 enum class Pairing { None, Device, Temporary };
 
+// 认 主机[:端口]。认不出时 error 说是端口不在 1～65535，还是写法不对
 bool parseEndpoint(const QString &text, int defaultPort, Endpoint &endpoint, QString &error);
 // totp：主机要二次验证时用户输入的验证码，空 = 不带。options.language 定下的界面语言不是中文时带 --lang en（判定同 useLanguage）
 QStringList clientArguments(const Endpoint &endpoint, const DesktopOptions &options, const QString &totp = {});
@@ -108,6 +109,9 @@ struct NumberTarget {
 // 号码和连接密码写在一起（对方点一下本机号码复制出来的就是这样）：一共 17 位数字，前 9 位是号码、后 8 位是密码。
 // 数字之间可以夹着空格、标点和文字，全角数字当半角；带着地址里才有的 . : @ / 就不是。是的话返回 true
 bool parseNumberTarget(const QString &text, NumberTarget &target);
+// 主页地址栏里写的能不能拿去连（认法同 MainWindow::connectToAddress：先认“号码 + 密码”整句，再认号码，再认地址），
+// 不能就返回给用户看的原因：不是 9 位的设备代码、端口不在 1～65535、地址写法不对。空着、能连都返回空串
+QString validateConnectInput(const QString &text, int defaultPort);
 // 按号码连：--connect 号码@信令服务器，不带地址和共享密钥；别的选项同 clientArguments。
 // 有密码时再带 --password -：密码本身不进命令行，核心起来以后从 stdin 读一行（界面写给它）。
 // 没密码时不带 --password：对方信任过这台设备才连得上，否则核心报 error=30 马上退出

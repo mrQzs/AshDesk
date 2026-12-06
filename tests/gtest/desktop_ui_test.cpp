@@ -306,6 +306,56 @@ TEST(DesktopEndpoint, ParsesDirectAddressesAndRejectsUrlsOrInvalidPorts) {
     }
 }
 
+// 主页地址栏报的三种错（设计稿文案表 DS-02）：设备代码不是 9 位、端口不在 1～65535、地址写法不对。
+// 对方复制来的“设备代码 + 密码”整句、裸的 IPv6、主机名都能连；空着不算错
+TEST(DesktopEndpoint, ConnectInputSaysWhetherTheDeviceCodeThePortOrTheAddressIsWrong) {
+    const QString code = QStringLiteral("设备代码是 9 位数字");
+    const QString port = QStringLiteral("端口要在 1～65535 之间");
+    const QString address = QStringLiteral("地址写成 主机 或 主机:端口；IPv6 要带端口时加方括号，如 [2001:db8::1]:44100");
+    const QList<QPair<QString, QString>> samples{
+        {"", {}},
+        {"   ", {}},
+        {"123456789", {}},
+        {"987 654 321", {}},
+        {QStringLiteral("９８７-６５４-３２１"), {}},
+        {QStringLiteral("设备代码 987 654 321，密码 2468 1357"), {}},
+        {"192.0.2.8", {}},
+        {" 192.0.2.8:44201 ", {}},
+        {"workstation.local", {}},
+        {"2001:db8::1", {}},
+        {"::1", {}},
+        {"[2001:db8::1]:44100", {}},
+        {"12345678", code},
+        {"023456789", code},
+        {"1234567890", code},
+        {"123 456 78", code},
+        {"192.168.1.10:70000", port},
+        {"host:0", port},
+        {"[2001:db8::1]:0", port},
+        {"[2001:db8::1]:99999", port},
+        {"2001:db8::1:44100", address},
+        {"https://host", address},
+        {"user@host", address},
+        {"host/path", address},
+        {"host:+80", address},
+        {"two hosts", address},
+        {"two hosts:0", address},   // 主机不对时不说端口
+        {"[nas]:80", address},
+    };
+    for (const auto &[input, expected] : samples) {
+        EXPECT_EQ(ashdesk::validateConnectInput(input, 44100), expected) << input.toStdString();
+    }
+    // 添加设备也用 parseEndpoint：说的是同一句
+    ashdesk::Endpoint endpoint;
+    QString error;
+    EXPECT_FALSE(ashdesk::parseEndpoint("host:70000", 44100, endpoint, error));
+    EXPECT_EQ(error, port);
+    EXPECT_FALSE(ashdesk::parseEndpoint("", 44100, endpoint, error));
+    EXPECT_EQ(error, address);
+    EXPECT_TRUE(ashdesk::parseEndpoint("[::1]:22", 44100, endpoint, error));
+    EXPECT_TRUE(error.isEmpty());
+}
+
 TEST(DesktopArguments, SettingsReachTheCoreWithoutPlaintextSecretsOrShellExpansion) {
     QTemporaryDir directory;
     ashdesk::DesktopOptions options;

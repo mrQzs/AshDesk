@@ -86,8 +86,8 @@ void DesktopOptions::save(QSettings &settings) const {
     settings.sync();
 }
 
-bool parseEndpoint(const QString &text, int defaultPort, Endpoint &endpoint, QString &error) {
-    QString address = text.trimmed();
+// 主机[:端口]，裸的 IPv6 地址补上方括号再认
+static bool readEndpoint(QString address, int defaultPort, Endpoint &endpoint) {
     QHostAddress ip;
     if (ip.setAddress(address) && ip.protocol() == QAbstractSocket::IPv6Protocol)
         address = '[' + address + ']';
@@ -97,12 +97,26 @@ bool parseEndpoint(const QString &text, int defaultPort, Endpoint &endpoint, QSt
         !url.userInfo().isEmpty() || !url.path().isEmpty() || url.hasQuery() ||
         url.hasFragment() || address.contains(QRegularExpression("\\s")) ||
         port < 1 || port > 65535) {
-        error = QCoreApplication::translate("ashdesk", "请输入主机地址，例如 192.168.1.23:44100 或 [::1]:44100");
         return false;
     }
     endpoint = {url.host(), port};
-    error.clear();
     return true;
+}
+
+bool parseEndpoint(const QString &text, int defaultPort, Endpoint &endpoint, QString &error) {
+    const QString address = text.trimmed();
+    if (readEndpoint(address, defaultPort, endpoint)) {
+        error.clear();
+        return true;
+    }
+    // 主机写对了、只是端口不在 1～65535 时单说端口。带端口的 IPv6 要在方括号里，不然分不清哪个冒号后面是端口
+    static const QRegularExpression hostPort(QStringLiteral("^(\\[[^\\[\\]]+\\]|[^:\\[\\]]+):(\\d+)$"));
+    const QRegularExpressionMatch parts = hostPort.match(address);
+    Endpoint host;
+    error = parts.hasMatch() && readEndpoint(parts.captured(1), defaultPort, host)
+                ? QCoreApplication::translate("ashdesk", "端口要在 1～65535 之间")
+                : QCoreApplication::translate("ashdesk", "地址写成 主机 或 主机:端口；IPv6 要带端口时加方括号，如 [2001:db8::1]:44100");
+    return false;
 }
 
 static void addAuthentication(QStringList &arguments, const DesktopOptions &options) {
@@ -237,6 +251,24 @@ bool parseNumberTarget(const QString &text, NumberTarget &target) {
     target.number = digits.first(kNumberDigits);
     target.password = digits.sliced(kNumberDigits);
     return true;
+}
+
+QString validateConnectInput(const QString &text, int defaultPort) {
+    if (text.trimmed().isEmpty()) {
+        return {};
+    }
+    NumberTarget target;
+    if (parseNumberTarget(text, target)) {
+        return {};
+    }
+    const int numbered = parseNumber(text, target.number);
+    if (numbered != 0) {
+        return numbered > 0 ? QString() : QCoreApplication::translate("ashdesk", "设备代码是 9 位数字");
+    }
+    Endpoint endpoint;
+    QString error;
+    parseEndpoint(text, defaultPort, endpoint, error);
+    return error;
 }
 
 QStringList numberArguments(const NumberTarget &target, const DesktopOptions &options) {
