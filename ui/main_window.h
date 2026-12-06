@@ -12,13 +12,13 @@
 
 class QAbstractButton;
 class QAction;
+class QBoxLayout;
 class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
 class QMenu;
-class QPlainTextEdit;
 class QPushButton;
 class QSpinBox;
 class QStackedWidget;
@@ -31,6 +31,7 @@ namespace ashdesk {
 class GlassPanel;
 class GlassSurface;
 class IconView;
+class NavButton;
 
 class MainWindow final : public QMainWindow {
     Q_OBJECT
@@ -40,22 +41,32 @@ public:
     explicit MainWindow(QSettings &settings, const QString &coreDirectory = {}, const QString &dataDirectory = {},
                         QWidget *parent = nullptr);
     void message(const QString &text);
-    // 程序一打开就调：号码连接开着时让本机上线，连接页马上有号码和密码（RustDesk、ToDesk 都是打开就有）。
+    // 程序一打开就调：号码连接开着时让本机上线，主页马上有号码和密码（RustDesk、ToDesk 都是打开就有）。
     // 主机归系统服务管时接上服务的那一个，不另起；关了“允许用本机号码连接”就什么都不做
     void goOnline();
     // goOnline 之后调：从安装包或绿色包第一次打开、系统服务还没装时问一次要不要装（关掉远程桌面以后、锁屏、登录界面、
-    // 重启后没人登录都能连，靠的是它）。只问一次，以后在设置 → 安全 → 系统服务里装卸
+    // 重启后没人登录都能连，靠的是它）。只问一次，以后在高级设置 → 安全 → 系统服务里装卸
     void offerService();
 
 protected:
     void closeEvent(QCloseEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 
 private:
+    // 基础设置、高级设置左边子导航的各栏，顺序同设计稿
+    enum class BasicSection { Quality, Audio, Appearance, Shortcuts, About };
+    enum class AdvancedSection { Network, Transport, PortForwarding, Security, Permissions, ConnectionHistory, Diagnostics };
+
     QWidget *buildHome();
-    QWidget *buildSession();
-    QWidget *buildHost();
     QWidget *buildDevices();
-    QWidget *buildSettings();
+    QWidget *buildBasicSettings();
+    QWidget *buildAdvancedSettings();
+    QWidget *buildAccount();
+    // 两页设置共用的架子：标题、左边子导航（sections：栏名和图标）、右边内容面板、页脚。返回每一栏放控件的那一列；
+    // prefix 是控件名的前缀（<prefix>Nav0…、<prefix>Stack）
+    QList<QVBoxLayout *> buildSettingsPage(QWidget *page, const QString &title, const QString &navigationName,
+                                           const QString &prefix, const QList<QPair<QString, QString>> &sections);
+    void openAdvancedSection(AdvancedSection section);
     void buildTray();
     void restoreFromTray();
     void bindSettings();
@@ -78,7 +89,7 @@ private:
     void retryWithTotp();
     // “最近”里的一条拿去问在线状态时的写法：号码要带上信令服务器
     QString probeAddress(const QString &address) const;
-    // 连接页“本机”那一行：主机报了号码就显示号码和连接密码，否则显示机器名和地址
+    // 主页“本设备”卡片：主机报了号码就显示号码和连接密码，否则显示机器名和地址
     void showLocal();
     void startHost(Pairing pairing);
     // 接上系统服务的主机；接上了返回 true
@@ -108,10 +119,10 @@ private:
     // 发的是弹确认框那一刻那台的设备号（trust 设备号）：确认框开着时会话换了人，主机不会信任新来的那台
     void trustPeer();
     void showTrusted(const CoreMessage &trusted);
-    // 设置 → 安全 → 固定密码那一行：设没设、几个控件能不能用
+    // 高级设置 → 安全 → 固定密码那一行：设没设、几个控件能不能用
     void showFixed();
     void fixedReported(const CoreMessage &fixed);
-    // 设置 → 安全 → 临时密码那两个开关：开不开、用过以后换不换，跟着主机报的 @ui temp 走
+    // 高级设置 → 安全 → 临时密码那两个开关：开不开、用过以后换不换，跟着主机报的 @ui temp 走
     void showTemp();
     void tempReported(const CoreMessage &temp);
     // 临时密码关着、也没设固定密码时的一句提醒（别人只能用信任过的设备连进来）；不是这样时为空
@@ -165,7 +176,7 @@ private:
     Endpoint pendingDirect_;
     // 这次按号码连要给客户端核心的密码：核心起来以后写进它的 stdin（launched），随即清空
     QString pendingPassword_;
-    // 按号码连、没带密码的那次试连：核心报了阶段（对方认得这台设备）才算真的在连，那时才切到会话页、记进“最近”
+    // 按号码连、没带密码的那次试连：核心报了阶段（对方认得这台设备）才算真的在连，那时才记进“最近”、在状态栏报阶段
     bool numberTrial_ = false;
     // 主机核心报来的本机号码、当前的连接密码；主机停了就清空
     QString hostNumber_, hostPassword_;
@@ -188,9 +199,13 @@ private:
     QString pairedSucceeded_;
     QString pairedFailed_;
     CoreProcess client_, host_;
+    // 两个核心最近的输出，打诊断包时用（appendUiLog）；核心重新启动时清空
+    QStringList clientLogLines_, hostLogLines_;
     // 核心最近一次报来的状态（@ui 行）；对应的核心退出或重新启动时清空
     QString clientPhase_, clientPath_, clientError_;
     int clientErrorCode_ = 0;
+    // 客户端核心上一次的退出码，重新启动时归零：不是 0 时状态栏留着它退出的原因
+    int clientExit_ = 0;
     QString hostPhase_, hostPeer_, hostPeerName_;
     // 会话开始时设备有的权限，和此刻还有效的（主机这边会话中收回的不在其中）
     QStringList hostGranted_, hostPerms_;
@@ -232,8 +247,11 @@ private:
     bool probeAgain_ = false;              // 这一轮还没问完列表就变了：问完按新列表再问一轮
     QStringList probeRound_, probeQueue_;  // 这一轮要问的全部地址、其中还没问的
     QList<QPair<QAbstractButton *, QString>> icons_;
-    QList<QPushButton *> navigation_;
+    QList<NavButton *> navigation_;
     QStackedWidget *pages_ = nullptr;
+    // 主页的两张卡片、两页设置的子导航和内容面板：窗口窄了改成上下排（resizeEvent），子导航那时不再定宽
+    QBoxLayout *homeTop_ = nullptr;
+    QList<QPair<QBoxLayout *, QWidget *>> settingsWraps_;
     QLineEdit *address_ = nullptr;
     QLineEdit *keyFile_ = nullptr;
     QLineEdit *rendezvous_ = nullptr;
@@ -273,13 +291,9 @@ private:
     QPushButton *showPassword_ = nullptr;
     QPushButton *newPassword_ = nullptr;
     QLabel *clientStatus_ = nullptr;
-    QLabel *clientStats_ = nullptr;
     QLabel *hostStatus_ = nullptr;
     QLabel *hostDetail_ = nullptr;
-    QLabel *hostStats_ = nullptr;
     QLabel *fixedState_ = nullptr;
-    QLabel *sessionAddress_ = nullptr;
-    QLabel *hostBanner_ = nullptr;
     QLabel *pairingTitle_ = nullptr;
     QLabel *pairingCode_ = nullptr;
     QLabel *pairingTime_ = nullptr;
@@ -291,7 +305,6 @@ private:
     QVBoxLayout *paired_ = nullptr;
     QPushButton *connect_ = nullptr;
     QPushButton *startHost_ = nullptr;
-    QPushButton *stopClient_ = nullptr;
     QPushButton *stopHost_ = nullptr;
     QPushButton *pairDevice_ = nullptr;
     QPushButton *pairTemporary_ = nullptr;
@@ -305,8 +318,6 @@ private:
     QPushButton *netdiag_ = nullptr;
     QListWidget *recent_ = nullptr;
     QTableWidget *devices_ = nullptr;
-    QPlainTextEdit *clientLog_ = nullptr;
-    QPlainTextEdit *hostLog_ = nullptr;
 };
 
 } // namespace ashdesk

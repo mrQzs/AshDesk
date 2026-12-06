@@ -3,6 +3,7 @@
 #include <QList>
 #include <QPair>
 #include <QString>
+#include <QStringList>
 
 namespace ashdesk {
 
@@ -13,6 +14,9 @@ constexpr qint64 kDiagnosticLogTail = qint64{2} * 1024 * 1024;
 // 界面让核心用 --log 落盘的日志：核心是追加写，超过这个大小就在下次拉起核心之前轮换，旧文件最多留 kCoreLogKeep 个
 constexpr qint64 kCoreLogLimit = qint64{4} * 1024 * 1024;
 constexpr int kCoreLogKeep = 3;
+
+// 诊断包里的 ui/client.txt、ui/host.txt：界面在内存里给每个核心留最近这么多行输出
+constexpr qsizetype kUiLogLines = 1000;
 
 using DiagnosticEntries = QList<QPair<QString, QString>>;
 
@@ -28,6 +32,9 @@ QString redactSecrets(QString text);
 // 脱敏以后还认得出来的秘密：URL 里的账号、otpauth://、认证头、32 位以上的十六进制串、非系统目录的盘符路径、/Users /home 下的
 // 主目录、UNC 共享。打包前每份文本都查一遍
 bool hasUnredactedSecrets(QStringView text);
+// 核心的一段输出接到 lines 后面，lines.join('\n') 就是诊断包里的那份文本。最后一条是还没换行的那一行（核心退出前的
+// 最后一行可能没有换行），行尾的 \r 去掉；超过 kUiLogLines 条时扔掉最早的
+void appendUiLog(QStringList &lines, QStringView output);
 // 返回 directory/<name>.log 给核心的 --log 用：目录不存在就建；文件超过 kCoreLogLimit 时先轮换成
 // <name>.1.log（原来的 .1 变 .2，依此类推，超出 kCoreLogKeep 的删掉）
 QString coreLogFile(const QString &directory, const QString &name);
