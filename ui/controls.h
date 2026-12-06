@@ -3,6 +3,7 @@
 #include <QCheckBox>
 #include <QIcon>
 #include <QLayout>
+#include <QPushButton>
 
 class QVariantAnimation;
 
@@ -58,6 +59,34 @@ private:
 // （现在的界面上多半看不出差别）；关掉时 Qt 的这几项回到第一次调用时的样子
 void setReduceMotion(bool reduce);
 bool reduceMotion();
+
+// 侧栏主导航和设置页子导航的按钮（设计稿 glass.css 的 .rail-btn、.subnav > button）。自己画：QSS 摆不出图标在上、文字在下，
+// 也定不了图标和文字的间距。还是 QPushButton：读屏名就是按钮上的字，键盘焦点环看 focusVisible 属性（同别的按钮）
+class NavButton final : public QPushButton {
+    Q_OBJECT
+public:
+    // Rail：66×58，图标在上、文字在下；Section：高 38、宽随布局，图标在左
+    enum class Shape { Rail, Section };
+    // 悬停只换颜色、不铺底（设计稿如此）；selectedRim 透明时不描边
+    struct Colors {
+        QColor text, hoverText, selectedText, selectedFill, selectedRim, ring;
+    };
+    NavButton(const QString &text, const QString &symbol, Shape shape, QWidget *parent = nullptr);
+    void setColors(const Colors &colors);
+    QSize sizeHint() const override;
+    QSize minimumSizeHint() const override;
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+
+private:
+    QFont labelFont() const;
+
+    QString symbol_;
+    Shape shape_;
+    Colors colors_;
+    QIcon icon_, hoverIcon_;
+};
 
 // Paints an icon at the current device pixel ratio, so it stays crisp across screens.
 class IconView final : public QWidget {

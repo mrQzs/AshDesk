@@ -92,6 +92,8 @@ void markFocusVisible(QWidget *widget, bool visible) {
     target->setProperty("focusVisible", visible);
     target->style()->unpolish(target);
     target->style()->polish(target);
+    // 自己画焦点环的（NavButton）重新抛光不一定重画
+    target->update();
 }
 
 // Glass panels reserve their shadow in the contents margins, so the layout inside starts at the glass edge.

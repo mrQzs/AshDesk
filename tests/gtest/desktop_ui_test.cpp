@@ -1739,6 +1739,38 @@ TEST(DesktopWidgets, ReduceMotionSnapsSwitchesImmediatelyDisablesUiEffectsAndPer
     reopened.close();
 }
 
+// 侧栏和设置子导航的按钮：设计稿的尺寸，读屏名就是按钮上的字。导航用到的图标都画得出东西，不认识的名字给空图标
+TEST(DesktopWidgets, NavButtonsKeepTheDesignSizeAndReadOutTheirText) {
+    ashdesk::NavButton rail(QStringLiteral("主页"), "home", ashdesk::NavButton::Shape::Rail);
+    EXPECT_EQ(rail.minimumSize(), QSize(66, 58));
+    EXPECT_EQ(rail.maximumSize(), QSize(66, 58));
+    EXPECT_TRUE(rail.isCheckable());
+    EXPECT_EQ(rail.focusPolicy(), Qt::TabFocus);
+    QAccessibleInterface *readOut = QAccessible::queryAccessibleInterface(&rail);
+    ASSERT_NE(readOut, nullptr);
+    EXPECT_EQ(readOut->text(QAccessible::Name), QStringLiteral("主页"));
+    ashdesk::NavButton section(QStringLiteral("端口转发"), "forward", ashdesk::NavButton::Shape::Section);
+    EXPECT_EQ(section.minimumSize().height(), 38);
+    EXPECT_EQ(section.maximumSize().height(), 38);
+    EXPECT_GT(section.sizeHint().width(), 12 + 20 + 10 + 12);
+    const auto drawn = [](const QIcon &icon) {
+        const QImage image = icon.pixmap(QSize(24, 24), 1.0).toImage();
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                if (qAlpha(image.pixel(x, y)) > 0) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    for (const char *symbol : {"home", "devices", "settings", "advanced", "account", "gauge", "volume", "palette", "keyboard",
+                               "info", "wifi", "transport", "forward", "shield", "lock", "history", "diagnose"}) {
+        EXPECT_TRUE(drawn(ashdesk::lineIcon(symbol, Qt::black))) << symbol;
+    }
+    EXPECT_TRUE(ashdesk::lineIcon("no-such-icon", Qt::black).isNull());
+}
+
 TEST(DesktopWidgets, FocusRingAppearsOnlyAfterKeyboardNavigation) {
     QTemporaryDir directory;
     QSettings settings(directory.filePath("desktop.ini"), QSettings::IniFormat);
