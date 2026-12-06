@@ -15,6 +15,9 @@ struct Endpoint {
 struct DesktopOptions {
     int theme = 0;
     int material = 2;
+    // 降低透明度：开着时照实色画，material 记的档位不动，关掉就回到原来的材质
+    bool reduceTransparency = false;
+    bool reduceMotion = false;
     int authentication = 0;
     QString keyFile;
     int port = 44100;

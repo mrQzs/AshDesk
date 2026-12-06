@@ -611,10 +611,6 @@
         <translation>Language</translation>
     </message>
     <message>
-        <source>系统开启高对比度时自动使用实色。</source>
-        <translation>Solid is used automatically when high contrast is on.</translation>
-    </message>
-    <message>
         <source>诊断</source>
         <translation>Diagnostics</translation>
     </message>
@@ -781,6 +777,18 @@
     <message>
         <source>对方已信任这台设备，但密钥没能存下来，下次连接还要密码</source>
         <translation>The other computer now trusts this device, but the key could not be saved: the password is still needed next time</translation>
+    </message>
+    <message>
+        <source>降低透明度</source>
+        <translation>Reduce transparency</translation>
+    </message>
+    <message>
+        <source>系统开了高对比度时会自动改用实色</source>
+        <translation>Solid is used automatically when high contrast is on</translation>
+    </message>
+    <message>
+        <source>减少动态效果</source>
+        <translation>Reduce motion</translation>
     </message>
     <message>
         <source>设备代码是 9 位数字，例如 123 456 789</source>
