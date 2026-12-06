@@ -316,7 +316,7 @@ void NavButton::paintEvent(QPaintEvent *) {
                             : QRect(textLeft, 0, width() - textLeft - kSectionPadding, height());
     painter.setFont(labelFont());
     painter.setPen(selected ? colors_.selectedText : hovered ? colors_.hoverText : colors_.text);
-    painter.drawText(area, (rail ? Qt::AlignHCenter : Qt::AlignLeft) | Qt::AlignVCenter,
+    painter.drawText(area, int((rail ? Qt::AlignHCenter : Qt::AlignLeft) | Qt::AlignVCenter),
                      painter.fontMetrics().elidedText(text(), Qt::ElideRight, area.width()));
     if (property("focusVisible").toBool()) {
         painter.setPen(QPen(colors_.ring, 2));
