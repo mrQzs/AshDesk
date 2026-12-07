@@ -14462,10 +14462,19 @@ TEST(DesktopProxy, SettingsUiAndSecretPipe) {
     EXPECT_FALSE(routeAuto->isEnabled());
     EXPECT_FALSE(routeRelay->isEnabled());
 
-    // Non-loopback direct IP connection blocked while proxy active
+    // Non-loopback direct IP connection blocked while proxy active (both home input & LAN tab connectDirect)
     control<QLineEdit>(window, "address")->setText(QStringLiteral("198.51.100.42:44100"));
     control<QPushButton>(window, "connect")->click();
     EXPECT_TRUE(cores.connections().isEmpty());
+
+    cores.write("lan.txt", "@ui lan ip=192.168.1.50 port=44100 code= name=LANBox busy=0 closed=0\n");
+    control<QPushButton>(window, "nav1")->click();
+    control<QPushButton>(window, "devTabLan")->click();
+    auto *devicesView = control<ashdesk::DeviceCollectionView>(window, "allDevices");
+    ASSERT_TRUE(waitUntil([&] { return devicesView->connectButton(QStringLiteral("192.168.1.50:44100")) != nullptr; }));
+    devicesView->connectButton(QStringLiteral("192.168.1.50:44100"))->click();
+    EXPECT_TRUE(cores.connections().isEmpty());
+    control<QPushButton>(window, "nav3")->click();
 
     // Password goes via stdin to --proxy-secret-set, never into argv or desktop.ini
     pxUser->setText(QStringLiteral("bob"));

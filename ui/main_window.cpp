@@ -1704,6 +1704,10 @@ QWidget *MainWindow::buildDevices() {
             if (const LanDevice *lan = findLanDeviceByKey(key)) {
                 if (lan->closed) return;
                 if (client_.busy() && !canReplaceEndedClient()) return;
+                if (isProxyActive(options_) && !isLoopbackHost(lan->ip)) {
+                    connectDirect({lan->ip, lan->port}, {});
+                    return;
+                }
                 address_->setText(lan->endpointAddress());
                 sessionViewOnly_ = options_.viewOnly;
                 connectDirect({lan->ip, lan->port}, {});
@@ -4588,6 +4592,10 @@ void MainWindow::connectToNumber(const NumberTarget &target, const QString &totp
 }
 
 void MainWindow::connectDirect(const Endpoint &endpoint, const QString &password, const QString &totp) {
+    if (isProxyActive(options_) && !isLoopbackHost(endpoint.host)) {
+        message(tr("已开启联网代理，暂不支持按 IP 地址直连非本机设备，请改用 9 位设备代码连接"));
+        return;
+    }
     if (client_.busy() && !canReplaceEndedClient()) {
         return;
     }
@@ -9349,7 +9357,6 @@ void MainWindow::commitProxyPassword(const QString &secret) {
     const QPointer<MainWindow> self(this);
     const bool clearing = secret.isEmpty();
     auto *tool = new CoreProcess(this);
-    QString errReason;
     auto errState = std::make_shared<QString>();
     auto setState = std::make_shared<std::optional<bool>>();
     connect(tool, &CoreProcess::message, this, [errState, setState](const CoreMessage &msg) {
