@@ -63,6 +63,7 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     options.files = settings.value("security/files", true).toBool();
     options.defaultDevicePerms = loadDefaultDevicePerms(settings);
     options.allowCurtain = settings.value("security/allowCurtain", false).toBool();
+    options.grabKeys = std::clamp(settings.value("input/grabKeys", 0).toInt(), 0, 2);
     options.viewOnly = settings.value("security/viewOnly", false).toBool();
     options.metered = settings.value("quality/metered", false).toBool();
     options.textTiles = settings.value("quality/textTiles", true).toBool();
@@ -115,6 +116,7 @@ void DesktopOptions::save(QSettings &settings) const {
     settings.setValue("security/files", files);
     settings.setValue("security/defaultDevicePerms", formatPermSpec(defaultDevicePerms));
     settings.setValue("security/allowCurtain", allowCurtain);
+    settings.setValue("input/grabKeys", grabKeys);
     settings.setValue("security/viewOnly", viewOnly);
     settings.setValue("quality/metered", metered);
     settings.setValue("quality/textTiles", textTiles);
@@ -232,6 +234,13 @@ void addClientOptions(QStringList &arguments, const DesktopOptions &options, con
     if (options.microphone) arguments << "--mic";
     if (options.viewOnly) arguments << "--no-input";
     if (options.yuv444) arguments << "--yuv444";   // 全彩 4:4:4 是看画面的这一边要的，主机照两边都支持的编
+#ifdef Q_OS_MACOS
+    if (options.grabKeys == 0) arguments << "--grab-keys" << "fullscreen";
+    else if (options.grabKeys == 1) arguments << "--grab-keys" << "always";
+#else
+    if (options.grabKeys == 1) arguments << "--grab-keys" << "always";
+    else if (options.grabKeys == 2) arguments << "--grab-keys" << "off";
+#endif
     // 客户端只有中文和英文：界面不是中文就用英文，和 useLanguage 里没有译文退回英文是同一条规则
     if (interfaceLocale(options.language).language() != QLocale::Chinese) arguments << "--lang" << "en";
     const ShortcutPlatform platform = currentShortcutPlatform();
