@@ -6,6 +6,7 @@
 #include "firewall.h"
 #include "liquid_glass.h"
 #include "main_window.h"
+#include "security_dialogs.h"
 
 #include <gtest/gtest.h>
 #include <QAccessible>
@@ -3644,6 +3645,87 @@ TEST(DesktopTotp, HostModeReachesTheCoreAndTheClientAsksForACodeUntilItIsAccepte
     window.close();
 }
 
+TEST(DesktopTotp, QrCodeWidgetEncodesStandardAndLongUrisAndDrawsCrispModules) {
+    ashdesk::QrCodeWidget qr;
+    EXPECT_EQ(qr.size(), QSize(176, 176));
+    EXPECT_EQ(qr.accessibleName(), QStringLiteral("二次验证密钥的二维码"));
+    EXPECT_FALSE(qr.setText({}));
+    EXPECT_EQ(qr.moduleCount(), 0);
+
+    const QString standardUri =
+        QStringLiteral("otpauth://totp/AshDesk:WorkPC?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=AshDesk");
+    ASSERT_TRUE(qr.setText(standardUri));
+    EXPECT_GE(qr.moduleCount(), 29);
+    // 左上角 7×7 定位符中心 (3,3) 必为深色模块，边界外返回 false
+    EXPECT_TRUE(qr.moduleAt(0, 0));
+    EXPECT_TRUE(qr.moduleAt(3, 3));
+    EXPECT_FALSE(qr.moduleAt(-1, 0));
+    EXPECT_FALSE(qr.moduleAt(qr.moduleCount(), 0));
+    EXPECT_EQ(ashdesk::totpSecretFromUri(standardUri), QStringLiteral("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"));
+    EXPECT_EQ(ashdesk::groupTotpSecret(QStringLiteral("JBSWY3DPEHPK3PXP")), QStringLiteral("JBSW Y3DP EHPK 3PXP"));
+
+    // 长主机名把矩阵推到 Version 7+（>=45×45），仍能编码且在 176×176 内绘制出白底黑码
+    const QString longHost(80, u'A');
+    const QString longUri =
+        QStringLiteral("otpauth://totp/AshDesk:%1?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=AshDesk").arg(longHost);
+    ASSERT_TRUE(qr.setText(longUri));
+    EXPECT_GE(qr.moduleCount(), 45);
+    const QImage rendered = qr.grab().toImage().convertToFormat(QImage::Format_ARGB32);
+    ASSERT_EQ(rendered.size(), QSize(176, 176));
+    // 静区内边角（(5, 5) 位于 10 px 静区内部，避开圆角边框）应为纯白，画布内必有深色模块 (#111111)
+    EXPECT_EQ(rendered.pixelColor(6, 6), QColor(Qt::white));
+    int darkPixels = 0;
+    for (int y = 10; y < 166; ++y) {
+        for (int x = 10; x < 166; ++x) {
+            if (rendered.pixelColor(x, y) == QColor(0x11, 0x11, 0x11)) ++darkPixels;
+        }
+    }
+    EXPECT_GT(darkPixels, 500);
+}
+
+TEST(DesktopTotp, ReplaceFileAtomicallySucceedsAndKeepsSourceOnFailure) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString pending = dir.filePath("totp.pending.dpapi");
+    const QString live = dir.filePath("totp.dpapi");
+    {
+        QFile f(live);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        f.write("old-secret");
+    }
+    {
+        QFile f(pending);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        f.write("new-secret");
+    }
+    QString err;
+    ASSERT_TRUE(ashdesk::replaceFileAtomically(pending, live, &err)) << err.toStdString();
+    EXPECT_FALSE(QFileInfo::exists(pending));
+    {
+        QFile f(live);
+        ASSERT_TRUE(f.open(QIODevice::ReadOnly));
+        EXPECT_EQ(f.readAll(), QByteArray("new-secret"));
+    }
+
+    // 目标被同名非空目录占坑时，原子替换必须失败并保留 .pending 源文件
+    const QString blockedDir = dir.filePath("blocked.dpapi");
+    ASSERT_TRUE(QDir(dir.path()).mkdir("blocked.dpapi"));
+    {
+        QFile marker(QDir(blockedDir).filePath("keep"));
+        ASSERT_TRUE(marker.open(QIODevice::WriteOnly));
+        marker.write("x");
+    }
+    {
+        QFile f(pending);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        f.write("retry-secret");
+    }
+    err.clear();
+    EXPECT_FALSE(ashdesk::replaceFileAtomically(pending, blockedDir, &err));
+    EXPECT_FALSE(err.isEmpty());
+    EXPECT_TRUE(QFileInfo::exists(pending));
+}
+
 TEST(DesktopPairing, PairActionsRestartTheHostAndShowTheCodeUntilPairingEnds) {
     ashdesk::DesktopOptions options;
     EXPECT_FALSE(ashdesk::hostArguments(options).join(' ').contains("--pair"));
@@ -5443,6 +5525,59 @@ TEST(DesktopFixedPassword, SecurityTabSetsAndClearsItThroughTheRunningHostAndExp
     ASSERT_TRUE(waitUntil([&] { return sent("password fixed Winter-2027"); }));
     ASSERT_TRUE(stop());
     window.close();
+}
+
+TEST(DesktopFixedPassword, ValidationChecksEveryErrorClassAndBoundary) {
+    bool onSecond = true;
+    EXPECT_TRUE(ashdesk::fixedPasswordError({}, {}, &onSecond).isEmpty());
+    EXPECT_FALSE(onSecond);
+
+    // 1. 非可打印 ASCII（中文与控制字符）
+    EXPECT_EQ(ashdesk::fixedPasswordError(QStringLiteral("密码123456"), {}, &onSecond),
+              QStringLiteral("只能用可打印的英文字符"));
+    EXPECT_FALSE(onSecond);
+    EXPECT_EQ(ashdesk::fixedPasswordError(QStringLiteral("Summer\t2026"), {}, &onSecond),
+              QStringLiteral("只能用可打印的英文字符"));
+
+    // 2. 首尾空格
+    EXPECT_EQ(ashdesk::fixedPasswordError(QStringLiteral(" Summer-2026"), {}, &onSecond),
+              QStringLiteral("首尾不能是空格"));
+    EXPECT_FALSE(onSecond);
+    EXPECT_EQ(ashdesk::fixedPasswordError(QStringLiteral("Summer-2026 "), {}, &onSecond),
+              QStringLiteral("首尾不能是空格"));
+
+    // 3. 长度边界（7 拒、8 过、64 过、65 拒）
+    EXPECT_EQ(ashdesk::fixedPasswordError(QStringLiteral("short-1"), {}, &onSecond),
+              QStringLiteral("长度要在 8～64 个字符之间"));
+    EXPECT_FALSE(onSecond);
+    EXPECT_TRUE(ashdesk::fixedPasswordError(QStringLiteral("Abcd-123"), QStringLiteral("Abcd-123"), &onSecond).isEmpty());
+    const QString exact64 = QStringLiteral("A") + QString(63, u'9');
+    EXPECT_TRUE(ashdesk::fixedPasswordError(exact64, exact64, &onSecond).isEmpty());
+    EXPECT_EQ(ashdesk::fixedPasswordError(exact64 + u'z', {}, &onSecond), QStringLiteral("长度要在 8～64 个字符之间"));
+
+    // 4. 纯数字、空格、连字符
+    EXPECT_EQ(ashdesk::fixedPasswordError(QStringLiteral("1234-5678"), {}, &onSecond),
+              QStringLiteral("不能只有数字、空格和连字符"));
+    EXPECT_FALSE(onSecond);
+    EXPECT_EQ(ashdesk::fixedPasswordError(QStringLiteral("1234 5678"), {}, &onSecond),
+              QStringLiteral("不能只有数字、空格和连字符"));
+
+    // 5. 两次输入不一致（第二框空时不抢报；非空不等时报在第二框）
+    EXPECT_TRUE(ashdesk::fixedPasswordError(QStringLiteral("Summer-2026"), {}, &onSecond).isEmpty());
+    EXPECT_EQ(ashdesk::fixedPasswordError(QStringLiteral("Summer-2026"), QStringLiteral("Summer-2027"), &onSecond),
+              QStringLiteral("两次输入不一致"));
+    EXPECT_TRUE(onSecond);
+    EXPECT_EQ(ashdesk::fixedPasswordError({}, QStringLiteral("Summer-2026"), &onSecond),
+              QStringLiteral("两次输入不一致"));
+    EXPECT_TRUE(onSecond);
+
+    // 与 validFixedPassword 放行集合严格一致
+    for (const QString &sample : {QStringLiteral("Summer-2026"), QStringLiteral("a b c d e"),
+                                  QStringLiteral("short-1"), QStringLiteral(" Summer-2026"),
+                                  QStringLiteral("1234-5678"), QStringLiteral("密码123456"), exact64, exact64 + u'x'}) {
+        EXPECT_EQ(ashdesk::fixedPasswordError(sample, sample).isEmpty(), ashdesk::validFixedPassword(sample))
+            << sample.toStdString();
+    }
 }
 
 // N4（号码连接设计 §4.3）：高级设置 → 安全里临时密码的两个开关。两项都存在主机上：界面把改动发给在跑的主机，开关照主机报回来的摆。
