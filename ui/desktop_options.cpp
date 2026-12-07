@@ -319,6 +319,11 @@ void addClientOptions(QStringList &arguments, const DesktopOptions &options, con
     if (!hotkeys.isEmpty()) arguments << "--hotkeys" << hotkeys;
     arguments << "--kbd-mode" << (options.kbdMode == 0 ? "scancode" : "unicode");
     if (options.localIme) arguments << "--local-ime";
+    if (options.theme == 1) arguments << "--theme" << "light";
+    else if (options.theme == 2) arguments << "--theme" << "dark";
+    if (options.reduceTransparency || options.material == 0) arguments << "--glass" << "solid";
+    else if (options.material == 1) arguments << "--glass" << "frost";
+    if (options.reduceMotion) arguments << "--reduce-motion";
     appendProxyArguments(arguments, options);
     appendTransportArguments(arguments, options);
 }

@@ -619,6 +619,45 @@ TEST(DesktopArguments, SettingsReachTheCoreWithoutPlaintextSecretsOrShellExpansi
     EXPECT_EQ(englishClient[englishClient.indexOf("--lang") + 1], "en");
 }
 
+TEST(DesktopArguments, PassesAppearanceOptionsToClient) {
+    ashdesk::DesktopOptions options;
+    const QStringList defClient = ashdesk::clientArguments({"192.0.2.1", 44201}, options);
+    EXPECT_FALSE(defClient.contains(QStringLiteral("--theme")));
+    EXPECT_FALSE(defClient.contains(QStringLiteral("--glass")));
+    EXPECT_FALSE(defClient.contains(QStringLiteral("--reduce-motion")));
+
+    options.theme = 1;
+    options.material = 1;
+    const QStringList lightFrost = ashdesk::clientArguments({"192.0.2.1", 44201}, options);
+    ASSERT_TRUE(lightFrost.contains(QStringLiteral("--theme")));
+    EXPECT_EQ(lightFrost[lightFrost.indexOf(QStringLiteral("--theme")) + 1], QStringLiteral("light"));
+    ASSERT_TRUE(lightFrost.contains(QStringLiteral("--glass")));
+    EXPECT_EQ(lightFrost[lightFrost.indexOf(QStringLiteral("--glass")) + 1], QStringLiteral("frost"));
+    EXPECT_FALSE(lightFrost.contains(QStringLiteral("--reduce-motion")));
+
+    options.theme = 2;
+    options.material = 2;
+    options.reduceTransparency = true;
+    options.reduceMotion = true;
+    const QStringList darkSolid = ashdesk::numberArguments({QStringLiteral("123456789"), {}}, options);
+    ASSERT_TRUE(darkSolid.contains(QStringLiteral("--theme")));
+    EXPECT_EQ(darkSolid[darkSolid.indexOf(QStringLiteral("--theme")) + 1], QStringLiteral("dark"));
+    ASSERT_TRUE(darkSolid.contains(QStringLiteral("--glass")));
+    EXPECT_EQ(darkSolid[darkSolid.indexOf(QStringLiteral("--glass")) + 1], QStringLiteral("solid"));
+    EXPECT_TRUE(darkSolid.contains(QStringLiteral("--reduce-motion")));
+
+    options.reduceTransparency = false;
+    options.material = 0;
+    const QStringList explicitSolid = ashdesk::directArguments({"192.0.2.1", 44100}, false, options);
+    ASSERT_TRUE(explicitSolid.contains(QStringLiteral("--glass")));
+    EXPECT_EQ(explicitSolid[explicitSolid.indexOf(QStringLiteral("--glass")) + 1], QStringLiteral("solid"));
+
+    const QStringList host = ashdesk::hostArguments(options);
+    EXPECT_FALSE(host.contains(QStringLiteral("--theme")));
+    EXPECT_FALSE(host.contains(QStringLiteral("--glass")));
+    EXPECT_FALSE(host.contains(QStringLiteral("--reduce-motion")));
+}
+
 TEST(DesktopArguments, GrabKeysPersistenceAndUiControlSync) {
     const FakeCores cores;
     const QString ini = cores.directory.filePath("desktop.ini");
