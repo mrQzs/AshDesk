@@ -14759,6 +14759,89 @@ TEST(DesktopTransport, UntrustedTlsErrorNavigatesToTransportSettings) {
     window.close();
 }
 
+TEST(DesktopTransport, HomeRouteThreeWayAndForcedRelayLock) {
+    const ashdesk::NumberTarget numTarget{QStringLiteral("482113905"), {}};
+    ashdesk::DesktopOptions defaultOpts;
+    EXPECT_FALSE(ashdesk::numberArguments(numTarget, defaultOpts, {}, {}, ashdesk::RouteMode::Auto)
+                     .contains(QStringLiteral("--direct-only")));
+    EXPECT_FALSE(ashdesk::numberArguments(numTarget, defaultOpts, {}, {}, ashdesk::RouteMode::Auto)
+                     .contains(QStringLiteral("--no-direct")));
+    EXPECT_TRUE(ashdesk::numberArguments(numTarget, defaultOpts, {}, {}, ashdesk::RouteMode::DirectOnly)
+                    .contains(QStringLiteral("--direct-only")));
+    EXPECT_TRUE(ashdesk::numberArguments(numTarget, defaultOpts, {}, {}, ashdesk::RouteMode::RelayOnly)
+                    .contains(QStringLiteral("--no-direct")));
+
+    const FakeCores cores;
+    cores.write("password.txt", "Secret99\n");
+    QSettings settings(cores.directory.filePath(QStringLiteral("desktop.ini")), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto *routeAuto = control<QPushButton>(window, "routeAuto");
+    auto *routeDirect = control<QPushButton>(window, "routeDirect");
+    auto *routeRelay = control<QPushButton>(window, "routeRelay");
+    EXPECT_TRUE(routeAuto->isEnabled());
+    EXPECT_TRUE(routeDirect->isEnabled());
+    EXPECT_TRUE(routeRelay->isEnabled());
+    EXPECT_TRUE(routeAuto->isChecked());
+
+    // 1. DirectOnly -> prompt password (error=30) -> retry retains --direct-only
+    routeDirect->click();
+    EXPECT_TRUE(routeDirect->isChecked());
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("482 113 905"));
+    control<QPushButton>(window, "connect")->click();
+
+    auto *pwdSheet = control<QWidget>(window, "passwordDialog");
+    ASSERT_TRUE(waitUntil([&] { return pwdSheet->isVisible(); }));
+    const qsizetype connsAfterPrecheck = cores.connections().size();
+    control<QLineEdit>(*pwdSheet, "connectPassword")->setText(QStringLiteral("Secret99"));
+    control<QPushButton>(*pwdSheet, "submitPassword")->click();
+    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() > connsAfterPrecheck; }));
+    EXPECT_TRUE(cores.connections().last().contains(QStringLiteral("--direct-only")));
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+
+    // 2. DirectOnly error=24 -> targeted DirectOnly guidance body
+    cores.write("presence.txt", "@ui error=24 text=timeout\n");
+    control<QPushButton>(window, "connect")->click();
+    auto *failed = control<QWidget>(window, "connectFailedDialog");
+    ASSERT_TRUE(waitUntil([&] { return failed->isVisible(); }));
+    EXPECT_EQ(control<QLabel>(*failed, "failBody")->text(),
+              QStringLiteral("仅直连模式下未能打通点对点连接。可把线路改回「自动」经中转连接，或稍后重试。"));
+    control<QPushButton>(*failed, "closeFail")->click();
+    EXPECT_FALSE(failed->isVisible());
+
+    // 3. RelayOnly + direct IP blocked inline without spawning client; switching back to Auto clears error
+    routeRelay->click();
+    const qsizetype beforeRelayIp = cores.connections().size();
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("192.168.1.23"));
+    control<QPushButton>(window, "connect")->click();
+    EXPECT_EQ(cores.connections().size(), beforeRelayIp);
+    EXPECT_FALSE(control<QLabel>(window, "addressError")->isHidden());
+    EXPECT_EQ(control<QLabel>(window, "addressError")->text(),
+              QStringLiteral("「仅中转」模式不支持按 IP 地址直连，请改用 9 位设备代码或切回「自动」"));
+
+    routeAuto->click();
+    EXPECT_TRUE(control<QLabel>(window, "addressError")->isHidden());
+
+    // 4. WebSocket / Disable UDP locks route to RelayOnly, unlocking returns to Auto
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav1")->click();
+    control<QCheckBox>(window, "useWebSocket")->click();
+    EXPECT_TRUE(routeRelay->isChecked());
+    EXPECT_FALSE(routeAuto->isEnabled());
+    EXPECT_FALSE(routeDirect->isEnabled());
+    EXPECT_FALSE(routeRelay->isEnabled());
+
+    control<QCheckBox>(window, "useWebSocket")->click();
+    EXPECT_TRUE(routeAuto->isChecked());
+    EXPECT_TRUE(routeAuto->isEnabled());
+    EXPECT_TRUE(routeDirect->isEnabled());
+    EXPECT_TRUE(routeRelay->isEnabled());
+    window.close();
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && std::strcmp(argv[1], "--process-fixture") == 0) {
         std::puts("ready");

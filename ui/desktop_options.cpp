@@ -441,7 +441,7 @@ QString validateConnectInput(const QString &text, int defaultPort) {
 }
 
 QStringList numberArguments(const NumberTarget &target, const DesktopOptions &options, const QString &totp,
-                            const QString &myNumber) {
+                            const QString &myNumber, RouteMode route) {
     QStringList arguments;
     if (target.publicServer) {
         arguments << QStringLiteral("--connect") << target.number + QStringLiteral("@5.253.17.21:44200");
@@ -475,6 +475,13 @@ QStringList numberArguments(const NumberTarget &target, const DesktopOptions &op
         arguments << "--totp" << totp;
     }
     addClientOptions(arguments, options, myNumber);
+    if (!isProxyActive(options) && !options.useWebSocket && !options.disableUdp) {
+        if (route == RouteMode::DirectOnly) {
+            arguments << QStringLiteral("--direct-only");
+        } else if (route == RouteMode::RelayOnly) {
+            arguments << QStringLiteral("--no-direct");
+        }
+    }
     addSwapCtrlCmdOption(arguments, options, target.number);
     return arguments;
 }

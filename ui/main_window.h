@@ -440,6 +440,9 @@ private:
     // 这次连接要不要只看画面（--no-input）：主页、“最近”列表发起时取卡片上的「仅查看」，设备列表发起时取设置里的
     // 「默认仅查看」；问到密码、验证码以后再连的那一次沿用它
     bool sessionViewOnly_;
+    RouteMode sessionRoute_ = RouteMode::Auto;
+    RouteMode activeRoute_ = RouteMode::Auto;
+    bool routeLocked_ = false;
     // 地址栏下面正报着错：报着错时每改一个字都再校验一次，改对或删空就收起
     bool addressErrorShown_ = false;
     bool addressWarnShown_ = false;

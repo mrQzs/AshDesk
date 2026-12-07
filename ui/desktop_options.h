@@ -169,6 +169,8 @@ QString normalizePeerKey(const QString &target);
 
 // 主机带着哪种配对窗口启动：Device 配对新设备，Temporary 临时口令（配上的设备只管一次会话）
 enum class Pairing { None, Device, Temporary };
+// 主页单次连接的线路选择（A2-01 Step 4，不落盘）
+enum class RouteMode { Auto = 0, DirectOnly = 1, RelayOnly = 2 };
 
 // 认 主机[:端口]。认不出时 error 说是端口不在 1～65535，还是写法不对
 bool parseEndpoint(const QString &text, int defaultPort, Endpoint &endpoint, QString &error);
@@ -339,7 +341,7 @@ QString validateConnectInput(const QString &text, int defaultPort);
 // 有密码时再带 --password -：密码本身不进命令行，核心起来以后从 stdin 读一行（界面写给它）。
 // 没密码时不带 --password：对方信任过这台设备才连得上，否则核心报 error=30 马上退出。totp 同 clientArguments
 QStringList numberArguments(const NumberTarget &target, const DesktopOptions &options, const QString &totp = {},
-                            const QString &myNumber = {});
+                            const QString &myNumber = {}, RouteMode route = RouteMode::Auto);
 // 按地址连、按号码认（docs/CrossDesk借鉴设计.md CD10）：没存过共享密钥、也没选密钥文件时按地址连走这条。
 // --host 地址 --port 端口 --by-number：核心从对方的局域网发现应答里拿号码，对方信任过这台设备就直接连，没有就报要密码（error=30）；
 // 有密码时再带 --password -（同 numberArguments）。totp / myNumber 同 clientArguments

@@ -1478,14 +1478,18 @@ QWidget *MainWindow::buildHome() {
         QPushButton *choice = button(routeChoices[i].first, routeChoices[i].second);
         choice->setCheckable(true);
         choice->setChecked(i == 0);
-        choice->setEnabled(i == 0);
-        if (i > 0) choice->setToolTip(tr("功能稍后做"));
+        choice->setEnabled(true);
         routeGroup_->addButton(choice, i);
         routes->addWidget(choice);
         if (i == 0) routeAuto_ = choice;
         else if (i == 1) routeDirect_ = choice;
         else routeRelay_ = choice;
     }
+    connect(routeGroup_, &QButtonGroup::idClicked, this, [this](int id) {
+        if (routeLocked_) return;
+        sessionRoute_ = static_cast<RouteMode>(std::clamp(id, 0, 2));
+        if (addressErrorShown_) checkAddressInput();
+    });
     option(tr("线路"), route);
     updateRouteLockState();
     // 只管这一次连接，不存进设置；回到主页时照「默认仅查看」摆（showPage）
@@ -4486,9 +4490,29 @@ void MainWindow::submitAddress() {
         address_->setFocus();
         return;
     }
+    const QString text = address_->text();
+    const bool forcedRelay = isProxyActive(options_) || options_.useWebSocket || options_.disableUdp;
+    activeRoute_ = forcedRelay ? RouteMode::Auto : sessionRoute_;
+    if (!forcedRelay && activeRoute_ == RouteMode::RelayOnly) {
+        NumberTarget tmp;
+        QString dummy;
+        if (!parseNumberTarget(text, tmp) && parseNumber(text, dummy) == 0 && !text.contains(u'@')) {
+            addressErrorShown_ = true;
+            addressWarnShown_ = false;
+            setStyleFlag(address_, "invalid", true);
+            setStyleFlag(addressError_, "warn", false);
+            addressErrorIcon_->setIcon(alertIcon_);
+            addressErrorRow_->show();
+            addressError_->setText(tr("「仅中转」模式不支持按 IP 地址直连，请改用 9 位设备代码或切回「自动」"));
+            address_->setAccessibleDescription(addressError_->text());
+            updateConnectState();
+            address_->setFocus();
+            return;
+        }
+    }
     sessionViewOnly_ = connectViewOnly_->isChecked();
     closeHistoryPopup();
-    connectToAddress(address_->text());
+    connectToAddress(text);
 }
 
 void MainWindow::openHistoryPopup() {
@@ -4690,7 +4714,7 @@ void MainWindow::connectToCrossServer(const NumberTarget &target, const QString 
     lastPassword_ = target.password;
     lastCode_ = totp;
     numberTrial_ = target.password.isEmpty();
-    launchClient(numberArguments(target, effectiveClientOptions(), totp, effectiveLocalNumber()));
+    launchClient(numberArguments(target, effectiveClientOptions(), totp, effectiveLocalNumber(), activeRoute_));
 }
 
 void MainWindow::connectToNumber(const NumberTarget &target, const QString &totp) {
@@ -4706,7 +4730,7 @@ void MainWindow::connectToNumber(const NumberTarget &target, const QString &totp
     lastPassword_ = target.password;
     lastCode_ = totp;
     numberTrial_ = target.password.isEmpty();
-    launchClient(numberArguments(target, effectiveClientOptions(), totp, effectiveLocalNumber()));
+    launchClient(numberArguments(target, effectiveClientOptions(), totp, effectiveLocalNumber(), activeRoute_));
 }
 
 void MainWindow::connectDirect(const Endpoint &endpoint, const QString &password, const QString &totp) {
@@ -6246,6 +6270,8 @@ void MainWindow::showFailure(FailureReason reason) {
         bodyText = tr("代理 %1 没有回应。检查代理地址，或者先不用代理。").arg(addr);
     } else if (isTlsUntrusted && !clientError_.trimmed().isEmpty()) {
         bodyText = clientError_.trimmed();
+    } else if (reason == FailureReason::PeerSilent && activeRoute_ == RouteMode::DirectOnly) {
+        bodyText = tr("仅直连模式下未能打通点对点连接。可把线路改回「自动」经中转连接，或稍后重试。");
     }
     failureBody_->setText(bodyText);
     const bool openNetSettings = isGlobalKeyWrong || isProxyDown || isProxyAuth || isTlsUntrusted;
@@ -9455,6 +9481,7 @@ void MainWindow::updateRouteLockState() {
     if (!routeAuto_ || !routeDirect_ || !routeRelay_) return;
     const bool forcedRelay = isProxyActive(options_) || options_.useWebSocket || options_.disableUdp;
     if (forcedRelay) {
+        routeLocked_ = true;
         routeRelay_->setChecked(true);
         const QString tip = options_.useWebSocket ? tr("已开启 WebSocket，连接固定走中转")
                           : options_.disableUdp   ? tr("已禁用 UDP，连接固定走中转")
@@ -9464,13 +9491,17 @@ void MainWindow::updateRouteLockState() {
             btn->setToolTip(tip);
         }
     } else {
-        routeAuto_->setChecked(true);
-        routeAuto_->setEnabled(true);
-        routeAuto_->setToolTip(QString());
-        routeDirect_->setEnabled(false);
-        routeDirect_->setToolTip(tr("功能稍后做"));
-        routeRelay_->setEnabled(false);
-        routeRelay_->setToolTip(tr("功能稍后做"));
+        if (std::exchange(routeLocked_, false)) {
+            sessionRoute_ = RouteMode::Auto;
+        }
+        for (QPushButton *btn : {routeAuto_, routeDirect_, routeRelay_}) {
+            btn->setEnabled(true);
+            btn->setToolTip(QString());
+        }
+        QPushButton *selected = sessionRoute_ == RouteMode::DirectOnly ? routeDirect_
+                              : sessionRoute_ == RouteMode::RelayOnly  ? routeRelay_
+                                                                       : routeAuto_;
+        selected->setChecked(true);
     }
 }
 
@@ -9555,6 +9586,8 @@ void MainWindow::connectToRecordKey(const QString &key, bool fromHome) {
     if (!rec || rec->connectTarget.isEmpty()) return;
     address_->setText(rec->connectTarget);
     sessionViewOnly_ = fromHome ? connectViewOnly_->isChecked() : options_.viewOnly;
+    const bool forcedRelay = isProxyActive(options_) || options_.useWebSocket || options_.disableUdp;
+    activeRoute_ = (!forcedRelay && fromHome) ? sessionRoute_ : RouteMode::Auto;
     connectToAddress(rec->connectTarget);
 }
 

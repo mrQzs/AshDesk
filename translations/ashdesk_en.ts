@@ -3754,6 +3754,14 @@
         <source>已禁用 UDP，暂不支持按 IP 地址直连非本机设备，请改用 9 位设备代码连接</source>
         <translation>UDP is turned off, so direct non-local IP connections aren&apos;t supported. Connect with a 9-digit device code instead</translation>
     </message>
+    <message>
+        <source>「仅中转」模式不支持按 IP 地址直连，请改用 9 位设备代码或切回「自动」</source>
+        <translation>Relay-only mode doesn&apos;t support direct IP connections. Use a 9-digit device code or switch back to Auto.</translation>
+    </message>
+    <message>
+        <source>仅直连模式下未能打通点对点连接。可把线路改回「自动」经中转连接，或稍后重试。</source>
+        <translation>Couldn&apos;t establish a peer-to-peer connection in Direct-only mode. Switch Route back to Auto to use a relay, or try again later.</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::PairingDialog</name>
