@@ -30,5 +30,8 @@
 	<!-- macOS 15 起连局域网里的电脑要用户点允许，系统弹窗里显示这句；各语言的在 Resources/*.lproj/InfoPlist.strings -->
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>AshDesk 要连接局域网里的电脑，才能远程控制它们、发现在线的设备。</string>
+	<!-- 使用麦克风进行语音通话或传递本机麦克风声音时系统弹窗显示这句；各语言的在 Resources/*.lproj/InfoPlist.strings -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>AshDesk 需要使用麦克风，才能在远程会话中语音通话和传递麦克风声音。</string>
 </dict>
 </plist>

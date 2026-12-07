@@ -1,1 +1,2 @@
 "NSLocalNetworkUsageDescription" = "AshDesk 要连接局域网里的电脑，才能远程控制它们、发现在线的设备。";
+"NSMicrophoneUsageDescription" = "AshDesk 需要使用麦克风，才能在远程会话中语音通话和传递麦克风声音。";
