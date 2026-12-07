@@ -154,6 +154,32 @@ private:
     QVariantAnimation *spin_;
 };
 
+// 诊断项（高级设置 → 诊断）左侧的四态图标：未检查/等待/— 为灰短横，检查中为旋转弧，通过为绿勾，失败为红叉
+class DiagStatusIcon final : public QWidget {
+    Q_OBJECT
+public:
+    enum class State { Off, Pending, Ok, Bad, Neutral };
+    explicit DiagStatusIcon(QWidget *parent = nullptr);
+    void setState(State state);
+    State state() const { return state_; }
+    void setColors(const QColor &muted, const QColor &accent, const QColor &ok, const QColor &bad);
+    void syncAnimation();
+    bool animating() const;
+
+protected:
+    void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
+    void paintEvent(QPaintEvent *event) override;
+
+private:
+    State state_ = State::Off;
+    QColor muted_;
+    QColor accent_;
+    QColor ok_;
+    QColor bad_;
+    QVariantAnimation *spin_;
+};
+
 // 6 格动态码（设计稿 glass.css 的 .otp6）：一格一位，打一位跳到下一格；退格清这一格，这一格空着就退回上一格清掉它；
 // 左右键换格，Home、End 跳到第一格、最后一格。进到一格、点一下都全选这一格，打字、粘贴都是换掉它。粘贴或输入法一次给了好几位：够 6 位的从第一格
 // 填起，不够的从这一格往后填。全角数字当半角，别的字符不收。setFocus 落在第一格

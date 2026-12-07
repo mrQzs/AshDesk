@@ -237,6 +237,15 @@ private:
     void pairedChanged(const CoreMessage &result);
     void runNetdiag();
     void showDiagItem(const QString &item, bool ok, const QString &value);
+    void setNetdiagVerdict(const QString &level, const QString &text);
+    struct NetdiagInputs {
+        int port = 44100;
+        QString server;
+        bool operator==(const NetdiagInputs &other) const { return port == other.port && server == other.server; }
+        bool operator!=(const NetdiagInputs &other) const { return !(*this == other); }
+    };
+    NetdiagInputs currentNetdiagInputs() const;
+    QString exportDiagnosticsTo(const QString &target);
     void refreshDevices();
     void addDevice();
     void removeDevice();
@@ -327,6 +336,11 @@ private:
     bool serviceBusy_ = false, serviceAfterStop_ = false, onlineAfterService_ = false;
     QPushButton *service_ = nullptr;
     bool netdiagRunning_ = false;
+    bool netdiagCompleted_ = false;
+    NetdiagInputs lastNetdiagInputs_;
+    QStringList netdiagReported_;
+    QHash<QString, bool> netdiagReportedOk_;
+    QStringList netdiagSummary_;
     bool closing_ = false;
     // 主机核心在跑时关窗口是收进托盘；托盘菜单的“退出”才走确认退出
     bool inTray_ = false;
@@ -490,7 +504,10 @@ private:
     QLabel *pairingTitle_ = nullptr;
     QLabel *pairingCode_ = nullptr;
     QLabel *pairingTime_ = nullptr;
+    QLabel *netdiagNote_ = nullptr;
+    QFrame *netdiagVerdictBanner_ = nullptr;
     QLabel *netdiagVerdict_ = nullptr;
+    QHash<QString, DiagStatusIcon *> netdiagIcons_;
     QHash<QString, QLabel *> netdiagValues_;
     QWidget *pairing_ = nullptr;
     QWidget *pairedSection_ = nullptr;

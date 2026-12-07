@@ -74,6 +74,7 @@ constexpr Symbol kSymbols[] = {
     // 输入密码浮层的原因、连接失败浮层头上的图标（MainPassword.dc.html、MainConnectFailed.dc.html）
     {"warning", R"(<path d="M12 4 2.8 20h18.4Z"/><path d="M12 10v4.5M12 17.5h.01"/>)"},
     {"file", R"(<path d="M6 3h8l4 4v14H6Z"/><path d="M14 3v4h4"/>)"},
+    {"minus", R"(<path d="M5 12h14"/>)"},
 };
 
 // NavButton 的两种样子（glass.css 的 .rail-btn、.subnav > button）。字号设计稿是 11.5 px，取整到 12
@@ -582,6 +583,105 @@ void StepSpinner::paintEvent(QPaintEvent *) {
         painter.setPen(QPen(kAccent, kStepLine, Qt::SolidLine, Qt::FlatCap));
         painter.drawArc(ring, qRound((45 - turned) * 16), 90 * 16);
     }
+}
+
+namespace {
+constexpr int kDiagMark = 18;
+constexpr qreal kDiagLine = 1.8;
+constexpr qreal kDiagInset = 1.5;
+} // namespace
+
+DiagStatusIcon::DiagStatusIcon(QWidget *parent)
+    : QWidget(parent), muted_(130, 140, 152), accent_(kAccent), ok_(kOk), bad_(kDanger), spin_(new QVariantAnimation(this)) {
+    setFixedSize(kDiagMark, kDiagMark);
+    spin_->setStartValue(0.0);
+    spin_->setEndValue(360.0);
+    spin_->setDuration(kSpinMs);
+    spin_->setLoopCount(-1);
+    connect(spin_, &QVariantAnimation::valueChanged, this, [this] { update(); });
+}
+
+void DiagStatusIcon::setState(State state) {
+    if (state == state_) return;
+    state_ = state;
+    update();
+    syncAnimation();
+}
+
+void DiagStatusIcon::setColors(const QColor &muted, const QColor &accent, const QColor &ok, const QColor &bad) {
+    muted_ = muted;
+    accent_ = accent;
+    ok_ = ok;
+    bad_ = bad;
+    update();
+}
+
+void DiagStatusIcon::syncAnimation() {
+    const bool run = state_ == State::Pending && isVisible() && !reduceMotion();
+    if (run == animating()) return;
+    if (run) {
+        spin_->start();
+    } else {
+        spin_->stop();
+        update();
+    }
+}
+
+bool DiagStatusIcon::animating() const { return spin_->state() == QAbstractAnimation::Running; }
+
+void DiagStatusIcon::showEvent(QShowEvent *event) {
+    syncAnimation();
+    QWidget::showEvent(event);
+}
+
+void DiagStatusIcon::hideEvent(QHideEvent *event) {
+    syncAnimation();
+    QWidget::hideEvent(event);
+}
+
+void DiagStatusIcon::paintEvent(QPaintEvent *) {
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const QRectF box(0, 0, kDiagMark, kDiagMark);
+    if (state_ == State::Pending) {
+        QColor track = muted_;
+        track.setAlphaF(0.28f);
+        const QRectF ring = box.adjusted(kDiagInset, kDiagInset, -kDiagInset, -kDiagInset);
+        painter.setPen(QPen(track, kDiagLine));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawEllipse(ring);
+        const qreal turned = animating() ? spin_->currentValue().toReal() : 0;
+        painter.setPen(QPen(accent_, kDiagLine, Qt::SolidLine, Qt::FlatCap));
+        painter.drawArc(ring, qRound((45 - turned) * 16), 90 * 16);
+        return;
+    }
+    if (state_ == State::Ok) {
+        QColor fill = ok_;
+        fill.setAlphaF(0.14f);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(fill);
+        painter.drawEllipse(box.adjusted(0.5, 0.5, -0.5, -0.5));
+        painter.setPen(QPen(ok_, kDiagLine, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.setBrush(Qt::NoBrush);
+        const QPointF check[] = {{5.0, 9.4}, {7.8, 12.2}, {13.2, 6.2}};
+        painter.drawPolyline(check, 3);
+        return;
+    }
+    if (state_ == State::Bad) {
+        QColor fill = bad_;
+        fill.setAlphaF(0.14f);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(fill);
+        painter.drawEllipse(box.adjusted(0.5, 0.5, -0.5, -0.5));
+        painter.setPen(QPen(bad_, kDiagLine, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawLine(QPointF(6.0, 6.0), QPointF(12.0, 12.0));
+        painter.drawLine(QPointF(12.0, 6.0), QPointF(6.0, 12.0));
+        return;
+    }
+    // State::Off / State::Neutral：灰短横
+    painter.setPen(QPen(muted_, kDiagLine, Qt::SolidLine, Qt::RoundCap));
+    painter.drawLine(QPointF(5.0, kDiagMark / 2.0), QPointF(kDiagMark - 5.0, kDiagMark / 2.0));
 }
 
 CodeInput::CodeInput(QWidget *parent) : QWidget(parent) {
