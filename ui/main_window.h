@@ -272,6 +272,7 @@ private:
     void lockOnEndReported(const CoreMessage &reply);
     void toggleAllowWakeOnLan(bool on);
     void wolHostReported(const CoreMessage &reply);
+    void updateServerKeyState();
     void startWakeForKey(const QString &key);
     void openWakeFailedDialog(const QString &key);
     void acceptReported(const CoreMessage &reply);
@@ -372,7 +373,11 @@ private:
     struct NetdiagInputs {
         int port = 44100;
         QString server;
-        bool operator==(const NetdiagInputs &other) const { return port == other.port && server == other.server; }
+        QString relay;
+        QString serverKey;
+        bool operator==(const NetdiagInputs &other) const {
+            return port == other.port && server == other.server && relay == other.relay && serverKey == other.serverKey;
+        }
         bool operator!=(const NetdiagInputs &other) const { return !(*this == other); }
     };
     NetdiagInputs currentNetdiagInputs() const;
@@ -577,6 +582,14 @@ private:
     QLineEdit *address_ = nullptr;
     QLineEdit *keyFile_ = nullptr;
     QLineEdit *rendezvous_ = nullptr;
+    QLineEdit *relayServer_ = nullptr;
+    QLineEdit *serverKey_ = nullptr;
+    QLineEdit *accountServer_ = nullptr;
+    QFrame *serverKeyMissingNote_ = nullptr;
+    IconView *serverKeyMissingIcon_ = nullptr;
+    QFrame *serverKeyErrorNote_ = nullptr;
+    IconView *serverKeyErrorIcon_ = nullptr;
+    bool serverKeyWrong_ = false;
     struct ShortcutUiRow {
         QString id;
         bool host = false;
@@ -734,6 +747,7 @@ private:
     QPushButton *closeFailure_ = nullptr;
     QPushButton *retryConnect_ = nullptr;
     QPushButton *openDiagnostics_ = nullptr;
+    QPushButton *openKeySettings_ = nullptr;
     // 安全栏 6 个液态玻璃弹窗（DS-06）
     GlassPanel *totpReplaceSheet_ = nullptr;
     QPushButton *cancelTotpReplace_ = nullptr;

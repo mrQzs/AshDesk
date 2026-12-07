@@ -86,6 +86,9 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     options.language = std::clamp(settings.value("appearance/language", 0).toInt(), 0, 2);
     options.totp = std::clamp(settings.value("security/totp", 0).toInt(), 0, 2);
     options.rendezvous = settings.value("network/rendezvous").toString();
+    options.relayServer = settings.value("network/relay").toString().trimmed();
+    options.serverKey = settings.value("network/serverKey").toString().trimmed();
+    options.accountServer = settings.value("network/accountServer").toString().trimmed();
     options.numberHost = settings.value("host/number", true).toBool();
     // 11-26 起三档，存在 security/confirmMode。以前的 security/confirm 只有两档（0 电脑前有人时询问、1 每次都询问）：
     // 选过“每次都询问”的照旧，其余按新的默认（不问）
@@ -158,6 +161,9 @@ void DesktopOptions::save(QSettings &settings) const {
     settings.setValue("appearance/language", language);
     settings.setValue("security/totp", totp);
     settings.setValue("network/rendezvous", rendezvous);
+    settings.setValue("network/relay", relayServer.trimmed());
+    settings.setValue("network/serverKey", serverKey.trimmed());
+    settings.setValue("network/accountServer", accountServer.trimmed());
     settings.setValue("host/number", numberHost);
     settings.setValue("security/confirmMode", confirm);
     settings.remove("security/confirm");
@@ -318,6 +324,15 @@ QString signalServer(const DesktopOptions &options) {
     return server.isEmpty() ? QStringLiteral("5.253.17.21:44200") : server;
 }
 
+bool isBuiltInServer(QStringView rendezvous) {
+    const QString s = rendezvous.toString().trimmed();
+    return s.isEmpty() || s == QLatin1String("5.253.17.21") || s == QLatin1String("5.253.17.21:44200");
+}
+
+QString effectiveServerKey(const DesktopOptions &options) {
+    return isBuiltInServer(options.rendezvous) ? QString() : options.serverKey.trimmed();
+}
+
 int parseNumber(const QString &text, QString &number) {
     bool plain = false;
     const QString digits = digitsOf(text, &plain);
@@ -402,6 +417,12 @@ QString validateConnectInput(const QString &text, int defaultPort) {
 QStringList numberArguments(const NumberTarget &target, const DesktopOptions &options, const QString &totp,
                             const QString &myNumber) {
     QStringList arguments{"--connect", target.number + u'@' + signalServer(options)};
+    if (!options.relayServer.trimmed().isEmpty()) {
+        arguments << "--relay" << options.relayServer.trimmed();
+    }
+    if (const QString serverKey = effectiveServerKey(options); !serverKey.isEmpty()) {
+        arguments << "--server-key" << serverKey;
+    }
     if (!target.password.isEmpty()) {
         arguments << "--password" << "-";
     }
@@ -449,7 +470,7 @@ constexpr std::pair<int, FailureReason> kFailureReasons[] = {
     {23, FailureReason::RateLimited},   {4, FailureReason::Rejected},        {26, FailureReason::Offline},
     {33, FailureReason::AddressSilent}, {27, FailureReason::SignalSilent},   {24, FailureReason::PeerSilent},
     {3, FailureReason::PeerSilent},     {1, FailureReason::Handshake},       {10, FailureReason::Handshake},
-    {28, FailureReason::Handshake}};
+    {28, FailureReason::Handshake},     {36, FailureReason::KeyWrong}};
 constexpr int kSecondsPerMinute = 60;
 
 } // namespace
@@ -797,6 +818,12 @@ QStringList hostArguments(const DesktopOptions &options, Pairing pairing, const 
     }
     if (options.numberHost) {
         arguments << "--rendezvous" << signalServer(options) << "--number";
+        if (!options.relayServer.trimmed().isEmpty()) {
+            arguments << "--relay" << options.relayServer.trimmed();
+        }
+        if (const QString serverKey = effectiveServerKey(options); !serverKey.isEmpty()) {
+            arguments << "--server-key" << serverKey;
+        }
         if (!store.numberFile.isEmpty()) {
             arguments << "--number-file" << store.numberFile;
         }

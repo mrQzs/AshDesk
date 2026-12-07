@@ -105,6 +105,12 @@ struct DesktopOptions {
     int totp = 0;
     // 信令服务器（主机:端口）：号码连接和网络诊断都用它，空 = 内置的那一台（signalServer）
     QString rendezvous;
+    // 中继服务器（主机:端口）：空 = 跟随信令服务器
+    QString relayServer;
+    // 自建服务器公钥（43/44 字符 Base64/Base64URL 或 64 位 HEX）；连接内置服务器时忽略并由核心使用内置公钥
+    QString serverKey;
+    // 账号服务器地址（供配置分发与后续账号同步读取，空 = 默认）
+    QString accountServer;
     // 号码连接（号码连接设计 N3）：启动主机时向信令服务器登记本机号码，并开连接密码
     bool numberHost = true;
     // 有人来连时：0 凭据（连接密码、固定密码、已配对的设备、共享密钥）对了就直接连，不在本机问（默认，用户 11-26 定的）；
@@ -232,6 +238,10 @@ std::optional<QStringList> serviceHostArguments(const DesktopOptions &options, c
 // ---------------- 号码连接（号码连接设计 N3） ----------------
 // 设置里填的信令服务器；没填就是内置的那一台
 QString signalServer(const DesktopOptions &options);
+// 界面按什么算内置服务器（空串、5.253.17.21 或 5.253.17.21:44200），与引擎保持一致
+bool isBuiltInServer(QStringView rendezvous);
+// 自定义服务器模式下返回去掉首尾空白的服务器密钥；内置服务器模式下返回空串（由核心自动使用内置公钥）
+QString effectiveServerKey(const DesktopOptions &options);
 // 认用户输入的号码：数字之间可以有空格和连字符，全角数字当半角。返回 1 = 是号码（number 收到 9 位半角数字）；
 // 0 = 含别的字符，按地址处理；-1 = 只有数字和分隔符，但不是 9 位或以 0 开头
 int parseNumber(const QString &text, QString &number);
@@ -274,7 +284,7 @@ QString asciiDigits(const QString &text);
 // 问到密码或动态码就能再连：「输入密码」浮层上说的原因
 enum class PasswordReason { Needed, Wrong, Replaced, Spent, Untrusted, Format, KindOff, CodeNeeded, CodeWrong };
 // 再问密码也没用：「连接失败」浮层上说的原因
-enum class FailureReason { OnlyTrusted, NotAllowed, PeerOff, RateLimited, Rejected, Offline, AddressSilent, SignalSilent, PeerSilent, Handshake, Display };
+enum class FailureReason { OnlyTrusted, NotAllowed, PeerOff, RateLimited, Rejected, Offline, AddressSilent, SignalSilent, PeerSilent, Handshake, KeyWrong, Display };
 // 客户端核心退出以后接着做什么：问密码、说明为什么连不上，或者什么都不做（std::monostate，好好退出的）
 using ClientFailure = std::variant<std::monostate, PasswordReason, FailureReason>;
 // exitCode：核心的退出码（3 = 被拒，要人改了再连；没起来是 -1）；errorCode：它最后报的 @ui error=，没报过是 0；

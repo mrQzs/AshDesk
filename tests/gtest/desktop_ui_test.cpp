@@ -13787,6 +13787,195 @@ TEST(DesktopWakeOnLan, AllowWakeOnLanSwitchTogglesPipeCommandAndDisplaysPowerMan
     window.close();
 }
 
+TEST(DesktopServerKey, BuiltInServerDisablesKeyFieldAndCustomServerWarnsWhenEmpty) {
+    const FakeCores cores;
+    cores.write("netdiag.txt", "@ui diag item=verdict value=direct level=good reason=direct\n");
+    cores.write("probe.txt", "@ui probe addr=482113905@rv.example:44200 online=1 busy=0\n");
+
+    const QString iniPath = cores.directory.filePath(QStringLiteral("desktop.ini"));
+    {
+        ashdesk::DeviceBook book;
+        book.upsertManual(QStringLiteral("482113905"), 44100, QStringLiteral("CustomPeer"), {});
+        QSettings initSettings(iniPath, QSettings::IniFormat);
+        initSettings.setValue(QStringLiteral("meta/version"), ashdesk::kSettingsVersion);
+        ASSERT_TRUE(book.save(initSettings));
+    }
+
+    {
+        QSettings settings(iniPath, QSettings::IniFormat);
+        ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+        window.show();
+        control<QPushButton>(window, "nav3")->click();
+
+        auto *rv = control<QLineEdit>(window, "rendezvous");
+        auto *relay = control<QLineEdit>(window, "relayServer");
+        auto *skey = control<QLineEdit>(window, "serverKey");
+        auto *acct = control<QLineEdit>(window, "accountServer");
+        auto *missingNote = control<QFrame>(window, "serverKeyMissingNote");
+        auto *errorNote = control<QFrame>(window, "serverKeyErrorNote");
+
+        EXPECT_TRUE(rv->text().isEmpty());
+        EXPECT_EQ(rv->placeholderText(), QStringLiteral("内置服务器"));
+        EXPECT_FALSE(skey->isEnabled());
+        EXPECT_EQ(skey->placeholderText(), QStringLiteral("内置服务器自动校验，不用填"));
+        EXPECT_TRUE(missingNote->isHidden());
+        EXPECT_TRUE(errorNote->isHidden());
+
+        ashdesk::DesktopOptions builtinOpts;
+        EXPECT_TRUE(ashdesk::isBuiltInServer(QString()));
+        EXPECT_TRUE(ashdesk::isBuiltInServer(QStringLiteral("5.253.17.21")));
+        EXPECT_TRUE(ashdesk::isBuiltInServer(QStringLiteral("5.253.17.21:44200")));
+        EXPECT_FALSE(ashdesk::hostArguments(builtinOpts).contains(QStringLiteral("--server-key")));
+        EXPECT_FALSE(ashdesk::numberArguments({QStringLiteral("123456789"), {}}, builtinOpts)
+                         .contains(QStringLiteral("--server-key")));
+
+        // Custom signaling without key shows amber missing-key warning
+        rv->setText(QStringLiteral("rv.example:44200"));
+        EXPECT_TRUE(skey->isEnabled());
+        EXPECT_EQ(skey->placeholderText(), QStringLiteral("自建服务器的密钥"));
+        EXPECT_FALSE(missingNote->isHidden());
+        EXPECT_TRUE(errorNote->isHidden());
+
+        // Filling key, relay, and account server clears warning and persists
+        const QString fakeKey = QStringLiteral("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+        skey->setText(fakeKey);
+        relay->setText(QStringLiteral("relay.example:44200"));
+        acct->setText(QStringLiteral("https://acct.example"));
+        EXPECT_TRUE(missingNote->isHidden());
+        EXPECT_TRUE(errorNote->isHidden());
+
+        // Diagnostics and probe carry --relay and --server-key; redaction hides --server-key / serverKey=
+        control<QPushButton>(window, "advNav6")->click();
+        control<QPushButton>(window, "netdiag")->click();
+        ASSERT_TRUE(waitUntil([&] {
+            for (const QString &call : cores.calls()) {
+                if (call.contains(QStringLiteral("--netdiag")) &&
+                    call.contains(QStringLiteral("--relay relay.example:44200")) &&
+                    call.contains(QStringLiteral("--server-key ") + fakeKey)) {
+                    return true;
+                }
+            }
+            return false;
+        }));
+        EXPECT_TRUE(waitUntil([&] {
+            for (const QString &p : cores.probes()) {
+                if (p.contains(QStringLiteral("--relay relay.example:44200")) &&
+                    p.contains(QStringLiteral("--server-key ") + fakeKey)) {
+                    return true;
+                }
+            }
+            return false;
+        }));
+
+        const ashdesk::DesktopOptions loaded = ashdesk::DesktopOptions::load(settings);
+        EXPECT_EQ(loaded.rendezvous, QStringLiteral("rv.example:44200"));
+        EXPECT_EQ(loaded.relayServer, QStringLiteral("relay.example:44200"));
+        EXPECT_EQ(loaded.serverKey, fakeKey);
+        EXPECT_EQ(loaded.accountServer, QStringLiteral("https://acct.example"));
+        EXPECT_TRUE(ashdesk::hostArguments(loaded).contains(QStringLiteral("--relay")));
+        EXPECT_TRUE(ashdesk::hostArguments(loaded).contains(QStringLiteral("--server-key")));
+        const auto svcArgs = ashdesk::serviceHostArguments(loaded, cores.directory.filePath("data"));
+        ASSERT_TRUE(svcArgs.has_value());
+        EXPECT_TRUE(svcArgs->contains(QStringLiteral("--relay")));
+        EXPECT_TRUE(svcArgs->contains(QStringLiteral("--server-key")));
+        EXPECT_TRUE(ashdesk::numberArguments({QStringLiteral("482113905"), {}}, loaded)
+                        .contains(QStringLiteral("--server-key")));
+
+        const QString redactedCmd = ashdesk::redactSecrets(
+            QStringLiteral("adrd_client --connect 482113905@rv.example:44200 --server-key ") + fakeKey);
+        EXPECT_FALSE(redactedCmd.contains(fakeKey));
+        EXPECT_TRUE(redactedCmd.contains(QStringLiteral("<已隐藏>")));
+        const QString redactedIni = ashdesk::redactSecrets(QStringLiteral("serverKey=") + fakeKey);
+        EXPECT_FALSE(redactedIni.contains(fakeKey));
+        window.close();
+    }
+
+    // Reopen window -> all 4 fields restore cleanly; clearing rendezvous hides key & omits --server-key
+    QSettings reopenedSettings(iniPath, QSettings::IniFormat);
+    ashdesk::MainWindow reopened(reopenedSettings, cores.directory.path(), cores.directory.filePath("data"));
+    reopened.show();
+    control<QPushButton>(reopened, "nav3")->click();
+    auto *rv = control<QLineEdit>(reopened, "rendezvous");
+    auto *skey = control<QLineEdit>(reopened, "serverKey");
+    EXPECT_EQ(rv->text(), QStringLiteral("rv.example:44200"));
+    EXPECT_EQ(control<QLineEdit>(reopened, "relayServer")->text(), QStringLiteral("relay.example:44200"));
+    EXPECT_EQ(skey->text(), QStringLiteral("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="));
+    EXPECT_EQ(control<QLineEdit>(reopened, "accountServer")->text(), QStringLiteral("https://acct.example"));
+
+    rv->clear();
+    EXPECT_FALSE(skey->isEnabled());
+    EXPECT_TRUE(skey->text().isEmpty());
+    EXPECT_TRUE(ashdesk::effectiveServerKey(ashdesk::DesktopOptions::load(reopenedSettings)).isEmpty());
+    reopened.close();
+}
+
+TEST(DesktopServerKey, WrongServerKeyShowsFailedOverlayAndOpensNetworkSettingsWithRedField) {
+    const FakeCores cores;
+    cores.write("presence.txt", "@ui error=36 text=wrong\\sserver\\skey\n");
+
+    QSettings settings(cores.directory.filePath(QStringLiteral("desktop.ini")), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("network/rendezvous"), QStringLiteral("rv.example:44200"));
+    settings.setValue(QStringLiteral("network/serverKey"),
+                      QStringLiteral("BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="));
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("482 113 905"));
+    control<QPushButton>(window, "connect")->click();
+
+    auto *failed = control<QWidget>(window, "connectFailedDialog");
+    ASSERT_TRUE(waitUntil([&] { return failed->isVisible(); }));
+    EXPECT_EQ(control<QLabel>(*failed, "dialogTitle")->text(), QStringLiteral("服务器密钥不对"));
+    auto *openBtn = control<QPushButton>(*failed, "openKeySettings");
+    EXPECT_TRUE(openBtn->isVisible());
+
+    openBtn->click();
+    EXPECT_FALSE(failed->isVisible());
+    EXPECT_EQ(control<QStackedWidget>(window, "pages")->currentIndex(), 3);
+    EXPECT_EQ(control<QStackedWidget>(window, "advStack")->currentIndex(), 0);
+
+    auto *skey = control<QLineEdit>(window, "serverKey");
+    auto *errorNote = control<QFrame>(window, "serverKeyErrorNote");
+    EXPECT_TRUE(skey->property("invalid").toBool());
+    EXPECT_FALSE(errorNote->isHidden());
+    EXPECT_EQ(control<QLabel>(*errorNote, "serverKeyErrorNoteText")->text(),
+              QStringLiteral("服务器密钥不对，已停止连接"));
+
+    skey->setText(QStringLiteral("CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC="));
+    EXPECT_FALSE(skey->property("invalid").toBool());
+    EXPECT_TRUE(errorNote->isHidden());
+    window.close();
+}
+
+TEST(DesktopServerKey, HostAndServicePipePropagateWrongServerKeyState) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath(QStringLiteral("desktop.ini")), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("network/rendezvous"), QStringLiteral("rv.example:44200"));
+    settings.setValue(QStringLiteral("network/serverKey"),
+                      QStringLiteral("DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD="));
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav3")->click();
+
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return host->busy(); }));
+
+    auto *skey = control<QLineEdit>(window, "serverKey");
+    auto *errorNote = control<QFrame>(window, "serverKeyErrorNote");
+    host->consume("@ui server-key ok=0\n");
+    EXPECT_TRUE(skey->property("invalid").toBool());
+    EXPECT_FALSE(errorNote->isHidden());
+
+    host->consume("@ui server-key ok=1\n");
+    EXPECT_FALSE(skey->property("invalid").toBool());
+    EXPECT_TRUE(errorNote->isHidden());
+
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && std::strcmp(argv[1], "--process-fixture") == 0) {
         std::puts("ready");

@@ -868,6 +868,14 @@
         <translation>Not connected to the signaling server; status is temporarily unknown</translation>
     </message>
     <message>
+        <source>服务器密钥不对</source>
+        <translation>Wrong server key</translation>
+    </message>
+    <message>
+        <source>已停止连接。核对高级设置里的服务器密钥，或者问服务器管理员要正确的密钥。</source>
+        <translation>Connection stopped. Check the server key in Advanced settings, or ask the server admin for the right key.</translation>
+    </message>
+    <message>
         <source>未配对</source>
         <translation>Not paired</translation>
     </message>
@@ -1699,10 +1707,6 @@
     <message>
         <source>已配对设备</source>
         <translation>Paired devices</translation>
-    </message>
-    <message>
-        <source>主机:端口，留空用内置的</source>
-        <translation>host:port, empty = built-in server</translation>
     </message>
     <message>
         <source>导出…</source>
@@ -3401,6 +3405,58 @@
     <message>
         <source>没能唤醒「%1」</source>
         <translation>Couldn&apos;t wake “%1”</translation>
+    </message>
+    <message>
+        <source>服务器</source>
+        <translation>Servers</translation>
+    </message>
+    <message>
+        <source>内置服务器</source>
+        <translation>Built-in server</translation>
+    </message>
+    <message>
+        <source>中继服务器</source>
+        <translation>Relay server</translation>
+    </message>
+    <message>
+        <source>自动（跟随信令服务器）</source>
+        <translation>Auto (same as signaling server)</translation>
+    </message>
+    <message>
+        <source>服务器密钥</source>
+        <translation>Server key</translation>
+    </message>
+    <message>
+        <source>信令和中继共用。会话本身端到端加密，密钥防服务器被冒充，也防陌生人用你的服务器</source>
+        <translation>Shared by the signal and relay servers. Sessions are end-to-end encrypted; the key stops anyone impersonating the server or strangers using your server.</translation>
+    </message>
+    <message>
+        <source>内置服务器自动校验，不用填</source>
+        <translation>Built-in servers are checked automatically</translation>
+    </message>
+    <message>
+        <source>自建服务器的密钥</source>
+        <translation>Your server&apos;s key</translation>
+    </message>
+    <message>
+        <source>未填写服务器密钥，不校验服务器身份</source>
+        <translation>No server key. The server&apos;s identity isn&apos;t checked.</translation>
+    </message>
+    <message>
+        <source>服务器密钥不对，已停止连接</source>
+        <translation>Wrong server key. Connection stopped.</translation>
+    </message>
+    <message>
+        <source>去设置</source>
+        <translation>Open settings</translation>
+    </message>
+    <message>
+        <source>账号服务器</source>
+        <translation>Account server</translation>
+    </message>
+    <message>
+        <source>默认</source>
+        <translation>Default</translation>
     </message>
 </context>
 <context>

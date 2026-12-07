@@ -359,6 +359,9 @@ constexpr Failure kFailures[] = {
      false, true, false},
     {FailureReason::Handshake, QT_TRANSLATE_NOOP("ashdesk", "加密握手没有完成"), QT_TRANSLATE_NOOP("ashdesk", "握手失败或验证出错。"),
      false, true, false},
+    {FailureReason::KeyWrong, QT_TRANSLATE_NOOP("ashdesk", "服务器密钥不对"),
+     QT_TRANSLATE_NOOP("ashdesk", "已停止连接。核对高级设置里的服务器密钥，或者问服务器管理员要正确的密钥。"),
+     false, false, false},
     {FailureReason::Display, QT_TRANSLATE_NOOP("ashdesk", "本机没法显示画面"),
      QT_TRANSLATE_NOOP("ashdesk", "解码或显示出错，诊断里能看到原因。"), false, false, true}};
 
@@ -632,8 +635,11 @@ QLabel#stepText[step=done] { color: @text; }
 QLabel#stepText[step=active] { color: @text; font-weight: 600; }
 QWidget#dialogIcon[tone=warn] { background: @warnSoft; }
 QWidget#dialogIcon[tone=error] { background: @dangerSoft; }
-QFrame#passwordReason, QFrame#importWarning, QFrame#wolPowerNote { background: @warnNote; border-radius: 10px; }
-QLabel#passwordReasonText, QLabel#importWarningText, QLabel#wolPowerNoteText { color: @warnText; font-size: 13px; font-weight: 500; }
+QLineEdit#serverKey { font-family: "Cascadia Mono", "SF Mono", Consolas, monospace; }
+QFrame#passwordReason, QFrame#importWarning, QFrame#wolPowerNote, QFrame#serverKeyMissingNote { background: @warnNote; border-radius: 10px; }
+QLabel#passwordReasonText, QLabel#importWarningText, QLabel#wolPowerNoteText, QLabel#serverKeyMissingNoteText { color: @warnText; font-size: 13px; font-weight: 500; }
+QFrame#serverKeyErrorNote { background: @dangerSoft; border: 1px solid @dangerLine; border-radius: 10px; }
+QLabel#serverKeyErrorNoteText { color: @dangerText; font-size: 13px; font-weight: 500; }
 QFrame#whitelistEmptyBanner { background: @warnNote; border: 1px solid @warnLine; border-radius: 10px; }
 QLabel#whitelistEmptyNote { color: @warnText; font-size: 13px; font-weight: 500; }
 QLabel#sheetTitle { font-size: 16px; font-weight: 600; }
@@ -1053,7 +1059,7 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     restoreGuardPollTimer_.setInterval(ProbeController::kRestoreGuardMs);
     connect(&restoreGuardPollTimer_, &QTimer::timeout, this, &MainWindow::updatePresencePolling);
 
-    probeController_.setCustomRendezvousServer(!options_.rendezvous.trimmed().isEmpty());
+    probeController_.setCustomRendezvousServer(!isBuiltInServer(options_.rendezvous));
     const QPointer<MainWindow> probeSelf(this);
     probeController_.setProbeRunner(
         [probeSelf](const QStringList &batch,
@@ -1063,10 +1069,21 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
                 if (onDone) onDone();
                 return;
             }
+            QStringList args{QStringLiteral("--probe"), batch.join(',')};
+            if (const QString relay = probeSelf->options_.relayServer.trimmed(); !relay.isEmpty()) {
+                args << QStringLiteral("--relay") << relay;
+            }
+            if (const QString skey = effectiveServerKey(probeSelf->options_); !skey.isEmpty()) {
+                args << QStringLiteral("--server-key") << skey;
+            }
+            args << QStringLiteral("--ui-control");
             probeSelf->runCoreTool(
-                probeSelf->coreProgram(false), {"--probe", batch.join(','), "--ui-control"},
-                [onReply](const CoreMessage &probe) {
-                    if (probe.topic == "probe" && onReply) {
+                probeSelf->coreProgram(false), args,
+                [probeSelf, onReply](const CoreMessage &probe) {
+                    if (probe.topic == "server-key" && probeSelf) {
+                        probeSelf->serverKeyWrong_ = (probe.value("ok") == "0");
+                        probeSelf->updateServerKeyState();
+                    } else if (probe.topic == "probe" && onReply) {
                         onReply({probe.value("addr"), probe.value("online") == "1", probe.value("known") != "0",
                                  probe.value("busy") == "1", probe.value("name")});
                     }
@@ -1945,8 +1962,56 @@ QWidget *MainWindow::buildAdvancedSettings() {
         page, tr("高级设置"), tr("高级设置分类"), "adv",
         {{tr("网络"), "wifi"}, {tr("传输"), "transport"}, {tr("端口转发"), "forward"}, {tr("安全"), "shield"},
          {tr("权限"), "lock"}, {tr("连接记录"), "history"}, {tr("诊断"), "diagnose"}});
-    rendezvous_ = textField("rendezvous", options_.rendezvous, tr("主机:端口，留空用内置的"));
-    settingsRow(sections[int(AdvancedSection::Network)], tr("信令服务器"), rendezvous_);
+    QVBoxLayout *serversGroup = settingsGroup(sections[int(AdvancedSection::Network)], "netServersGroup", tr("服务器"));
+    rendezvous_ = textField("rendezvous", options_.rendezvous, tr("内置服务器"));
+    settingsRow(serversGroup, tr("信令服务器"), rendezvous_);
+    relayServer_ = textField("relayServer", options_.relayServer, tr("自动（跟随信令服务器）"));
+    settingsRow(serversGroup, tr("中继服务器"), relayServer_);
+
+    serverKey_ = textField("serverKey", {}, tr("自建服务器的密钥"));
+    {
+        QFont monoFont(QStringLiteral("Consolas"));
+        monoFont.setStyleHint(QFont::Monospace);
+        serverKey_->setFont(monoFont);
+    }
+    auto *serverKeySub = label(
+        tr("信令和中继共用。会话本身端到端加密，密钥防服务器被冒充，也防陌生人用你的服务器"));
+    serverKeySub->setProperty("role", "subtitle");
+    settingsSubRow(serversGroup, tr("服务器密钥"), serverKeySub, serverKey_);
+
+    serverKeyMissingNote_ = new QFrame;
+    serverKeyMissingNote_->setObjectName("serverKeyMissingNote");
+    {
+        auto *noteLayout = new QHBoxLayout(serverKeyMissingNote_);
+        noteLayout->setContentsMargins(12, 8, 12, 8);
+        noteLayout->setSpacing(8);
+        serverKeyMissingIcon_ = new IconView(16);
+        auto *noteText = label(tr("未填写服务器密钥，不校验服务器身份"), "serverKeyMissingNoteText");
+        noteText->setWordWrap(true);
+        noteLayout->addWidget(serverKeyMissingIcon_, 0, Qt::AlignTop);
+        noteLayout->addWidget(noteText, 1);
+    }
+    serverKeyMissingNote_->hide();
+    serversGroup->addWidget(serverKeyMissingNote_);
+
+    serverKeyErrorNote_ = new QFrame;
+    serverKeyErrorNote_->setObjectName("serverKeyErrorNote");
+    {
+        auto *noteLayout = new QHBoxLayout(serverKeyErrorNote_);
+        noteLayout->setContentsMargins(12, 8, 12, 8);
+        noteLayout->setSpacing(8);
+        serverKeyErrorIcon_ = new IconView(16);
+        auto *noteText = label(tr("服务器密钥不对，已停止连接"), "serverKeyErrorNoteText");
+        noteText->setWordWrap(true);
+        noteLayout->addWidget(serverKeyErrorIcon_, 0, Qt::AlignTop);
+        noteLayout->addWidget(noteText, 1);
+    }
+    serverKeyErrorNote_->hide();
+    serversGroup->addWidget(serverKeyErrorNote_);
+
+    accountServer_ = textField("accountServer", options_.accountServer, tr("默认"));
+    settingsRow(serversGroup, tr("账号服务器"), accountServer_);
+    updateServerKeyState();
 
     QVBoxLayout *lanGroup = settingsGroup(sections[int(AdvancedSection::Network)], "netLanGroup", tr("局域网"));
     auto *wolSub = label(
@@ -2652,8 +2717,18 @@ void MainWindow::bindSettings() {
     for (auto *control : {reduceTransparency_, reduceMotion_, audio_, microphone_, clipboard_, files_, allowCurtain_,
                           viewOnly_, metered_, textTiles_, hostControl_, numberHost_, virtualDisplay_})
         connect(control, &QCheckBox::toggled, this, [this] { saveOptions(); });
-    for (auto *control : {keyFile_, rendezvous_})
+    for (auto *control : {keyFile_})
         connect(control, &QLineEdit::textChanged, this, [this] { saveOptions(); });
+    for (auto *control : {rendezvous_, relayServer_, serverKey_}) {
+        connect(control, &QLineEdit::textChanged, this, [this] {
+            serverKeyWrong_ = false;
+            saveOptions();
+            updateServerKeyState();
+        });
+    }
+    if (accountServer_) {
+        connect(accountServer_, &QLineEdit::textChanged, this, [this] { saveOptions(); });
+    }
 
     connect(fpsGroup_, &QButtonGroup::idClicked, this, [this](int id) {
         if (id == 0) {
@@ -2719,7 +2794,7 @@ void MainWindow::bindSettings() {
     });
     for (auto *control : {port_})
         connect(control, &QSpinBox::editingFinished, this, &MainWindow::syncHostSettings);
-    for (auto *control : {keyFile_, rendezvous_})
+    for (auto *control : {keyFile_, rendezvous_, relayServer_, serverKey_})
         connect(control, &QLineEdit::editingFinished, this, &MainWindow::syncHostSettings);
     // 会话结束后锁定这台电脑：不经过 syncHostSettings()，免重启实时下发（V6-03 M1）
     connect(lockAfterSession_, &QCheckBox::toggled, this, &MainWindow::toggleLockAfterSession);
@@ -3464,7 +3539,12 @@ void MainWindow::saveOptions() {
     options_.totp = totp_->currentIndex();
     options_.confirm = confirm_->currentIndex();
     options_.rendezvous = rendezvous_->text().trimmed();
-    probeController_.setCustomRendezvousServer(!options_.rendezvous.trimmed().isEmpty());
+    if (relayServer_) options_.relayServer = relayServer_->text().trimmed();
+    if (serverKey_ && !isBuiltInServer(options_.rendezvous)) {
+        options_.serverKey = serverKey_->text().trimmed();
+    }
+    if (accountServer_) options_.accountServer = accountServer_->text().trimmed();
+    probeController_.setCustomRendezvousServer(!isBuiltInServer(options_.rendezvous));
     options_.whitelistOn = whitelistToggle_->isChecked();
     if (allowWakeOnLan_) options_.wakeOnLan = allowWakeOnLan_->isChecked();
     if (autoCheckUpdateToggle_) options_.autoCheckUpdate = autoCheckUpdateToggle_->isChecked();
@@ -3720,6 +3800,8 @@ void MainWindow::applyTheme() {
     importWarnIcon_->setIcon(warnIcon_);
     whitelistEmptyIcon_->setIcon(warnIcon_);
     if (wolPowerNoteIcon_) wolPowerNoteIcon_->setIcon(warnIcon_);
+    if (serverKeyMissingIcon_) serverKeyMissingIcon_->setIcon(warnIcon_);
+    if (serverKeyErrorIcon_) serverKeyErrorIcon_->setIcon(alertIcon_);
     if (wakeFailedDialog_) wakeFailedDialog_->setColors(warnText, text, muted);
     if (pairingDialog_) {
         pairingDialog_->applyTheme(line, accent, text, text, muted, warnText, dangerText, goodText);
@@ -4646,9 +4728,11 @@ void MainWindow::buildFailureSheet() {
     closeFailure_ = button(tr("关闭"), "closeFail");
     retryConnect_ = button(tr("重试"), "retryConnect", "primary");
     openDiagnostics_ = button(tr("去诊断"), "openDiagnostics", "primary");
+    openKeySettings_ = button(tr("去设置"), "openKeySettings", "primary");
     actions->addWidget(closeFailure_);
     actions->addWidget(retryConnect_);
     actions->addWidget(openDiagnostics_);
+    actions->addWidget(openKeySettings_);
     layout->addLayout(actions);
     connect(closeFailure_, &QPushButton::clicked, this, &MainWindow::dismissSheet);
     connect(retryConnect_, &QPushButton::clicked, this, [this] {
@@ -4659,6 +4743,15 @@ void MainWindow::buildFailureSheet() {
         closeOverlay();
         forgetCredentials();
         openAdvancedSection(AdvancedSection::Diagnostics);
+    });
+    connect(openKeySettings_, &QPushButton::clicked, this, [this] {
+        closeOverlay();
+        forgetCredentials();
+        openAdvancedSection(AdvancedSection::Network);
+        if (serverKey_ && serverKey_->isEnabled()) {
+            serverKey_->setFocus(Qt::OtherFocusReason);
+            serverKey_->selectAll();
+        }
     });
 }
 
@@ -5712,12 +5805,21 @@ void MainWindow::showFailure(FailureReason reason) {
                           : clientErrorWait_ > kLongestWaitInSeconds
                               ? tr("试得太频繁，约 %1 分钟后再试。").arg(qRound(clientErrorWait_ / 60.0))
                               : tr("试得太频繁，%n 秒后再试。", nullptr, clientErrorWait_));
+    const bool isKeyWrong = reason == FailureReason::KeyWrong;
+    if (isKeyWrong) {
+        serverKeyWrong_ = true;
+        updateServerKeyState();
+    }
     failureSheet_->setAccessibleName(failureTitle_->text());
     failureSheet_->setAccessibleDescription(failureBody_->text());
     retryConnect_->setVisible(failure.retry);
     openDiagnostics_->setVisible(failure.diagnose);
+    openKeySettings_->setVisible(isKeyWrong);
     showSheet(failureSheet_);
-    QPushButton *focus = failure.retry ? retryConnect_ : failure.diagnose ? openDiagnostics_ : closeFailure_;
+    QPushButton *focus = failure.retry ? retryConnect_
+                         : failure.diagnose ? openDiagnostics_
+                         : isKeyWrong       ? openKeySettings_
+                                            : closeFailure_;
     focus->setFocus(Qt::OtherFocusReason);
 }
 
@@ -6070,6 +6172,9 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         lockOnEndReported(message);
     } else if (message.topic == "wol-host") {
         wolHostReported(message);
+    } else if (message.topic == "server-key") {
+        serverKeyWrong_ = (message.value("ok") == QLatin1String("0"));
+        updateServerKeyState();
     } else if (message.topic == "whitelist-item") {
         if (whitelistQueryPending_) {
             whitelistQueried_.append(message.value("rule"));
@@ -6738,6 +6843,30 @@ void MainWindow::wolHostReported(const CoreMessage &reply) {
         wolPowerNote_->setVisible((allowWakeOnLan_ ? allowWakeOnLan_->isChecked() : options_.wakeOnLan) &&
                                   !hostWolPmOk_);
     }
+}
+
+void MainWindow::updateServerKeyState() {
+    if (!rendezvous_ || !serverKey_) return;
+    const bool builtin = isBuiltInServer(rendezvous_->text());
+    serverKey_->setEnabled(!builtin);
+    serverKey_->setPlaceholderText(builtin ? tr("内置服务器自动校验，不用填") : tr("自建服务器的密钥"));
+    {
+        const QSignalBlocker blocker(serverKey_);
+        const QString wantText = builtin ? QString() : options_.serverKey;
+        if (serverKey_->text() != wantText) {
+            serverKey_->setText(wantText);
+        }
+    }
+    if (serverKeyMissingNote_) {
+        serverKeyMissingNote_->setVisible(!builtin && options_.serverKey.trimmed().isEmpty() && !serverKeyWrong_);
+    }
+    if (serverKeyErrorNote_) {
+        serverKeyErrorNote_->setVisible(serverKeyWrong_);
+    }
+    setStyleFlag(serverKey_, "invalid", serverKeyWrong_);
+    setStyleFlag(serverKey_, "error", serverKeyWrong_);
+    serverKey_->setAccessibleDescription(serverKeyWrong_ ? tr("服务器密钥不对，已停止连接")
+                                                         : tr("信令和中继共用。会话本身端到端加密，密钥防服务器被冒充，也防陌生人用你的服务器"));
 }
 
 void MainWindow::startWakeForKey(const QString &key) {
@@ -7827,7 +7956,8 @@ void MainWindow::pairedChanged(const CoreMessage &result) {
 }
 
 MainWindow::NetdiagInputs MainWindow::currentNetdiagInputs() const {
-    return {options_.port, options_.numberHost ? signalServer(options_) : options_.rendezvous.trimmed()};
+    return {options_.port, options_.numberHost ? signalServer(options_) : options_.rendezvous.trimmed(),
+            options_.relayServer.trimmed(), effectiveServerKey(options_)};
 }
 
 void MainWindow::setNetdiagVerdict(const QString &level, const QString &text) {
@@ -7885,9 +8015,20 @@ void MainWindow::runNetdiag() {
     if (!server.isEmpty()) {
         arguments << "--rendezvous" << server;
     }
+    if (!lastNetdiagInputs_.relay.isEmpty()) {
+        arguments << "--relay" << lastNetdiagInputs_.relay;
+    }
+    if (!lastNetdiagInputs_.serverKey.isEmpty()) {
+        arguments << "--server-key" << lastNetdiagInputs_.serverKey;
+    }
     runHostTool(
         arguments,
         [this, server](const CoreMessage &diag) {
+            if (diag.topic == "server-key") {
+                serverKeyWrong_ = (diag.value("ok") == QLatin1String("0"));
+                updateServerKeyState();
+                return;
+            }
             if (diag.topic != "diag") return;
             const QString item = diag.value("item");
             if (item != "verdict") {
@@ -7931,6 +8072,11 @@ void MainWindow::runNetdiag() {
                 text = tr("信令服务连不上：UDP、TCP 都没有回音，检查地址、端口和防火墙");
             } else if (reason == "no_server") {
                 text = tr("没填信令服务器：判断不了能不能直连，只能在同一个局域网里按地址连");
+            } else if (reason == "key_wrong") {
+                level = QStringLiteral("err");
+                text = tr("服务器密钥不对，已停止连接");
+                serverKeyWrong_ = true;
+                updateServerKeyState();
             } else if (!diag.value("text").isEmpty()) {
                 text = diag.value("text");
             } else {
