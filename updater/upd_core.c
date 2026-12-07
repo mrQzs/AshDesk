@@ -92,6 +92,50 @@ void upd_version_str(const upd_version *v, char out[UPD_VERSION_STR]) {
     snprintf(out, UPD_VERSION_STR, "%u.%u.%u", (unsigned)v->part[0], (unsigned)v->part[1], (unsigned)v->part[2]);
 }
 
+static int ascii_ieq(const char *a, size_t n, const char *b) {
+    if (strlen(b) != n) return 0;
+    for (size_t i = 0; i < n; ++i) {
+        char ca = a[i], cb = b[i];
+        if (ca >= 'A' && ca <= 'Z') ca = (char)(ca + ('a' - 'A'));
+        if (cb >= 'A' && cb <= 'Z') cb = (char)(cb + ('a' - 'A'));
+        if (ca != cb) return 0;
+    }
+    return 1;
+}
+
+int upd_url_allowed(const char *url) {
+    int is_https = 0;
+    const char *p, *auth_end, *host_end;
+    size_t host_len;
+    if (!url) return 0;
+    if (!strncmp(url, "https://", 8)) { is_https = 1; p = url + 8; }
+    else if (!strncmp(url, "http://", 7)) { is_https = 0; p = url + 7; }
+    else return 0;
+    for (const char *q = url; *q; ++q)
+        if ((unsigned char)*q < 0x21u || (unsigned char)*q > 0x7Eu) return 0;
+    auth_end = p;
+    while (*auth_end && *auth_end != '/' && *auth_end != '?' && *auth_end != '#') {
+        if (*auth_end == '@') return 0;
+        ++auth_end;
+    }
+    host_end = p;
+    while (host_end < auth_end && *host_end != ':') ++host_end;
+    host_len = (size_t)(host_end - p);
+    if (!host_len || host_len >= 256u) return 0;
+    if (host_end < auth_end) {
+        size_t port_digits = 0;
+        unsigned port = 0;
+        for (const char *q = host_end + 1; q < auth_end; ++q) {
+            if (*q < '0' || *q > '9' || port_digits >= 5u) return 0;
+            port = port * 10u + (unsigned)(*q - '0');
+            ++port_digits;
+        }
+        if (!port_digits || !port || port > 65535u) return 0;
+    }
+    if (is_https) return 1;
+    return ascii_ieq(p, host_len, "127.0.0.1") || ascii_ieq(p, host_len, "localhost");
+}
+
 static int key_of(const char *s, size_t n) {
     for (int k = 0; k < K_COUNT; ++k)
         if (strlen(KEYS[k]) == n && !memcmp(KEYS[k], s, n)) return k;

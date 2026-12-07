@@ -44,3 +44,5 @@ int upd_version_cmp(const upd_version *a, const upd_version *b);
 void upd_version_str(const upd_version *v, char out[UPD_VERSION_STR]);
 /* 签名对得上返回 1 */
 int upd_signature_ok(const uint8_t pub[32], const void *msg, size_t len, const uint8_t sig[UPD_SIG_LEN]);
+/* 仅接受 https://（非空主机名、无 userinfo），或测试用 http://127.0.0.1 / http://localhost */
+int upd_url_allowed(const char *url);

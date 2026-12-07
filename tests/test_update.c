@@ -5,8 +5,14 @@
 #include "update_pubkey.h"
 #include <openssl/evp.h>
 #include <openssl/pem.h>
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
+#include <bcrypt.h>
+#include <shellapi.h>
+#include <winver.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int g_fail, g_checks;
@@ -199,12 +205,571 @@ static void test_pubkey_header(void) {
     BIO_free(bio);
 }
 
+static void test_url_policy(void) {
+    CHECK(upd_url_allowed("https://github.com/mrQzs/AshDesk/releases/latest/download/manifest.json"));
+    CHECK(upd_url_allowed("https://example.com:8443/a.zip?x=1"));
+    CHECK(upd_url_allowed("http://127.0.0.1:44395/manifest.json"));
+    CHECK(upd_url_allowed("http://localhost:8080/package.zip"));
+    CHECK(upd_url_allowed("http://LOCALHOST/a.zip"));
+    CHECK(!upd_url_allowed("http://192.168.1.5/manifest.json"));
+    CHECK(!upd_url_allowed("http://example.com/a.zip"));
+    CHECK(!upd_url_allowed("http://127.0.0.1.evil.com/a.zip"));
+    CHECK(!upd_url_allowed("http://localhost.evil.com/a.zip"));
+    CHECK(!upd_url_allowed("http://user@127.0.0.1/a.zip"));
+    CHECK(!upd_url_allowed("https://user:pass@example.com/a.zip"));
+    CHECK(!upd_url_allowed("ftp://127.0.0.1/a.zip"));
+    CHECK(!upd_url_allowed("http:///a.zip"));
+    CHECK(!upd_url_allowed("https://:443/a.zip"));
+    CHECK(!upd_url_allowed(""));
+    CHECK(!upd_url_allowed(NULL));
+}
+
+typedef struct {
+    char path[128];
+    int status;
+    char location[256];
+    const uint8_t *body;
+    size_t len;
+    int hits;
+} http_route;
+
+typedef struct {
+    SOCKET lsock;
+    uint16_t port;
+    volatile LONG stop;
+    CRITICAL_SECTION lock;
+    http_route routes[8];
+    int nroutes;
+    HANDLE th;
+} local_http;
+
+static void http_set_route(local_http *srv, const char *path, int status, const char *loc, const void *body, size_t len) {
+    EnterCriticalSection(&srv->lock);
+    for (int i = 0; i < srv->nroutes; ++i) {
+        if (!strcmp(srv->routes[i].path, path)) {
+            srv->routes[i].status = status;
+            snprintf(srv->routes[i].location, sizeof srv->routes[i].location, "%s", loc ? loc : "");
+            srv->routes[i].body = (const uint8_t *)body;
+            srv->routes[i].len = len;
+            srv->routes[i].hits = 0;
+            LeaveCriticalSection(&srv->lock);
+            return;
+        }
+    }
+    if (srv->nroutes < 8) {
+        http_route *r = &srv->routes[srv->nroutes++];
+        memset(r, 0, sizeof *r);
+        snprintf(r->path, sizeof r->path, "%s", path);
+        r->status = status;
+        snprintf(r->location, sizeof r->location, "%s", loc ? loc : "");
+        r->body = (const uint8_t *)body;
+        r->len = len;
+    }
+    LeaveCriticalSection(&srv->lock);
+}
+
+static int http_route_hits(local_http *srv, const char *path) {
+    int h = -1;
+    EnterCriticalSection(&srv->lock);
+    for (int i = 0; i < srv->nroutes; ++i)
+        if (!strcmp(srv->routes[i].path, path)) { h = srv->routes[i].hits; break; }
+    LeaveCriticalSection(&srv->lock);
+    return h;
+}
+
+static DWORD WINAPI http_thread(LPVOID arg) {
+    local_http *srv = (local_http *)arg;
+    while (!srv->stop) {
+        fd_set rfds;
+        TIMEVAL tv = {0, 50000};
+        FD_ZERO(&rfds);
+        FD_SET(srv->lsock, &rfds);
+        if (select(0, &rfds, NULL, NULL, &tv) <= 0) continue;
+        SOCKET cs = accept(srv->lsock, NULL, NULL);
+        if (cs == INVALID_SOCKET) continue;
+        char req[2048];
+        int nr = recv(cs, req, (int)sizeof req - 1, 0);
+        if (nr > 0) {
+            req[nr] = 0;
+            char *sp1 = strchr(req, ' '), *sp2 = sp1 ? strchr(sp1 + 1, ' ') : NULL;
+            char path[256] = "/";
+            if (sp1 && sp2 && (size_t)(sp2 - (sp1 + 1)) < sizeof path) {
+                memcpy(path, sp1 + 1, (size_t)(sp2 - (sp1 + 1)));
+                path[sp2 - (sp1 + 1)] = 0;
+            }
+            int status = 404;
+            char loc[256] = "";
+            const uint8_t *body = NULL;
+            size_t blen = 0;
+            EnterCriticalSection(&srv->lock);
+            for (int i = 0; i < srv->nroutes; ++i) {
+                if (!strcmp(srv->routes[i].path, path)) {
+                    srv->routes[i].hits++;
+                    status = srv->routes[i].status;
+                    snprintf(loc, sizeof loc, "%s", srv->routes[i].location);
+                    body = srv->routes[i].body;
+                    blen = srv->routes[i].len;
+                    break;
+                }
+            }
+            LeaveCriticalSection(&srv->lock);
+            char hdr[1024];
+            int hl = loc[0]
+                ? snprintf(hdr, sizeof hdr, "HTTP/1.1 %d Found\r\nLocation: %s\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n",
+                           status, loc, blen)
+                : snprintf(hdr, sizeof hdr, "HTTP/1.1 %d %s\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n",
+                           status, status == 200 ? "OK" : "Not Found", blen);
+            if (hl > 0) send(cs, hdr, hl, 0);
+            for (size_t off = 0; off < blen;) {
+                const int chunk = (int)(blen - off > 32768u ? 32768u : blen - off);
+                const int sent = send(cs, (const char *)(body + off), chunk, 0);
+                if (sent <= 0) break;
+                off += (size_t)sent;
+            }
+        }
+        shutdown(cs, SD_SEND);
+        closesocket(cs);
+    }
+    return 0;
+}
+
+static int http_start(local_http *srv) {
+    WSADATA wsa;
+    struct sockaddr_in addr;
+    int alen = (int)sizeof addr;
+    memset(srv, 0, sizeof *srv);
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return 0;
+    InitializeCriticalSection(&srv->lock);
+    srv->lsock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (srv->lsock == INVALID_SOCKET) return 0;
+    memset(&addr, 0, sizeof addr);
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(srv->lsock, (struct sockaddr *)&addr, sizeof addr) != 0 || listen(srv->lsock, 8) != 0 ||
+        getsockname(srv->lsock, (struct sockaddr *)&addr, &alen) != 0) {
+        closesocket(srv->lsock);
+        return 0;
+    }
+    srv->port = ntohs(addr.sin_port);
+    srv->th = CreateThread(NULL, 0, http_thread, srv, 0, NULL);
+    return srv->th != NULL;
+}
+
+static void http_stop(local_http *srv) {
+    InterlockedExchange(&srv->stop, 1);
+    if (srv->th) { WaitForSingleObject(srv->th, 5000); CloseHandle(srv->th); }
+    if (srv->lsock && srv->lsock != INVALID_SOCKET) closesocket(srv->lsock);
+    DeleteCriticalSection(&srv->lock);
+    WSACleanup();
+}
+
+static void rm_tree_w(const wchar_t *dir) {
+    wchar_t pat[MAX_PATH], sub[MAX_PATH];
+    WIN32_FIND_DATAW fd;
+    HANDLE h;
+    if (GetFileAttributesW(dir) == INVALID_FILE_ATTRIBUTES) return;
+    swprintf(pat, MAX_PATH, L"%ls\\*", dir);
+    h = FindFirstFileW(pat, &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
+        swprintf(sub, MAX_PATH, L"%ls\\%ls", dir, fd.cFileName);
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) rm_tree_w(sub);
+        else { SetFileAttributesW(sub, FILE_ATTRIBUTE_NORMAL); DeleteFileW(sub); }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    RemoveDirectoryW(dir);
+}
+
+static int run_capture(const wchar_t *exe, const wchar_t *args, char *out, size_t cap, DWORD *code) {
+    SECURITY_ATTRIBUTES sa = {(DWORD)sizeof sa, NULL, TRUE};
+    HANDLE rpipe = NULL, wpipe = NULL, nul = NULL;
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    wchar_t cmd[4096];
+    size_t used = 0;
+    DWORD nr = 0;
+    if (out && cap) out[0] = 0;
+    if (!CreatePipe(&rpipe, &wpipe, &sa, 0)) return 0;
+    SetHandleInformation(rpipe, HANDLE_FLAG_INHERIT, 0);
+    nul = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
+    memset(&si, 0, sizeof si);
+    memset(&pi, 0, sizeof pi);
+    si.cb = sizeof si;
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = nul;
+    si.hStdOutput = wpipe;
+    si.hStdError = nul;
+    swprintf(cmd, ARRAYSIZE(cmd), L"\"%ls\" %ls", exe, args);
+    const BOOL ok = nul != INVALID_HANDLE_VALUE &&
+                    CreateProcessW(exe, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi);
+    CloseHandle(wpipe);
+    if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
+    if (!ok) { CloseHandle(rpipe); return 0; }
+    while (1) {
+        char sink[256];
+        DWORD avail = out && used + 1 < cap ? (DWORD)(cap - 1 - used) : (DWORD)sizeof sink;
+        if (!ReadFile(rpipe, out ? out + used : sink, avail, &nr, NULL) || !nr) break;
+        if (out && used + 1 < cap) {
+            used += nr;
+            if (used >= cap) used = cap - 1;
+        }
+    }
+    if (out && cap) out[used] = 0;
+    CloseHandle(rpipe);
+    WaitForSingleObject(pi.hProcess, 30000);
+    GetExitCodeProcess(pi.hProcess, code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return 1;
+}
+
+static int read_pe_ver(const wchar_t *exe, upd_version *v) {
+    DWORD ignored = 0, sz = GetFileVersionInfoSizeW(exe, &ignored);
+    void *blk = sz ? malloc(sz) : NULL, *fx = NULL;
+    UINT n = 0;
+    int ok = blk && GetFileVersionInfoW(exe, 0, sz, blk) && VerQueryValueW(blk, L"\\", &fx, &n) && n >= sizeof(VS_FIXEDFILEINFO);
+    if (ok) {
+        const VS_FIXEDFILEINFO *fi = (const VS_FIXEDFILEINFO *)fx;
+        v->part[0] = HIWORD(fi->dwFileVersionMS);
+        v->part[1] = LOWORD(fi->dwFileVersionMS);
+        v->part[2] = HIWORD(fi->dwFileVersionLS);
+    }
+    free(blk);
+    return ok;
+}
+
+static int file_sha256_bytes(const wchar_t *path, uint8_t **data_out, size_t *len_out, uint8_t sha[32]) {
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+    LARGE_INTEGER sz;
+    DWORD nr = 0;
+    uint8_t *buf;
+    BCRYPT_ALG_HANDLE alg = NULL;
+    BCRYPT_HASH_HANDLE hh = NULL;
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    if (!GetFileSizeEx(f, &sz) || sz.QuadPart <= 0 || sz.QuadPart > (16 << 20)) { CloseHandle(f); return 0; }
+    buf = (uint8_t *)malloc((size_t)sz.QuadPart);
+    const int ok = buf && ReadFile(f, buf, (DWORD)sz.QuadPart, &nr, NULL) && nr == (DWORD)sz.QuadPart &&
+                   BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, NULL, 0)) &&
+                   BCRYPT_SUCCESS(BCryptCreateHash(alg, &hh, NULL, 0, NULL, 0, 0)) &&
+                   BCRYPT_SUCCESS(BCryptHashData(hh, buf, nr, 0)) &&
+                   BCRYPT_SUCCESS(BCryptFinishHash(hh, sha, 32, 0));
+    if (hh) BCryptDestroyHash(hh);
+    if (alg) BCryptCloseAlgorithmProvider(alg, 0);
+    CloseHandle(f);
+    if (!ok) { free(buf); return 0; }
+    *data_out = buf;
+    *len_out = (size_t)nr;
+    return 1;
+}
+
+static int build_test_zip(const wchar_t *work, const wchar_t *host_exe, int bad_health, int with_ui,
+                          const wchar_t *zip_out, uint8_t **zip_bytes, size_t *zip_len, uint8_t zip_sha[32]) {
+    wchar_t src_root[MAX_PATH], pkg_dir[MAX_PATH], bin_dir[MAX_PATH], dst_host[MAX_PATH], dst_ui[MAX_PATH], pad[MAX_PATH], flag[MAX_PATH];
+    wchar_t sys[MAX_PATH], tar[MAX_PATH], args[3 * MAX_PATH];
+    DWORD code = 1;
+    swprintf(src_root, MAX_PATH, L"%ls\\pkg_src", work);
+    rm_tree_w(src_root);
+    swprintf(pkg_dir, MAX_PATH, L"%ls\\AshDesk-0.2.0-win64", src_root);
+    swprintf(bin_dir, MAX_PATH, L"%ls\\bin", pkg_dir);
+    CreateDirectoryW(src_root, NULL);
+    CreateDirectoryW(pkg_dir, NULL);
+    CreateDirectoryW(bin_dir, NULL);
+    swprintf(dst_host, MAX_PATH, L"%ls\\adrd_host.exe", bin_dir);
+    if (!CopyFileW(host_exe, dst_host, FALSE)) return 0;
+    if (with_ui) {
+        swprintf(dst_ui, MAX_PATH, L"%ls\\ashdesk.exe", bin_dir);
+        if (!CopyFileW(host_exe, dst_ui, FALSE)) return 0;
+    }
+    swprintf(pad, MAX_PATH, L"%ls\\pad.dat", bin_dir);
+    {
+        FILE *f = _wfopen(pad, L"wb");
+        static uint8_t zeros[220 * 1024];
+        for (size_t i = 0; i < sizeof zeros; ++i) zeros[i] = (uint8_t)(i & 0xFFu);
+        if (!f) return 0;
+        fwrite(zeros, 1, sizeof zeros, f);
+        fclose(f);
+    }
+    if (bad_health) {
+        swprintf(flag, MAX_PATH, L"%ls\\fail_health.flag", bin_dir);
+        write_file(flag, "fail");
+    }
+    DeleteFileW(zip_out);
+    GetSystemDirectoryW(sys, MAX_PATH);
+    swprintf(tar, MAX_PATH, L"%ls\\tar.exe", sys);
+    swprintf(args, ARRAYSIZE(args), L"-a -cf \"%ls\" -C \"%ls\" AshDesk-0.2.0-win64", zip_out, src_root);
+    if (!run_capture(tar, args, NULL, 0, &code) || code != 0) return 0;
+    return file_sha256_bytes(zip_out, zip_bytes, zip_len, zip_sha);
+}
+
+static void build_manifest_and_sig(const char *ver, const char *min_ver, const char *url, size_t size, const uint8_t sha[32],
+                                   char *man, size_t cap, size_t *man_len, uint8_t sig[64]) {
+    char hex[65];
+    for (int i = 0; i < 32; ++i) snprintf(hex + 2 * i, 3, "%02x", sha[i]);
+    if (min_ver)
+        *man_len = (size_t)snprintf(man, cap, "version=%s\nurl=%s\nsize=%zu\nsha256=%s\nmin_version=%s\n",
+                                    ver, url, size, hex, min_ver);
+    else
+        *man_len = (size_t)snprintf(man, cap, "version=%s\nurl=%s\nsize=%zu\nsha256=%s\n", ver, url, size, hex);
+    CHECK(sign(man, *man_len, sig));
+}
+
+static void test_updater_processes(const wchar_t *prod_upd, const wchar_t *test_upd, const wchar_t *host_v1, const wchar_t *host_v2) {
+    local_http srv;
+    wchar_t work[MAX_PATH], app[MAX_PATH], app_bin[MAX_PATH], app_host[MAX_PATH], ui_only[MAX_PATH], ui_bin[MAX_PATH], ui_exe[MAX_PATH];
+    wchar_t stage_dir[MAX_PATH], stage_bad[MAX_PATH], stage_zip[MAX_PATH], stage_part[MAX_PATH], log_file[MAX_PATH];
+    wchar_t zip_good_p[MAX_PATH], zip_bad_p[MAX_PATH], args[2048];
+    uint8_t *zip_good = NULL, *zip_bad = NULL, sha_good[32], sha_bad[32], sig[64], bad_sig[64];
+    size_t len_good = 0, len_bad = 0, mlen = 0;
+    char man[1024], pkg_url[256], redir_url[256], out[8192];
+    upd_version v = {{0, 0, 0}};
+    DWORD code = 99;
+
+    CHECK(http_start(&srv));
+    swprintf(work, MAX_PATH, L"test_upd_work_%lu", GetCurrentProcessId());
+    rm_tree_w(work);
+    CreateDirectoryW(work, NULL);
+
+    swprintf(app, MAX_PATH, L"%ls\\app", work);
+    swprintf(app_bin, MAX_PATH, L"%ls\\bin", app);
+    swprintf(app_host, MAX_PATH, L"%ls\\adrd_host.exe", app_bin);
+    CreateDirectoryW(app, NULL);
+    CreateDirectoryW(app_bin, NULL);
+    CHECK(CopyFileW(host_v1, app_host, FALSE));
+
+    swprintf(ui_only, MAX_PATH, L"%ls\\uionly", work);
+    swprintf(ui_bin, MAX_PATH, L"%ls\\bin", ui_only);
+    swprintf(ui_exe, MAX_PATH, L"%ls\\ashdesk.exe", ui_bin);
+    CreateDirectoryW(ui_only, NULL);
+    CreateDirectoryW(ui_bin, NULL);
+    CHECK(CopyFileW(host_v1, ui_exe, FALSE));
+
+    swprintf(zip_good_p, MAX_PATH, L"%ls\\good.zip", work);
+    swprintf(zip_bad_p, MAX_PATH, L"%ls\\bad.zip", work);
+    CHECK(build_test_zip(work, host_v2, 0, 1, zip_good_p, &zip_good, &len_good, sha_good));
+    CHECK(build_test_zip(work, host_v2, 1, 0, zip_bad_p, &zip_bad, &len_bad, sha_bad));
+
+    snprintf(pkg_url, sizeof pkg_url, "http://127.0.0.1:%u/pkg.zip", (unsigned)srv.port);
+    snprintf(redir_url, sizeof redir_url, "http://127.0.0.1:%u/redir.zip", (unsigned)srv.port);
+    swprintf(log_file, MAX_PATH, L"%ls\\upd.log", work);
+
+    /* 1. 正式公钥版 ashdesk_update.exe：拒收非回环明文 HTTP、拒收测试私钥签的清单（exit 3）、拒收 302 重定向（exit 1） */
+    build_manifest_and_sig("0.2.0", NULL, pkg_url, len_good, sha_good, man, sizeof man, &mlen, sig);
+    http_set_route(&srv, "/manifest.json", 200, NULL, man, mlen);
+    http_set_route(&srv, "/manifest.json.sig", 200, NULL, sig, 64);
+    http_set_route(&srv, "/redir.json", 302, "http://192.168.1.5/manifest.json", "", 0);
+    swprintf(args, ARRAYSIZE(args), L"check --manifest http://192.168.1.5/manifest.json --install-dir \"%ls\" --log \"%ls\"", app, log_file);
+    CHECK(run_capture(prod_upd, args, out, sizeof out, &code) && code == 1);
+    swprintf(args, ARRAYSIZE(args), L"check --manifest http://127.0.0.1:%u/manifest.json --install-dir \"%ls\" --log \"%ls\"",
+             (unsigned)srv.port, app, log_file);
+    CHECK(run_capture(prod_upd, args, out, sizeof out, &code) && code == 3);
+    swprintf(args, ARRAYSIZE(args), L"check --manifest http://127.0.0.1:%u/redir.json --install-dir \"%ls\" --log \"%ls\"",
+             (unsigned)srv.port, app, log_file);
+    CHECK(run_capture(prod_upd, args, out, sizeof out, &code) && code == 1);
+
+    /* 2. check：available / latest / downgrade latest / unsupported min_version / bad sig (exit 3) / ashdesk.exe 版本回退 */
+    swprintf(args, ARRAYSIZE(args), L"check --manifest http://127.0.0.1:%u/manifest.json --install-dir \"%ls\" --log \"%ls\"",
+             (unsigned)srv.port, app, log_file);
+    CHECK(run_capture(test_upd, args, out, sizeof out, &code) && code == 0 && !strcmp(out, "available 0.2.0 0.1.0\n"));
+
+    swprintf(args, ARRAYSIZE(args), L"check --manifest http://127.0.0.1:%u/manifest.json --install-dir \"%ls\" --log \"%ls\"",
+             (unsigned)srv.port, ui_only, log_file);
+    CHECK(run_capture(test_upd, args, out, sizeof out, &code) && code == 0 && !strcmp(out, "available 0.2.0 0.1.0\n"));
+
+    build_manifest_and_sig("0.1.0", NULL, pkg_url, len_good, sha_good, man, sizeof man, &mlen, sig);
+    http_set_route(&srv, "/manifest.json", 200, NULL, man, mlen);
+    http_set_route(&srv, "/manifest.json.sig", 200, NULL, sig, 64);
+    swprintf(args, ARRAYSIZE(args), L"check --manifest http://127.0.0.1:%u/manifest.json --install-dir \"%ls\" --log \"%ls\"",
+             (unsigned)srv.port, app, log_file);
+    CHECK(run_capture(test_upd, args, out, sizeof out, &code) && code == 0 && !strcmp(out, "latest 0.1.0\n"));
+
+    build_manifest_and_sig("0.0.9", NULL, pkg_url, len_good, sha_good, man, sizeof man, &mlen, sig);
+    http_set_route(&srv, "/manifest.json", 200, NULL, man, mlen);
+    http_set_route(&srv, "/manifest.json.sig", 200, NULL, sig, 64);
+    CHECK(run_capture(test_upd, args, out, sizeof out, &code) && code == 0 && !strcmp(out, "latest 0.1.0\n"));
+
+    build_manifest_and_sig("0.3.0", "0.2.0", pkg_url, len_good, sha_good, man, sizeof man, &mlen, sig);
+    http_set_route(&srv, "/manifest.json", 200, NULL, man, mlen);
+    http_set_route(&srv, "/manifest.json.sig", 200, NULL, sig, 64);
+    CHECK(run_capture(test_upd, args, out, sizeof out, &code) && code == 0 && !strcmp(out, "unsupported 0.3.0 0.1.0 0.2.0\n"));
+
+    memcpy(bad_sig, sig, 64);
+    bad_sig[0] ^= 1;
+    http_set_route(&srv, "/manifest.json.sig", 200, NULL, bad_sig, 64);
+    CHECK(run_capture(test_upd, args, out, sizeof out, &code) && code == 3);
+
+    /* 3. stage：递增进度 + 缓存命中 + 篡改 ZIP 删包返回 3 + 302 重定向拒绝返回 1 */
+    build_manifest_and_sig("0.2.0", NULL, pkg_url, len_good, sha_good, man, sizeof man, &mlen, sig);
+    http_set_route(&srv, "/manifest.json", 200, NULL, man, mlen);
+    http_set_route(&srv, "/manifest.json.sig", 200, NULL, sig, 64);
+    http_set_route(&srv, "/pkg.zip", 200, NULL, zip_good, len_good);
+    swprintf(stage_dir, MAX_PATH, L"%ls\\stage", work);
+    swprintf(args, ARRAYSIZE(args), L"stage --manifest http://127.0.0.1:%u/manifest.json --out-dir \"%ls\" --install-dir \"%ls\" --log \"%ls\"",
+             (unsigned)srv.port, stage_dir, app, log_file);
+    CHECK(run_capture(test_upd, args, out, sizeof out, &code) && code == 0);
+    CHECK(strstr(out, "progress 0 ") != NULL && strstr(out, "progress 100 ") != NULL && strstr(out, "staged 0.2.0\n") != NULL);
+    CHECK(http_route_hits(&srv, "/pkg.zip") == 1);
+    {
+        int prev_pct = -1, mono = 1;
+        for (const char *line = out; line && *line;) {
+            const char *nl = strchr(line, '\n');
+            if (!strncmp(line, "progress ", 9)) {
+                int pct = atoi(line + 9);
+                if (pct < prev_pct || pct > 100) mono = 0;
+                prev_pct = pct;
+            }
+            line = nl ? nl + 1 : NULL;
+        }
+        CHECK(mono && prev_pct == 100);
+    }
+
+    /* 二次 stage 命中缓存：不再向 HTTP 拉 pkg.zip */
+    CHECK(run_capture(test_upd, args, out, sizeof out, &code) && code == 0 && strstr(out, "staged 0.2.0\n") != NULL);
+    CHECK(http_route_hits(&srv, "/pkg.zip") == 1);
+
+    /* stage 收到 1 字节篡改 ZIP：返回 3 且 STAGE_DIR 不留坏包 */
+    {
+        uint8_t *corrupt = (uint8_t *)malloc(len_good);
+        CHECK(corrupt != NULL);
+        if (corrupt) {
+            memcpy(corrupt, zip_good, len_good);
+            corrupt[len_good / 2] ^= 1;
+            http_set_route(&srv, "/pkg.zip", 200, NULL, corrupt, len_good);
+            swprintf(stage_bad, MAX_PATH, L"%ls\\stage_bad", work);
+            swprintf(args, ARRAYSIZE(args), L"stage --manifest http://127.0.0.1:%u/manifest.json --out-dir \"%ls\" --install-dir \"%ls\" --log \"%ls\"",
+                     (unsigned)srv.port, stage_bad, app, log_file);
+            CHECK(run_capture(test_upd, args, out, sizeof out, &code) && code == 3);
+            swprintf(stage_zip, MAX_PATH, L"%ls\\package.zip", stage_bad);
+            swprintf(stage_part, MAX_PATH, L"%ls\\package.zip.part", stage_bad);
+            CHECK(GetFileAttributesW(stage_zip) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW(stage_part) == INVALID_FILE_ATTRIBUTES);
+            free(corrupt);
+        }
+    }
+
+    /* stage 遇到非回环重定向 302：直接拒收（exit 1） */
+    build_manifest_and_sig("0.2.0", NULL, redir_url, len_good, sha_good, man, sizeof man, &mlen, sig);
+    http_set_route(&srv, "/manifest.json", 200, NULL, man, mlen);
+    http_set_route(&srv, "/manifest.json.sig", 200, NULL, sig, 64);
+    http_set_route(&srv, "/redir.zip", 302, "http://192.168.1.5/evil.zip", "", 0);
+    swprintf(args, ARRAYSIZE(args), L"stage --manifest http://127.0.0.1:%u/manifest.json --out-dir \"%ls\" --install-dir \"%ls\" --log \"%ls\"",
+             (unsigned)srv.port, stage_bad, app, log_file);
+    CHECK(run_capture(test_upd, args, out, sizeof out, &code) && code == 1);
+
+    /* 4. 防 TOCTOU：篡改 stage_dir\package.zip 1 字节后 apply --staged 返回 3 且原 app 仍为 0.1.0 */
+    swprintf(stage_zip, MAX_PATH, L"%ls\\package.zip", stage_dir);
+    {
+        HANDLE f = CreateFileW(stage_zip, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+        uint8_t b0 = 0;
+        DWORD n = 0;
+        CHECK(f != INVALID_HANDLE_VALUE && ReadFile(f, &b0, 1, &n, NULL) && n == 1);
+        b0 ^= 1;
+        SetFilePointer(f, 0, NULL, FILE_BEGIN);
+        CHECK(WriteFile(f, &b0, 1, &n, NULL) && n == 1);
+        CloseHandle(f);
+    }
+    swprintf(args, ARRAYSIZE(args), L"apply --staged \"%ls\" --install-dir \"%ls\" --service AshDeskUpdTestNoSvc --log \"%ls\"", stage_dir, app, log_file);
+    CHECK(run_capture(test_upd, args, out, sizeof out, &code) && code == 3);
+    CHECK(read_pe_ver(app_host, &v) && v.part[0] == 0 && v.part[1] == 1 && v.part[2] == 0);
+
+    /* 恢复合法暂存包 */
+    build_manifest_and_sig("0.2.0", NULL, pkg_url, len_good, sha_good, man, sizeof man, &mlen, sig);
+    http_set_route(&srv, "/manifest.json", 200, NULL, man, mlen);
+    http_set_route(&srv, "/manifest.json.sig", 200, NULL, sig, 64);
+    http_set_route(&srv, "/pkg.zip", 200, NULL, zip_good, len_good);
+    DeleteFileW(stage_zip);
+    swprintf(args, ARRAYSIZE(args), L"stage --manifest http://127.0.0.1:%u/manifest.json --out-dir \"%ls\" --install-dir \"%ls\" --log \"%ls\"",
+             (unsigned)srv.port, stage_dir, app, log_file);
+    CHECK(run_capture(test_upd, args, out, sizeof out, &code) && code == 0);
+
+    /* 5. 非服务进程在安装目录运行：不带 --wait-pid 拒绝升级（exit 1）；带 --wait-pid 等退出后升到 0.2.0，并支持 --relaunch */
+    {
+        STARTUPINFOW si;
+        PROCESS_INFORMATION pi;
+        wchar_t sleep_cmd[MAX_PATH + 32];
+        memset(&si, 0, sizeof si);
+        memset(&pi, 0, sizeof pi);
+        si.cb = sizeof si;
+        swprintf(sleep_cmd, ARRAYSIZE(sleep_cmd), L"\"%ls\" --sleep-ms 600", app_host);
+        CHECK(CreateProcessW(app_host, sleep_cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi));
+        swprintf(args, ARRAYSIZE(args), L"apply --staged \"%ls\" --install-dir \"%ls\" --service AshDeskUpdTestNoSvc --log \"%ls\"", stage_dir, app, log_file);
+        CHECK(run_capture(test_upd, args, out, sizeof out, &code) && code == 1);
+        WaitForSingleObject(pi.hProcess, 5000);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+
+        memset(&si, 0, sizeof si);
+        memset(&pi, 0, sizeof pi);
+        si.cb = sizeof si;
+        swprintf(sleep_cmd, ARRAYSIZE(sleep_cmd), L"\"%ls\" --sleep-ms 600", app_host);
+        CHECK(CreateProcessW(app_host, sleep_cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi));
+        swprintf(args, ARRAYSIZE(args), L"apply --staged \"%ls\" --install-dir \"%ls\" --wait-pid %lu --relaunch --service AshDeskUpdTestNoSvc --log \"%ls\"",
+                 stage_dir, app, (unsigned long)pi.dwProcessId, log_file);
+        CHECK(run_capture(test_upd, args, out, sizeof out, &code) && code == 0);
+        WaitForSingleObject(pi.hProcess, 5000);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        CHECK(read_pe_ver(app_host, &v) && v.part[0] == 0 && v.part[1] == 2 && v.part[2] == 0);
+        {
+            wchar_t old_host[MAX_PATH];
+            swprintf(old_host, MAX_PATH, L"%ls.old\\bin\\adrd_host.exe", app);
+            CHECK(read_pe_ver(old_host, &v) && v.part[0] == 0 && v.part[1] == 1 && v.part[2] == 0);
+        }
+    }
+
+    /* 6. rollback 换回 0.1.0，再用自检失败包测 apply 自动回滚回 0.1.0 */
+    swprintf(args, ARRAYSIZE(args), L"rollback --install-dir \"%ls\" --service AshDeskUpdTestNoSvc --log \"%ls\"", app, log_file);
+    CHECK(run_capture(test_upd, args, out, sizeof out, &code) && code == 0);
+    CHECK(read_pe_ver(app_host, &v) && v.part[0] == 0 && v.part[1] == 1 && v.part[2] == 0);
+
+    build_manifest_and_sig("0.2.0", NULL, pkg_url, len_bad, sha_bad, man, sizeof man, &mlen, sig);
+    http_set_route(&srv, "/manifest.json", 200, NULL, man, mlen);
+    http_set_route(&srv, "/manifest.json.sig", 200, NULL, sig, 64);
+    http_set_route(&srv, "/pkg.zip", 200, NULL, zip_bad, len_bad);
+    swprintf(args, ARRAYSIZE(args), L"apply --manifest http://127.0.0.1:%u/manifest.json --install-dir \"%ls\" --service AshDeskUpdTestNoSvc --log \"%ls\"",
+             (unsigned)srv.port, app, log_file);
+    CHECK(run_capture(test_upd, args, out, sizeof out, &code) && code == 1);
+    CHECK(read_pe_ver(app_host, &v) && v.part[0] == 0 && v.part[1] == 1 && v.part[2] == 0);
+
+    free(zip_good);
+    free(zip_bad);
+    rm_tree_w(work);
+    http_stop(&srv);
+}
+
 int main(void) {
+    int argc = 0;
+    wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    wchar_t p1[MAX_PATH], p2[MAX_PATH], p3[MAX_PATH], p4[MAX_PATH];
+    const wchar_t *prod_upd = NULL, *test_upd = NULL, *host_v1 = NULL, *host_v2 = NULL;
+    if (argv && argc >= 5) {
+        prod_upd = argv[1];
+        test_upd = argv[2];
+        host_v1 = argv[3];
+        host_v2 = argv[4];
+    } else {
+        wchar_t self[MAX_PATH], *sl;
+        DWORD n = GetModuleFileNameW(NULL, self, MAX_PATH);
+        if (n && n < MAX_PATH && (sl = wcsrchr(self, L'\\')) != NULL) {
+            *sl = 0;
+            swprintf(p1, MAX_PATH, L"%ls\\ashdesk_update.exe", self);
+            swprintf(p2, MAX_PATH, L"%ls\\ashdesk_update_test.exe", self);
+            swprintf(p3, MAX_PATH, L"%ls\\test_upd_host_v1.exe", self);
+            swprintf(p4, MAX_PATH, L"%ls\\test_upd_host_v2.exe", self);
+            prod_upd = p1;
+            test_upd = p2;
+            host_v1 = p3;
+            host_v2 = p4;
+        }
+    }
     test_manifest();
     test_versions();
     test_signature();
     test_package();
     test_pubkey_header();
+    test_url_policy();
+    CHECK(prod_upd && test_upd && host_v1 && host_v2);
+    if (prod_upd && test_upd && host_v1 && host_v2) test_updater_processes(prod_upd, test_upd, host_v1, host_v2);
+    if (argv) LocalFree(argv);
     printf("test_update: checks=%d failures=%d\n", g_checks, g_fail);
     return g_fail != 0;
 }
