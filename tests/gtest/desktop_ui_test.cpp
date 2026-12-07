@@ -8558,7 +8558,7 @@ TEST(DesktopTrustedDevices, PairedRowDisplaysStatesAndTrustPeriodDialogRenewsExp
     // 运行中主机走控制管道下发 device-trust
     control<QPushButton>(window, "startHost")->click();
     auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
-    ASSERT_TRUE(waitUntil([&] { return host->busy() && ashdesk::MainWindowTestAccess::hostLogText(window).contains("@ui phase=listening"); }));
+    ASSERT_TRUE(waitUntil([&] { return host->busy() && control<QPushButton>(window, "copyNumber")->text() == QStringLiteral("123 456 789"); }));
     control<QPushButton>(window, "trustPeriod-00112233")->click();
     EXPECT_TRUE(skipSwitch->isChecked());
     combo->setCurrentIndex(0);
