@@ -465,6 +465,15 @@ int run(int argc, char **argv) {
         printLines("lan.txt", "@ui ");
         return 0;
     }
+    if (has(argc, argv, "--lan-list")) {
+        std::error_code ignored;
+        const char *source = std::filesystem::exists("lan-list.txt", ignored) ? "lan-list.txt" : "lan.txt";
+        if (has(argc, argv, "--ui-control")) {
+            printLines(source, "@ui ");
+            return 0;
+        }
+        return print(source);
+    }
     if (has(argc, argv, "--host") && has(argc, argv, "--pair")) {
         std::string pairCode = valueOf(argc, argv, "--pair");
         if (pairCode == "-") {

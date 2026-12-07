@@ -27,6 +27,7 @@
 #include <QFocusEvent>
 #include <QFontDatabase>
 #include <QGraphicsDropShadowEffect>
+#include <QHideEvent>
 #include <QHostInfo>
 #include <QKeyEvent>
 #include <QLabel>
@@ -637,7 +638,7 @@ QPushButton#updatePill[tone=wait] { background: @warnNote; color: @warnText; bor
 QPushButton#updatePill[tone=err] { background: @dangerSoft; color: @dangerText; border-color: @dangerLine; }
 QProgressBar#updatePillProgress { background: transparent; border: 0; border-radius: 2px; max-height: 3px; min-height: 3px; }
 QProgressBar#updatePillProgress::chunk { background: @accent; border-radius: 2px; }
-QLabel#updateToastText { font-size: 13px; font-weight: 600; }
+QLabel#updateToastText, QLabel#lanToastText { font-size: 13px; font-weight: 600; }
 QPushButton#updateToastClose { background: transparent; border: 0; border-radius: 8px; padding: 0; min-width: 26px; max-width: 26px; min-height: 26px; max-height: 26px; }
 QPushButton#updateToastClose:hover { background: @hover; }
 QLabel#aboutCheckNote[tone=err] { color: @dangerText; }
@@ -699,7 +700,8 @@ QScrollArea#deviceCollectionScroll, QScrollArea#deviceCollectionScroll > QWidget
 QScrollArea#manageGroupsScroll, QScrollArea#manageGroupsScroll > QWidget, QScrollArea#manageGroupsScroll > QWidget > QWidget { background: transparent; border: 0; }
 QFrame[role=dlRow], QFrame[role=dvRow] { border-radius: 10px; }
 QFrame[role=dlRow]:hover, QFrame[role=dvRow]:hover { background: @hover; }
-QPushButton[role=star], QPushButton[role=addLan] { background: transparent; border: 0; border-radius: 8px; padding: 0; min-height: 28px; }
+QPushButton[role=star] { background: transparent; border: 0; border-radius: 8px; padding: 0; min-height: 28px; }
+QPushButton[role=addLan] { background: transparent; border: 0; border-radius: 8px; padding: 0; min-width: 32px; max-width: 32px; min-height: 32px; max-height: 32px; }
 QPushButton[role=star]:hover, QPushButton[role=addLan]:hover { background: @hover; }
 QPushButton[role=groupSelect] { min-height: 32px; padding: 0 12px; border-radius: 10px; }
 QPushButton[role=menuitemradio] { background: transparent; border: 0; border-radius: 8px; padding: 6px 10px; text-align: left; font-weight: 500; }
@@ -978,6 +980,35 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     updateToastTimer_.setSingleShot(true);
     updateToastTimer_.setInterval(8000);
     connect(&updateToastTimer_, &QTimer::timeout, this, &MainWindow::hidePostUpdateToast);
+
+    lanToast_ = new GlassPanel(GlassRole::Popup, 16, surface_);
+    lanToast_->setObjectName("lanToast");
+    lanToast_->installEventFilter(this);
+    lanToast_->hide();
+    {
+        auto *lanToastLayout = new QHBoxLayout(lanToast_);
+        lanToastLayout->setContentsMargins(14, 10, 10, 10);
+        lanToastLayout->setSpacing(10);
+        lanToastIcon_ = new IconView(18);
+        lanToastText_ = label({}, "lanToastText");
+        lanToastDismiss_ = button(tr("知道了"), "lanToastDismiss");
+        lanToastLayout->addWidget(lanToastIcon_, 0, Qt::AlignVCenter);
+        lanToastLayout->addWidget(lanToastText_, 1);
+        lanToastLayout->addWidget(lanToastDismiss_);
+        connect(lanToastDismiss_, &QPushButton::clicked, this, &MainWindow::hideLanToast);
+    }
+    lanToastTimer_.setSingleShot(true);
+    lanToastTimer_.setInterval(4000);
+    connect(&lanToastTimer_, &QTimer::timeout, this, &MainWindow::hideLanToast);
+
+    lanDiscovery_.configure(coreProgram(false), options_.port);
+    lanDiscovery_.setLocalIdentity(hostNumber_, options_.port);
+    connect(&lanDiscovery_, &LanDiscoveryController::devicesChanged, this, [this] {
+        if (devTab_ == 3) refreshDeviceViews();
+    });
+    connect(&lanDiscovery_, &LanDiscoveryController::scanningChanged, this, [this] {
+        if (devTab_ == 3) refreshDeviceViews();
+    });
 
     updateController_.configure(updaterProgram(), QDir(dataDirectory_).filePath(QStringLiteral("updates")),
                                 effectiveInstallDirectory(), serviceName_);
@@ -1370,10 +1401,12 @@ QWidget *MainWindow::buildDevices() {
     connect(devTabGroup_, &QButtonGroup::idToggled, this, [this](int id, bool checked) {
         if (!checked || devTab_ == id) return;
         devTab_ = id;
+        groupFilterBtn_->setVisible(devTab_ != 3);
         groupFilterBtn_->setEnabled(devTab_ != 3);
         if (devTab_ == 2 && (QFileInfo(coreProgram(true)).isExecutable() || host_.attached())) {
             refreshPaired();
         }
+        updateLanDiscoveryState();
         refreshDeviceViews();
     });
     connect(groupFilterBtn_, &QPushButton::clicked, this, [this] {
@@ -1392,8 +1425,29 @@ QWidget *MainWindow::buildDevices() {
     connect(devViewGroup_, &QButtonGroup::idToggled, this, [this](int id, bool checked) {
         if (checked) setDeviceViewMode(id);
     });
-    connect(devicesView_, &DeviceCollectionView::connectRequested, this,
-            [this](const QString &key) { connectToRecordKey(key, false); });
+    connect(devicesView_, &DeviceCollectionView::connectRequested, this, [this](const QString &key) {
+        if (devTab_ == 3) {
+            if (const LanDevice *lan = findLanDeviceByKey(key)) {
+                if (lan->closed) return;
+                if (client_.busy() && !canReplaceEndedClient()) return;
+                address_->setText(lan->endpointAddress());
+                sessionViewOnly_ = options_.viewOnly;
+                connectDirect({lan->ip, lan->port}, {});
+                return;
+            }
+        }
+        connectToRecordKey(key, false);
+    });
+    connect(devicesView_, &DeviceCollectionView::lanAddRequested, this, [this](const QString &key) {
+        const LanDevice *lan = findLanDeviceByKey(key);
+        if (!lan) return;
+        const QString addedKey =
+            deviceBook_.addFromLan(lan->code, lan->endpointAddress(), lan->displayName(), options_.port);
+        if (addedKey.isEmpty()) return;
+        deviceBook_.save(settings_);
+        refreshDeviceViews();
+        showLanToast(tr("「%1」已加入列表").arg(lan->displayName()));
+    });
     connect(devicesView_, &DeviceCollectionView::favoriteToggled, this, [this](const QString &key, bool favorite) {
         deviceBook_.setFavorite(key, favorite);
         deviceBook_.save(settings_);
@@ -1723,6 +1777,7 @@ QWidget *MainWindow::buildAdvancedSettings() {
     connect(whitelistToggle_, &QCheckBox::toggled, this, [this](bool on) {
         options_.whitelistOn = on;
         options_.save(settings_);
+    updateLanDiscoveryState();
         whitelistSection_->setVisible(on);
         updateWhitelistState();
         if (host_.busy()) {
@@ -2189,6 +2244,7 @@ void MainWindow::restoreFromTray() {
     show();
     raise();
     activateWindow();
+    updateLanDiscoveryState();
 }
 
 void MainWindow::bindSettings() {
@@ -2894,6 +2950,7 @@ void MainWindow::revalidateWhitelist(bool syncHost) {
     if (options_.whitelist != validRules) {
         options_.whitelist = validRules;
         options_.save(settings_);
+    updateLanDiscoveryState();
         if (syncHost && host_.busy()) {
             syncWhitelistToHost();
         }
@@ -2945,6 +3002,7 @@ void MainWindow::applyQueriedWhitelist(bool on, const QStringList &rules) {
     options_.whitelistOn = on;
     options_.whitelist = validRules;
     options_.save(settings_);
+    updateLanDiscoveryState();
     {
         const QSignalBlocker blocker(whitelistToggle_);
         whitelistToggle_->setChecked(on);
@@ -3018,6 +3076,7 @@ void MainWindow::saveOptions() {
     if (autoCheckUpdateToggle_) options_.autoCheckUpdate = autoCheckUpdateToggle_->isChecked();
     if (autoAfterSessionToggle_) options_.autoUpdateAfterSession = autoAfterSessionToggle_->isChecked();
     options_.save(settings_);
+    updateLanDiscoveryState();
     if (netdiagCompleted_ && !netdiagRunning_ && currentNetdiagInputs() != lastNetdiagInputs_) {
         netdiagNote_->setText(tr("网络或传输设置已更改，请重新诊断"));
     }
@@ -3258,6 +3317,7 @@ void MainWindow::applyTheme() {
     }
     if (updateToastIcon_) updateToastIcon_->setIcon(lineIcon("check", goodText));
     if (updateToastClose_) updateToastClose_->setIcon(lineIcon("close", muted, text));
+    if (lanToastIcon_) lanToastIcon_->setIcon(lineIcon("check", goodText));
     if (updateConflictIcon_) updateConflictIcon_->setIcon(warnIcon_);
     if (updateVerifyIcon_) updateVerifyIcon_->setIcon(errorIcon_);
     serviceInstallInfoIcon_->setIcon(infoIcon_);
@@ -3315,6 +3375,7 @@ void MainWindow::showPage(int index) {
             requestIncomingHistory(0);
         }
     }
+    updateLanDiscoveryState();
 }
 
 void MainWindow::openBasicSection(BasicSection section) {
@@ -3330,6 +3391,12 @@ void MainWindow::openAdvancedSection(AdvancedSection section) {
 void MainWindow::showEvent(QShowEvent *event) {
     QMainWindow::showEvent(event);
     applyResponsiveLayout();
+    updateLanDiscoveryState();
+}
+
+void MainWindow::hideEvent(QHideEvent *event) {
+    QMainWindow::hideEvent(event);
+    updateLanDiscoveryState();
 }
 
 void MainWindow::resizeEvent(QResizeEvent *event) {
@@ -3408,7 +3475,10 @@ void MainWindow::clampModalSheets() {
 void MainWindow::changeEvent(QEvent *event) {
     QMainWindow::changeEvent(event);
     // 最小化、还原只告诉窗口自己。侧栏状态收到的显示事件可能赶在还原之前，那时窗口还算最小化，它的脉冲就不会再动了
-    if (event->type() == QEvent::WindowStateChange) railStatus_->syncAnimation();
+    if (event->type() == QEvent::WindowStateChange) {
+        railStatus_->syncAnimation();
+        updateLanDiscoveryState();
+    }
 }
 
 void MainWindow::keyPressEvent(QKeyEvent *event) {
@@ -3485,6 +3555,17 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
         } else if ((event->type() == QEvent::Leave || event->type() == QEvent::FocusOut) && !updateToast_->isHidden() &&
                    !updateToastTimer_.isActive()) {
             updateToastTimer_.start(qMax(1000, updateToastRemainingMs_));
+        }
+        return QMainWindow::eventFilter(watched, event);
+    }
+    if (watched && watched == lanToast_) {
+        if ((event->type() == QEvent::Enter || event->type() == QEvent::FocusIn) && lanToastTimer_.isActive()) {
+            const int rem = lanToastTimer_.remainingTime();
+            if (rem > 0) lanToastRemainingMs_ = rem;
+            lanToastTimer_.stop();
+        } else if ((event->type() == QEvent::Leave || event->type() == QEvent::FocusOut) && !lanToast_->isHidden() &&
+                   !lanToastTimer_.isActive()) {
+            lanToastTimer_.start(qMax(1000, lanToastRemainingMs_));
         }
         return QMainWindow::eventFilter(watched, event);
     }
@@ -3793,6 +3874,7 @@ void MainWindow::launchClient(const QStringList &arguments) {
         message(client_.status());
         return;
     }
+    updateLanDiscoveryState();
     const qsizetype forwardIndex = arguments.indexOf(QLatin1String("--forward"));
     if (forwardIndex >= 0 && forwardIndex + 1 < arguments.size()) {
         for (const ForwardRule &rule : splitForwardRules(arguments[forwardIndex + 1])) {
@@ -5377,12 +5459,14 @@ void MainWindow::clientMessage(const CoreMessage &message) {
             else if (mode == QLatin1String("off")) options_.grabKeys = 2;
             else if (mode == QLatin1String("fullscreen")) options_.grabKeys = 0;
             options_.save(settings_);
+    updateLanDiscoveryState();
         }
         if (message.values.contains("swap_ctrl_cmd") && !activePeerKey_.isEmpty()) {
             const QString val = message.value("swap_ctrl_cmd");
             if (val == QLatin1String("on") || val == QLatin1String("off")) {
                 options_.setSwapCtrlCmdForPeer(activePeerKey_, val == QLatin1String("on"));
                 options_.save(settings_);
+    updateLanDiscoveryState();
             }
         }
         if (message.values.contains("kbd_mode")) {
@@ -5395,6 +5479,7 @@ void MainWindow::clientMessage(const CoreMessage &message) {
                 options_.localIme = true;
             }
             options_.save(settings_);
+    updateLanDiscoveryState();
         }
         if (message.values.contains("local_ime")) {
             const QString val = message.value("local_ime");
@@ -5406,6 +5491,7 @@ void MainWindow::clientMessage(const CoreMessage &message) {
                 options_.kbdMode = 0;
             }
             options_.save(settings_);
+    updateLanDiscoveryState();
         }
         return;
     }
@@ -5529,6 +5615,7 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         showPairing(message);
     } else if (message.topic == "number") {
         hostNumber_ = message.value("id");
+        lanDiscovery_.setLocalIdentity(hostNumber_, options_.port);
         const QString online = message.value("online");
         const bool offline = online == "0";
         if (offline && hostOnline_ != false) {
@@ -5546,6 +5633,7 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         serviceAgent_ = message.value("agent");
         clearHostSession();
         hostNumber_.clear();
+        lanDiscovery_.setLocalIdentity(hostNumber_, options_.port);
         hostPassword_.clear();
         hostOnline_.reset();
         hostFixed_.reset();
@@ -6222,6 +6310,7 @@ void MainWindow::hostFinished() {
     hostBusyKeys_.clear();
     refreshShortcutsUi();
     hostNumber_.clear();
+    lanDiscovery_.setLocalIdentity(hostNumber_, options_.port);
     hostPassword_.clear();
     hostOnline_.reset();
     hostFixed_.reset();
@@ -7527,6 +7616,22 @@ void MainWindow::hidePostUpdateToast() {
     if (updateToast_) updateToast_->hide();
 }
 
+void MainWindow::showLanToast(const QString &text) {
+    if (!lanToast_) return;
+    lanToastText_->setText(text);
+    lanToast_->setAccessibleName(text);
+    lanToastRemainingMs_ = 4000;
+    lanToast_->show();
+    lanToast_->raise();
+    repositionFloatingUpdateWidgets();
+    lanToastTimer_.start(lanToastRemainingMs_);
+}
+
+void MainWindow::hideLanToast() {
+    lanToastTimer_.stop();
+    if (lanToast_) lanToast_->hide();
+}
+
 void MainWindow::repositionFloatingUpdateWidgets() {
     if (!surface_) return;
     const QSize sz = surface_->size().isEmpty() ? size() : surface_->size();
@@ -7546,6 +7651,14 @@ void MainWindow::repositionFloatingUpdateWidgets() {
         const int th = qMax(38, updateToast_->sizeHint().height());
         updateToast_->setGeometry((sz.width() - tw) / 2, qMax(12, sz.height() - th - 16), tw, th);
         updateToast_->raise();
+    }
+    if (lanToast_ && lanToast_->isVisible()) {
+        lanToast_->adjustSize();
+        const int tw = qMin(qMax(240, sz.width() - 32), qMax(260, lanToast_->sizeHint().width()));
+        const int th = qMax(38, lanToast_->sizeHint().height());
+        const int bottomOffset = (updateToast_ && updateToast_->isVisible()) ? (updateToast_->height() + 24) : 16;
+        lanToast_->setGeometry((sz.width() - tw) / 2, qMax(12, sz.height() - th - bottomOffset), tw, th);
+        lanToast_->raise();
     }
     if (modalOverlay_ && !modalOverlay_->isHidden()) {
         modalOverlay_->raise();
@@ -7585,6 +7698,7 @@ void MainWindow::updateProcesses() {
     showFixed();
     showTemp();
     showService();
+    updateLanDiscoveryState();
     if (closing_ && !client_.busy() && (!host_.busy() || host_.attached()))
         QTimer::singleShot(0, this, [this] { close(); });
 }
@@ -7675,7 +7789,14 @@ QString MainWindow::currentHomeEmptyMessage() const {
 
 QString MainWindow::currentDevicesEmptyMessage() const {
     if (devTab_ == 3) {
-        return tr("局域网内暂未发现运行中的 AshDesk 设备");
+        const QString search = devSearch_ ? devSearch_->text().trimmed() : QString();
+        if (!search.isEmpty() && !lanDiscovery_.devices().isEmpty()) {
+            return tr("没有匹配的设备");
+        }
+        if (lanDiscovery_.devices().isEmpty() && lanDiscovery_.isScanning() && !lanDiscovery_.hasCompletedScan()) {
+            return tr("正在扫描局域网设备…");
+        }
+        return tr("局域网里没有发现设备");
     }
     const BookTab tab = devTab_ == 1   ? BookTab::DevicesFavorites
                         : devTab_ == 2 ? BookTab::DevicesPaired
@@ -7696,6 +7817,91 @@ QString MainWindow::currentDevicesEmptyMessage() const {
     return tr("尚无设备，点「添加设备」或「配对」开始");
 }
 
+void MainWindow::updateLanDiscoveryState() {
+    lanDiscovery_.configure(coreProgram(false), options_.port);
+    lanDiscovery_.setLocalIdentity(hostNumber_, options_.port);
+    const bool active = !closing_ && isVisible() && !inTray_ && !isMinimized() &&
+                        pages_ && pages_->currentIndex() == kDevicesPage && devTab_ == 3 && !client_.busy();
+    lanDiscovery_.setActive(active);
+}
+
+const LanDevice *MainWindow::findLanDeviceByKey(const QString &key) const {
+    for (const LanDevice &dev : lanDiscovery_.devices()) {
+        if (dev.preferredBookKey() == key || dev.endpointKey() == key || dev.code == key) {
+            return &dev;
+        }
+    }
+    return nullptr;
+}
+
+QList<DeviceCollectionView::DeviceItem> MainWindow::buildLanCollectionItems(const QString &searchQuery) const {
+    auto collapseSearch = [](const QString &raw) {
+        QString out;
+        out.reserve(raw.size());
+        for (const QChar c : raw) {
+            if (c.isSpace() || c == u'-') continue;
+            out += c.toLower();
+        }
+        return out;
+    };
+    const QString needle = collapseSearch(searchQuery);
+
+    QList<DeviceCollectionView::DeviceItem> items;
+    const QList<LanDevice> &discovered = lanDiscovery_.devices();
+    items.reserve(discovered.size());
+    for (const LanDevice &dev : discovered) {
+        const DeviceRecord *existing = !dev.code.isEmpty() ? deviceBook_.findByKey(dev.code) : nullptr;
+        if (!existing) {
+            existing = deviceBook_.findByKey(dev.endpointKey());
+        }
+        if (!needle.isEmpty()) {
+            const QStringList haystacks{
+                dev.name,
+                dev.displayName(),
+                dev.ip,
+                dev.endpointAddress(),
+                dev.code,
+                existing ? existing->customName : QString(),
+                existing ? existing->remoteName : QString(),
+            };
+            bool matched = false;
+            for (const QString &h : haystacks) {
+                if (!h.isEmpty() && collapseSearch(h).contains(needle)) {
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) continue;
+        }
+
+        DeviceCollectionView::DeviceItem item;
+        item.record.key = existing ? existing->key : dev.preferredBookKey();
+        item.record.connectTarget = dev.endpointAddress();
+        item.record.remoteName = dev.displayName();
+        if (existing) {
+            item.record.customName = existing->customName;
+            item.record.paired = existing->paired;
+            item.record.pairedId = existing->pairedId;
+        }
+        item.subtitleOverride = dev.displaySubtitle(options_.port);
+        item.lanEntry = true;
+        item.lanAlreadyAdded = existing != nullptr && existing->hasExplicitEntry();
+        item.closedByPeer = dev.closed;
+        if (dev.closed) {
+            item.onlineState = DeviceCollectionView::OnlineState::Unknown;
+            item.statusText = tr("已关闭远程控制");
+        } else if (dev.busy) {
+            item.onlineState = DeviceCollectionView::OnlineState::Busy;
+            item.statusText = tr("正在被控 · 局域网");
+        } else {
+            item.onlineState = DeviceCollectionView::OnlineState::Online;
+            item.statusText = tr("在线 · 局域网");
+        }
+        items.append(std::move(item));
+    }
+    return items;
+}
+
 void MainWindow::refreshDeviceViews() {
     if (historyButton_) {
         historyButton_->setEnabled(!deviceBook_.query(BookTab::HomeRecent).isEmpty());
@@ -7708,7 +7914,8 @@ void MainWindow::refreshDeviceViews() {
     }
     if (devicesView_) {
         if (devTab_ == 3) {
-            devicesView_->setItems({}, currentDevicesEmptyMessage());
+            const QString search = devSearch_ ? devSearch_->text() : QString();
+            devicesView_->setItems(buildLanCollectionItems(search), currentDevicesEmptyMessage());
         } else {
             const BookTab tab = devTab_ == 1   ? BookTab::DevicesFavorites
                                 : devTab_ == 2 ? BookTab::DevicesPaired
@@ -8027,6 +8234,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         event->ignore();
         if (!closing_ && confirm(this, tr("退出 AshDesk"), tr("停止本窗口启动的核心进程并退出？"))) {
             closing_ = true;
+            lanDiscovery_.stopImmediately();
             pendingClientLaunch_.reset();
             wipe(pendingClientPassword_);
             client_.stop();
@@ -8047,6 +8255,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     exportPass2_->setText({});
     importPass_->setText({});
     serviceTimer_.stop();
+    lanDiscovery_.stopImmediately();
     host_.stop();
     settings_.setValue("window/geometry", saveGeometry());
     settings_.sync();

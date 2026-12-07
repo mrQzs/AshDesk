@@ -441,6 +441,32 @@ QString DeviceBook::upsertManual(const QString &rawTarget, int defaultPort, cons
     return norm.key;
 }
 
+QString DeviceBook::addFromLan(const QString &code, const QString &ipPort, const QString &machineName, int defaultPort) {
+    QString cleanCode;
+    const QString target = (parseNumber(code, cleanCode) > 0) ? cleanCode : ipPort.trimmed();
+    const NormalizedDeviceKey norm = normalizeDeviceKey(target, defaultPort);
+    if (!norm.valid) return {};
+
+    const QString cleanMachine = machineName.trimmed().left(64);
+    if (DeviceRecord *existing = findMutableByKey(norm.key)) {
+        existing->connectTarget = norm.connectTarget;
+        existing->addedManually = true;
+        if (!cleanMachine.isEmpty()) {
+            existing->remoteName = cleanMachine;
+        }
+    } else {
+        DeviceRecord rec;
+        rec.key = norm.key;
+        rec.connectTarget = norm.connectTarget;
+        rec.addedManually = true;
+        // Leave customName empty so displayName() falls back to remoteName and rename reset clears cleanly.
+        rec.remoteName = cleanMachine;
+        records_.append(rec);
+    }
+    emit changed();
+    return norm.key;
+}
+
 bool DeviceBook::setFavorite(const QString &key, bool favorite) {
     DeviceRecord *rec = findMutableByKey(key);
     if (!rec) return false;

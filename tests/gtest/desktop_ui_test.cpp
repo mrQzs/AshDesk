@@ -9,6 +9,7 @@
 #include "diagnostics.h"
 #include "driver_install.h"
 #include "firewall.h"
+#include "lan_discovery_controller.h"
 #include "liquid_glass.h"
 #include "main_window.h"
 #include "manage_groups_dialog.h"
@@ -121,6 +122,9 @@ struct MainWindowTestAccess {
     }
     static bool updateToastTimerActive(const MainWindow &w) { return w.updateToastTimer_.isActive(); }
     static int updateToastTimerInterval(const MainWindow &w) { return w.updateToastTimer_.interval(); }
+    static bool lanToastTimerActive(const MainWindow &w) { return w.lanToastTimer_.isActive(); }
+    static int lanToastTimerInterval(const MainWindow &w) { return w.lanToastTimer_.interval(); }
+    static const LanDiscoveryController &lanDiscovery(const MainWindow &w) { return w.lanDiscovery_; }
     static const DeviceBook &deviceBook(const MainWindow &w) { return w.deviceBook_; }
     static DeviceBook &deviceBook(MainWindow &w) { return w.deviceBook_; }
     static PairedRevokeGuard *revokeGuard(const MainWindow &w) { return w.revokeGuard_; }
@@ -11789,6 +11793,78 @@ TEST(DeviceBookTest, PairedRevokeGuardFailsFastWhenServiceAgentZeroAndEnforcesTi
     EXPECT_TRUE(book.containsKey(offlineKey));
 }
 
+TEST(DeviceBookTest, AddFromLanPrefersNineDigitCodeFallsBackToEndpointAndLeavesCustomNameEmpty) {
+    ashdesk::DeviceBook book;
+    const QString codeKey = book.addFromLan(QStringLiteral("615 309 274"), QStringLiteral("192.168.1.41:44100"),
+                                            QStringLiteral("小米笔记本"), 44100);
+    EXPECT_EQ(codeKey, QStringLiteral("615309274"));
+    const ashdesk::DeviceRecord *byCode = book.findByKey(codeKey);
+    ASSERT_NE(byCode, nullptr);
+    EXPECT_TRUE(byCode->addedManually);
+    EXPECT_TRUE(byCode->customName.isEmpty());
+    EXPECT_EQ(byCode->remoteName, QStringLiteral("小米笔记本"));
+    EXPECT_EQ(byCode->displayName(), QStringLiteral("小米笔记本"));
+    EXPECT_EQ(byCode->connectTarget, QStringLiteral("615309274"));
+
+    const QString ipKey = book.addFromLan(QString(), QStringLiteral("192.168.1.55:44200"),
+                                          QStringLiteral("NAS-BOX"), 44100);
+    EXPECT_EQ(ipKey, QStringLiteral("192.168.1.55:44200"));
+    const ashdesk::DeviceRecord *byIp = book.findByKey(ipKey);
+    ASSERT_NE(byIp, nullptr);
+    EXPECT_TRUE(byIp->addedManually);
+    EXPECT_TRUE(byIp->customName.isEmpty());
+    EXPECT_EQ(byIp->remoteName, QStringLiteral("NAS-BOX"));
+
+    // Updating an existing named entry from LAN keeps customName intact while refreshing remoteName.
+    book.renameAndGroup(codeKey, QStringLiteral("我的笔记本"), QStringLiteral("常用"));
+    book.addFromLan(QStringLiteral("615309274"), QStringLiteral("192.168.1.99:44100"),
+                    QStringLiteral("小米笔记本 Pro"), 44100);
+    const ashdesk::DeviceRecord *updated = book.findByKey(codeKey);
+    ASSERT_NE(updated, nullptr);
+    EXPECT_EQ(updated->customName, QStringLiteral("我的笔记本"));
+    EXPECT_EQ(updated->remoteName, QStringLiteral("小米笔记本 Pro"));
+}
+
+TEST(LanDiscoveryControllerTest, ParsesLanMessagesFiltersSelfByCodeAndLocalIp) {
+    ashdesk::CoreMessage fullMsg;
+    fullMsg.topic = QStringLiteral("lan");
+    fullMsg.values.insert(QStringLiteral("ip"), QStringLiteral("192.168.1.41"));
+    fullMsg.values.insert(QStringLiteral("port"), QStringLiteral("44100"));
+    fullMsg.values.insert(QStringLiteral("code"), QStringLiteral("615309274"));
+    fullMsg.values.insert(QStringLiteral("name"), QStringLiteral("小米笔记本"));
+    fullMsg.values.insert(QStringLiteral("busy"), QStringLiteral("1"));
+    fullMsg.values.insert(QStringLiteral("closed"), QStringLiteral("0"));
+    const std::optional<ashdesk::LanDevice> parsed = ashdesk::LanDiscoveryController::parseMessage(fullMsg, 44100);
+    ASSERT_TRUE(parsed.has_value());
+    EXPECT_EQ(parsed->ip, QStringLiteral("192.168.1.41"));
+    EXPECT_EQ(parsed->port, 44100);
+    EXPECT_EQ(parsed->code, QStringLiteral("615309274"));
+    EXPECT_EQ(parsed->name, QStringLiteral("小米笔记本"));
+    EXPECT_TRUE(parsed->busy);
+    EXPECT_FALSE(parsed->closed);
+    EXPECT_EQ(parsed->preferredBookKey(), QStringLiteral("615309274"));
+    EXPECT_EQ(parsed->displaySubtitle(44100), QStringLiteral("192.168.1.41"));
+    EXPECT_EQ(parsed->displaySubtitle(44200), QStringLiteral("192.168.1.41:44100"));
+
+    const FakeCores cores;
+    cores.write("lan-list.txt",
+                "@ui lan ip=10.10.0.5 port=44100 code=999111222 name=SELF-BY-IP busy=0 closed=0\n"
+                "@ui lan ip=192.168.1.88 port=44100 code=123456789 name=SELF-BY-CODE busy=0 closed=0\n"
+                "@ui lan ip=192.168.1.41 port=44100 code=615309274 name=REMOTE-PC busy=0 closed=0\n");
+
+    const QFileInfo self(QCoreApplication::applicationFilePath());
+    const QString suffix = self.suffix().isEmpty() ? QString() : '.' + self.suffix();
+    ashdesk::LanDiscoveryController controller;
+    controller.configure(cores.directory.filePath(QStringLiteral("adrd_client") + suffix), 44100);
+    controller.setLocalIdentity(QStringLiteral("123456789"), 44100, {QHostAddress(QStringLiteral("10.10.0.5"))});
+    controller.setActive(true);
+    ASSERT_TRUE(waitUntil([&] { return controller.hasCompletedScan(); }));
+    ASSERT_EQ(controller.devices().size(), 1);
+    EXPECT_EQ(controller.devices().first().code, QStringLiteral("615309274"));
+    EXPECT_EQ(controller.devices().first().name, QStringLiteral("REMOTE-PC"));
+    controller.stopImmediately();
+}
+
 TEST(DeviceCollectionViewTest, NarrowWindow640x480HidesThumbsAndPermsWithZeroHorizontalScrollbar) {
     ashdesk::DeviceBook book;
     const QString officeKey = book.upsertManual(QStringLiteral("482113905"), 44100,
@@ -12493,6 +12569,193 @@ TEST(DesktopDeviceActions, UnpairKeepsBookEntryWhileRemovingPairedDeviceRevokesF
         window.close();
     }
 #endif
+}
+
+TEST(DesktopLanDevices, ScansOnlyWhileLanTabIsActiveFiltersSelfAndAlignsAddButtonInSingleRow) {
+    const FakeCores cores;
+    cores.write("lan-list.txt",
+                "@ui lan ip=127.0.0.1 port=44100 code=123456789 name=SELF-PC busy=0 closed=0\n"
+                "@ui lan ip=192.168.1.30 port=44100 code=777888999 name=AlreadyAddedPC busy=0 closed=0\n"
+                "@ui lan ip=192.168.1.41 port=44100 code=615309274 name=小米笔记本 busy=0 closed=0\n"
+                "@ui lan ip=192.168.1.42 port=44200 code= name=NAS busy=1 closed=0\n"
+                "@ui lan ip=192.168.1.43 port=44100 code= name=ClosedBox busy=0 closed=1\n");
+
+    const QString iniPath = cores.directory.filePath("desktop.ini");
+    {
+        QSettings seed(iniPath, QSettings::IniFormat);
+        seed.setValue("meta/version", ashdesk::kSettingsVersion);
+        ashdesk::DeviceBook seedBook;
+        seedBook.upsertManual(QStringLiteral("777888999"), 44100, QStringLiteral("已存设备"), {});
+        ASSERT_TRUE(seedBook.save(seed));
+    }
+
+    QSettings settings(iniPath, QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.resize(960, 680);
+    window.show();
+
+    control<QPushButton>(window, "nav1")->click();
+    QTest::qWait(50);
+
+    auto *groupBtn = control<QPushButton>(window, "groupFilterBtn");
+    EXPECT_TRUE(groupBtn->isVisible());
+    EXPECT_EQ(cores.calls().filter(QRegularExpression(QStringLiteral("^--lan-list"))).size(), 0);
+    EXPECT_FALSE(ashdesk::MainWindowTestAccess::lanDiscovery(window).isActive());
+
+    control<QPushButton>(window, "devTabLan")->click();
+    EXPECT_FALSE(groupBtn->isVisible());
+    EXPECT_TRUE(ashdesk::MainWindowTestAccess::lanDiscovery(window).isActive());
+
+    auto *devices = control<ashdesk::DeviceCollectionView>(window, "allDevices");
+    ASSERT_TRUE(waitUntil([&] {
+        return devices->rowWidget(QStringLiteral("615309274")) != nullptr &&
+               devices->rowWidget(QStringLiteral("777888999")) != nullptr &&
+               devices->rowWidget(QStringLiteral("192.168.1.42:44200")) != nullptr &&
+               devices->rowWidget(QStringLiteral("192.168.1.43:44100")) != nullptr;
+    }));
+
+    const QStringList lanCalls = cores.calls().filter(QRegularExpression(QStringLiteral("^--lan-list")));
+    ASSERT_GE(lanCalls.size(), 1);
+    EXPECT_TRUE(lanCalls.first().contains(QStringLiteral("--port 44100")));
+    EXPECT_TRUE(lanCalls.first().contains(QStringLiteral("--ui-control")));
+
+    // Local loopback self host is filtered out.
+    EXPECT_EQ(devices->rowWidget(QStringLiteral("123456789")), nullptr);
+    EXPECT_EQ(devices->rowWidget(QStringLiteral("127.0.0.1:44100")), nullptr);
+
+    // Already added device has no "+" button, while un-added device aligns "+" and Connect in one row.
+    EXPECT_EQ(devices->lanAddButton(QStringLiteral("777888999")), nullptr);
+    QPushButton *existingConn = devices->connectButton(QStringLiteral("777888999"));
+    QWidget *existingRow = devices->rowWidget(QStringLiteral("777888999"));
+    ASSERT_NE(existingConn, nullptr);
+    ASSERT_NE(existingRow, nullptr);
+
+    QWidget *newRow = devices->rowWidget(QStringLiteral("615309274"));
+    QPushButton *addBtn = devices->lanAddButton(QStringLiteral("615309274"));
+    QPushButton *newConn = devices->connectButton(QStringLiteral("615309274"));
+    ASSERT_NE(newRow, nullptr);
+    ASSERT_NE(addBtn, nullptr);
+    ASSERT_NE(newConn, nullptr);
+    EXPECT_EQ(addBtn->mapTo(newRow, QPoint(0, 0)).y(), newConn->mapTo(newRow, QPoint(0, 0)).y());
+    EXPECT_LT(addBtn->mapTo(newRow, QPoint(0, 0)).x(), newConn->mapTo(newRow, QPoint(0, 0)).x());
+    EXPECT_EQ(existingConn->mapTo(existingRow, QPoint(0, 0)).x(), newConn->mapTo(newRow, QPoint(0, 0)).x());
+
+    EXPECT_EQ(devices->findChild<QLabel *>(QStringLiteral("deviceSubtitle-615309274"))->text(),
+              QStringLiteral("192.168.1.41"));
+    EXPECT_EQ(devices->findChild<QLabel *>(QStringLiteral("deviceStatus-615309274"))->text(),
+              QStringLiteral("在线 · 局域网"));
+    EXPECT_EQ(devices->findChild<QLabel *>(QStringLiteral("deviceUnpaired-615309274"))->text(),
+              QStringLiteral("未配对"));
+
+    EXPECT_EQ(devices->findChild<QLabel *>(QStringLiteral("deviceSubtitle-192_168_1_42_44200"))->text(),
+              QStringLiteral("192.168.1.42:44200"));
+    EXPECT_EQ(devices->findChild<QLabel *>(QStringLiteral("deviceStatus-192_168_1_42_44200"))->text(),
+              QStringLiteral("正在被控 · 局域网"));
+    EXPECT_NE(devices->connectButton(QStringLiteral("192.168.1.42:44200")), nullptr);
+
+    EXPECT_EQ(devices->findChild<QLabel *>(QStringLiteral("deviceStatus-192_168_1_43_44100"))->text(),
+              QStringLiteral("已关闭远程控制"));
+    EXPECT_EQ(devices->connectButton(QStringLiteral("192.168.1.43:44100")), nullptr);
+
+    // Search filters LAN items by device code / name / IP cleanly.
+    auto *search = control<QLineEdit>(window, "devSearch");
+    search->setText(QStringLiteral("615 309"));
+    EXPECT_EQ(devices->itemCount(), 1);
+    EXPECT_NE(devices->rowWidget(QStringLiteral("615309274")), nullptr);
+    search->setText(QStringLiteral("not-found-lan-host"));
+    EXPECT_EQ(devices->itemCount(), 0);
+    EXPECT_EQ(devices->findChild<QLabel *>(QStringLiteral("collectionEmpty"))->text(),
+              QStringLiteral("没有匹配的设备"));
+    search->clear();
+    EXPECT_EQ(devices->itemCount(), 4);
+
+    // Switching back to All stops LAN polling even across the 5 s refresh window and does not persist LAN hosts.
+    control<QPushButton>(window, "devTabAll")->click();
+    EXPECT_TRUE(groupBtn->isVisible());
+    EXPECT_FALSE(ashdesk::MainWindowTestAccess::lanDiscovery(window).isActive());
+    const int lanCallsAfterSwitch =
+        cores.calls().filter(QRegularExpression(QStringLiteral("^--lan-list"))).size();
+    QTest::qWait(5200);
+    EXPECT_EQ(cores.calls().filter(QRegularExpression(QStringLiteral("^--lan-list"))).size(),
+              lanCallsAfterSwitch);
+
+    const auto &book = ashdesk::MainWindowTestAccess::deviceBook(window);
+    EXPECT_FALSE(book.containsKey(QStringLiteral("615309274")));
+    EXPECT_FALSE(book.containsKey(QStringLiteral("192.168.1.42:44200")));
+    window.close();
+}
+
+TEST(DesktopLanDevices, AddToBookPersistsByDeviceCodeHidesPlusButtonAndShowsToast) {
+    const FakeCores cores;
+    cores.write("lan-list.txt",
+                "@ui lan ip=192.168.1.41 port=44100 code=615309274 name=小米笔记本 busy=0 closed=0\n"
+                "@ui lan ip=192.168.1.50 port=44100 code= name=NAS busy=0 closed=0\n");
+
+    const QString iniPath = cores.directory.filePath("desktop.ini");
+    QSettings settings(iniPath, QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.resize(960, 680);
+    window.show();
+
+    control<QPushButton>(window, "nav1")->click();
+    control<QPushButton>(window, "devTabLan")->click();
+    auto *devices = control<ashdesk::DeviceCollectionView>(window, "allDevices");
+    ASSERT_TRUE(waitUntil([&] {
+        return devices->lanAddButton(QStringLiteral("615309274")) != nullptr &&
+               devices->connectButton(QStringLiteral("192.168.1.50:44100")) != nullptr;
+    }));
+
+    devices->lanAddButton(QStringLiteral("615309274"))->click();
+
+    EXPECT_EQ(devices->lanAddButton(QStringLiteral("615309274")), nullptr);
+    const auto &book = ashdesk::MainWindowTestAccess::deviceBook(window);
+    const ashdesk::DeviceRecord *added = book.findByKey(QStringLiteral("615309274"));
+    ASSERT_NE(added, nullptr);
+    EXPECT_TRUE(added->addedManually);
+    EXPECT_TRUE(added->customName.isEmpty());
+    EXPECT_EQ(added->remoteName, QStringLiteral("小米笔记本"));
+    EXPECT_EQ(added->displayName(), QStringLiteral("小米笔记本"));
+
+    auto *toast = control<QWidget>(window, "lanToast");
+    ASSERT_FALSE(toast->isHidden());
+    EXPECT_EQ(control<QLabel>(window, "lanToastText")->text(), QStringLiteral("「小米笔记本」已加入列表"));
+    EXPECT_TRUE(ashdesk::MainWindowTestAccess::lanToastTimerActive(window));
+    EXPECT_EQ(ashdesk::MainWindowTestAccess::lanToastTimerInterval(window), 4000);
+    control<QPushButton>(window, "lanToastDismiss")->click();
+    EXPECT_TRUE(toast->isHidden());
+
+    // Confirm persistence in QSettings and visibility in All tab.
+    {
+        QSettings verifySettings(iniPath, QSettings::IniFormat);
+        ashdesk::DeviceBook reloaded;
+        ASSERT_TRUE(reloaded.load(verifySettings));
+        const ashdesk::DeviceRecord *persisted = reloaded.findByKey(QStringLiteral("615309274"));
+        ASSERT_NE(persisted, nullptr);
+        EXPECT_TRUE(persisted->customName.isEmpty());
+        EXPECT_EQ(persisted->remoteName, QStringLiteral("小米笔记本"));
+    }
+
+    control<QPushButton>(window, "devTabAll")->click();
+    EXPECT_NE(devices->rowWidget(QStringLiteral("615309274")), nullptr);
+
+    // Deleting the entry and switching back to LAN restores the "+" button.
+    ASSERT_TRUE(ashdesk::MainWindowTestAccess::deviceBook(window).removeRecord(QStringLiteral("615309274")));
+    control<QPushButton>(window, "devTabLan")->click();
+    ASSERT_TRUE(waitUntil([&] { return devices->lanAddButton(QStringLiteral("615309274")) != nullptr; }));
+
+    // Clicking Connect on LAN connects directly by IP:port and pauses LAN scanning while busy.
+    cores.write("known.txt", "trusted\n");
+    devices->connectButton(QStringLiteral("192.168.1.50:44100"))->click();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    ASSERT_TRUE(waitUntil([&] {
+        return client->busy() &&
+               !cores.calls().filter(QRegularExpression(QStringLiteral("^--host 192\\.168\\.1\\.50 "))).isEmpty();
+    }));
+    EXPECT_FALSE(ashdesk::MainWindowTestAccess::lanDiscovery(window).isActive());
+
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    window.close();
 }
 
 int main(int argc, char **argv) {

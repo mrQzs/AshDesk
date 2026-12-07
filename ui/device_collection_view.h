@@ -30,6 +30,7 @@ public:
         DeviceRecord record;
         OnlineState onlineState = OnlineState::Unknown;
         QString statusText;
+        QString subtitleOverride; // Optional explicit subtitle (e.g., LAN IP / IP:port)
         QString trustText;
         QString trustLevel; // "", "warn", "err"
         bool showTrustLine = false;

@@ -115,8 +115,14 @@ QIcon makeMoreIcon(const QColor &color) {
 // reads zero disk image files per D1-01 / H5-01 S1.
 class DeviceThumbnail final : public QWidget {
 public:
-    DeviceThumbnail(int slot, bool offline, bool compact, QWidget *parent = nullptr)
-        : QWidget(parent), slot_(std::clamp(slot, 0, 5)), offline_(offline), compact_(compact) {
+    DeviceThumbnail(int slot, bool offline, bool compact, bool lanPlaceholder = false,
+                    const QColor &lanIconColor = QColor(107, 114, 128), QWidget *parent = nullptr)
+        : QWidget(parent),
+          slot_(std::clamp(slot, 0, 5)),
+          offline_(offline),
+          compact_(compact),
+          lanPlaceholder_(lanPlaceholder),
+          lanIconColor_(lanIconColor) {
         if (compact_) {
             setFixedSize(kListThumbW, kListThumbH);
         } else {
@@ -139,6 +145,16 @@ protected:
         QPainterPath clip;
         clip.addRoundedRect(r, radius, radius);
         p.setClipPath(clip);
+
+        if (lanPlaceholder_) {
+            p.fillRect(r, offline_ ? QColor(140, 146, 156, 36) : QColor(120, 130, 145, 28));
+            p.setPen(QPen(QColor(128, 136, 150, 64), 1.0));
+            p.drawRoundedRect(r, radius, radius);
+            const int iconSide = compact_ ? 20 : 32;
+            const QRect iconRect(int((width() - iconSide) / 2), int((height() - iconSide) / 2), iconSide, iconSide);
+            lineIcon(QStringLiteral("monitor"), lanIconColor_).paint(&p, iconRect);
+            return;
+        }
 
         QColor c0, c1, c2;
         switch (slot_) {
@@ -208,6 +224,8 @@ private:
     int slot_ = 0;
     bool offline_ = false;
     bool compact_ = true;
+    bool lanPlaceholder_ = false;
+    QColor lanIconColor_;
 };
 
 class StatusDot final : public QWidget {
@@ -480,7 +498,8 @@ QWidget *DeviceCollectionView::buildListRow(const DeviceItem &item, const QStrin
     if (!narrow_) {
         const bool isOfflineThumb =
             item.onlineState == OnlineState::Offline || item.onlineState == OnlineState::Unknown || item.closedByPeer;
-        auto *thumb = new DeviceThumbnail(rec.gradientSlot(), isOfflineThumb, true);
+        auto *thumb = new DeviceThumbnail(rec.gradientSlot(), isOfflineThumb, true, item.lanEntry,
+                                          item.closedByPeer ? mutedColor_ : textColor_);
         thumb->setObjectName(QStringLiteral("deviceThumb-") + suffix);
         hl->addWidget(thumb, 0, Qt::AlignVCenter);
     }
@@ -531,7 +550,7 @@ QWidget *DeviceCollectionView::buildListRow(const DeviceItem &item, const QStrin
     statusLayout->addWidget(statusLabel, 1);
     hl->addWidget(statusBox, 0, Qt::AlignVCenter);
 
-    if (mode_ == Mode::FullDevices && !item.lanEntry && !narrow_) {
+    if (mode_ == Mode::FullDevices && !narrow_) {
         if (rec.paired) {
             const QString permTip = formatPermissionTooltip(rec.paired->permsMask);
             auto *permBtn = new QPushButton(formatPermissionButtonSummary(rec.paired->permsMask));
@@ -558,23 +577,24 @@ QWidget *DeviceCollectionView::buildListRow(const DeviceItem &item, const QStrin
     actions->setSpacing(4);
 
     if (item.lanEntry) {
-        auto *addBtn = new QPushButton;
-        addBtn->setObjectName(QStringLiteral("deviceLanAdd-") + suffix);
-        addBtn->setProperty("role", QStringLiteral("addLan"));
-        addBtn->setCursor(Qt::PointingHandCursor);
         if (item.lanAlreadyAdded) {
-            addBtn->setIcon(lineIcon(QStringLiteral("check"), mutedColor_));
-            addBtn->setEnabled(false);
-            addBtn->setToolTip(QCoreApplication::translate("ashdesk", "已在列表里"));
-            addBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "已在列表里"));
+            // Reserve 32x32 slot 0 width so the Connect column aligns with rows that show "+".
+            auto *slot0 = new QWidget;
+            slot0->setFixedSize(32, 32);
+            actions->addWidget(slot0, 0, Qt::AlignVCenter);
         } else {
+            auto *addBtn = new QPushButton;
+            addBtn->setObjectName(QStringLiteral("deviceLanAdd-") + suffix);
+            addBtn->setProperty("role", QStringLiteral("addLan"));
+            addBtn->setCursor(Qt::PointingHandCursor);
             addBtn->setIcon(lineIcon(QStringLiteral("plus"), textColor_));
+            addBtn->setIconSize(QSize(16, 16));
+            addBtn->setFixedSize(32, 32);
             addBtn->setToolTip(QCoreApplication::translate("ashdesk", "加入列表"));
-            addBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "加入列表"));
+            addBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "把 %1 加入列表").arg(rec.displayName()));
             connect(addBtn, &QPushButton::clicked, this, [this, key = rec.key] { emit lanAddRequested(key); });
+            actions->addWidget(addBtn, 0, Qt::AlignVCenter);
         }
-        addBtn->setFixedSize(32, 28);
-        actions->addWidget(addBtn);
     } else {
         auto *starBtn = new QPushButton;
         starBtn->setObjectName(QStringLiteral("deviceStar-") + suffix);
@@ -594,14 +614,15 @@ QWidget *DeviceCollectionView::buildListRow(const DeviceItem &item, const QStrin
         connect(starBtn, &QPushButton::clicked, this, [this, key = rec.key](bool checked) {
             emit favoriteToggled(key, checked);
         });
-        actions->addWidget(starBtn);
+        actions->addWidget(starBtn, 0, Qt::AlignVCenter);
     }
 
-    if (!rec.connectTarget.isEmpty()) {
+    if (!rec.connectTarget.isEmpty() && !(item.lanEntry && item.closedByPeer)) {
         auto *connBtn = new QPushButton;
         connBtn->setObjectName(QStringLiteral("deviceConnect-") + suffix);
         connBtn->setCursor(Qt::PointingHandCursor);
         connBtn->setMinimumWidth(narrow_ ? 64 : 76);
+        connBtn->setFixedHeight(32);
         if (item.wakeAvailable && item.onlineState == OnlineState::Offline) {
             connBtn->setText(item.waking ? QCoreApplication::translate("ashdesk", "唤醒中")
                                          : QCoreApplication::translate("ashdesk", "唤醒"));
@@ -614,24 +635,34 @@ QWidget *DeviceCollectionView::buildListRow(const DeviceItem &item, const QStrin
             connBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "连接 %1").arg(rec.displayName()));
             connect(connBtn, &QPushButton::clicked, this, [this, key = rec.key] { emit connectRequested(key); });
         }
-        actions->addWidget(connBtn);
+        actions->addWidget(connBtn, 0, Qt::AlignVCenter);
+    } else if (item.lanEntry && item.closedByPeer) {
+        auto *slot1 = new QWidget;
+        slot1->setFixedSize(narrow_ ? 64 : 76, 32);
+        actions->addWidget(slot1, 0, Qt::AlignVCenter);
     }
 
-    if (mode_ == Mode::FullDevices && !item.lanEntry) {
-        auto *moreBtn = new QPushButton;
-        moreBtn->setObjectName(QStringLiteral("deviceMore-") + suffix);
-        moreBtn->setProperty("role", QStringLiteral("rowMore"));
-        moreBtn->setCursor(Qt::PointingHandCursor);
-        moreBtn->setIcon(makeMoreIcon(mutedColor_));
-        moreBtn->setIconSize(QSize(16, 16));
-        moreBtn->setFixedSize(32, 28);
-        moreBtn->setEnabled(!item.actionBusy);
-        moreBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "%1 的更多操作").arg(rec.displayName()));
-        moreBtn->setToolTip(moreBtn->accessibleName());
-        connect(moreBtn, &QPushButton::clicked, this, [this, moreBtn, key = rec.key] {
-            emit moreRequested(key, moreBtn->mapToGlobal(QPoint(moreBtn->width(), moreBtn->height())), moreBtn);
-        });
-        actions->addWidget(moreBtn);
+    if (mode_ == Mode::FullDevices) {
+        if (!item.lanEntry) {
+            auto *moreBtn = new QPushButton;
+            moreBtn->setObjectName(QStringLiteral("deviceMore-") + suffix);
+            moreBtn->setProperty("role", QStringLiteral("rowMore"));
+            moreBtn->setCursor(Qt::PointingHandCursor);
+            moreBtn->setIcon(makeMoreIcon(mutedColor_));
+            moreBtn->setIconSize(QSize(16, 16));
+            moreBtn->setFixedSize(32, 28);
+            moreBtn->setEnabled(!item.actionBusy);
+            moreBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "%1 的更多操作").arg(rec.displayName()));
+            moreBtn->setToolTip(moreBtn->accessibleName());
+            connect(moreBtn, &QPushButton::clicked, this, [this, moreBtn, key = rec.key] {
+                emit moreRequested(key, moreBtn->mapToGlobal(QPoint(moreBtn->width(), moreBtn->height())), moreBtn);
+            });
+            actions->addWidget(moreBtn, 0, Qt::AlignVCenter);
+        } else {
+            auto *slot2 = new QWidget;
+            slot2->setFixedSize(32, 32);
+            actions->addWidget(slot2, 0, Qt::AlignVCenter);
+        }
     }
 
     hl->addLayout(actions);
@@ -655,7 +686,8 @@ QWidget *DeviceCollectionView::buildCardTile(const DeviceItem &item, const QStri
 
     const bool isOfflineThumb =
         item.onlineState == OnlineState::Offline || item.onlineState == OnlineState::Unknown || item.closedByPeer;
-    auto *thumb = new DeviceThumbnail(rec.gradientSlot(), isOfflineThumb, false);
+    auto *thumb = new DeviceThumbnail(rec.gradientSlot(), isOfflineThumb, false, item.lanEntry,
+                                      item.closedByPeer ? mutedColor_ : textColor_);
     thumb->setObjectName(QStringLiteral("deviceCardThumb-") + suffix);
     vl->addWidget(thumb);
 
@@ -695,12 +727,13 @@ QWidget *DeviceCollectionView::buildCardTile(const DeviceItem &item, const QStri
     }
     vl->addLayout(meta);
 
+    const bool showConnect = !rec.connectTarget.isEmpty() && !(item.lanEntry && item.closedByPeer);
     const bool showMore = (mode_ == Mode::FullDevices && !item.lanEntry);
-    if (!rec.connectTarget.isEmpty() || showMore) {
+    if (showConnect || showMore) {
         auto *actRow = new QHBoxLayout;
         actRow->setContentsMargins(4, 0, 4, 0);
         actRow->setSpacing(6);
-        if (!rec.connectTarget.isEmpty()) {
+        if (showConnect) {
             auto *connBtn = new QPushButton;
             connBtn->setObjectName(QStringLiteral("deviceConnect-") + suffix);
             connBtn->setCursor(Qt::PointingHandCursor);
@@ -759,6 +792,7 @@ QString DeviceCollectionView::formatStatusText(const DeviceItem &item) const {
 }
 
 QString DeviceCollectionView::formatSubtitle(const DeviceItem &item) const {
+    if (!item.subtitleOverride.isEmpty()) return item.subtitleOverride;
     const DeviceRecord &rec = item.record;
     QString base = rec.displayId();
     // Review M1: surface differing self-reported engineName so heuristic bindings stay transparent

@@ -8,6 +8,7 @@
 #include "device_collection_view.h"
 #include "device_dialogs.h"
 #include "driver_install.h"
+#include "lan_discovery_controller.h"
 #include "manage_groups_dialog.h"
 #include "update_controller.h"
 #include <QDateTime>
@@ -75,6 +76,7 @@ public:
 protected:
     void closeEvent(QCloseEvent *event) override;
     void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     void changeEvent(QEvent *event) override;
     // 浮层开着时按 Esc：连接中的等于点「取消」，输入密码、连接失败的等于点「取消」「关闭」
@@ -113,6 +115,8 @@ private:
     void checkPostUpdateStatus();
     void showPostUpdateToast(const QString &version);
     void hidePostUpdateToast();
+    void showLanToast(const QString &text);
+    void hideLanToast();
     void repositionFloatingUpdateWidgets();
     void openExternalUrl(const QUrl &url);
     void buildShortcutsSection(QVBoxLayout *shortcuts);
@@ -303,6 +307,9 @@ private:
     void openTrustPeriodDialog(const QString &id, const QString &name, qint64 expiresUnix, bool skipTotp);
     void saveFavoriteDevice(const QString &name, const QString &rawAddress);
     void refreshDeviceViews();
+    void updateLanDiscoveryState();
+    const LanDevice *findLanDeviceByKey(const QString &key) const;
+    QList<DeviceCollectionView::DeviceItem> buildLanCollectionItems(const QString &searchQuery) const;
     QList<DeviceCollectionView::DeviceItem> buildCollectionItems(const QList<DeviceRecord> &records, bool showTrustLine) const;
     QString currentHomeEmptyMessage() const;
     QString currentDevicesEmptyMessage() const;
@@ -802,6 +809,12 @@ private:
     QPushButton *updateToastClose_ = nullptr;
     QTimer updateToastTimer_;
     int updateToastRemainingMs_ = 8000;
+    GlassPanel *lanToast_ = nullptr;
+    IconView *lanToastIcon_ = nullptr;
+    QLabel *lanToastText_ = nullptr;
+    QPushButton *lanToastDismiss_ = nullptr;
+    QTimer lanToastTimer_;
+    int lanToastRemainingMs_ = 4000;
     GlassPanel *updateConflictSheet_ = nullptr;
     IconView *updateConflictIcon_ = nullptr;
     QLabel *updateConflictTitle_ = nullptr;
@@ -863,6 +876,7 @@ private:
     QLineEdit *devSearch_ = nullptr;
     QButtonGroup *devViewGroup_ = nullptr;
     DeviceCollectionView *devicesView_ = nullptr;
+    LanDiscoveryController lanDiscovery_;
 };
 
 } // namespace ashdesk

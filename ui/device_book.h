@@ -156,6 +156,7 @@ public:
     // Mutations
     QString rememberConnect(const QString &rawTarget, int defaultPort, qint64 nowUnix = QDateTime::currentSecsSinceEpoch());
     QString upsertManual(const QString &rawTarget, int defaultPort, const QString &customName, const QString &group);
+    QString addFromLan(const QString &code, const QString &ipPort, const QString &machineName, int defaultPort = 44100);
     bool setFavorite(const QString &key, bool favorite);
     bool renameAndGroup(const QString &key, const QString &customName, const QString &group);
     bool updateOnlineState(const QString &key, bool online, const QString &remoteName,

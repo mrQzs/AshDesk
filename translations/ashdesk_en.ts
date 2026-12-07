@@ -772,8 +772,8 @@
         <translation>Remote control disabled</translation>
     </message>
     <message>
-        <source>已在列表里</source>
-        <translation>Already in list</translation>
+        <source>把 %1 加入列表</source>
+        <translation>Add %1 to the list</translation>
     </message>
     <message>
         <source>忙碌</source>
@@ -3011,8 +3011,32 @@
         <translation>LAN</translation>
     </message>
     <message>
-        <source>局域网内暂未发现运行中的 AshDesk 设备</source>
-        <translation>No running AshDesk devices found on the local network yet</translation>
+        <source>局域网里没有发现设备</source>
+        <translation>No devices found on LAN</translation>
+    </message>
+    <message>
+        <source>正在扫描局域网设备…</source>
+        <translation>Scanning LAN devices…</translation>
+    </message>
+    <message>
+        <source>在线 · 局域网</source>
+        <translation>Online · LAN</translation>
+    </message>
+    <message>
+        <source>正在被控 · 局域网</source>
+        <translation>In use · LAN</translation>
+    </message>
+    <message>
+        <source>已关闭远程控制</source>
+        <translation>Remote control disabled</translation>
+    </message>
+    <message>
+        <source>「%1」已加入列表</source>
+        <translation>“%1” was added to the list</translation>
+    </message>
+    <message>
+        <source>知道了</source>
+        <translation>Got it</translation>
     </message>
     <message>
         <source>已解除配对 %1</source>
