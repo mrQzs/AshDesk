@@ -6,6 +6,7 @@
 #include <QPushButton>
 #include <QTimer>
 
+class QLineEdit;
 class QVariantAnimation;
 
 namespace ashdesk {
@@ -151,6 +152,37 @@ private:
     State state_ = State::Pending;
     QColor line_;
     QVariantAnimation *spin_;
+};
+
+// 6 格动态码（设计稿 glass.css 的 .otp6）：一格一位，打一位跳到下一格；退格清这一格，这一格空着就退回上一格清掉它；
+// 左右键换格，Home、End 跳到第一格、最后一格。进到一格、点一下都全选这一格，打字、粘贴都是换掉它。粘贴或输入法一次给了好几位：够 6 位的从第一格
+// 填起，不够的从这一格往后填。全角数字当半角，别的字符不收。setFocus 落在第一格
+class CodeInput final : public QWidget {
+    Q_OBJECT
+public:
+    explicit CodeInput(QWidget *parent = nullptr);
+    // 6 格都填了才有，没填满是空的
+    QString code() const;
+    void clear();
+    // 填错了：6 格描红边，改了哪一格就消掉
+    void setInvalid(bool invalid);
+
+signals:
+    // 打字、退格、粘贴改了哪一格（clear 不算）
+    void edited();
+    // 在哪一格里按了回车
+    void returnPressed();
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
+private:
+    // 从第 from 格起往后填 digits（半角数字），焦点落到填完的下一格，填到头就停在最后一格
+    void fill(qsizetype from, const QString &digits);
+    void step(qsizetype to);
+    void changed();
+
+    QList<QLineEdit *> boxes_;
 };
 
 // Paints an icon at the current device pixel ratio, so it stays crisp across screens.

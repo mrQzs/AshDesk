@@ -1,8 +1,13 @@
 #include "controls.h"
 
+#include "desktop_options.h"
 #include <QApplication>
+#include <QHBoxLayout>
 #include <QIconEngine>
+#include <QKeyEvent>
+#include <QLineEdit>
 #include <QPainter>
+#include <QStyle>
 #include <QSvgRenderer>
 #include <QToolTip>
 #include <QVariantAnimation>
@@ -10,6 +15,7 @@
 #include <array>
 #include <iterator>
 #include <memory>
+#include <utility>
 
 namespace ashdesk {
 namespace {
@@ -65,6 +71,8 @@ constexpr Symbol kSymbols[] = {
     // 远程控制卡片：地址栏里“最近连过的设备”、输入不对时的提示（MainConnectInput.dc.html）
     {"clock", R"(<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>)"},
     {"alert", R"(<circle cx="12" cy="12" r="8.5"/><path d="M12 8v5M12 16h.01"/>)"},
+    // 输入密码浮层的原因、连接失败浮层头上的图标（MainPassword.dc.html、MainConnectFailed.dc.html）
+    {"warning", R"(<path d="M12 4 2.8 20h18.4Z"/><path d="M12 10v4.5M12 17.5h.01"/>)"},
 };
 
 // NavButton 的两种样子（glass.css 的 .rail-btn、.subnav > button）。字号设计稿是 11.5 px，取整到 12
@@ -116,6 +124,11 @@ constexpr qreal kCheckSide = 13;
 constexpr qreal kCheckBox = 24;
 constexpr qreal kCheckStroke = 2.6;
 constexpr QColor kAccent(0x0A, 0x74, 0xDA);
+
+// CodeInput（glass.css 的 .otp6）：每格 44×50，隔 8。6 位：核心只签发、只认 6 位动态码
+constexpr int kCodeDigits = 6;
+constexpr QSize kCodeBox{44, 50};
+constexpr int kCodeGap = 8;
 
 class SvgIconEngine final : public QIconEngine {
 public:
@@ -568,6 +581,118 @@ void StepSpinner::paintEvent(QPaintEvent *) {
         painter.setPen(QPen(kAccent, kStepLine, Qt::SolidLine, Qt::FlatCap));
         painter.drawArc(ring, qRound((45 - turned) * 16), 90 * 16);
     }
+}
+
+CodeInput::CodeInput(QWidget *parent) : QWidget(parent) {
+    auto *row = new QHBoxLayout(this);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(kCodeGap);
+    for (int i = 0; i < kCodeDigits; ++i) {
+        auto *box = new QLineEdit;
+        box->setObjectName(QStringLiteral("otpDigit%1").arg(i));
+        box->setProperty("role", "digit");
+        box->setAccessibleName(tr("第 %1 位").arg(i + 1));
+        box->setAlignment(Qt::AlignCenter);
+        box->setFixedSize(kCodeBox);
+        box->setInputMethodHints(Qt::ImhDigitsOnly);
+        box->installEventFilter(this);
+        // 粘贴、拖进来、输入法上屏不经过按键：照这一格现在的字重填，够 6 位的从第一格填起
+        connect(box, &QLineEdit::textEdited, this, [this, i](const QString &text) {
+            const QString digits = asciiDigits(text);
+            if (digits.size() >= boxes_.size()) {
+                fill(0, digits.left(boxes_.size()));
+            } else if (!digits.isEmpty()) {
+                fill(i, digits);
+            } else {
+                boxes_[i]->clear();
+                changed();
+            }
+        });
+        connect(box, &QLineEdit::returnPressed, this, &CodeInput::returnPressed);
+        row->addWidget(box);
+        boxes_.append(box);
+    }
+    row->addStretch();
+    setFocusProxy(boxes_.constFirst());
+}
+
+QString CodeInput::code() const {
+    QString code;
+    for (const QLineEdit *box : boxes_) code += box->text();
+    return code.size() == boxes_.size() ? code : QString();
+}
+
+void CodeInput::clear() {
+    // setText 连撤销记录一起清掉，clear 会留着
+    for (QLineEdit *box : std::as_const(boxes_)) box->setText({});
+    setInvalid(false);
+}
+
+void CodeInput::setInvalid(bool invalid) {
+    for (QLineEdit *box : std::as_const(boxes_)) {
+        if (box->property("invalid").toBool() == invalid) continue;
+        box->setProperty("invalid", invalid);
+        box->style()->unpolish(box);
+        box->style()->polish(box);
+    }
+}
+
+void CodeInput::fill(qsizetype from, const QString &digits) {
+    const qsizetype count = std::min(digits.size(), boxes_.size() - from);
+    for (qsizetype i = 0; i < count; ++i) boxes_[from + i]->setText(digits.at(i));
+    step(std::min(from + count, boxes_.size() - 1));
+    changed();
+}
+
+void CodeInput::step(qsizetype to) {
+    boxes_[to]->setFocus(Qt::OtherFocusReason);
+    boxes_[to]->selectAll();
+}
+
+void CodeInput::changed() {
+    setInvalid(false);
+    emit edited();
+}
+
+bool CodeInput::eventFilter(QObject *watched, QEvent *event) {
+    auto *box = qobject_cast<QLineEdit *>(watched);
+    const qsizetype at = boxes_.indexOf(box);
+    if (at < 0) return QWidget::eventFilter(watched, event);
+    if (event->type() == QEvent::FocusIn || event->type() == QEvent::MouseButtonRelease) {
+        // 鼠标点进来时，光标落在点的地方、选中被清掉：等这一下处理完再全选
+        QTimer::singleShot(0, box, &QLineEdit::selectAll);
+        return false;
+    }
+    if (event->type() != QEvent::KeyPress) return false;
+    const auto *key = static_cast<QKeyEvent *>(event);
+    if (key->key() == Qt::Key_Backspace) {
+        if (box->text().isEmpty() && at > 0) {
+            boxes_[at - 1]->clear();
+            step(at - 1);
+        } else {
+            box->clear();
+        }
+        changed();
+        return true;
+    }
+    if (key->key() == Qt::Key_Left || key->key() == Qt::Key_Right) {
+        step(std::clamp<qsizetype>(key->key() == Qt::Key_Left ? at - 1 : at + 1, 0, boxes_.size() - 1));
+        return true;
+    }
+    // 留在这一格里只挪光标的话，再粘贴会连着格里原来那一位一起填
+    if (key->key() == Qt::Key_Home || key->key() == Qt::Key_End) {
+        step(key->key() == Qt::Key_Home ? 0 : boxes_.size() - 1);
+        return true;
+    }
+    // 粘贴、全选这些快捷键照常
+    if (key->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) return false;
+    const QString digits = asciiDigits(key->text());
+    if (!digits.isEmpty()) {
+        fill(at, digits);
+        return true;
+    }
+    // 别的看得见的字符不收；Tab、回车、Esc 照常往下传
+    return !key->text().isEmpty() && key->text().front().isPrint();
 }
 
 IconView::IconView(int extent, QWidget *parent) : QWidget(parent), extent_(extent) {

@@ -58,9 +58,9 @@ protected:
     void closeEvent(QCloseEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     void changeEvent(QEvent *event) override;
-    // 连接中浮层开着时按 Esc 等于点「取消」
+    // 浮层开着时按 Esc：连接中的等于点「取消」，输入密码、连接失败的等于点「取消」「关闭」
     void keyPressEvent(QKeyEvent *event) override;
-    // 连接中浮层开着时 Tab 不出浮层
+    // 浮层开着时 Tab 只在露着的那一张里转
     bool focusNextPrevChild(bool next) override;
     // 主页的地址栏：离开时校验，点进空框或按 Alt+↓ 打开历史，Esc 收起
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -103,25 +103,44 @@ private:
     void watchPresses();
     // 客户端核心这次用的选项：「仅查看」用这次连接定下的 sessionViewOnly_，别的同设置
     DesktopOptions effectiveClientOptions() const;
+    // totp：主机要二次验证时用户填的动态码，空 = 不带
     void connectToAddress(const QString &address, const QString &totp = {});
     // 按号码连（号码连接设计 N3 / N4）。target 里没有密码：先不带密码试一次，对方信任过这台设备就直接连上；
     // 核心说要密码（error=30）或对方不再信任这台设备（29），clientFinished 里问到密码再带着它来一次
-    void connectToNumber(const NumberTarget &target);
-    void connectDirect(const Endpoint &endpoint, const QString &password);
-    // 问对方的连接密码；点了取消返回空。again：密码框里带上核心给的原因（密码不对、对方换了密码、对方不再信任这台设备）
-    QString askPassword(const QString &title, bool again);
+    void connectToNumber(const NumberTarget &target, const QString &totp = {});
+    void connectDirect(const Endpoint &endpoint, const QString &password, const QString &totp = {});
+    // 照这次的连法（按号码、按地址按号码认、按地址用共享密钥）再连同一个目标：问到了密码、动态码，或点了「重试」
+    void connectAgain(const QString &password, const QString &totp);
     void launchClient(const QStringList &arguments);
+    // 遮罩里一次只露一张：连接中、输入密码、连接失败。遮罩没开就打开，记下焦点在哪
+    void showSheet(GlassPanel *sheet);
+    // 收起遮罩，焦点还回打开前的地方
+    void closeOverlay();
+    // 浮层头上写的目标：“最近”里起的别名或设备列表里的名字，没有就是空的
+    QString pendingName() const;
     // 连接中浮层（设计稿 MainConnecting.dc.html）：客户端核心起来就打开，报了 stream、退出了或点了「取消」就关
     void buildConnecting();
     void openConnecting();
     // 照 clientPhase_ 摆各步：报到的这一步在转，它前面的都打勾（跳过的也算做完了），后面的还没到
     void showConnectingPhase();
-    void closeConnecting();
-    // 「取消」：关浮层、回主页、停客户端核心；它退出时不问密码、验证码，也不算连接失败
+    // 「取消」：关浮层、回主页、停客户端核心；它退出时不问密码、动态码，也不算连接失败
     void cancelConnecting();
+    // 「输入密码」浮层（设计稿 MainPassword.dc.html）：核心没连上、问到密码或动态码就能再连时打开，reason 是那一句原因。
+    // 要动态码时带着密码来的，密码留在框里（遮着），只补动态码；没带密码的（信任过的设备、共享密钥）只问动态码
+    void buildPasswordSheet();
+    void askPassword(PasswordReason reason);
+    // 「连接」能不能点：要密码的框里是合格式的密码，要动态码的 6 格都填了
+    void updatePasswordReady();
+    void submitPassword();
+    // 「连接失败」浮层（设计稿 MainConnectFailed.dc.html）：再问密码也没用时打开
+    void buildFailureSheet();
+    void showFailure(FailureReason reason);
+    // 输入密码点「取消」、连接失败点「关闭」、按 Esc：收起浮层、清掉这次的密码和动态码，回主页，焦点放进地址栏
+    void dismissSheet();
+    // 清掉记着的密码、动态码，连同浮层上填着的
+    void forgetCredentials();
     // 把这次连的地址记进“最近”
     void rememberPending();
-    void retryWithTotp();
     // “最近”里的一条拿去问在线状态时的写法：号码要带上信令服务器
     QString probeAddress(const QString &address) const;
     // 主页“本设备”卡片：主机报了号码就显示号码和连接密码，否则显示机器名和地址
@@ -213,6 +232,11 @@ private:
     Endpoint pendingDirect_;
     // 这次按号码连要给客户端核心的密码：核心起来以后写进它的 stdin（launched），随即清空
     QString pendingPassword_;
+    // 这次连接带的密码（规整过的）、动态码。核心说要动态码时密码接着用，没连上点「重试」时密码也接着用；
+    // 说密码不对、连上了、关掉浮层时清掉（forgetCredentials）
+    QString lastPassword_, lastCode_;
+    // 这次连接报过 stream（第一帧上了屏）：那以后核心退出不算没连上，不弹浮层（一次性密码断了线的 25 除外）
+    bool streamed_ = false;
     // 按号码连、没带密码的那次试连：核心报了阶段（对方认得这台设备）才算真的在连，那时才记进“最近”、在状态栏报阶段
     bool numberTrial_ = false;
     // 这次连接要不要只看画面（--no-input）：主页、“最近”列表发起时取卡片上的「仅查看」，设备列表发起时取设置里的
@@ -250,6 +274,8 @@ private:
     // 核心最近一次报来的状态（@ui 行）；对应的核心退出或重新启动时清空
     QString clientPhase_, clientPath_, clientError_;
     int clientErrorCode_ = 0;
+    // 报 error=23（试得太频繁）时要等几秒
+    int clientErrorWait_ = 0;
     // 客户端核心上一次的退出码，重新启动时归零：不是 0 时状态栏留着它退出的原因
     int clientExit_ = 0;
     QString hostPhase_, hostPeer_, hostPeerName_;
@@ -336,7 +362,7 @@ private:
     QPushButton *historyButton_ = nullptr;
     QFrame *historyPopup_ = nullptr;
     QCheckBox *connectViewOnly_ = nullptr;
-    // 盖住整个窗口的遮罩，连接中浮层在它正中
+    // 盖住整个窗口的遮罩，连接中、输入密码、连接失败三张浮层在它正中，一次只露一张
     QWidget *modalOverlay_ = nullptr;
     GlassPanel *connectingDialog_ = nullptr;
     IconView *connectingIcon_ = nullptr;
@@ -345,7 +371,31 @@ private:
     QPushButton *cancelConnect_ = nullptr;
     // 浮层上的各步，顺序同 main_window.cpp 的 kConnectPhases
     QList<QWidget *> connectSteps_;
-    // 浮层打开前焦点在哪，关上时还回去
+    GlassPanel *passwordSheet_ = nullptr;
+    IconView *passwordIcon_ = nullptr;
+    QLabel *passwordTitle_ = nullptr;
+    QLabel *passwordTarget_ = nullptr;
+    QWidget *passwordNote_ = nullptr;
+    IconView *passwordNoteIcon_ = nullptr;
+    QLabel *passwordNoteText_ = nullptr;
+    QWidget *passwordField_ = nullptr;
+    QLineEdit *passwordEdit_ = nullptr;
+    QPushButton *revealPassword_ = nullptr;
+    QWidget *codeField_ = nullptr;
+    CodeInput *codeInput_ = nullptr;
+    QPushButton *submitPassword_ = nullptr;
+    GlassPanel *failureSheet_ = nullptr;
+    QWidget *failureBadge_ = nullptr;
+    IconView *failureIcon_ = nullptr;
+    QLabel *failureTitle_ = nullptr;
+    QLabel *failureTarget_ = nullptr;
+    QLabel *failureBody_ = nullptr;
+    QPushButton *closeFailure_ = nullptr;
+    QPushButton *retryConnect_ = nullptr;
+    QPushButton *openDiagnostics_ = nullptr;
+    // 琥珀、红两种警示图标（原因那一行、连接失败头上），跟着主题换色
+    QIcon warnIcon_, errorIcon_;
+    // 遮罩打开前焦点在哪，关上时还回去
     QPointer<QWidget> focusBeforeModal_;
     QLabel *localName_ = nullptr;
     QLabel *localAddress_ = nullptr;

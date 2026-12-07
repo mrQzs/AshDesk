@@ -12,6 +12,8 @@
 #include <QTranslator>
 #include <QUrl>
 #include <algorithm>
+#include <limits>
+#include <utility>
 
 namespace ashdesk {
 
@@ -271,24 +273,93 @@ QString validateConnectInput(const QString &text, int defaultPort) {
     return error;
 }
 
-QStringList numberArguments(const NumberTarget &target, const DesktopOptions &options) {
+QStringList numberArguments(const NumberTarget &target, const DesktopOptions &options, const QString &totp) {
     QStringList arguments{"--connect", target.number + u'@' + signalServer(options)};
     if (!target.password.isEmpty()) {
         arguments << "--password" << "-";
     }
     arguments << "--ui-control";
+    if (!totp.isEmpty()) {
+        arguments << "--totp" << totp;
+    }
     addClientOptions(arguments, options);
     return arguments;
 }
 
-QStringList directArguments(const Endpoint &endpoint, bool password, const DesktopOptions &options) {
+QStringList directArguments(const Endpoint &endpoint, bool password, const DesktopOptions &options, const QString &totp) {
     QStringList arguments{"--host", endpoint.host, "--port", QString::number(endpoint.port), "--by-number"};
     if (password) {
         arguments << "--password" << "-";
     }
     arguments << "--ui-control";
+    if (!totp.isEmpty()) {
+        arguments << "--totp" << totp;
+    }
     addClientOptions(arguments, options);
     return arguments;
+}
+
+QString asciiDigits(const QString &text) {
+    bool plain = false;
+    return digitsOf(text, &plain);
+}
+
+namespace {
+
+constexpr int kExitRejected = 3;               // 客户端核心的退出码：连接被明确拒绝，要人改了再连
+constexpr int kCodeRejected = 5;               // 主机要动态码，或者给的动态码不对
+constexpr int kDeviceRevoked = 2;              // 主机不再信任这台设备（记住的密钥被吊销了）
+// 按号码认时问到密码就能再连的几种（docs/核心接口.md 的 20–32）
+constexpr std::pair<int, PasswordReason> kPasswordReasons[] = {
+    {30, PasswordReason::Needed},    {20, PasswordReason::Wrong},  {22, PasswordReason::Replaced}, {25, PasswordReason::Spent},
+    {29, PasswordReason::Untrusted}, {31, PasswordReason::Format}, {32, PasswordReason::KindOff}};
+// 问了也没用的几种；不在表里的（解码、显示出错，核心异常退出、没起来）都算本机没法显示画面
+constexpr std::pair<int, FailureReason> kFailureReasons[] = {
+    {21, FailureReason::OnlyTrusted},   {23, FailureReason::RateLimited},  {4, FailureReason::Rejected},
+    {26, FailureReason::Offline},       {33, FailureReason::AddressSilent}, {27, FailureReason::SignalSilent},
+    {24, FailureReason::PeerSilent},    {3, FailureReason::PeerSilent},     {1, FailureReason::Handshake},
+    {10, FailureReason::Handshake},     {28, FailureReason::Handshake}};
+constexpr int kSecondsPerMinute = 60;
+
+} // namespace
+
+ClientFailure classifyClientFailure(int exitCode, int errorCode, bool numbered, bool withCode) {
+    if (exitCode == 0) {
+        return std::monostate{};
+    }
+    if (exitCode == kExitRejected) {
+        if (errorCode == kCodeRejected) {
+            return withCode ? PasswordReason::CodeWrong : PasswordReason::CodeNeeded;
+        }
+        if (errorCode == kDeviceRevoked) {
+            return PasswordReason::Untrusted;
+        }
+        for (const auto &[code, reason] : kPasswordReasons) {
+            if (numbered && code == errorCode) {
+                return reason;
+            }
+        }
+    }
+    for (const auto &[code, reason] : kFailureReasons) {
+        if (code == errorCode) {
+            return reason;
+        }
+    }
+    return FailureReason::Display;
+}
+
+int retryWaitSeconds(const QString &wait, const QString &text) {
+    bool ok = false;
+    const int seconds = wait.toInt(&ok);
+    if (ok && seconds > 0) {
+        return seconds;
+    }
+    // 不带 wait= 的核心：秒数只写在说明里。最多认 9 位，乘 60 也装得下
+    static const QRegularExpression number(QStringLiteral("[0-9]{1,9}"));
+    const QRegularExpressionMatch found = number.match(text);
+    const qint64 value = found.hasMatch() ? found.captured().toLongLong() : 0;
+    const qint64 scaled = text.contains(QStringLiteral("分钟")) ? value * kSecondsPerMinute : value;
+    return int(std::clamp<qint64>(scaled, 1, std::numeric_limits<int>::max()));
 }
 
 QStringList identityArguments(bool out, const QString &file, const QString &dataDirectory) {

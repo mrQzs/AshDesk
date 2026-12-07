@@ -33,6 +33,7 @@ class CoreProcess final : public QObject {
     Q_OBJECT
 public:
     explicit CoreProcess(QObject *parent = nullptr);
+    ~CoreProcess() override;
     bool start(const QString &program, const QStringList &arguments);
     // 接到系统服务的界面管道（\\.\pipe\<服务名>.ui，格式见 docs/核心接口.md），代替自己起核心：
     // 服务拉起的主机报的状态照常发 message，send 的命令由服务转给它；stop 只是断开，停不了服务的主机。

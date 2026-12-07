@@ -3,6 +3,7 @@
 #include <QSettings>
 #include <QStringList>
 #include <optional>
+#include <variant>
 
 namespace ashdesk {
 
@@ -114,12 +115,28 @@ bool parseNumberTarget(const QString &text, NumberTarget &target);
 QString validateConnectInput(const QString &text, int defaultPort);
 // 按号码连：--connect 号码@信令服务器，不带地址和共享密钥；别的选项同 clientArguments。
 // 有密码时再带 --password -：密码本身不进命令行，核心起来以后从 stdin 读一行（界面写给它）。
-// 没密码时不带 --password：对方信任过这台设备才连得上，否则核心报 error=30 马上退出
-QStringList numberArguments(const NumberTarget &target, const DesktopOptions &options);
+// 没密码时不带 --password：对方信任过这台设备才连得上，否则核心报 error=30 马上退出。totp 同 clientArguments
+QStringList numberArguments(const NumberTarget &target, const DesktopOptions &options, const QString &totp = {});
 // 按地址连、按号码认（docs/CrossDesk借鉴设计.md CD10）：没存过共享密钥、也没选密钥文件时按地址连走这条。
 // --host 地址 --port 端口 --by-number：核心从对方的局域网发现应答里拿号码，对方信任过这台设备就直接连，没有就报要密码（error=30）；
-// 有密码时再带 --password -（同 numberArguments）
-QStringList directArguments(const Endpoint &endpoint, bool password, const DesktopOptions &options);
+// 有密码时再带 --password -（同 numberArguments）。totp 同 clientArguments
+QStringList directArguments(const Endpoint &endpoint, bool password, const DesktopOptions &options, const QString &totp = {});
+// 只留数字，全角数字换成半角
+QString asciiDigits(const QString &text);
+
+// ---------------- 没连上（设计稿 DS-04：「输入密码」「连接失败」两张浮层） ----------------
+// 问到密码或动态码就能再连：「输入密码」浮层上说的原因
+enum class PasswordReason { Needed, Wrong, Replaced, Spent, Untrusted, Format, KindOff, CodeNeeded, CodeWrong };
+// 再问密码也没用：「连接失败」浮层上说的原因
+enum class FailureReason { OnlyTrusted, RateLimited, Rejected, Offline, AddressSilent, SignalSilent, PeerSilent, Handshake, Display };
+// 客户端核心退出以后接着做什么：问密码、说明为什么连不上，或者什么都不做（std::monostate，好好退出的）
+using ClientFailure = std::variant<std::monostate, PasswordReason, FailureReason>;
+// exitCode：核心的退出码（3 = 被拒，要人改了再连；没起来是 -1）；errorCode：它最后报的 @ui error=，没报过是 0；
+// numbered：这次按号码认（按设备代码连，或没存共享密钥时按地址连），问到密码就能再连；withCode：这次带了动态码。
+// 5（要动态码，或动态码不对）、2（对方不再信任这台设备）哪种连法都问；20、22、25、29、30、31、32 按号码认时问密码
+ClientFailure classifyClientFailure(int exitCode, int errorCode, bool numbered, bool withCode);
+// @ui error=23（试得太频繁）要等几秒：先看 wait=；没有就取说明里的第一个数，说的是“分钟”就乘 60。至少 1 秒
+int retryWaitSeconds(const QString &wait, const QString &text);
 // 身份的加密导出、导入（docs/CrossDesk借鉴设计.md CD13），交给客户端核心：--identity-export / --identity-import 文件
 // --identity-dir 数据目录 --ui-control；口令不进命令行，核心起来以后从 stdin 读一行
 QStringList identityArguments(bool out, const QString &file, const QString &dataDirectory);

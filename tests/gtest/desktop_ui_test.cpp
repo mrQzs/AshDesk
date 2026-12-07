@@ -51,8 +51,10 @@
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <numeric>
 #include <utility>
+#include <variant>
 #include <vector>
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
@@ -193,6 +195,29 @@ QString connectingSteps(QWidget &window) {
         steps << QString::fromLatin1(phase) + QLatin1Char(state == State::Done ? '+' : state == State::Active ? '*' : '-');
     }
     return steps.join(' ');
+}
+
+// 一个键一个键地打，每一下都打在窗口里当时有焦点的控件上（动态码一格一位，打一位焦点就跳到下一格）
+void typeKeys(QWidget &window, const char *keys) {
+    for (const char *key = keys; *key != '\0'; ++key) {
+        QWidget *focus = window.focusWidget();
+        ASSERT_NE(focus, nullptr);
+        QTest::keyClick(focus, *key);
+    }
+}
+
+// 动态码 6 格（ashdesk::CodeInput）里填着的，从第一格往后连起来，空着的格不算
+QString codeDigits(QWidget &input) {
+    QString digits;
+    for (int i = 0; i < 6; ++i) digits += control<QLineEdit>(input, qPrintable(QStringLiteral("otpDigit%1").arg(i)))->text();
+    return digits;
+}
+
+// 往动态码的第一格里贴一整串：同点一下那一格（全选）再粘贴，不碰剪贴板
+void pasteCode(QWidget &input, const QString &text) {
+    auto *first = control<QLineEdit>(input, "otpDigit0");
+    first->selectAll();
+    first->insert(text);
 }
 
 // 窗口起的核心（客户端、主机、问“最近”在不在的探测）都停了
@@ -1544,14 +1569,14 @@ TEST(DesktopLanguage, EnglishCoversLiveStatusTrayPairedDevicesDiagnosticsAndDial
         }
     }
 
-    // 二次验证：主机没生成密钥的提示；客户端被要求输码的对话框，取消后的失败状态
+    // 二次验证：主机没生成密钥的提示；客户端被要求输动态码的浮层，取消后回主页、状态栏空着
     control<QComboBox>(window, "totp")->setCurrentIndex(1);
     control<QPushButton>(window, "startHost")->click();
     collect();
     bool prompted = false;
     QTimer poller;
     QObject::connect(&poller, &QTimer::timeout, &window, [&] {
-        auto *dialog = window.findChild<QDialog *>("totpPrompt");
+        auto *dialog = window.findChild<QWidget *>("passwordDialog");
         if (!dialog || !dialog->isVisible()) return;
         prompted = true;
         texts << screenTexts(*dialog);
@@ -1559,20 +1584,22 @@ TEST(DesktopLanguage, EnglishCoversLiveStatusTrayPairedDevicesDiagnosticsAndDial
         if (!snapshots.isEmpty()) {
             EXPECT_TRUE(dialog->grab().save(QDir(snapshots).filePath("en-totp-prompt.png")));
         }
-        dialog->reject();
+        control<QPushButton>(*dialog, "cancelPassword")->click();
     });
     poller.start(20);
     control<QLineEdit>(window, "address")->setText("192.0.2.9:44100");
     control<QPushButton>(window, "connect")->click();
     ASSERT_TRUE(waitUntil([&] { return prompted && !client->busy(); }));
-    EXPECT_EQ(control<QLabel>(window, "clientStatus")->text(), "Connection failed: totp required");
+    // 下面问密码的是同一张浮层：这个别再去点它
+    poller.stop();
+    EXPECT_TRUE(control<QLabel>(window, "clientStatus")->text().isEmpty());
     collect();
 
-    // 按号码连：对方不认得这台设备，核心说要密码，弹密码框；取消后的失败状态
+    // 按号码连：对方不认得这台设备，核心说要密码，弹输入密码浮层；取消后回主页、状态栏空着
     bool asked = false;
     QTimer passwordPoller;
     QObject::connect(&passwordPoller, &QTimer::timeout, &window, [&] {
-        auto *dialog = window.findChild<QDialog *>("passwordPrompt");
+        auto *dialog = window.findChild<QWidget *>("passwordDialog");
         if (dialog == nullptr || !dialog->isVisible()) {
             return;
         }
@@ -1582,7 +1609,7 @@ TEST(DesktopLanguage, EnglishCoversLiveStatusTrayPairedDevicesDiagnosticsAndDial
         if (!snapshots.isEmpty()) {
             EXPECT_TRUE(dialog->grab().save(QDir(snapshots).filePath("en-password-prompt.png")));
         }
-        dialog->reject();
+        control<QPushButton>(*dialog, "cancelPassword")->click();
     });
     constexpr int kPromptPollMs = 20;
     passwordPoller.start(kPromptPollMs);
@@ -1591,7 +1618,7 @@ TEST(DesktopLanguage, EnglishCoversLiveStatusTrayPairedDevicesDiagnosticsAndDial
     EXPECT_EQ(connectingNow(window), "Finding the device");
     collect();
     ASSERT_TRUE(waitUntil([&] { return asked && !client->busy(); }));
-    EXPECT_EQ(control<QLabel>(window, "clientStatus")->text(), "Connection failed: Enter the other computer's connection password");
+    EXPECT_TRUE(control<QLabel>(window, "clientStatus")->text().isEmpty());
     collect();
 
     // 被控中再配对的确认框；会话结束后收尾
@@ -2617,13 +2644,13 @@ TEST(DesktopConnectCard, ViewOnlyToggleAppliesToCurrentSessionIncludingPasswordR
     int prompts = 0;
     QTimer poller;
     QObject::connect(&poller, &QTimer::timeout, &window, [&] {
-        auto *dialog = window.findChild<QDialog *>("passwordPrompt");
+        auto *dialog = window.findChild<QWidget *>("passwordDialog");
         if (dialog == nullptr || !dialog->isVisible()) {
             return;
         }
         ++prompts;
-        control<QLineEdit>(*dialog, "passwordCode")->setText("11112222");
-        dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+        control<QLineEdit>(*dialog, "passwordEdit")->setText("11112222");
+        control<QPushButton>(*dialog, "submitPassword")->click();
     });
     constexpr int kPromptPollMs = 20;
     poller.start(kPromptPollMs);
@@ -2722,13 +2749,13 @@ TEST(DesktopConnectCard, RecentEntryActivatedWhileConnectingLeavesTheSessionAlon
     int prompts = 0;
     QTimer poller;
     QObject::connect(&poller, &QTimer::timeout, &window, [&] {
-        auto *dialog = window.findChild<QDialog *>("passwordPrompt");
+        auto *dialog = window.findChild<QWidget *>("passwordDialog");
         if (dialog == nullptr || !dialog->isVisible()) {
             return;
         }
         ++prompts;
-        control<QLineEdit>(*dialog, "passwordCode")->setText("11112222");
-        dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+        control<QLineEdit>(*dialog, "passwordEdit")->setText("11112222");
+        control<QPushButton>(*dialog, "submitPassword")->click();
     });
     constexpr int kPromptPollMs = 20;
     poller.start(kPromptPollMs);
@@ -2874,9 +2901,9 @@ TEST(DesktopConnecting, StagesFollowTheCoreAndTheOverlayClosesOnTheFirstFrame) {
 }
 
 // 「取消」和 Esc（设计稿：立刻停止这次连接，回到主页）。从设备列表发起也回主页；客户端核心停掉、只起过那一次，退出以后
-// 不问密码、验证码，状态栏也不说连接失败：不带密码的试连（对方没记住这台设备，假核心马上说要密码）点「取消」如此，
-// 等对方点同意时按 Esc 也如此，这时才报来的第一帧不算数。没点取消的试连照旧：浮层先收起再弹密码框，留在原来那页。
-// 浮层没开时 Esc 什么都不做
+// 不问密码、动态码，状态栏也不说连接失败：不带密码的试连（对方没记住这台设备，假核心马上说要密码）点「取消」如此，
+// 等对方点同意时按 Esc 也如此，这时才报来的第一帧不算数。没点取消的试连照旧：连接中那张先收起再换成输入密码那张，
+// 留在原来那页。浮层没开时 Esc 什么都不做
 TEST(DesktopConnecting, CancelGoesHomeAndAsksNothingWhileAFailureHandsOverToThePasswordPrompt) {
     const FakeCores cores;
     QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
@@ -2896,14 +2923,12 @@ TEST(DesktopConnecting, CancelGoesHomeAndAsksNothingWhileAFailureHandsOverToTheP
     int promptPage = -1;
     QTimer poller;
     QObject::connect(&poller, &QTimer::timeout, &window, [&] {
-        for (const char *name : {"passwordPrompt", "totpPrompt"}) {
-            auto *prompt = window.findChild<QDialog *>(name);
-            if (prompt != nullptr && prompt->isVisible()) {
-                ++prompts;
-                overlaid = overlaid || dialog->isVisible();
-                promptPage = pages->currentIndex();
-                prompt->reject();
-            }
+        auto *prompt = window.findChild<QWidget *>("passwordDialog");
+        if (prompt != nullptr && prompt->isVisible()) {
+            ++prompts;
+            overlaid = overlaid || dialog->isVisible();
+            promptPage = pages->currentIndex();
+            control<QPushButton>(*prompt, "cancelPassword")->click();
         }
     });
     constexpr int kPromptPollMs = 20;
@@ -3098,6 +3123,44 @@ TEST(DesktopProcess, StartupFailureDoesNotLeaveABusySession) {
     EXPECT_TRUE(process.status().contains("23"));
 }
 
+// 核心还在跑时被销毁（关窗口时「最近」的探测还没回来）：QProcess 析构时杀掉核心、还会发 finished，
+// 那时 CoreProcess 别的成员已经析构了，不再处理、不再往外报
+TEST(DesktopProcess, DestroyedWhileTheCoreRunsReportsNothingMore) {
+    QString output;
+    bool launched = false;
+    int reports = 0;
+    {
+        ashdesk::CoreProcess process;
+        QObject::connect(&process, &ashdesk::CoreProcess::output, &process, [&](const QString &text) { output += text; });
+        QObject::connect(&process, &ashdesk::CoreProcess::launched, &process, [&] { launched = true; });
+        ASSERT_TRUE(process.start(QCoreApplication::applicationFilePath(), {"--process-fixture"}));
+        ASSERT_TRUE(waitUntil([&] { return launched && output.contains("ready"); }));
+        QObject::connect(&process, &ashdesk::CoreProcess::changed, &process, [&] { ++reports; });
+        QObject::connect(&process, &ashdesk::CoreProcess::output, &process, [&] { ++reports; });
+        QObject::connect(&process, &ashdesk::CoreProcess::finished, &process, [&] { ++reports; });
+    }
+    EXPECT_EQ(reports, 0);
+}
+
+// 接着系统服务时被销毁（窗口没经过 closeEvent 就没了）：QLocalSocket 析构时断开管道还会发 disconnected，
+// 那时 CoreProcess 别的成员已经析构了，不再处理、不再往外报。QLocalServer 扮服务
+TEST(DesktopProcess, DestroyedWhileAttachedToTheServiceReportsNothingMore) {
+#ifndef Q_OS_WIN
+    GTEST_SKIP() << "The system service exists only on Windows";
+#endif
+    const QString service = QStringLiteral("AshDeskSvcGone%1").arg(QCoreApplication::applicationPid());
+    QLocalServer server;
+    ASSERT_TRUE(server.listen(service + ".ui"));
+    int reports = 0;
+    {
+        ashdesk::CoreProcess process;
+        ASSERT_TRUE(process.attach(service));
+        QObject::connect(&process, &ashdesk::CoreProcess::changed, &process, [&] { ++reports; });
+        QObject::connect(&process, &ashdesk::CoreProcess::finished, &process, [&] { ++reports; });
+    }
+    EXPECT_EQ(reports, 0);
+}
+
 TEST(DesktopStatus, ControlLinesAreUnescapedAndKeptOutOfTheLogAcrossChunkBoundaries) {
     ashdesk::CoreProcess process;
     QStringList events;
@@ -3189,7 +3252,7 @@ TEST(DesktopStatus, SessionAndHostPagesShowWhatTheCoreReports) {
 }
 
 // 连上以后会话结束了（对方电脑上断开、另一台设备接管、坏数据太多）：核心报 error=14、退出码 3。
-// 照核心的原话显示，不加“连接失败：”（别的原因照旧加，见 DesktopTotp）
+// 照核心的原话显示，不加“连接失败：”（连上以后报的别的原因照旧加；没连上的原因在浮层上说，见 DesktopFailure）
 TEST(DesktopStatus, SessionEndedAfterConnectingIsNotShownAsAConnectionFailure) {
     const FakeCores cores;
     cores.write("ended.txt", QStringLiteral("@ui error=14 text=对方电脑上断开了这次会话\n").toUtf8());
@@ -3533,14 +3596,13 @@ TEST(DesktopTotp, HostModeReachesTheCoreAndTheClientAsksForACodeUntilItIsAccepte
     int prompts = 0;
     QTimer poller;
     QObject::connect(&poller, &QTimer::timeout, &window, [&] {
-        auto *dialog = window.findChild<QDialog *>("totpPrompt");
+        auto *dialog = window.findChild<QWidget *>("passwordDialog");
         if (!dialog || !dialog->isVisible()) return;
-        auto *code = control<QLineEdit>(*dialog, "totpCode");
-        auto *actions = dialog->findChild<QDialogButtonBox *>();
-        QPushButton *accept = actions->button(QDialogButtonBox::Ok);
+        auto *code = control<ashdesk::CodeInput>(*dialog, "otp6");
+        auto *accept = control<QPushButton>(*dialog, "submitPassword");
         ++prompts;
         if (prompts == 3) {
-            actions->button(QDialogButtonBox::Cancel)->click();
+            control<QPushButton>(*dialog, "cancelPassword")->click();
             return;
         }
         if (prompts == 1) {
@@ -3550,11 +3612,11 @@ TEST(DesktopTotp, HostModeReachesTheCoreAndTheClientAsksForACodeUntilItIsAccepte
             }
             EXPECT_FALSE(code->accessibleName().isEmpty());
             EXPECT_FALSE(accept->isEnabled());
-            QTest::keyClicks(code, "12345x");
-            EXPECT_EQ(code->text(), "12345");
+            typeKeys(window, "12345x");
+            EXPECT_EQ(codeDigits(*code), "12345");
             EXPECT_FALSE(accept->isEnabled());
         }
-        code->setText(prompts == 1 ? "135790" : "246810");
+        pasteCode(*code, prompts == 1 ? "135790" : "246810");
         EXPECT_TRUE(accept->isEnabled());
         accept->click();
     });
@@ -3577,7 +3639,7 @@ TEST(DesktopTotp, HostModeReachesTheCoreAndTheClientAsksForACodeUntilItIsAccepte
     ASSERT_TRUE(waitUntil([&] { return prompts == 3 && !client->busy(); }));
     QTest::qWait(100);
     EXPECT_EQ(prompts, 3);
-    EXPECT_EQ(status->text(), QStringLiteral("连接失败：totp required"));
+    EXPECT_TRUE(status->text().isEmpty()) << status->text().toStdString();
     EXPECT_EQ(cores.calls().size(), 4);
     window.close();
 }
@@ -3800,25 +3862,23 @@ TEST(DesktopDirect, AddressWithoutStoredKeyConnectsByNumberAndAsksForThePassword
     auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
     auto *status = control<QLabel>(window, "clientStatus");
     int prompts = 0;
-    QString title;
+    QString target;
     QString hint;
     QTimer poller;
     QObject::connect(&poller, &QTimer::timeout, &window, [&] {
-        auto *dialog = window.findChild<QDialog *>("passwordPrompt");
+        auto *dialog = window.findChild<QWidget *>("passwordDialog");
         if (dialog == nullptr || !dialog->isVisible()) {
             return;
         }
         ++prompts;
-        title = dialog->windowTitle();
-        const auto *reason = dialog->findChild<QLabel *>("passwordHint");
-        hint = reason != nullptr ? reason->text() : QString();
-        auto *actions = dialog->findChild<QDialogButtonBox *>();
+        target = control<QLabel>(*dialog, "dialogDetail")->text();
+        hint = control<QLabel>(*dialog, "passwordReasonText")->text();
         if (prompts == 3) {
-            actions->button(QDialogButtonBox::Cancel)->click();
+            control<QPushButton>(*dialog, "cancelPassword")->click();
             return;
         }
-        control<QLineEdit>(*dialog, "passwordCode")->setText(" Summer-2026 ");
-        actions->button(QDialogButtonBox::Ok)->click();
+        control<QLineEdit>(*dialog, "passwordEdit")->setText(" Summer-2026 ");
+        control<QPushButton>(*dialog, "submitPassword")->click();
     });
     constexpr int kPromptPollMs = 20;
     poller.start(kPromptPollMs);
@@ -3826,7 +3886,7 @@ TEST(DesktopDirect, AddressWithoutStoredKeyConnectsByNumberAndAsksForThePassword
     control<QPushButton>(window, "connect")->click();
     ASSERT_TRUE(waitUntil([&] { return status->text() == QStringLiteral("已连接 · 中转"); })) << status->text().toStdString();
     EXPECT_EQ(prompts, 1);
-    EXPECT_EQ(title, "192.0.2.9:44100");
+    EXPECT_EQ(target, "192.0.2.9:44100");
     EXPECT_EQ(control<QListWidget>(window, "recent")->item(0)->text(), "192.0.2.9:44100");
     const QStringList calls = cores.calls();
     ASSERT_GE(calls.size(), 2);
@@ -3839,7 +3899,7 @@ TEST(DesktopDirect, AddressWithoutStoredKeyConnectsByNumberAndAsksForThePassword
     client->stop();
     ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
 
-    // 对方换了密码：试连要密码、给了旧的，对方说不对，带着原因再问一次；这次取消，停在失败状态，不再连
+    // 对方换了密码：试连要密码、给了旧的，对方说不对，带着原因再问一次；这次取消，回主页，不再连
     cores.write("wrong.txt", "@ui error=20 text=wrong\\spassword");
     cores.write("password.txt", "Winter-2026");
     control<QPushButton>(window, "nav0")->click();
@@ -3848,8 +3908,8 @@ TEST(DesktopDirect, AddressWithoutStoredKeyConnectsByNumberAndAsksForThePassword
     constexpr int kSettleMs = 100;                       // 取消以后没有再弹、也没有再连
     QTest::qWait(kSettleMs);
     EXPECT_EQ(prompts, 3);
-    EXPECT_EQ(hint, "wrong password");
-    EXPECT_EQ(status->text(), QStringLiteral("连接失败：wrong password"));
+    EXPECT_EQ(hint, QStringLiteral("密码不对"));
+    EXPECT_TRUE(status->text().isEmpty()) << status->text().toStdString();
     EXPECT_EQ(cores.typed(), (QStringList{"Summer-2026", "Summer-2026"}));
 }
 
@@ -3952,26 +4012,25 @@ TEST(DesktopNumber, HomeShowsTheHostNumberAndPasswordAndConnectingByNumberAsksFo
     QList<int> visited;
     QTimer poller;
     QObject::connect(&poller, &QTimer::timeout, &window, [&] {
-        auto *dialog = window.findChild<QDialog *>("passwordPrompt");
+        auto *dialog = window.findChild<QWidget *>("passwordDialog");
         if (dialog == nullptr || !dialog->isVisible()) {
             return;
         }
-        auto *code = control<QLineEdit>(*dialog, "passwordCode");
-        auto *reveal = control<QPushButton>(*dialog, "showPasswordCode");
-        auto *actions = dialog->findChild<QDialogButtonBox *>();
-        QPushButton *accept = actions->button(QDialogButtonBox::Ok);
-        const auto *hint = dialog->findChild<QLabel *>("passwordHint");
+        auto *code = control<QLineEdit>(*dialog, "passwordEdit");
+        auto *reveal = control<QPushButton>(*dialog, "togglePasswordEcho");
+        auto *accept = control<QPushButton>(*dialog, "submitPassword");
+        const auto *hint = control<QLabel>(*dialog, "passwordReasonText");
         ++prompts;
-        hints << (hint != nullptr ? hint->text() : QString());
+        hints << hint->text();
         // 每次弹出来密码都遮着（同主页上本机的密码），旁边的“显示”没按下
         EXPECT_EQ(code->echoMode(), QLineEdit::Password) << prompts;
         EXPECT_FALSE(reveal->isChecked()) << prompts;
         if (prompts == 3) {
-            actions->button(QDialogButtonBox::Cancel)->click();
+            control<QPushButton>(*dialog, "cancelPassword")->click();
             return;
         }
         if (prompts == 1) {
-            EXPECT_EQ(dialog->windowTitle(), "987 654 321");
+            EXPECT_EQ(control<QLabel>(*dialog, "dialogDetail")->text(), "987 654 321");
             EXPECT_EQ(code->accessibleName(), QStringLiteral("临时密码或固定密码"));
             EXPECT_EQ(code->placeholderText(), code->accessibleName());
             // “显示”读屏叫得出名字；按下露出来，再按遮回去
@@ -4016,7 +4075,7 @@ TEST(DesktopNumber, HomeShowsTheHostNumberAndPasswordAndConnectingByNumberAsksFo
     EXPECT_EQ(pages->currentIndex(), 0);
     ASSERT_TRUE(waitUntil([&] { return status->text() == QStringLiteral("已连接 · 中转"); })) << status->text().toStdString();
     EXPECT_EQ(prompts, 2);
-    EXPECT_EQ(hints, (QStringList{QString(), "wrong password"}));
+    EXPECT_EQ(hints, (QStringList{QString(), QStringLiteral("密码不对")}));
     EXPECT_TRUE(visited.isEmpty());
     EXPECT_EQ(control<QListWidget>(window, "recent")->item(0)->text(), "987 654 321");
     // 三次启动：不带密码的试连，再两次带密码的。密码不在参数表里（任务管理器看得到命令行），是写进核心 stdin 的一行
@@ -4096,23 +4155,31 @@ TEST(DesktopNumber, RememberedDeviceConnectsWithoutAPasswordAndTheReasonDecidesW
     QString answer;
     QTimer poller;
     QObject::connect(&poller, &QTimer::timeout, &window, [&] {
-        auto *dialog = window.findChild<QDialog *>("passwordPrompt");
+        auto *dialog = window.findChild<QWidget *>("passwordDialog");
         if (dialog == nullptr || !dialog->isVisible()) {
             return;
         }
-        const auto *hint = dialog->findChild<QLabel *>("passwordHint");
-        hints << (hint != nullptr ? hint->text() : QString());
-        auto *actions = dialog->findChild<QDialogButtonBox *>();
+        hints << control<QLabel>(*dialog, "passwordReasonText")->text();
         if (answer.isEmpty()) {
-            actions->button(QDialogButtonBox::Cancel)->click();
+            control<QPushButton>(*dialog, "cancelPassword")->click();
             return;
         }
-        control<QLineEdit>(*dialog, "passwordCode")->setText(std::exchange(answer, {}));
-        actions->button(QDialogButtonBox::Ok)->click();
+        control<QLineEdit>(*dialog, "passwordEdit")->setText(std::exchange(answer, {}));
+        control<QPushButton>(*dialog, "submitPassword")->click();
     });
     constexpr int kPromptPollMs = 20;
     constexpr int kSettleMs = 100;
     poller.start(kPromptPollMs);
+    // 连接失败浮层开着：记下它的标题，点「关闭」；没开着是空的
+    auto *failed = control<QWidget>(window, "connectFailedDialog");
+    const auto failure = [&] {
+        if (!failed->isVisible()) {
+            return QString();
+        }
+        const QString title = control<QLabel>(*failed, "dialogTitle")->text();
+        control<QPushButton>(*failed, "closeFail")->click();
+        return title;
+    };
     const auto connectTo = [&](const QString &text) {
         control<QPushButton>(window, "nav0")->click();
         address->setText(text);
@@ -4148,13 +4215,13 @@ TEST(DesktopNumber, RememberedDeviceConnectsWithoutAPasswordAndTheReasonDecidesW
     EXPECT_EQ(message->text(), QStringLiteral("对方已信任这台设备，但密钥没能存下来，下次连接还要密码"));
     ASSERT_TRUE(disconnect());
 
-    // 对方把这台设备吊销了（error=29）：带着核心给的原因问密码，问到了再带着密码起一次。固定密码原样写进 stdin
+    // 对方把这台设备吊销了（error=29）：带着原因问密码，问到了再带着密码起一次。固定密码原样写进 stdin
     cores.write("known.txt", "revoked");
     cores.write("password.txt", "Summer-2026");
     answer = " Summer-2026 ";
     connectTo("987654321");
     ASSERT_TRUE(waitUntil(connected)) << status->text().toStdString();
-    EXPECT_EQ(hints, QStringList{"The other computer no longer trusts this device: enter the password"});
+    EXPECT_EQ(hints, QStringList{QStringLiteral("对方不再信任这台设备，请输入密码")});
     ASSERT_EQ(cores.calls().size(), 3);
     EXPECT_TRUE(cores.calls()[1].startsWith(byNumber + " --ui-control")) << cores.calls()[1].toStdString();
     EXPECT_TRUE(cores.calls()[2].startsWith(byNumber + " --password - --ui-control")) << cores.calls()[2].toStdString();
@@ -4165,24 +4232,33 @@ TEST(DesktopNumber, RememberedDeviceConnectsWithoutAPasswordAndTheReasonDecidesW
     // 对方换了密码（22）、连上以后断了（25）、密码格式不对（31）、对方没开这一种密码（32，另一种也许能用）：
     // 和密码不对（20）一样带着原因再问；这里第二次点取消
     cores.remove("known.txt");
-    const QList<QPair<int, QString>> askAgain{
-        {22, QStringLiteral("Too many wrong passwords: the other computer has a new password now")},
-        {25, QStringLiteral("The connection was lost. A password is good for one connection: enter the password again")},
-        {31, QStringLiteral("A password is 8 digits, or the fixed password set on the other computer (8–64 letters, digits or symbols)")},
-        {32, QStringLiteral("The other computer has turned off its one-time password: use the fixed password set on it")}};
-    for (const auto &[code, text] : askAgain) {
+    const struct {
+        int code;
+        QString text;
+        QString note;
+    } askAgain[]{
+        {22, QStringLiteral("Too many wrong passwords: the other computer has a new password now"),
+         QStringLiteral("错太多次，对方已换了临时密码")},
+        {25, QStringLiteral("The connection was lost. A password is good for one connection: enter the password again"),
+         QStringLiteral("这个临时密码只能用一次，已经失效")},
+        {31, QStringLiteral("A password is 8 digits, or the fixed password set on the other computer (8–64 letters, digits or symbols)"),
+         QStringLiteral("密码格式不对")},
+        {32, QStringLiteral("The other computer has turned off its one-time password: use the fixed password set on it"),
+         QStringLiteral("对方没开这种密码，换另一种试试")}};
+    for (const auto &[code, text, note] : askAgain) {
         hints.clear();
         cores.write("wrong.txt", reasonLine(code, text));
         const qsizetype before = cores.calls().size();
         connectTo(QStringLiteral("号码 987 654 321，密码 1111 2222"));
         ASSERT_TRUE(waitUntil([&] { return hints.size() == 1 && !client->busy(); })) << code;
-        EXPECT_EQ(hints[0], text) << code;
+        EXPECT_EQ(hints[0], note) << code;
         QTest::qWait(kSettleMs);
         EXPECT_EQ(cores.calls().size(), before + 1) << code;
     }
-    // 带着密码连、对方两种密码都没开（21）：问了也没用，不问，状态栏照实显示
+    // 带着密码连、对方两种密码都没开（21）：问了也没用，不问，连接失败浮层照实说
     constexpr int kNoPasswords = 21;
     const QString closed = QStringLiteral("The other computer accepts no passwords, only devices it remembers");
+    const QString onlyTrusted = QStringLiteral("对方只接受已信任的设备");
     hints.clear();
     cores.write("wrong.txt", reasonLine(kNoPasswords, closed));
     qsizetype before = cores.calls().size();
@@ -4190,12 +4266,13 @@ TEST(DesktopNumber, RememberedDeviceConnectsWithoutAPasswordAndTheReasonDecidesW
     ASSERT_TRUE(waitUntil([&] { return cores.calls().size() == before + 1 && !client->busy(); }));
     QTest::qWait(kSettleMs);
     EXPECT_TRUE(hints.isEmpty());
-    EXPECT_EQ(status->text(), QStringLiteral("连接失败：") + closed);
+    EXPECT_EQ(failure(), onlyTrusted);
     EXPECT_EQ(cores.calls().size(), before + 1);
     cores.remove("wrong.txt");
 
-    // 对方记得这台设备、可是不在线（error=26）：不问密码，状态栏照实显示
+    // 对方记得这台设备、可是不在线（error=26）：不问密码，连接失败浮层照实说
     const QString offline = QStringLiteral("The other computer is offline, or the number is wrong");
+    const QString notFound = QStringLiteral("找不到对方");
     hints.clear();
     cores.write("known.txt", "offline");
     before = cores.calls().size();
@@ -4203,17 +4280,22 @@ TEST(DesktopNumber, RememberedDeviceConnectsWithoutAPasswordAndTheReasonDecidesW
     ASSERT_TRUE(waitUntil([&] { return cores.calls().size() == before + 1 && !client->busy(); }));
     QTest::qWait(kSettleMs);
     EXPECT_TRUE(hints.isEmpty());
-    EXPECT_EQ(status->text(), QStringLiteral("连接失败：") + offline);
     EXPECT_EQ(pages->currentIndex(), 0);
+    EXPECT_EQ(failure(), notFound);
     EXPECT_EQ(cores.calls().size(), before + 1);
 
     // 对方没记住这台设备：真客户端先问信令服务（不叫醒对方），在报任何阶段之前就有结论。不在线（26）、两种密码都没开（21）
-    // 不问密码：连接中浮层收起，状态栏照实显示，不切页。27 真客户端的试连里报不出来（信令服务不回话也报 30），
-    // 这里借它验“别的原因一样照实显示”
+    // 不问密码：连接中浮层换成连接失败浮层照实说，不切页。27 真客户端的试连里报不出来（信令服务不回话也报 30），
+    // 这里借它验“别的原因一样照实说”
     cores.remove("known.txt");
-    const QList<QPair<int, QString>> trialFailures{
-        {26, offline}, {kNoPasswords, closed}, {27, QStringLiteral("The rendezvous server did not answer")}};
-    for (const auto &[code, text] : trialFailures) {
+    const struct {
+        int code;
+        QString text;
+        QString title;
+    } trialFailures[]{{26, offline, notFound},
+                      {kNoPasswords, closed, onlyTrusted},
+                      {27, QStringLiteral("The rendezvous server did not answer"), QStringLiteral("信令服务器没回应")}};
+    for (const auto &[code, text, title] : trialFailures) {
         hints.clear();
         cores.write("presence.txt", reasonLine(code, text));
         before = cores.calls().size();
@@ -4223,14 +4305,14 @@ TEST(DesktopNumber, RememberedDeviceConnectsWithoutAPasswordAndTheReasonDecidesW
         ASSERT_TRUE(waitUntil([&] { return cores.calls().size() == before + 1 && !client->busy(); })) << code;
         QTest::qWait(kSettleMs);
         EXPECT_TRUE(hints.isEmpty()) << code;
-        EXPECT_EQ(status->text(), QStringLiteral("连接失败：") + text) << code;
         EXPECT_EQ(pages->currentIndex(), 0) << code;
+        EXPECT_EQ(failure(), title) << code;
         EXPECT_TRUE(message->text().isEmpty()) << code << " " << message->text().toStdString();
         EXPECT_TRUE(cores.calls().constLast().startsWith(byNumber + " --ui-control")) << cores.calls().constLast().toStdString();
     }
     cores.remove("presence.txt");
 
-    // 试连时核心自己出了错、什么都没报：不问密码，也不能什么都不说——状态栏上有核心的退出码
+    // 试连时核心自己出了错、什么都没报：不问密码，也不能什么都不说——连接失败浮层说本机出了问题，叫人去诊断里看
     cores.write("known.txt", "broken");
     before = cores.calls().size();
     connectTo("987654321");
@@ -4238,7 +4320,624 @@ TEST(DesktopNumber, RememberedDeviceConnectsWithoutAPasswordAndTheReasonDecidesW
     QTest::qWait(kSettleMs);
     EXPECT_TRUE(hints.isEmpty());
     EXPECT_EQ(pages->currentIndex(), 0);
-    EXPECT_EQ(status->text(), QStringLiteral("核心异常退出（1），请查看诊断"));
+    EXPECT_EQ(failure(), QStringLiteral("本机没法显示画面"));
+    window.close();
+}
+
+// 动态码按号码连、按地址连按号码认都能带：有才带 --totp，跟在 --ui-control 后面；密码照旧只说从 stdin 来
+TEST(DesktopArguments, NumberAndDirectArgumentsCarryTheCodeOnlyWhenThereIsOne) {
+    const ashdesk::DesktopOptions options;
+    const ashdesk::NumberTarget target{"123456789", "12345678"};
+    const ashdesk::Endpoint endpoint{"192.0.2.9", 44100};
+    EXPECT_EQ(ashdesk::numberArguments(target, options, "135790").mid(0, 7),
+              (QStringList{"--connect", "123456789@" + ashdesk::signalServer(options), "--password", "-", "--ui-control", "--totp",
+                           "135790"}));
+    EXPECT_EQ(ashdesk::directArguments(endpoint, true, options, "135790").mid(0, 10),
+              (QStringList{"--host", "192.0.2.9", "--port", "44100", "--by-number", "--password", "-", "--ui-control", "--totp",
+                           "135790"}));
+    EXPECT_EQ(ashdesk::directArguments(endpoint, false, options, "135790").mid(0, 8),
+              (QStringList{"--host", "192.0.2.9", "--port", "44100", "--by-number", "--ui-control", "--totp", "135790"}));
+    for (const QStringList &arguments : {ashdesk::numberArguments(target, options), ashdesk::numberArguments(target, options, {}),
+                                         ashdesk::directArguments(endpoint, true, options),
+                                         ashdesk::directArguments(endpoint, false, options, {})}) {
+        EXPECT_FALSE(arguments.contains("--totp")) << arguments.join(' ').toStdString();
+    }
+}
+
+// 客户端核心退出以后接着做什么（设计稿 DS-04）：问到密码、动态码就能再连的进「输入密码」，别的进「连接失败」，
+// 好好退出的什么都不做。退出码 3 = 被拒；numbered = 按号码认（按设备代码连，或没存共享密钥时按地址连）；
+// withCode = 这次带了动态码
+TEST(DesktopFailure, ClassificationCoversEveryCodeOnEveryPath) {
+    using ashdesk::ClientFailure;
+    using ashdesk::FailureReason;
+    using ashdesk::PasswordReason;
+    constexpr int kRejected = 3;
+    // 按号码认时问密码。存了共享密钥按地址连的不问（问到了也没处用），不是被拒（退出码不是 3）的也不问
+    const std::pair<int, PasswordReason> passwords[]{
+        {30, PasswordReason::Needed},    {20, PasswordReason::Wrong},  {22, PasswordReason::Replaced}, {25, PasswordReason::Spent},
+        {29, PasswordReason::Untrusted}, {31, PasswordReason::Format}, {32, PasswordReason::KindOff}};
+    for (const auto &[error, reason] : passwords) {
+        EXPECT_EQ(ashdesk::classifyClientFailure(kRejected, error, true, false), ClientFailure(reason)) << error;
+        EXPECT_EQ(ashdesk::classifyClientFailure(kRejected, error, true, true), ClientFailure(reason)) << error;
+        EXPECT_FALSE(std::holds_alternative<PasswordReason>(ashdesk::classifyClientFailure(kRejected, error, false, false))) << error;
+        EXPECT_FALSE(std::holds_alternative<PasswordReason>(ashdesk::classifyClientFailure(1, error, true, false))) << error;
+    }
+    // 要动态码（5）、对方不再信任这台设备（2）：哪种连法都问。带着动态码还要，是动态码不对
+    for (const bool numbered : {true, false}) {
+        EXPECT_EQ(ashdesk::classifyClientFailure(kRejected, 5, numbered, false), ClientFailure(PasswordReason::CodeNeeded)) << numbered;
+        EXPECT_EQ(ashdesk::classifyClientFailure(kRejected, 5, numbered, true), ClientFailure(PasswordReason::CodeWrong)) << numbered;
+        EXPECT_EQ(ashdesk::classifyClientFailure(kRejected, 2, numbered, false), ClientFailure(PasswordReason::Untrusted)) << numbered;
+    }
+    // 问了也没用的：哪种连法、退出码是几都一样
+    const std::pair<int, FailureReason> failures[]{
+        {21, FailureReason::OnlyTrusted}, {23, FailureReason::RateLimited},   {4, FailureReason::Rejected},
+        {26, FailureReason::Offline},     {33, FailureReason::AddressSilent}, {27, FailureReason::SignalSilent},
+        {24, FailureReason::PeerSilent},  {3, FailureReason::PeerSilent},     {1, FailureReason::Handshake},
+        {10, FailureReason::Handshake},   {28, FailureReason::Handshake},     {11, FailureReason::Display},
+        {12, FailureReason::Display},     {13, FailureReason::Display}};
+    for (const auto &[error, reason] : failures) {
+        for (const bool numbered : {true, false}) {
+            EXPECT_EQ(ashdesk::classifyClientFailure(kRejected, error, numbered, false), ClientFailure(reason)) << error;
+            EXPECT_EQ(ashdesk::classifyClientFailure(1, error, numbered, false), ClientFailure(reason)) << error;
+        }
+    }
+    // 好好退出的（自己断开、被停掉）不算，之前报过的提醒（握手 3 s 没完成）也不算
+    EXPECT_TRUE(std::holds_alternative<std::monostate>(ashdesk::classifyClientFailure(0, 0, true, false)));
+    EXPECT_TRUE(std::holds_alternative<std::monostate>(ashdesk::classifyClientFailure(0, 10, false, false)));
+    // 什么原因都没报就退出了（核心出错退出、没起来是 -1、被拒却没说原因），说不出的原因：本机的问题，叫人去诊断里看
+    for (const int exitCode : {1, -1, kRejected}) {
+        EXPECT_EQ(ashdesk::classifyClientFailure(exitCode, 0, true, false), ClientFailure(FailureReason::Display)) << exitCode;
+    }
+    EXPECT_EQ(ashdesk::classifyClientFailure(kRejected, 99, true, false), ClientFailure(FailureReason::Display));
+}
+
+// 试得太频繁（error=23）要等几秒：先看 wait=；旧核心不带 wait=，取说明里的第一个数，说的是分钟就乘 60；
+// wait= 坏了当没带，说明里也没有数的算 1 秒
+TEST(DesktopFailure, RetryWaitComesFromWaitOrElseFromTheText) {
+    EXPECT_EQ(ashdesk::retryWaitSeconds("45", QStringLiteral("请 30 秒后再试")), 45);
+    EXPECT_EQ(ashdesk::retryWaitSeconds({}, QStringLiteral("请 30 秒后再试")), 30);
+    EXPECT_EQ(ashdesk::retryWaitSeconds({}, QStringLiteral("请 5 分钟后再试")), 300);
+    EXPECT_EQ(ashdesk::retryWaitSeconds({}, "Too many attempts, wait 45 s"), 45);
+    for (const char *broken : {"0", "-5", "soon"}) {
+        EXPECT_EQ(ashdesk::retryWaitSeconds(broken, QStringLiteral("请 30 秒后再试")), 30) << broken;
+        EXPECT_EQ(ashdesk::retryWaitSeconds(broken, QStringLiteral("稍后再试")), 1) << broken;
+    }
+    EXPECT_EQ(ashdesk::retryWaitSeconds({}, {}), 1);
+    EXPECT_EQ(ashdesk::retryWaitSeconds({}, QStringLiteral("请 999999999 分钟后再试")), std::numeric_limits<int>::max());
+}
+
+// 6 格动态码（设计稿 glass.css 的 .otp6）：一格一位，打一位跳到下一格，字母、符号不收；退格清这一格，空着就退回上一格清掉它；
+// 左右键换格，Home、End 跳到第一格、最后一格（选中那一格，接着粘贴不会连着格里原来那一位）；粘贴一整串（全角、夹着空格也认）
+// 从第一格填满，不够 6 位的从贴的那一格往后填；描了红边，改了哪一格就消；回车往外说一声；clear 清空、消红边，不算改动
+TEST(DesktopCodeInput, OneDigitPerBoxWithBackspaceArrowsAndPaste) {
+    ashdesk::CodeInput input;
+    int edits = 0;
+    int returns = 0;
+    QObject::connect(&input, &ashdesk::CodeInput::edited, &input, [&] { ++edits; });
+    QObject::connect(&input, &ashdesk::CodeInput::returnPressed, &input, [&] { ++returns; });
+    input.show();
+    input.setFocus();
+    const auto box = [&](int i) { return control<QLineEdit>(input, qPrintable(QStringLiteral("otpDigit%1").arg(i))); };
+    for (int i = 0; i < 6; ++i) EXPECT_EQ(box(i)->accessibleName(), QStringLiteral("第 %1 位").arg(i + 1));
+    EXPECT_EQ(input.focusWidget(), box(0));
+
+    typeKeys(input, "1a2-");
+    EXPECT_EQ(codeDigits(input), "12");
+    EXPECT_EQ(input.focusWidget(), box(2));
+    EXPECT_EQ(edits, 2);
+    EXPECT_TRUE(input.code().isEmpty());
+    QTest::keyClick(input.focusWidget(), Qt::Key_Backspace);
+    EXPECT_EQ(codeDigits(input), "1");
+    EXPECT_EQ(input.focusWidget(), box(1));
+    typeKeys(input, "2345");
+    EXPECT_EQ(input.focusWidget(), box(5));
+    QTest::keyClick(input.focusWidget(), Qt::Key_Right);
+    EXPECT_EQ(input.focusWidget(), box(5));
+    QTest::keyClick(input.focusWidget(), Qt::Key_Left);
+    EXPECT_EQ(input.focusWidget(), box(4));
+    QTest::keyClick(input.focusWidget(), Qt::Key_Backspace);
+    EXPECT_EQ(codeDigits(input), "1234");
+    EXPECT_EQ(input.focusWidget(), box(4));
+    // 在有字的格里打一位：换掉它
+    QTest::keyClick(input.focusWidget(), Qt::Key_Left);
+    typeKeys(input, "978");
+    EXPECT_EQ(input.code(), "123978");
+    EXPECT_EQ(input.focusWidget(), box(5));
+    QTest::keyClick(input.focusWidget(), Qt::Key_Home);
+    EXPECT_EQ(input.focusWidget(), box(0));
+    EXPECT_EQ(box(0)->selectedText(), "1");
+    QTest::keyClick(input.focusWidget(), Qt::Key_End);
+    EXPECT_EQ(input.focusWidget(), box(5));
+    EXPECT_EQ(box(5)->selectedText(), "8");
+    box(5)->insert(QStringLiteral("246813"));
+    EXPECT_EQ(input.code(), "246813");
+
+    auto *third = box(2);
+    third->selectAll();
+    third->insert(QStringLiteral("１３５ ７９０"));
+    EXPECT_EQ(input.code(), "135790");
+    box(3)->selectAll();
+    box(3)->insert(QStringLiteral("2-4"));
+    EXPECT_EQ(input.code(), "135240");
+    EXPECT_EQ(input.focusWidget(), box(5));
+    box(5)->selectAll();
+    box(5)->insert("x");
+    EXPECT_EQ(codeDigits(input), "13524");
+    EXPECT_TRUE(input.code().isEmpty());
+
+    input.setInvalid(true);
+    for (int i = 0; i < 6; ++i) EXPECT_TRUE(box(i)->property("invalid").toBool()) << i;
+    typeKeys(input, "0");
+    EXPECT_EQ(input.code(), "135240");
+    for (int i = 0; i < 6; ++i) EXPECT_FALSE(box(i)->property("invalid").toBool()) << i;
+    QTest::keyClick(input.focusWidget(), Qt::Key_Return);
+    EXPECT_EQ(returns, 1);
+    EXPECT_EQ(input.code(), "135240");
+
+    input.setInvalid(true);
+    const int before = edits;
+    input.clear();
+    EXPECT_TRUE(codeDigits(input).isEmpty());
+    EXPECT_FALSE(box(0)->property("invalid").toBool());
+    EXPECT_EQ(edits, before);
+}
+
+// 输入密码浮层（设计稿 DS-04 MainPassword）上的二次验证。密码对了、对方还要动态码（error=5）：密码留在框里（遮着），
+// 下面展开 6 格，焦点在第一格。动态码不对：刚填的 6 位留着、描红边，改一格就消。动态码只在命令行上（--totp），
+// 密码照旧只写进 stdin。没带密码的连法（这里是共享密钥）只问动态码，标题是「二次验证」，密码那一行收起
+TEST(DesktopPassword, TwoStepCodeKeepsTheRightPasswordAndAWrongCodeStaysRed) {
+    const FakeCores cores;
+    cores.write("password.txt", "24681357");
+    cores.write("totp.txt", "246810");
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    auto *status = control<QLabel>(window, "clientStatus");
+    auto *sheet = control<QWidget>(window, "passwordDialog");
+    auto *title = control<QLabel>(*sheet, "dialogTitle");
+    auto *reason = control<QWidget>(*sheet, "passwordReason");
+    auto *note = control<QLabel>(*sheet, "passwordReasonText");
+    auto *password = control<QLineEdit>(*sheet, "passwordEdit");
+    auto *code = control<ashdesk::CodeInput>(*sheet, "otp6");
+    auto *submit = control<QPushButton>(*sheet, "submitPassword");
+    const auto box = [&](int i) { return control<QLineEdit>(*code, qPrintable(QStringLiteral("otpDigit%1").arg(i))); };
+    const auto asked = [&] { return waitUntil([&] { return sheet->isVisible(); }); };
+    const QString byNumber = "--connect 987654321@" + ashdesk::signalServer({});
+
+    control<QLineEdit>(window, "address")->setText("987 654 321");
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(asked());
+    EXPECT_EQ(title->text(), QStringLiteral("输入密码"));
+    EXPECT_FALSE(reason->isVisible());
+    EXPECT_TRUE(password->isVisible());
+    EXPECT_FALSE(code->isVisible());
+    password->setText("2468 1357");
+    ASSERT_TRUE(submit->isEnabled());
+    submit->click();
+    ASSERT_TRUE(asked());
+    EXPECT_EQ(title->text(), QStringLiteral("输入密码"));
+    EXPECT_TRUE(reason->isVisible());
+    EXPECT_EQ(note->text(), QStringLiteral("对方开了二次验证，请输入动态码"));
+    EXPECT_TRUE(password->isVisible());
+    EXPECT_EQ(password->text(), "24681357");
+    EXPECT_EQ(password->echoMode(), QLineEdit::Password);
+    EXPECT_TRUE(code->isVisible());
+    EXPECT_TRUE(codeDigits(*code).isEmpty());
+    EXPECT_EQ(window.focusWidget(), box(0));
+    EXPECT_FALSE(submit->isEnabled());
+    pasteCode(*code, QStringLiteral("１３５ ７９０"));
+    ASSERT_TRUE(submit->isEnabled());
+    submit->click();
+    ASSERT_TRUE(asked());
+    EXPECT_EQ(note->text(), QStringLiteral("动态码不对"));
+    EXPECT_EQ(password->text(), "24681357");
+    EXPECT_EQ(code->code(), "135790");
+    for (int i = 0; i < 6; ++i) EXPECT_TRUE(box(i)->property("invalid").toBool()) << i;
+    EXPECT_EQ(window.focusWidget(), box(0));
+    typeKeys(window, "2");
+    for (int i = 0; i < 6; ++i) EXPECT_FALSE(box(i)->property("invalid").toBool()) << i;
+    pasteCode(*code, "246810");
+    submit->click();
+    ASSERT_TRUE(waitUntil([&] { return status->text() == QStringLiteral("已连接 · 中转"); })) << status->text().toStdString();
+    // 连上了：框里的密码、格子里的动态码都清掉
+    EXPECT_TRUE(password->text().isEmpty());
+    EXPECT_TRUE(codeDigits(*code).isEmpty());
+    const QStringList calls = cores.connections();
+    ASSERT_EQ(calls.size(), 4);
+    EXPECT_TRUE(calls[0].startsWith(byNumber + " --ui-control")) << calls[0].toStdString();
+    EXPECT_TRUE(calls[1].startsWith(byNumber + " --password - --ui-control")) << calls[1].toStdString();
+    EXPECT_FALSE(calls[1].contains("--totp")) << calls[1].toStdString();
+    EXPECT_TRUE(calls[2].startsWith(byNumber + " --password - --ui-control --totp 135790")) << calls[2].toStdString();
+    EXPECT_TRUE(calls[3].startsWith(byNumber + " --password - --ui-control --totp 246810")) << calls[3].toStdString();
+    EXPECT_EQ(cores.typed(), (QStringList{"24681357", "24681357", "24681357"}));
+    for (const QString &call : calls) {
+        EXPECT_FALSE(call.contains("24681357")) << call.toStdString();
+    }
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+
+    cores.storeKey();
+    control<QPushButton>(window, "nav0")->click();
+    control<QLineEdit>(window, "address")->setText("192.0.2.9:44100");
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(asked());
+    EXPECT_EQ(title->text(), QStringLiteral("二次验证"));
+    EXPECT_EQ(sheet->accessibleName(), title->text());
+    EXPECT_EQ(note->text(), QStringLiteral("对方开了二次验证，请输入动态码"));
+    EXPECT_FALSE(password->isVisible());
+    EXPECT_TRUE(code->isVisible());
+    EXPECT_EQ(window.focusWidget(), box(0));
+    window.close();
+}
+
+// 连接失败浮层（设计稿 DS-04 MainConnectFailed）：核心退出时最后报的原因换成设计稿的标题、正文。对方那边的事（琥珀色）
+// 只给「关闭」；网络、握手（红色）多一个「重试」；本机的问题（红色）多一个「去诊断」，焦点在主按钮上。头上一行是起的别名 · 地址，
+// 「这个地址没有回应」只写地址。状态栏不再说一遍。握手 3 s 没完成的提醒（error=10）核心以退出码 3 结束时才算
+TEST(DesktopFailure, SheetSaysWhyWithTheDesignCopyToneAndButtons) {
+    const FakeCores cores;
+    cores.storeKey();
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::saveRecent(settings, {{"192.0.2.9:44100", QStringLiteral("书房电脑"), {}}});
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    auto *status = control<QLabel>(window, "clientStatus");
+    auto *sheet = control<QWidget>(window, "connectFailedDialog");
+    auto *badge = control<QWidget>(*sheet, "dialogIcon");
+    auto *retry = control<QPushButton>(*sheet, "retryConnect");
+    auto *diagnose = control<QPushButton>(*sheet, "openDiagnostics");
+    auto *closeFail = control<QPushButton>(*sheet, "closeFail");
+    const QString address = QStringLiteral("192.0.2.9:44100");
+    const QString network = QStringLiteral("可能是网络问题，稍后重试。");
+    const QString handshake = QStringLiteral("握手失败或验证出错。");
+    const QString display = QStringLiteral("解码或显示出错，诊断里能看到原因。");
+    const struct {
+        const char *line;
+        QString title;
+        QString body;
+        const char *tone;
+        bool retry;
+        bool diagnose;
+    } cases[]{
+        {"error=21 text=x", QStringLiteral("对方只接受已信任的设备"), QStringLiteral("对方没开临时密码和固定密码，只有已信任的设备能连。"),
+         "warn", false, false},
+        {"error=23 wait=45 text=x", QStringLiteral("要等一会儿再试"), QStringLiteral("试得太频繁，45 秒后再试。"), "warn", false, false},
+        {"error=4 text=x", QStringLiteral("对方拒绝了"), QStringLiteral("对方点了拒绝，或者没有及时确认。"), "warn", false, false},
+        {"error=26 text=x", QStringLiteral("找不到对方"), QStringLiteral("对方不在线，或者设备代码不对。"), "warn", false, false},
+        {"error=33 text=x", QStringLiteral("这个地址没有回应"), QStringLiteral("检查地址和端口，或者确认对方开着 AshDesk。"), "warn", false,
+         false},
+        {"error=27 text=x", QStringLiteral("信令服务器没回应"), network, "error", true, false},
+        {"error=24 text=x", QStringLiteral("对方没回应"), network, "error", true, false},
+        {"error=3 text=x", QStringLiteral("对方没回应"), network, "error", true, false},
+        {"error=1 text=x", QStringLiteral("加密握手没有完成"), handshake, "error", true, false},
+        {"error=10 text=x", QStringLiteral("加密握手没有完成"), handshake, "error", true, false},
+        {"error=28 text=x", QStringLiteral("加密握手没有完成"), handshake, "error", true, false},
+        {"error=11 text=x", QStringLiteral("本机没法显示画面"), display, "error", false, true},
+        {"error=12 text=x", QStringLiteral("本机没法显示画面"), display, "error", false, true},
+        {"error=13 text=x", QStringLiteral("本机没法显示画面"), display, "error", false, true}};
+    control<QLineEdit>(window, "address")->setText(address);
+    for (const auto &each : cases) {
+        cores.write("reject.txt", QByteArray("@ui ") + each.line + '\n');
+        control<QPushButton>(window, "nav0")->click();
+        control<QPushButton>(window, "connect")->click();
+        ASSERT_TRUE(waitUntil([&] { return sheet->isVisible(); })) << each.line;
+        EXPECT_FALSE(client->busy());
+        EXPECT_EQ(control<QLabel>(*sheet, "dialogTitle")->text(), each.title) << each.line;
+        EXPECT_EQ(control<QLabel>(*sheet, "failBody")->text(), each.body) << each.line;
+        const bool silent = QByteArray(each.line).startsWith("error=33");
+        EXPECT_EQ(control<QLabel>(*sheet, "dialogDetail")->text(), silent ? address : QStringLiteral("书房电脑 · ") + address)
+            << each.line;
+        EXPECT_EQ(badge->property("tone").toString(), each.tone) << each.line;
+        EXPECT_EQ(retry->isVisible(), each.retry) << each.line;
+        EXPECT_EQ(diagnose->isVisible(), each.diagnose) << each.line;
+        EXPECT_TRUE(closeFail->isVisible()) << each.line;
+        EXPECT_EQ(window.focusWidget(), each.retry ? retry : each.diagnose ? diagnose : closeFail) << each.line;
+        EXPECT_EQ(sheet->accessibleName(), each.title) << each.line;
+        EXPECT_EQ(sheet->accessibleDescription(), each.body) << each.line;
+        EXPECT_TRUE(status->text().isEmpty()) << each.line << " " << status->text().toStdString();
+        closeFail->click();
+        EXPECT_FALSE(sheet->isVisible()) << each.line;
+    }
+    EXPECT_EQ(cores.connections().size(), static_cast<qsizetype>(std::size(cases)));
+    window.close();
+}
+
+// 试得太频繁（error=23）：等多久照 wait=（秒）说，两分钟以内说秒，再长说约几分钟；不带 wait= 的旧核心取说明里的数
+TEST(DesktopFailure, RateLimitSaysHowLongToWait) {
+    const FakeCores cores;
+    cores.storeKey();
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *sheet = control<QWidget>(window, "connectFailedDialog");
+    const QList<QPair<QString, QString>> waits{
+        {QStringLiteral("wait=45 text=x"), QStringLiteral("试得太频繁，45 秒后再试。")},
+        {QStringLiteral("wait=120 text=x"), QStringLiteral("试得太频繁，120 秒后再试。")},
+        {QStringLiteral("wait=121 text=x"), QStringLiteral("试得太频繁，约 2 分钟后再试。")},
+        {QStringLiteral("wait=900 text=x"), QStringLiteral("试得太频繁，约 15 分钟后再试。")},
+        {QStringLiteral("text=请\\s30\\s秒后再试"), QStringLiteral("试得太频繁，30 秒后再试。")},
+        {QStringLiteral("text=请\\s5\\s分钟后再试"), QStringLiteral("试得太频繁，约 5 分钟后再试。")}};
+    control<QLineEdit>(window, "address")->setText("192.0.2.9:44100");
+    for (const auto &[line, body] : waits) {
+        cores.write("reject.txt", QStringLiteral("@ui error=23 %1\n").arg(line).toUtf8());
+        control<QPushButton>(window, "connect")->click();
+        ASSERT_TRUE(waitUntil([&] { return sheet->isVisible(); })) << line.toStdString();
+        EXPECT_EQ(control<QLabel>(*sheet, "dialogTitle")->text(), QStringLiteral("要等一会儿再试")) << line.toStdString();
+        EXPECT_EQ(control<QLabel>(*sheet, "failBody")->text(), body) << line.toStdString();
+        control<QPushButton>(*sheet, "closeFail")->click();
+    }
+    window.close();
+}
+
+// 「重试」：网络、握手的问题，用刚才的密码、这次的「仅查看」再连一次，不用再输。「去诊断」：本机的问题，
+// 收起浮层，打开高级设置 → 诊断
+TEST(DesktopFailure, RetryReusesThePasswordAndDiagnosticsOpensTheDiagnosticsPage) {
+    const FakeCores cores;
+    cores.write("password.txt", "24681357");
+    cores.write("wrong.txt", "@ui error=27 text=The\\srendezvous\\sserver\\sdid\\snot\\sanswer\n");
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    auto *status = control<QLabel>(window, "clientStatus");
+    auto *pages = control<QStackedWidget>(window, "pages");
+    auto *sheet = control<QWidget>(window, "connectFailedDialog");
+    auto *retry = control<QPushButton>(*sheet, "retryConnect");
+    auto *diagnose = control<QPushButton>(*sheet, "openDiagnostics");
+    const QString byNumber = "--connect 987654321@" + ashdesk::signalServer({});
+    // 密码不对时假核心照 wrong.txt 报：信令服务器没回应
+    control<QCheckBox>(window, "connectViewOnly")->click();
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("号码 987 654 321，密码 1111 2222"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return sheet->isVisible(); }));
+    EXPECT_EQ(control<QLabel>(*sheet, "dialogTitle")->text(), QStringLiteral("信令服务器没回应"));
+    ASSERT_TRUE(retry->isVisible());
+    cores.write("password.txt", "11112222");
+    cores.remove("wrong.txt");
+    retry->click();
+    EXPECT_FALSE(sheet->isVisible());
+    EXPECT_EQ(connectingNow(window), QStringLiteral("正在查找对方"));
+    ASSERT_TRUE(waitUntil([&] { return status->text() == QStringLiteral("已连接 · 中转"); })) << status->text().toStdString();
+    EXPECT_FALSE(control<QWidget>(window, "passwordDialog")->isVisible());
+    const QStringList calls = cores.connections();
+    ASSERT_EQ(calls.size(), 2);
+    for (const QString &call : calls) {
+        EXPECT_TRUE(call.startsWith(byNumber + " --password - --ui-control")) << call.toStdString();
+        EXPECT_TRUE(call.split(' ').contains("--no-input")) << call.toStdString();
+        EXPECT_FALSE(call.contains("11112222")) << call.toStdString();
+    }
+    EXPECT_EQ(cores.typed(), (QStringList{"11112222", "11112222"}));
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+
+    // 核心自己出了错（什么都没报就以 1 退出）
+    cores.write("known.txt", "broken");
+    control<QPushButton>(window, "nav0")->click();
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return sheet->isVisible(); }));
+    EXPECT_EQ(control<QLabel>(*sheet, "dialogTitle")->text(), QStringLiteral("本机没法显示画面"));
+    EXPECT_FALSE(retry->isVisible());
+    ASSERT_TRUE(diagnose->isVisible());
+    diagnose->click();
+    EXPECT_FALSE(sheet->isVisible());
+    EXPECT_FALSE(control<QWidget>(window, "modalOverlay")->isVisible());
+    EXPECT_EQ(pages->currentIndex(), 3);
+    EXPECT_EQ(control<QStackedWidget>(window, "advStack")->currentIndex(), 6);
+    EXPECT_TRUE(control<QPushButton>(window, "advNav6")->isChecked());
+    EXPECT_TRUE(status->text().isEmpty()) << status->text().toStdString();
+    window.close();
+}
+
+// 存了共享密钥、按地址连，对方却不再信任这台设备（error=2）：不说握手失败，问密码；问到了按号码认再连（--by-number），
+// 密码照旧只写进 stdin
+TEST(DesktopPassword, RevokedOnTheStoredKeyPathAsksForAPasswordAndConnectsByNumber) {
+    const FakeCores cores;
+    cores.storeKey();
+    cores.write("reject.txt", "@ui error=2 text=revoked\n");
+    cores.write("password.txt", "Summer-2026");
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *status = control<QLabel>(window, "clientStatus");
+    auto *sheet = control<QWidget>(window, "passwordDialog");
+    control<QLineEdit>(window, "address")->setText("192.0.2.9:44100");
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return sheet->isVisible(); }));
+    EXPECT_FALSE(control<QWidget>(window, "connectFailedDialog")->isVisible());
+    EXPECT_EQ(control<QLabel>(*sheet, "dialogTitle")->text(), QStringLiteral("输入密码"));
+    EXPECT_EQ(control<QLabel>(*sheet, "passwordReasonText")->text(), QStringLiteral("对方不再信任这台设备，请输入密码"));
+    EXPECT_FALSE(control<ashdesk::CodeInput>(*sheet, "otp6")->isVisible());
+    control<QLineEdit>(*sheet, "passwordEdit")->setText(" Summer-2026 ");
+    control<QPushButton>(*sheet, "submitPassword")->click();
+    ASSERT_TRUE(waitUntil([&] { return status->text() == QStringLiteral("已连接 · 中转"); })) << status->text().toStdString();
+    const QStringList calls = cores.connections();
+    ASSERT_EQ(calls.size(), 2);
+    EXPECT_TRUE(calls[0].startsWith("--host 192.0.2.9 --port 44100 --ui-control --psk-stored")) << calls[0].toStdString();
+    EXPECT_TRUE(calls[1].startsWith("--host 192.0.2.9 --port 44100 --by-number --password - --ui-control")) << calls[1].toStdString();
+    EXPECT_FALSE(calls[1].contains("--psk")) << calls[1].toStdString();
+    EXPECT_EQ(cores.typed(), QStringList{"Summer-2026"});
+    for (const QString &call : calls) {
+        EXPECT_FALSE(call.contains("Summer-2026")) << call.toStdString();
+    }
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    window.close();
+}
+
+// 用临时密码连上了、断线太久，临时密码已经失效（连上以后报 error=25）：问新密码再连。连上以后别的原因断了不弹浮层
+TEST(DesktopPassword, SpentPasswordAfterTheFirstFrameAsksForANewOne) {
+    const FakeCores cores;
+    cores.write("password.txt", "11112222");
+    cores.write("ended.txt", "@ui error=25 text=spent\n");
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    auto *status = control<QLabel>(window, "clientStatus");
+    auto *sheet = control<QWidget>(window, "passwordDialog");
+    auto *failed = control<QWidget>(window, "connectFailedDialog");
+    auto *address = control<QLineEdit>(window, "address");
+    address->setText(QStringLiteral("号码 987 654 321，密码 1111 2222"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return sheet->isVisible(); }));
+    EXPECT_EQ(control<QLabel>(*sheet, "passwordReasonText")->text(), QStringLiteral("这个临时密码只能用一次，已经失效"));
+    EXPECT_TRUE(control<QLineEdit>(*sheet, "passwordEdit")->text().isEmpty());
+    cores.remove("ended.txt");
+    cores.write("password.txt", "33334444");
+    control<QLineEdit>(*sheet, "passwordEdit")->setText("3333 4444");
+    control<QPushButton>(*sheet, "submitPassword")->click();
+    ASSERT_TRUE(waitUntil([&] { return status->text() == QStringLiteral("已连接 · 中转"); })) << status->text().toStdString();
+    EXPECT_EQ(cores.typed(), (QStringList{"11112222", "33334444"}));
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+
+    cores.write("ended.txt", "@ui error=24 text=gone\n");
+    control<QPushButton>(window, "nav0")->click();
+    address->setText(QStringLiteral("号码 987 654 321，密码 3333 4444"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() == 3 && !client->busy(); }));
+    QTest::qWait(100);
+    EXPECT_FALSE(sheet->isVisible());
+    EXPECT_FALSE(failed->isVisible());
+    window.close();
+}
+
+// 两张浮层开着时 Tab、Shift+Tab 只在露着的那张上转（点不了的「连接」跳过）。Esc 和「取消」「关闭」一样：收起、回主页，
+// 焦点回地址栏，框里的密码清掉，不再连
+TEST(DesktopPassword, TabStaysInTheSheetAndEscapeGoesHomeForgettingThePassword) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *address = control<QLineEdit>(window, "address");
+    auto *pages = control<QStackedWidget>(window, "pages");
+    auto *sheet = control<QWidget>(window, "passwordDialog");
+    auto *password = control<QLineEdit>(*sheet, "passwordEdit");
+    auto *reveal = control<QPushButton>(*sheet, "togglePasswordEcho");
+    auto *cancel = control<QPushButton>(*sheet, "cancelPassword");
+    auto *submit = control<QPushButton>(*sheet, "submitPassword");
+    const auto tab = [&](Qt::KeyboardModifiers modifiers) {
+        QTest::keyClick(window.focusWidget(), Qt::Key_Tab, modifiers);
+        return window.focusWidget();
+    };
+    address->setText("987 654 321");
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return sheet->isVisible(); }));
+    EXPECT_EQ(window.focusWidget(), password);
+    EXPECT_EQ(tab(Qt::NoModifier), reveal);
+    EXPECT_EQ(tab(Qt::NoModifier), cancel);
+    EXPECT_EQ(tab(Qt::NoModifier), password);
+    EXPECT_EQ(tab(Qt::ShiftModifier), cancel);
+    password->setText("1111 2222");
+    EXPECT_EQ(tab(Qt::NoModifier), submit);
+    EXPECT_EQ(tab(Qt::NoModifier), password);
+    // 「显示密码」按下：露出来，读屏说「隐藏密码」；再按遮回去
+    reveal->click();
+    EXPECT_EQ(password->echoMode(), QLineEdit::Normal);
+    EXPECT_EQ(reveal->accessibleName(), QStringLiteral("隐藏密码"));
+    reveal->click();
+    EXPECT_EQ(reveal->accessibleName(), QStringLiteral("显示密码"));
+    const qsizetype launched = cores.connections().size();
+    QTest::keyClick(window.focusWidget(), Qt::Key_Escape);
+    EXPECT_FALSE(sheet->isVisible());
+    EXPECT_FALSE(control<QWidget>(window, "modalOverlay")->isVisible());
+    EXPECT_EQ(pages->currentIndex(), 0);
+    EXPECT_EQ(window.focusWidget(), address);
+    EXPECT_TRUE(password->text().isEmpty());
+    QTest::qWait(100);
+    EXPECT_EQ(cores.connections().size(), launched);
+    EXPECT_TRUE(control<QLabel>(window, "clientStatus")->text().isEmpty());
+
+    cores.write("presence.txt", "@ui error=27 text=no\\sanswer\n");
+    control<QPushButton>(window, "connect")->click();
+    auto *failed = control<QWidget>(window, "connectFailedDialog");
+    ASSERT_TRUE(waitUntil([&] { return failed->isVisible(); }));
+    auto *retry = control<QPushButton>(*failed, "retryConnect");
+    auto *closeFail = control<QPushButton>(*failed, "closeFail");
+    EXPECT_EQ(window.focusWidget(), retry);
+    EXPECT_EQ(tab(Qt::NoModifier), closeFail);
+    EXPECT_EQ(tab(Qt::NoModifier), retry);
+    EXPECT_EQ(tab(Qt::ShiftModifier), closeFail);
+    QTest::keyClick(window.focusWidget(), Qt::Key_Escape);
+    EXPECT_FALSE(failed->isVisible());
+    EXPECT_EQ(window.focusWidget(), address);
+    window.close();
+}
+
+// 握手 3 s 没完成的提醒（error=10）核心还在接着试：连接中浮层不动，不弹失败浮层；核心随后好好退出了（这里是被停掉）也不弹。
+// 提醒以后又往下走了（报了下一步），那条提醒就作废：核心随后什么原因都没说就退出，不说握手没完成
+TEST(DesktopFailure, AWarningWhileTheCoreKeepsTryingIsNotAFailure) {
+    const FakeCores cores;
+    cores.storeKey();
+    cores.write("hold.txt", "1");
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    auto *failed = control<QWidget>(window, "connectFailedDialog");
+    control<QLineEdit>(window, "address")->setText("192.0.2.9:44100");
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return connectingNow(window) == QStringLiteral("正在握手"); }));
+    client->consume("@ui error=10 text=handshake\n");
+    EXPECT_EQ(connectingNow(window), QStringLiteral("正在握手"));
+    EXPECT_FALSE(failed->isVisible());
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    QTest::qWait(100);
+    EXPECT_FALSE(failed->isVisible());
+    EXPECT_FALSE(control<QWidget>(window, "modalOverlay")->isVisible());
+
+    cores.remove("hold.txt");
+    cores.write("reject.txt", "@ui error=10 text=handshake\n@ui phase=negotiate path=direct secure=1 reconnects=0\n");
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return failed->isVisible(); }));
+    EXPECT_EQ(control<QLabel>(*failed, "dialogTitle")->text(), QStringLiteral("本机没法显示画面"));
+    window.close();
+}
+
+// 英文界面：两张浮层上的原因、标题、正文都照设计稿的英文；秒数分单复数
+TEST(DesktopLanguage, EnglishPasswordAndFailureSheetsUseTheDesignCopy) {
+    const struct English {
+        English() { ashdesk::useLanguage(2); }
+        ~English() { ashdesk::useLanguage(1); }
+    } english;
+    const FakeCores cores;
+    cores.storeKey();
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *failed = control<QWidget>(window, "connectFailedDialog");
+    auto *sheet = control<QWidget>(window, "passwordDialog");
+    QStringList texts;
+    const struct {
+        const char *line;
+        const char *title;
+        const char *body;
+    } cases[]{{"error=23 wait=1 text=x", "Try again later", "Too many attempts. Try again in 1 second."},
+              {"error=23 wait=45 text=x", "Try again later", "Too many attempts. Try again in 45 seconds."},
+              {"error=23 wait=900 text=x", "Try again later", "Too many attempts. Try again in about 15 minutes."},
+              {"error=26 text=x", "Device not found", "The device is offline, or the device code is wrong."},
+              {"error=11 text=x", "Can't display the remote screen", "Decoding or display failed. Diagnostics shows why."}};
+    control<QLineEdit>(window, "address")->setText("192.0.2.9:44100");
+    for (const auto &each : cases) {
+        cores.write("reject.txt", QByteArray("@ui ") + each.line + '\n');
+        control<QPushButton>(window, "connect")->click();
+        ASSERT_TRUE(waitUntil([&] { return failed->isVisible(); })) << each.line;
+        EXPECT_EQ(control<QLabel>(*failed, "dialogTitle")->text(), each.title) << each.line;
+        EXPECT_EQ(control<QLabel>(*failed, "failBody")->text(), each.body) << each.line;
+        texts << screenTexts(*failed);
+        control<QPushButton>(*failed, "closeFail")->click();
+    }
+    cores.write("reject.txt", "@ui error=2 text=x\n");
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return sheet->isVisible(); }));
+    EXPECT_EQ(control<QLabel>(*sheet, "dialogTitle")->text(), "Enter password");
+    EXPECT_EQ(control<QLabel>(*sheet, "passwordReasonText")->text(), "They no longer trust this device. Enter a password.");
+    texts << screenTexts(*sheet);
+    control<QPushButton>(*sheet, "cancelPassword")->click();
+    expectNoChinese(texts);
     window.close();
 }
 
@@ -4987,17 +5686,17 @@ TEST(DesktopTerminology, ChineseAndEnglishScreensUseDeviceCodeOneTimeAndFixedPas
             collect();
         }
 
-        // 按设备代码连、对方要密码时的密码框。取消以后显示的失败原因是核心给的原话，不归界面管，不收
+        // 按设备代码连、对方要密码时的输入密码浮层
         bool asked = false;
         QTimer poller;
         QObject::connect(&poller, &QTimer::timeout, &window, [&] {
-            auto *dialog = window.findChild<QDialog *>("passwordPrompt");
+            auto *dialog = window.findChild<QWidget *>("passwordDialog");
             if (dialog == nullptr || !dialog->isVisible()) {
                 return;
             }
             asked = true;
             texts << screenTexts(*dialog);
-            dialog->reject();
+            control<QPushButton>(*dialog, "cancelPassword")->click();
         });
         poller.start(kPromptPollMs);
         address->setText("987 654 321");
