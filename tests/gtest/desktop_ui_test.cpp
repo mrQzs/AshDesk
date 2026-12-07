@@ -8,6 +8,7 @@
 #include "firewall.h"
 #include "liquid_glass.h"
 #include "main_window.h"
+#include "pairing_dialog.h"
 #include "security_dialogs.h"
 
 #include <gtest/gtest.h>
@@ -1478,8 +1479,8 @@ TEST(DesktopWidgets, AllPagesRemainReachableWithoutACore) {
     QTest::qWait(30);
     EXPECT_FALSE(control<QPushButton>(window, "connect")->isEnabled());
     EXPECT_FALSE(control<QPushButton>(window, "startHost")->isEnabled());
-    for (const char *needsHostCore : {"pairDevice", "pairTemporary", "startNetdiag"})
-        EXPECT_FALSE(control<QPushButton>(window, needsHostCore)->isEnabled()) << needsHostCore;
+    for (const char *needsCore : {"openPairing", "startNetdiag"})
+        EXPECT_FALSE(control<QPushButton>(window, needsCore)->isEnabled()) << needsCore;
     EXPECT_TRUE(control<QWidget>(window, "pairedSection")->isHidden());
     const QString snapshots = qEnvironmentVariable("ASHDESK_UI_SNAPSHOT_DIR");
     for (int i = 0; i < 5; ++i) {
@@ -2243,11 +2244,19 @@ TEST(DesktopLanguage, EnglishCoversLiveStatusTrayPairedDevicesDiagnosticsAndDial
         EXPECT_EQ(permissions->actions().size(), 7);
     }
     host->consume("@ui phase=stream peer=192.0.2.7:50000 name=Laptop perms=control,files,clipboard,audio,mic,curtain,forward\n"
-                  "@ui stats fps=60 mbps=35.29 rtt_ms=0.2 loss=0.0 path=direct enc=1 cap=1 perms=control,files curtain=0 blocked=0\n"
-                  "@ui pair code=135792 ttl=600 temp=1\n");
+                  "@ui stats fps=60 mbps=35.29 rtt_ms=0.2 loss=0.0 path=direct enc=1 cap=1 perms=control,files curtain=0 blocked=0\n");
+    control<QPushButton>(window, "nav1")->click();
+    control<QPushButton>(window, "openPairing")->click();
+    {
+        auto *pairDlg = control<QWidget>(window, "pairingDialog");
+        ASSERT_FALSE(pairDlg->isHidden());
+        host->consume("@ui pair code=135792 ttl=600 temp=1\n");
+        collect();
+        snapshot(window, "en-host-pairing");
+        control<QPushButton>(*pairDlg, "closePairing")->click();
+    }
+    host->consume("@ui pair closed reason=closed\n@ui phase=listening\n");
     control<QPushButton>(window, "nav0")->click();
-    snapshot(window, "en-host-pairing");
-    host->consume("@ui pair closed reason=expired\n@ui phase=listening\n");
 
     // N4：信任这台设备（入口、确认框、成了和没成的各句），固定密码的各句，对方信任了本机
     host->consume("@ui phase=stream peer=192.0.2.7:50000 name=Laptop perms=control trust=1 dev=00112233445566778899aabbccddeeff\n");
@@ -2447,14 +2456,22 @@ TEST(DesktopLanguage, EnglishCoversLiveStatusTrayPairedDevicesDiagnosticsAndDial
     EXPECT_TRUE(control<QLabel>(window, "clientStatus")->text().isEmpty());
     collect();
 
-    // 被控中再配对的确认框；会话结束后收尾
+    // 被控中打开配对弹窗（免重启不中断当前会话）；切至展示与输入配对码检查英文覆盖，会话结束后收尾
     control<QComboBox>(window, "totp")->setCurrentIndex(0);
     control<QPushButton>(window, "startHost")->click();
     ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == "Waiting for a connection"; }));
     host->consume("@ui phase=stream peer=192.0.2.7:50000 name=Laptop perms=control\n");
-    answer(QMessageBox::Cancel);
-    control<QPushButton>(window, "pairTemporary")->click();
-    collect();
+    control<QPushButton>(window, "nav1")->click();
+    control<QPushButton>(window, "openPairing")->click();
+    {
+        auto *pairDlg = control<QWidget>(window, "pairingDialog");
+        ASSERT_FALSE(pairDlg->isHidden());
+        collect();
+        control<QPushButton>(*pairDlg, "tabEnterCode")->click();
+        collect();
+        control<QPushButton>(*pairDlg, "closePairing")->click();
+    }
+    control<QPushButton>(window, "nav0")->click();
     control<QPushButton>(window, "stopHost")->click();
     ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
     collect();
@@ -4192,7 +4209,7 @@ TEST(DesktopService, HostRunByTheServiceIsShownAndDrivenThroughItsPipe) {
     EXPECT_FALSE(startHost->isEnabled());
     EXPECT_FALSE(startHost->toolTip().isEmpty());
     EXPECT_FALSE(control<QPushButton>(window, "stopHost")->isEnabled());
-    EXPECT_FALSE(control<QPushButton>(window, "pairDevice")->isEnabled());
+    EXPECT_TRUE(control<QPushButton>(window, "openPairing")->isEnabled());
     EXPECT_EQ(window.findChild<QLabel *>("hostBanner"), nullptr);
 
     pipe->write("@ui service agent=0\n");
@@ -4267,6 +4284,12 @@ TEST(DesktopService, HostRunByTheServiceIsShownAndDrivenThroughItsPipe) {
     EXPECT_TRUE(received("devices"));
     pipe->write("@ui device id=00112233445566778899aabbccddeeff name=Laptop perms=control paired=1762000000 temp=0\n@ui devices n=1\n");
     ASSERT_TRUE(waitUntil([&] { return message->text() == QStringLiteral("设备权限已更新，下次连接生效") && control<QWidget>(window, "paired")->isEnabled(); }));
+
+    // DS-18 / P-UID7-2(b): 系统服务状态下直接经服务管道透传 pair open / pair close，无需重装或重启服务
+    control<QPushButton>(window, "openPairing")->click();
+    EXPECT_TRUE(received("pair open"));
+    control<QPushButton>(window, "closePairing")->click();
+    EXPECT_TRUE(received("pair close"));
     QTimer::singleShot(0, &window, [] {
         auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
         ASSERT_NE(dialog, nullptr);
@@ -4852,60 +4875,61 @@ TEST(DesktopPairing, PairActionsRestartTheHostAndShowTheCodeUntilPairingEnds) {
     window.show();
     control<QPushButton>(window, "nav0")->click();
     auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    CoreOutput hostOutput(host);
     auto *status = control<QLabel>(window, "hostStatus");
-    auto *panel = control<QWidget>(window, "pairing");
-    auto *code = control<QLabel>(window, "pairingCode");
-    auto *title = control<QLabel>(window, "pairingTitle");
+    auto *pairDlg = control<QWidget>(window, "pairingDialog");
     const auto listening = [&] { return status->text() == QStringLiteral("等待连接"); };
-    EXPECT_TRUE(panel->isHidden());
+    EXPECT_TRUE(pairDlg->isHidden());
     control<QPushButton>(window, "startHost")->click();
     ASSERT_TRUE(waitUntil(listening));
-    EXPECT_TRUE(panel->isHidden());
+    EXPECT_TRUE(pairDlg->isHidden());
 
-    control<QPushButton>(window, "pairDevice")->click();
-    ASSERT_TRUE(waitUntil([&] { return panel->isVisible(); }));
-    EXPECT_EQ(code->text(), "135 792");
-    EXPECT_EQ(title->text(), QStringLiteral("配对码"));
-    const QString left = control<QLabel>(window, "pairingTime")->text();
+    control<QPushButton>(window, "openPairing")->click();
+    auto *code = control<QLabel>(*pairDlg, "showPairCode");
+    auto *ring = control<ashdesk::CountdownRingWidget>(*pairDlg, "countdownRing");
+    ASSERT_TRUE(waitUntil([&] { return pairDlg->isVisible() && code->text() == "135 792"; }));
+    EXPECT_FALSE(control<QCheckBox>(*pairDlg, "pairOnlyOnce")->isChecked());
+    const QString left = ring->timeText();
     EXPECT_TRUE(left == "10:00" || left == "9:59") << left.toStdString();
-    ASSERT_EQ(cores.calls().size(), 2);
-    EXPECT_TRUE(cores.calls()[1].contains("--pair "));
+    EXPECT_EQ(cores.calls().size(), 1);
+    EXPECT_TRUE(hostOutput.text().contains("command pair open"));
     host->consume(QStringLiteral("@ui phase=stream peer=192.0.2.7:50000 name=书房\\s笔记本 perms=control,files,clipboard\n"
                                  "@ui stats fps=60 mbps=35.29 rtt_ms=0.2 loss=0.0 path=direct enc=1 cap=1 "
                                  "perms=control,files,clipboard curtain=0 blocked=0\n")
                       .toUtf8());
-    EXPECT_TRUE(panel->isVisible());
+    EXPECT_TRUE(pairDlg->isVisible());
     snapshot(window, "host-pairing");
     host->consume("@ui phase=listening\n");
-    host->consume(QStringLiteral("@ui pair done name=书房\\s笔记本 id=0011aabb temp=0\n").toUtf8());
-    EXPECT_TRUE(panel->isHidden());
+    host->consume(QStringLiteral("@ui pair done name=书房\\s笔记本 addr=192.0.2.7:44100 id=0011aabbccddeeff0011223344556677 "
+                                 "perms=control,clipboard,audio temp=0\n")
+                      .toUtf8());
     EXPECT_EQ(control<QLabel>(window, "message")->text(), QStringLiteral("已配对：书房 笔记本"));
+    EXPECT_FALSE(control<QWidget>(*pairDlg, "showPairSuccess")->isHidden());
+    control<QPushButton>(*pairDlg, "showPairDone")->click();
+    EXPECT_TRUE(pairDlg->isHidden());
 
-    control<QPushButton>(window, "pairTemporary")->click();
-    ASSERT_TRUE(waitUntil([&] { return panel->isVisible() && code->text() == "246 801"; }));
-    EXPECT_EQ(title->text(), QStringLiteral("临时口令"));
-    EXPECT_TRUE(cores.calls().constLast().contains("--pair-temp "));
+    control<QPushButton>(window, "openPairing")->click();
+    ASSERT_TRUE(waitUntil([&] { return pairDlg->isVisible() && code->text() == "135 792"; }));
+    control<QCheckBox>(*pairDlg, "pairOnlyOnce")->click();
+    ASSERT_TRUE(waitUntil([&] { return code->text() == "246 801" && control<QCheckBox>(*pairDlg, "pairOnlyOnce")->isChecked(); }));
+    // DS-18：到期后弹窗不收起，等候自动换新码
     host->consume("@ui pair closed reason=expired\n");
-    EXPECT_TRUE(panel->isHidden());
+    EXPECT_TRUE(pairDlg->isVisible());
+    EXPECT_EQ(ring->timeText(), "0:00");
+    control<QPushButton>(*pairDlg, "closePairing")->click();
+    EXPECT_TRUE(pairDlg->isHidden());
 
-    // 被控中再点配对要先确认：重启主机会把对方踢下线
+    // 被控中直接打开配对弹窗不中断当前会话、不重启主机
     host->consume("@ui phase=stream peer=192.0.2.7:50000 name=Laptop perms=control\n");
-    QTimer::singleShot(0, &window, [] {
-        auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-        ASSERT_NE(dialog, nullptr);
-        dialog->button(QMessageBox::Cancel)->click();
-    });
-    control<QPushButton>(window, "pairDevice")->click();
+    control<QPushButton>(window, "openPairing")->click();
+    ASSERT_TRUE(waitUntil([&] { return pairDlg->isVisible() && code->text() == "135 792"; }));
     EXPECT_TRUE(host->busy());
-    EXPECT_EQ(cores.calls().size(), 3);
+    EXPECT_EQ(cores.calls().size(), 1);
+    control<QPushButton>(*pairDlg, "closePairing")->click();
+    EXPECT_TRUE(pairDlg->isHidden());
 
     control<QPushButton>(window, "stopHost")->click();
     ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
-    control<QPushButton>(window, "pairDevice")->click();
-    ASSERT_TRUE(waitUntil([&] { return panel->isVisible(); }));
-    control<QPushButton>(window, "stopHost")->click();
-    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
-    EXPECT_TRUE(panel->isHidden());
     window.close();
 }
 
@@ -5298,17 +5322,22 @@ TEST(DesktopNumber, HomeShowsTheHostNumberAndPasswordAndConnectingByNumberAsksFo
     host->consume("@ui number id=123456789 online=1\n");
     EXPECT_FALSE(number->property("offline").toBool());
     EXPECT_EQ(number->toolTip(), QStringLiteral("复制设备代码和密码"));
-    // 带配对窗口重启主机：核心这时不开连接密码，号码还在、密码那几样收起来
+    // 打开配对弹窗并切至仅本次配对：主机不重启，本机号码与临时连接密码保持共存可用
+    const qsizetype callsBeforePair = cores.calls().size();
+    control<QPushButton>(window, "nav1")->click();
+    control<QPushButton>(window, "openPairing")->click();
+    auto *pairDlg = control<QWidget>(window, "pairingDialog");
+    ASSERT_TRUE(waitUntil([&] { return pairDlg->isVisible() && control<QLabel>(*pairDlg, "showPairCode")->text() == "135 792"; }));
+    control<QCheckBox>(*pairDlg, "pairOnlyOnce")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(*pairDlg, "showPairCode")->text() == "246 801"; }));
+    control<QPushButton>(*pairDlg, "closePairing")->click();
+    EXPECT_EQ(cores.calls().size(), callsBeforePair);
     control<QPushButton>(window, "nav0")->click();
-    control<QPushButton>(window, "pairTemporary")->click();
-    ASSERT_TRUE(waitUntil([&] { return cores.calls().constLast().contains("--pair-temp") && number->text() == "123 456 789"; }));
-    EXPECT_FALSE(cores.calls().constLast().contains("--password"));
-    EXPECT_TRUE(password->isHidden());
-    EXPECT_TRUE(reveal->isHidden());
-    EXPECT_TRUE(renew->isHidden());
-    // 没有连接密码：只复制号码
-    EXPECT_EQ(number->toolTip(), QStringLiteral("复制设备代码"));
-    EXPECT_EQ(number->property("share").toString(), "123456789");
+    EXPECT_EQ(number->text(), "123 456 789");
+    EXPECT_FALSE(password->isHidden());
+    EXPECT_FALSE(reveal->isHidden());
+    EXPECT_FALSE(renew->isHidden());
+    EXPECT_EQ(number->toolTip(), QStringLiteral("复制设备代码和密码"));
     // 主机停了：换回机器名
     control<QPushButton>(window, "stopHost")->click();
     ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
@@ -9088,23 +9117,24 @@ TEST(DesktopTrustedDevices, SixtyFourPermanentDevicesShowTrustedFullDialogAndNav
     ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
     window.show();
 
-    // 路径 1：尚未拉过设备表时点「配对」，由核心回报 @ui pair full=1 max=64 触发满额提示卡
-    control<QPushButton>(window, "pairDevice")->click();
-    auto *fullDlg = control<QWidget>(window, "trustedFullDialog");
-    ASSERT_TRUE(waitUntil([&] { return !fullDlg->isHidden(); }));
-    EXPECT_EQ(control<QLabel>(*fullDlg, "dialogTitle")->text(), QStringLiteral("已信任的设备满了"));
-    control<QPushButton>(*fullDlg, "goToPairedFromFull")->click();
-    EXPECT_TRUE(fullDlg->isHidden());
+    // 路径 1：尚未拉过设备表时点「配对」，由核心回报 @ui pair full=1 max=64 触发弹窗内满额提示卡
+    control<QPushButton>(window, "nav1")->click();
+    control<QPushButton>(window, "openPairing")->click();
+    auto *pairDlg = control<QWidget>(window, "pairingDialog");
+    ASSERT_TRUE(waitUntil([&] { return !pairDlg->isHidden() && !control<QWidget>(*pairDlg, "pairFullAlert")->isHidden(); }));
+    EXPECT_EQ(control<QLabel>(*pairDlg, "pairFullTitle")->text(), QStringLiteral("已信任的设备满了"));
+    control<QPushButton>(*pairDlg, "goToPairedFromFull")->click();
+    EXPECT_TRUE(pairDlg->isHidden());
     ASSERT_TRUE(waitUntil([&] { return control<QPushButton>(window, "nav1")->isChecked() && window.findChild<QPushButton *>("trustPeriod-00000000") != nullptr; }));
 
-    // 路径 2：已知 64 台长期设备后回主页再点「配对」，不拉起主机直接弹出满额提示卡
-    control<QPushButton>(window, "nav0")->click();
+    // 路径 2：已知 64 台长期设备后再点「配对」，不拉起主机直接在弹窗内展示满额提示卡
     const qsizetype callsBefore = cores.calls().size();
-    control<QPushButton>(window, "pairDevice")->click();
-    EXPECT_FALSE(fullDlg->isHidden());
+    control<QPushButton>(window, "openPairing")->click();
+    EXPECT_FALSE(pairDlg->isHidden());
+    EXPECT_FALSE(control<QWidget>(*pairDlg, "pairFullAlert")->isHidden());
     EXPECT_EQ(cores.calls().size(), callsBefore);
-    control<QPushButton>(*fullDlg, "cancelTrustedFull")->click();
-    EXPECT_TRUE(fullDlg->isHidden());
+    control<QPushButton>(*pairDlg, "cancelTrustedFull")->click();
+    EXPECT_TRUE(pairDlg->isHidden());
     window.close();
 }
 
@@ -9147,8 +9177,7 @@ TEST(DesktopTrustedDevices, EnglishCoversTrustedDeviceStatesAndDialogs) {
     expectNoChinese(screenTexts(window));
     control<QPushButton>(window, "cancelTrustPeriod")->click();
 
-    control<QPushButton>(window, "nav0")->click();
-    control<QPushButton>(window, "pairDevice")->click();
+    control<QPushButton>(window, "openPairing")->click();
     expectNoChinese(screenTexts(window));
     control<QPushButton>(window, "cancelTrustedFull")->click();
     window.close();
@@ -10610,6 +10639,148 @@ TEST(DesktopHistory, SkipsSilentPasswordPrecheckFromOutgoingHistory) {
     ASSERT_EQ(afterTotp.size(), 2);
     EXPECT_EQ(afterTotp[0].result, ashdesk::HistoryResult::WrongAuth);
     EXPECT_EQ(afterTotp[0].mfa, QStringLiteral("totp"));
+    window.close();
+}
+
+TEST(DesktopPairingModal, ShowTabDisplaysCountdownAndRotatesCodeOnExpiryAndThreeFailures) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    CoreOutput hostOutput(host);
+    // 预先设定临时密码：开配对弹窗期间不重启主机、不丢临时密码
+    host->consume("@ui password code=87654321\n");
+    ASSERT_EQ(control<QLabel>(window, "localPassword")->text(), QStringLiteral("•••• ••••"));
+
+    control<QPushButton>(window, "nav1")->click();
+    control<QPushButton>(window, "openPairing")->click();
+    auto *dlg = control<QWidget>(window, "pairingDialog");
+    ASSERT_TRUE(waitUntil([&] { return dlg->isVisible() && hostOutput.text().contains("command pair open"); }));
+    EXPECT_EQ(cores.calls().size(), 1);
+    auto *codeLabel = control<QLabel>(*dlg, "showPairCode");
+    ASSERT_TRUE(waitUntil([&] { return codeLabel->text() == QStringLiteral("135 792"); }));
+    auto *ring = control<ashdesk::CountdownRingWidget>(*dlg, "countdownRing");
+    EXPECT_GE(ring->remainingSeconds(), 599);
+
+    // 错满 3 次自动换新码
+    host->consume("@ui pair code=904268 ttl=600 temp=0 rotated=fails\n");
+    EXPECT_EQ(codeLabel->text(), QStringLiteral("904 268"));
+    auto *banner = control<QFrame>(*dlg, "showPairBanner");
+    EXPECT_FALSE(banner->isHidden());
+    EXPECT_EQ(control<QLabel>(*dlg, "showPairBannerText")->text(), QStringLiteral("输错太多次，已换了新码"));
+
+    // 勾选「只配这一次」发送 pair temp
+    control<QCheckBox>(*dlg, "pairOnlyOnce")->click();
+    ASSERT_TRUE(waitUntil([&] { return hostOutput.text().contains("command pair temp") && codeLabel->text() == QStringLiteral("246 801"); }));
+    EXPECT_TRUE(control<QCheckBox>(*dlg, "pairOnlyOnce")->isChecked());
+
+    // 本机临时密码仍在
+    EXPECT_EQ(control<QLabel>(window, "hostStatus")->text(), QStringLiteral("等待连接"));
+
+    // 关弹窗发送 pair close
+    control<QPushButton>(*dlg, "closePairing")->click();
+    EXPECT_TRUE(dlg->isHidden());
+    ASSERT_TRUE(waitUntil([&] { return hostOutput.text().contains("command pair close"); }));
+
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
+TEST(DesktopPairingModal, FullDeviceStoreShowsLimitAlertAndNavigatesToPairedTab) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+
+    control<QPushButton>(window, "nav1")->click();
+    control<QPushButton>(window, "openPairing")->click();
+    auto *dlg = control<QWidget>(window, "pairingDialog");
+    ASSERT_TRUE(waitUntil([&] { return dlg->isVisible(); }));
+    host->consume("@ui pair closed reason=full max=64\n");
+
+    auto *fullAlert = control<QWidget>(*dlg, "pairFullAlert");
+    ASSERT_FALSE(fullAlert->isHidden());
+    EXPECT_EQ(control<QLabel>(*dlg, "pairFullTitle")->text(), QStringLiteral("已信任的设备满了"));
+    EXPECT_TRUE(control<QLabel>(*dlg, "pairFullBody")->text().contains(QStringLiteral("最多 64 台")));
+
+    control<QPushButton>(*dlg, "goToPairedFromFull")->click();
+    EXPECT_TRUE(dlg->isHidden());
+    EXPECT_EQ(control<QStackedWidget>(window, "pages")->currentIndex(), 1);
+    EXPECT_FALSE(control<QWidget>(window, "pairedSection")->isHidden());
+
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
+TEST(DesktopPairingModal, EnterTabOtpNavigationPasteTwoStepTotpAndErrorRecovery) {
+    const FakeCores cores;
+    cores.write("lan.txt", "@ui lan ip=192.168.1.23 port=44100 name=STUDIO-PC pairing=1 temp=0\n");
+    cores.write("pair-code.txt", "526017");
+    cores.write("totp.txt", "654321");
+
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    control<QPushButton>(window, "nav1")->click();
+    control<QPushButton>(window, "openPairing")->click();
+    auto *dlg = control<QWidget>(window, "pairingDialog");
+    ASSERT_FALSE(dlg->isHidden());
+
+    control<QPushButton>(*dlg, "tabEnterCode")->click();
+    auto *peerAddr = control<QLineEdit>(*dlg, "pairPeerAddress");
+    ASSERT_TRUE(waitUntil([&] { return peerAddr->text() == QStringLiteral("192.168.1.23:44100"); }));
+
+    auto *submitBtn = control<QPushButton>(*dlg, "submitEnterPair");
+    EXPECT_FALSE(submitBtn->isEnabled());
+
+    auto *pairInput = control<ashdesk::OtpSixInput>(*dlg, "pairCodeInput");
+    pasteCode(*pairInput, QStringLiteral("526 017"));
+    EXPECT_EQ(pairInput->code(), QStringLiteral("526017"));
+    EXPECT_TRUE(submitBtn->isEnabled());
+
+    // 首次不带 TOTP：展开动态码 6 格并保留配对码
+    submitBtn->click();
+    auto *totpSection = control<QWidget>(*dlg, "pairTotpSection");
+    ASSERT_TRUE(waitUntil([&] { return !totpSection->isHidden() && !submitBtn->isEnabled(); }));
+    EXPECT_EQ(pairInput->code(), QStringLiteral("526017"));
+    EXPECT_EQ(control<QLabel>(*dlg, "enterPairBannerText")->text(), QStringLiteral("对方开了二次验证，请输入动态码"));
+
+    // 错动态码：仅动态码 6 格标红，改 1 格即清错
+    auto *totpInput = control<ashdesk::OtpSixInput>(*dlg, "pairTotpInput");
+    pasteCode(*totpInput, QStringLiteral("111111"));
+    EXPECT_TRUE(submitBtn->isEnabled());
+    submitBtn->click();
+    ASSERT_TRUE(waitUntil([&] {
+        return control<QLabel>(*dlg, "enterPairBannerText")->text() == QStringLiteral("动态码不对") && submitBtn->isEnabled();
+    }));
+    EXPECT_FALSE(control<QLineEdit>(*pairInput, "otpDigit0")->property("invalid").toBool());
+    EXPECT_TRUE(control<QLineEdit>(*totpInput, "otpDigit0")->property("invalid").toBool());
+
+    QTest::keyClick(control<QLineEdit>(*totpInput, "otpDigit0"), Qt::Key_6);
+    EXPECT_FALSE(control<QLineEdit>(*totpInput, "otpDigit0")->property("invalid").toBool());
+
+    // 正确动态码 -> 成功页并将长期设备自动加入收藏设备
+    pasteCode(*totpInput, QStringLiteral("654321"));
+    submitBtn->click();
+    auto *enterSuccess = control<QWidget>(*dlg, "enterPairSuccess");
+    ASSERT_TRUE(waitUntil([&] { return !enterSuccess->isHidden(); }));
+    EXPECT_EQ(control<QLabel>(*dlg, "enterPairSuccessTitle")->text(), QStringLiteral("已和「STUDIO-PC」配对"));
+    control<QPushButton>(*dlg, "enterPairDone")->click();
+    EXPECT_TRUE(dlg->isHidden());
+
+    auto *devicesTable = control<QTableWidget>(window, "devices");
+    ASSERT_EQ(devicesTable->rowCount(), 1);
+    EXPECT_EQ(devicesTable->item(0, 0)->text(), QStringLiteral("STUDIO-PC"));
+    EXPECT_EQ(devicesTable->item(0, 1)->text(), QStringLiteral("192.168.1.23:44100"));
     window.close();
 }
 

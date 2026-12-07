@@ -189,15 +189,16 @@ private:
 // 6 格动态码（设计稿 glass.css 的 .otp6）：一格一位，打一位跳到下一格；退格清这一格，这一格空着就退回上一格清掉它；
 // 左右键换格，Home、End 跳到第一格、最后一格。进到一格、点一下都全选这一格，打字、粘贴都是换掉它。粘贴或输入法一次给了好几位：够 6 位的从第一格
 // 填起，不够的从这一格往后填。全角数字当半角，别的字符不收。setFocus 落在第一格
-class CodeInput final : public QWidget {
+class OtpSixInput final : public QWidget {
     Q_OBJECT
 public:
-    explicit CodeInput(QWidget *parent = nullptr);
+    explicit OtpSixInput(const QString &accessiblePrefix = {}, QWidget *parent = nullptr);
     // 6 格都填了才有，没填满是空的
     QString code() const;
     void clear();
     // 填错了：6 格描红边，改了哪一格就消掉
     void setInvalid(bool invalid);
+    void setAccessiblePrefix(const QString &prefix);
 
 signals:
     // 打字、退格、粘贴改了哪一格（clear 不算）
@@ -214,7 +215,32 @@ private:
     void step(qsizetype to);
     void changed();
 
+    QString accessiblePrefix_;
     QList<QLineEdit *> boxes_;
+};
+
+using CodeInput = OtpSixInput;
+
+// 36×36 px 圆形倒计时环与 mm:ss 文本，供配对弹窗展示配对码页使用
+class CountdownRingWidget final : public QWidget {
+    Q_OBJECT
+public:
+    explicit CountdownRingWidget(QWidget *parent = nullptr);
+    void setCountdown(int remainingSec, int totalSec = 600);
+    void setColors(const QColor &trackColor, const QColor &arcColor, const QColor &textColor);
+    int remainingSeconds() const { return remaining_; }
+    int totalSeconds() const { return total_; }
+    QString timeText() const;
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+
+private:
+    int remaining_ = 0;
+    int total_ = 600;
+    QColor trackColor_{0, 0, 0, 32};
+    QColor arcColor_{10, 116, 218};
+    QColor textColor_{17, 24, 39};
 };
 
 // Paints an icon at the current device pixel ratio, so it stays crisp across screens.

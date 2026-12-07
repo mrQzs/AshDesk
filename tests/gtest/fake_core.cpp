@@ -117,6 +117,18 @@ void reply(const char *file, const std::string &fallback) {
 
 bool startsWith(const std::string &text, const char *prefix) { return text.rfind(prefix, 0) == 0; }
 
+int countPermanentDevices() {
+    int permCount = 0;
+    std::ifstream devs("devices.txt");
+    std::string devLine;
+    while (std::getline(devs, devLine)) {
+        if (devLine.find("@ui device ") == 0 && devLine.find(" temp=0") != std::string::npos) {
+            ++permCount;
+        }
+    }
+    return permCount;
+}
+
 std::string escapeUiValue(const std::string &value) {
     std::string out;
     out.reserve(value.size());
@@ -279,6 +291,16 @@ int serve(Passwords passwords = {false, true, false}, bool isHost = true) {
             std::error_code ignored;
             std::filesystem::remove("history.txt", ignored);
             line("@ui history-cleared ok=1");
+        } else if (command == "pair open") {
+            if (std::ifstream("pair-full.txt").good() || countPermanentDevices() >= 64) {
+                line("@ui pair closed reason=full max=64");
+            } else {
+                line("@ui pair code=135792 ttl=600 temp=0");
+            }
+        } else if (command == "pair temp") {
+            line("@ui pair code=246801 ttl=600 temp=1");
+        } else if (command == "pair close") {
+            line("@ui pair closed reason=closed");
         }
     }
     if (std::ifstream("nostop.txt").good()) {
@@ -394,6 +416,52 @@ int run(int argc, char **argv) {
     if (has(argc, argv, "--probe")) {
         return probe(argc, argv);
     }
+    if (has(argc, argv, "--lan-scan")) {
+        printLines("lan.txt", "@ui ");
+        return 0;
+    }
+    if (has(argc, argv, "--host") && has(argc, argv, "--pair")) {
+        std::string pairCode = valueOf(argc, argv, "--pair");
+        if (pairCode == "-") {
+            std::getline(std::cin, pairCode);
+        }
+        if (printLines("pair-client.txt", "@ui ") > 0) {
+            return 0;
+        }
+        const std::string hostIp = valueOf(argc, argv, "--host");
+        const std::string hostPort = valueOf(argc, argv, "--port");
+        const std::string addr = (hostIp.find(':') != std::string::npos ? "[" + hostIp + "]" : hostIp) + ":" +
+                                 (hostPort.empty() ? "44100" : hostPort);
+        std::string expectedCode = "135792";
+        {
+            std::ifstream f("pair-code.txt");
+            if (f.good()) std::getline(f, expectedCode);
+        }
+        if (std::ifstream("pair-replaced.txt").good()) {
+            line("@ui pair-client ok=0 error=replaced");
+            return 3;
+        }
+        if (pairCode != expectedCode) {
+            line("@ui pair-client ok=0 error=wrong-code");
+            return 3;
+        }
+        std::string expectedTotp;
+        std::ifstream("totp.txt") >> expectedTotp;
+        const std::string givenTotp = valueOf(argc, argv, "--totp");
+        if (!expectedTotp.empty() && givenTotp != expectedTotp) {
+            line(givenTotp.empty() ? "@ui pair-client ok=0 error=totp-required" : "@ui pair-client ok=0 error=totp-wrong");
+            return 3;
+        }
+        std::string peerName;
+        {
+            std::ifstream f("pair-name.txt");
+            if (f.good()) std::getline(f, peerName);
+        }
+        if (peerName.empty()) peerName = "STUDIO-PC";
+        line("@ui pair-client ok=1 name=" + escapeUiValue(peerName) + " addr=" + addr +
+             " id=00112233445566778899aabbccddeeff temp=0");
+        return 0;
+    }
     if (has(argc, argv, "--device-perm") || has(argc, argv, "--revoke")) return 0;
     if (has(argc, argv, "--device-trust")) {
         reply("device-trust.txt", "@ui device-trust ok=1");
@@ -449,15 +517,7 @@ int run(int argc, char **argv) {
         line(codeLine(passwords, passwords.len == 6 ? "123456" : passwords.len == 10 ? "1234567890" : "12345678"));
     }
     if (has(argc, argv, "--pair")) {
-        int permCount = 0;
-        std::ifstream devs("devices.txt");
-        std::string devLine;
-        while (std::getline(devs, devLine)) {
-            if (devLine.find("@ui device ") == 0 && devLine.find(" temp=0") != std::string::npos) {
-                ++permCount;
-            }
-        }
-        if (std::ifstream("pair-full.txt").good() || permCount >= 64) {
+        if (std::ifstream("pair-full.txt").good() || countPermanentDevices() >= 64) {
             line("@ui pair full=1 max=64");
             return 2;
         }

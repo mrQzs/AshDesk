@@ -21,6 +21,7 @@
 #include <QWheelEvent>
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <iterator>
 #include <memory>
 #include <utility>
@@ -695,7 +696,8 @@ void DiagStatusIcon::paintEvent(QPaintEvent *) {
     painter.drawLine(QPointF(5.0, kDiagMark / 2.0), QPointF(kDiagMark - 5.0, kDiagMark / 2.0));
 }
 
-CodeInput::CodeInput(QWidget *parent) : QWidget(parent) {
+OtpSixInput::OtpSixInput(const QString &accessiblePrefix, QWidget *parent)
+    : QWidget(parent), accessiblePrefix_(accessiblePrefix) {
     auto *row = new QHBoxLayout(this);
     row->setContentsMargins(0, 0, 0, 0);
     row->setSpacing(kCodeGap);
@@ -703,7 +705,8 @@ CodeInput::CodeInput(QWidget *parent) : QWidget(parent) {
         auto *box = new QLineEdit;
         box->setObjectName(QStringLiteral("otpDigit%1").arg(i));
         box->setProperty("role", "digit");
-        box->setAccessibleName(tr("第 %1 位").arg(i + 1));
+        box->setAccessibleName(accessiblePrefix_.isEmpty() ? tr("第 %1 位").arg(i + 1)
+                                                           : tr("%1第 %2 位").arg(accessiblePrefix_).arg(i + 1));
         box->setAlignment(Qt::AlignCenter);
         box->setFixedSize(kCodeBox);
         box->setInputMethodHints(Qt::ImhDigitsOnly);
@@ -720,7 +723,7 @@ CodeInput::CodeInput(QWidget *parent) : QWidget(parent) {
                 changed();
             }
         });
-        connect(box, &QLineEdit::returnPressed, this, &CodeInput::returnPressed);
+        connect(box, &QLineEdit::returnPressed, this, &OtpSixInput::returnPressed);
         row->addWidget(box);
         boxes_.append(box);
     }
@@ -728,19 +731,27 @@ CodeInput::CodeInput(QWidget *parent) : QWidget(parent) {
     setFocusProxy(boxes_.constFirst());
 }
 
-QString CodeInput::code() const {
+void OtpSixInput::setAccessiblePrefix(const QString &prefix) {
+    accessiblePrefix_ = prefix;
+    for (int i = 0; i < boxes_.size(); ++i) {
+        boxes_[i]->setAccessibleName(accessiblePrefix_.isEmpty() ? tr("第 %1 位").arg(i + 1)
+                                                                 : tr("%1第 %2 位").arg(accessiblePrefix_).arg(i + 1));
+    }
+}
+
+QString OtpSixInput::code() const {
     QString code;
     for (const QLineEdit *box : boxes_) code += box->text();
     return code.size() == boxes_.size() ? code : QString();
 }
 
-void CodeInput::clear() {
+void OtpSixInput::clear() {
     // setText 连撤销记录一起清掉，clear 会留着
     for (QLineEdit *box : std::as_const(boxes_)) box->setText({});
     setInvalid(false);
 }
 
-void CodeInput::setInvalid(bool invalid) {
+void OtpSixInput::setInvalid(bool invalid) {
     for (QLineEdit *box : std::as_const(boxes_)) {
         if (box->property("invalid").toBool() == invalid) continue;
         box->setProperty("invalid", invalid);
@@ -749,24 +760,24 @@ void CodeInput::setInvalid(bool invalid) {
     }
 }
 
-void CodeInput::fill(qsizetype from, const QString &digits) {
+void OtpSixInput::fill(qsizetype from, const QString &digits) {
     const qsizetype count = std::min(digits.size(), boxes_.size() - from);
     for (qsizetype i = 0; i < count; ++i) boxes_[from + i]->setText(digits.at(i));
     step(std::min(from + count, boxes_.size() - 1));
     changed();
 }
 
-void CodeInput::step(qsizetype to) {
+void OtpSixInput::step(qsizetype to) {
     boxes_[to]->setFocus(Qt::OtherFocusReason);
     boxes_[to]->selectAll();
 }
 
-void CodeInput::changed() {
+void OtpSixInput::changed() {
     setInvalid(false);
     emit edited();
 }
 
-bool CodeInput::eventFilter(QObject *watched, QEvent *event) {
+bool OtpSixInput::eventFilter(QObject *watched, QEvent *event) {
     auto *box = qobject_cast<QLineEdit *>(watched);
     const qsizetype at = boxes_.indexOf(box);
     if (at < 0) return QWidget::eventFilter(watched, event);
@@ -805,6 +816,60 @@ bool CodeInput::eventFilter(QObject *watched, QEvent *event) {
     }
     // 别的看得见的字符不收；Tab、回车、Esc 照常往下传
     return !key->text().isEmpty() && key->text().front().isPrint();
+}
+
+CountdownRingWidget::CountdownRingWidget(QWidget *parent) : QWidget(parent) {
+    setFixedSize(36, 36);
+    setCountdown(0, 600);
+}
+
+void CountdownRingWidget::setCountdown(int remainingSec, int totalSec) {
+    remaining_ = std::max(0, remainingSec);
+    total_ = std::max(1, totalSec);
+    const int mins = remaining_ / 60;
+    const int secs = remaining_ % 60;
+    setAccessibleName(tr("剩余时间 %1").arg(timeText()));
+    setAccessibleDescription(tr("%1 分 %2 秒后换新码").arg(mins).arg(secs));
+    update();
+}
+
+void CountdownRingWidget::setColors(const QColor &trackColor, const QColor &arcColor, const QColor &textColor) {
+    trackColor_ = trackColor;
+    arcColor_ = arcColor;
+    textColor_ = textColor;
+    update();
+}
+
+QString CountdownRingWidget::timeText() const {
+    const int mins = remaining_ / 60;
+    const int secs = remaining_ % 60;
+    return QStringLiteral("%1:%2").arg(mins).arg(secs, 2, 10, QLatin1Char('0'));
+}
+
+void CountdownRingWidget::paintEvent(QPaintEvent *) {
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+
+    const QRectF ringRect(2.5, 2.5, width() - 5.0, height() - 5.0);
+    QPen trackPen(trackColor_, 2.5, Qt::SolidLine, Qt::RoundCap);
+    painter.setPen(trackPen);
+    painter.setBrush(Qt::NoBrush);
+    painter.drawEllipse(ringRect);
+
+    const double ratio = std::clamp(static_cast<double>(remaining_) / static_cast<double>(total_), 0.0, 1.0);
+    if (ratio > 0.0) {
+        QPen arcPen(arcColor_, 2.5, Qt::SolidLine, Qt::RoundCap);
+        painter.setPen(arcPen);
+        const int span = -static_cast<int>(std::lround(ratio * 360.0 * 16.0));
+        painter.drawArc(ringRect, 90 * 16, span);
+    }
+
+    QFont font = painter.font();
+    font.setPixelSize(10);
+    font.setWeight(QFont::DemiBold);
+    painter.setFont(font);
+    painter.setPen(textColor_);
+    painter.drawText(rect(), Qt::AlignCenter, timeText());
 }
 
 IconView::IconView(int extent, QWidget *parent) : QWidget(parent), extent_(extent) {

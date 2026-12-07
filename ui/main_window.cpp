@@ -7,6 +7,7 @@
 #include "driver_install.h"
 #include "firewall.h"
 #include "liquid_glass.h"
+#include "pairing_dialog.h"
 #include "security_dialogs.h"
 
 #include <QApplication>
@@ -541,7 +542,7 @@ QWidget { color: @text; font-size: 14px; }
 QScrollArea#pageScroll, QScrollArea#pageScroll > QWidget, QScrollArea#pageScroll > QWidget > QWidget { background: transparent; border: 0; }
 QScrollArea#sheetScroll, QScrollArea#sheetScroll > QWidget, QScrollArea#sheetScroll > QWidget > QWidget { background: transparent; border: 0; }
 QLabel { background: transparent; }
-QLabel#muted, QLabel#hostDetail, QLabel#pairingTime, QLabel#fixedState, QLabel#emptyState, QLabel[role=subtitle] { color: @muted; }
+QLabel#muted, QLabel#hostDetail, QLabel#fixedState, QLabel#emptyState, QLabel[role=subtitle] { color: @muted; }
 QLabel[role=subtitle] { font-size: 12px; }
 QLabel#pageTitle { font-size: 22px; font-weight: 600; padding: 0 0 8px 10px; }
 QLabel#sectionTitle { font-size: 15px; font-weight: 600; padding: 0 0 2px 10px; }
@@ -549,12 +550,11 @@ QLabel#cardTitle { font-size: 15px; font-weight: 600; }
 QLabel#groupTitle { font-size: 12px; font-weight: 600; color: @muted; padding-top: 8px; }
 QLabel#emptyState { padding: 48px 0; }
 QLabel#hostName { font-size: 18px; font-weight: 600; }
-QLabel#tag, QLabel#pairingTitle { font-size: 12px; color: @muted; background: @hover; border-radius: 6px; padding: 2px 8px; }
+QLabel#tag { font-size: 12px; color: @muted; background: @hover; border-radius: 6px; padding: 2px 8px; }
 QLabel#hostStatus, QLabel#pairedName, QLabel#netdiagVerdict { font-weight: 600; }
 QLabel[role=trustState] { font-size: 12px; color: @muted; }
 QLabel[role=trustState][level=warn] { color: @warnText; font-weight: 500; }
 QLabel[role=trustState][level=err] { color: @dangerText; font-weight: 500; }
-QLabel#pairingCode { font-size: 30px; font-weight: 600; }
 QFrame#pairedRow { border: 0; border-bottom: 1px solid @line; }
 QFrame[role=content] { background: @content; border: 1px solid @line; border-radius: 16px; }
 QPushButton { background: @button; border: 1px solid @strong; border-radius: 10px; padding: 0 14px; min-height: 32px; font-weight: 600; }
@@ -640,6 +640,16 @@ QFrame#whitelistEmptyBanner { background: @warnNote; border: 1px solid @warnLine
 QLabel#whitelistEmptyNote { color: @warnText; font-size: 13px; font-weight: 500; }
 QLabel#sheetTitle { font-size: 16px; font-weight: 600; }
 QLabel#sheetBody { color: @muted; font-size: 13px; }
+QFrame#showPairBanner[tone=warn], QFrame#enterPairBanner[tone=warn] { background: @warnNote; border: 1px solid @warnLine; border-radius: 10px; }
+QFrame#showPairBanner[tone=err], QFrame#enterPairBanner[tone=err] { background: @dangerSoft; border: 1px solid @dangerLine; border-radius: 10px; }
+QLabel#showPairBannerText[tone=warn], QLabel#enterPairBannerText[tone=warn] { color: @warnText; font-size: 13px; font-weight: 500; }
+QLabel#showPairBannerText[tone=err], QLabel#enterPairBannerText[tone=err] { color: @dangerText; font-size: 13px; font-weight: 500; }
+QLabel#showPairCode { font-size: 32px; font-weight: 700; letter-spacing: 3px; }
+QPushButton#closePairing { background: transparent; border: 0; border-radius: 8px; padding: 0; min-width: 28px; max-width: 28px; min-height: 28px; max-height: 28px; }
+QPushButton#closePairing:hover { background: @hover; }
+QPushButton[role=lanChip] { background: @hover; border: 1px solid @strong; border-radius: 14px; padding: 2px 10px; min-height: 26px; font-size: 12px; font-weight: 500; }
+QPushButton[role=lanChip]:hover { background: @accentSoft; border-color: @infoLine; color: @accentText; }
+QFrame#pairSuccessPermRow { background: @hover; border: 1px solid @line; border-radius: 10px; }
 QLabel#totpSecret { font-size: 14px; font-weight: 600; }
 QLabel[role=fieldError] { color: @dangerText; font-size: 12px; font-weight: 500; }
 QLabel[role=subGroup] { color: @muted; font-size: 12px; font-weight: 500; padding-top: 8px; }
@@ -830,8 +840,6 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     connect(&host_, &CoreProcess::message, this, &MainWindow::hostMessage);
     connect(&client_, &CoreProcess::finished, this, &MainWindow::clientFinished);
     connect(&host_, &CoreProcess::finished, this, &MainWindow::hostFinished);
-    pairingTimer_.setInterval(1000);
-    connect(&pairingTimer_, &QTimer::timeout, this, &MainWindow::showPairingTime);
     constexpr int kTrustRefreshMs = 3600 * 1000;
     pairedTrustTimer_.setInterval(kTrustRefreshMs);
     connect(&pairedTrustTimer_, &QTimer::timeout, this, &MainWindow::refreshPairedTrustStates);
@@ -977,31 +985,11 @@ QWidget *MainWindow::buildHome() {
     });
     connect(showPassword_, &QPushButton::toggled, this, [this] { showLocal(); });
     connect(newPassword_, &QPushButton::clicked, this, [this] { host_.send(QStringLiteral("password new")); });
-    pairing_ = new QWidget;
-    pairing_->setObjectName("pairing");
-    auto *pairingLayout = new QHBoxLayout(pairing_);
-    pairingLayout->setContentsMargins(0, 2, 0, 2);
-    pairingLayout->setSpacing(12);
-    pairingTitle_ = label({}, "pairingTitle");
-    pairingCode_ = label({}, "pairingCode");
-    pairingCode_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    pairingTime_ = label({}, "pairingTime");
-    pairingTime_->setToolTip(tr("剩余时间"));
-    for (QLabel *part : {pairingTitle_, pairingCode_, pairingTime_}) {
-        part->setWordWrap(false);
-        pairingLayout->addWidget(part);
-    }
-    pairingLayout->addStretch();
-    pairing_->hide();
-    card->addWidget(pairing_);
     // 一行放不下（卡片窄、英文长）就折行
     auto *actions = new FlowLayout(8);
     startHost_ = button(tr("启动主机"), "startHost", "primary");
     stopHost_ = iconButton(tr("停止"), "stopHost", "danger", "power");
-    pairDevice_ = button(tr("配对新设备"), "pairDevice");
-    pairTemporary_ = button(tr("临时口令"), "pairTemporary");
-    pairTemporary_->setToolTip(tr("配上的设备只能连接一次"));
-    for (QPushButton *action : {startHost_, stopHost_, pairDevice_, pairTemporary_}) {
+    for (QPushButton *action : {startHost_, stopHost_}) {
         actions->addWidget(action);
     }
     card->addLayout(actions);
@@ -1026,8 +1014,6 @@ QWidget *MainWindow::buildHome() {
     trustDevice_->hide();
     sessionPermsBtn_->hide();
     connect(startHost_, &QPushButton::clicked, this, [this] { startHost(Pairing::None); });
-    connect(pairDevice_, &QPushButton::clicked, this, [this] { startHost(Pairing::Device); });
-    connect(pairTemporary_, &QPushButton::clicked, this, [this] { startHost(Pairing::Temporary); });
     connect(stopHost_, &QPushButton::clicked, &host_, &CoreProcess::stop);
     connect(trustDevice_, &QPushButton::clicked, this, &MainWindow::trustPeer);
     connect(sessionPermsBtn_, &QPushButton::clicked, this, &MainWindow::openSessionPermissionsDialog);
@@ -1188,10 +1174,14 @@ QWidget *MainWindow::buildDevices() {
     auto *layout = pageLayout(page, {});
     auto *header = new QHBoxLayout;
     header->setContentsMargins(0, 0, 10, 0);
+    header->setSpacing(8);
     header->addWidget(label(tr("设备列表"), "pageTitle"), 1);
-    auto *add = iconButton(tr("添加设备"), "addDevice", "primary", "plus");
+    auto *add = iconButton(tr("添加设备"), "addDevice", "", "plus");
+    openPairing_ = iconButton(tr("配对"), "openPairing", "primary", "link");
     header->addWidget(add, 0, Qt::AlignTop);
+    header->addWidget(openPairing_, 0, Qt::AlignTop);
     layout->addLayout(header);
+    connect(openPairing_, &QPushButton::clicked, this, &MainWindow::openPairingDialog);
     auto *list = panel<QVBoxLayout>(layout, 18, {10, 8, 10, 12}, 1);
     list->setSpacing(8);
     devices_ = new QTableWidget(0, 2);
@@ -3039,7 +3029,9 @@ void MainWindow::applyTheme() {
     passwordNoteIcon_->setIcon(warnIcon_);
     importWarnIcon_->setIcon(warnIcon_);
     whitelistEmptyIcon_->setIcon(warnIcon_);
-    trustedFullIcon_->setIcon(warnIcon_);
+    if (pairingDialog_) {
+        pairingDialog_->applyTheme(line, accent, text, text, muted, warnText, dangerText, goodText);
+    }
     serviceInstallInfoIcon_->setIcon(infoIcon_);
     if (qualityServiceIcon_) qualityServiceIcon_->setIcon(infoIcon_);
     serviceNoteIcon_->setIcon(serviceNote_->property("tone").toString() == QLatin1String("err") ? alertIcon_ : infoIcon_);
@@ -3177,6 +3169,8 @@ void MainWindow::keyPressEvent(QKeyEvent *event) {
             closeExportIdentity();
         } else if (!importIdentitySheet_->isHidden()) {
             closeImportIdentity();
+        } else if (pairingSheet_ && !pairingSheet_->isHidden()) {
+            closePairingSheet();
         } else {
             closeOverlay();
         }
@@ -4191,35 +4185,53 @@ void MainWindow::buildSecuritySheets() {
         });
     }
 
-    // 11. 长期信任设备已满 64 台提示（PairingStates.dc.html）
-    trustedFullSheet_ = addSheet(modalOverlay_, "trustedFullDialog");
-    allSheets_.append(trustedFullSheet_);
+    // 11. 配对弹窗（DS-18，含 64 台满额告警与「展示配对码 / 输入配对码」双标签）
+    pairingSheet_ = addSheet(modalOverlay_, "pairingDialog", 460);
+    allSheets_.append(pairingSheet_);
     {
-        auto *layout = sheetLayout(trustedFullSheet_);
-        const SheetHead head = addSheetHead(trustedFullSheet_);
-        head.badge->setProperty("tone", "warn");
-        trustedFullIcon_ = head.icon;
-        head.title->setText(tr("已信任的设备满了"));
-        head.detail->hide();
-        auto *body = label(tr("最多 %1 台。先在「已配对」里撤销不用的设备，再来配对。").arg(kMaxTrustedDevices), "sheetBody");
-        layout->addWidget(body);
-        auto *actions = new QHBoxLayout;
-        actions->setSpacing(8);
-        actions->addStretch();
-        cancelTrustedFull_ = button(tr("取消"), "cancelTrustedFull");
-        goToPairedFromFull_ = button(tr("去已配对"), "goToPairedFromFull", "primary");
-        actions->addWidget(cancelTrustedFull_);
-        actions->addWidget(goToPairedFromFull_);
-        layout->addLayout(actions);
-        trustedFullSheet_->setAccessibleName(head.title->text());
-        trustedFullSheet_->setAccessibleDescription(body->text());
-        connect(cancelTrustedFull_, &QPushButton::clicked, this, &MainWindow::closeOverlay);
-        connect(goToPairedFromFull_, &QPushButton::clicked, this, [this] {
-            closeOverlay();
+        auto *layout = sheetLayout(pairingSheet_);
+        pairingDialog_ = new PairingDialog;
+        layout->addWidget(pairingDialog_);
+        connect(pairingDialog_, &PairingDialog::closeRequested, this, &MainWindow::closePairingSheet);
+        connect(pairingDialog_, &PairingDialog::openShowRequested, this, [this](bool onlyOnce) {
+            if (!onlyOnce && permanentPairedCount_ >= kMaxTrustedDevices) {
+                pairingDialog_->onShowFullLimit(kMaxTrustedDevices);
+                return;
+            }
+            if (host_.busy()) {
+                if (host_.attached() && (serviceAgent_.isEmpty() || serviceAgent_ == QLatin1String("0"))) {
+                    return;
+                }
+                host_.send(onlyOnce ? QStringLiteral("pair temp") : QStringLiteral("pair open"));
+                return;
+            }
+            startHost(onlyOnce ? Pairing::Temporary : Pairing::Device);
+            if (!host_.busy()) {
+                pairingDialog_->onShowHostStopped();
+            }
+        });
+        connect(pairingDialog_, &PairingDialog::cancelShowRequested, this, [this] {
+            if (host_.busy() && (!host_.attached() || (!serviceAgent_.isEmpty() && serviceAgent_ != QLatin1String("0")))) {
+                host_.send(QStringLiteral("pair close"));
+            }
+        });
+        connect(pairingDialog_, &PairingDialog::navigateToPairedRequested, this, [this] {
+            closePairingSheet();
             showPage(kDevicesPage);
             if (auto *scroll = qobject_cast<QScrollArea *>(pages_->currentWidget())) {
                 scroll->ensureWidgetVisible(pairedSection_);
             }
+        });
+        connect(pairingDialog_, &PairingDialog::lanScanRequested, this, &MainWindow::startLanScan);
+        connect(pairingDialog_, &PairingDialog::submitEnterRequested, this, &MainWindow::startClientPair);
+        connect(pairingDialog_, &PairingDialog::editPermissionsRequested, this,
+                [this](const QString &id, const QString &name, const QString &permsSpec) {
+                    returnToPairingAfterPerm_ = true;
+                    openDevicePermissionsDialog(id, name, permsSpec);
+                });
+        connect(pairingDialog_, &PairingDialog::copyTextRequested, this, [this](const QString &text, const QString &feedback) {
+            QApplication::clipboard()->setText(text);
+            message(feedback);
         });
     }
 
@@ -4247,11 +4259,22 @@ void MainWindow::buildSecuritySheets() {
         actions->addWidget(savePerm_);
         layout->addLayout(actions);
 
-        connect(cancelPerm_, &QPushButton::clicked, this, &MainWindow::closeOverlay);
+        connect(cancelPerm_, &QPushButton::clicked, this, [this] {
+            if (std::exchange(returnToPairingAfterPerm_, false) && pairingSheet_) {
+                showSheet(pairingSheet_);
+            } else {
+                closeOverlay();
+            }
+        });
         connect(savePerm_, &QPushButton::clicked, this, [this] {
             const QString id = permDialogDeviceId_;
             const QString perms = formatPermSpec(devicePermPicker_->permissions());
-            closeOverlay();
+            if (std::exchange(returnToPairingAfterPerm_, false) && pairingSheet_ && pairingDialog_) {
+                pairingDialog_->updateShowSuccessPermissions(id, perms);
+                showSheet(pairingSheet_);
+            } else {
+                closeOverlay();
+            }
             changePaired({"device-perm", id, perms}, tr("设备权限已更新，下次连接生效"), tr("设备权限修改失败"));
         });
     }
@@ -4768,7 +4791,7 @@ void MainWindow::showLocal() {
 void MainWindow::startHost(Pairing pairing) {
     if (!authenticationReady() || !totpReady()) return;
     if (pairing == Pairing::Device && permanentPairedCount_ >= kMaxTrustedDevices) {
-        openTrustedFullDialog();
+        if (pairingDialog_) pairingDialog_->onShowFullLimit(kMaxTrustedDevices);
         return;
     }
     if (host_.busy()) {
@@ -5092,6 +5115,10 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         showLocal();
         showFixed();
         showTemp();
+        if (pairingSheet_ && !pairingSheet_->isHidden() && pairingDialog_) {
+            pairingDialog_->setHostAvailability(QFileInfo(coreProgram(true)).isExecutable(), host_.attached(),
+                                                !serviceAgent_.isEmpty() && serviceAgent_ != QLatin1String("0"));
+        }
         // 设备页开着：新代理起来了就按它的设备表重画；安全设置开着就查询服务生效的访问白名单
         if (serviceAgent_ != "0") {
             if (pages_->currentIndex() == kDevicesPage) {
@@ -5405,37 +5432,30 @@ bool MainWindow::runServiceElevated(const ElevatedCommand &command, bool install
     return runElevated(command, this, [this, installing](int code) { serviceChanged(installing, code); });
 }
 
-// "pair code=… ttl=… temp=…" 把码亮出来并开始倒计时；"pair full=1 max=64" 满额提醒；"pair done" / "pair closed" 没有 code，收起
+// "@ui pair code=… ttl=600 temp=0|1 [rotated=expired|fails]" / "@ui pair closed reason=full|..." / "@ui pair done ..."
 void MainWindow::showPairing(const CoreMessage &pairing) {
+    if (!pairingDialog_) return;
     if (pairing.value("full") == "1") {
-        pairing_->hide();
-        pairingTimer_.stop();
-        openTrustedFullDialog();
+        pairingDialog_->onShowFullLimit(pairing.value("max").toInt());
         return;
     }
-    QString code = pairing.value("code");
-    pairing_->setVisible(!code.isEmpty());
-    if (code.isEmpty()) {
-        pairingTimer_.stop();
-        if (pairing.action != "done") return;
-        message(tr("已配对：%1").arg(pairing.value("name")));
+    if (pairing.action == "closed") {
+        pairingDialog_->onPairClosed(pairing.value("reason"), pairing.value("max").toInt());
+        return;
+    }
+    if (pairing.action == "done") {
+        const QString name = pairing.value("name");
+        const bool temp = pairing.value("temp") == "1";
+        if (!temp) ++permanentPairedCount_;
+        pairingSucceededThisOpen_ = true;
+        pairingDialog_->onPairDone(name, pairing.value("addr"), pairing.value("id"), pairing.value("perms"), temp);
+        message(tr("已配对：%1").arg(name));
         if (pages_->currentIndex() == kDevicesPage) refreshPaired();
         return;
     }
-    for (qsizetype i = 3; i < code.size(); i += 4) code.insert(i, ' ');
-    pairingTitle_->setText(pairing.value("temp") == "1" ? tr("临时口令") : tr("配对码"));
-    pairingCode_->setText(code);
-    pairingDeadline_ = QDateTime::currentDateTime().addSecs(pairing.value("ttl").toInt());
-    showPairingTime();
-    pairingTimer_.start();
-}
-
-void MainWindow::showPairingTime() {
-    const qint64 left = QDateTime::currentDateTime().secsTo(pairingDeadline_);
-    pairingTime_->setText(QStringLiteral("%1:%2").arg(left / 60).arg(left % 60, 2, 10, QLatin1Char('0')));
-    if (left > 0) return;
-    pairing_->hide();
-    pairingTimer_.stop();
+    const QString code = pairing.value("code");
+    if (code.isEmpty()) return;
+    pairingDialog_->onPairCode(code, pairing.value("ttl").toInt(), pairing.value("temp") == "1", pairing.value("rotated"));
 }
 
 // 托盘“收回权限”子菜单：列出这个会话开始时设备有的权限，勾选状态在 showStatus 里跟着核心报的有效权限走
@@ -5945,8 +5965,9 @@ void MainWindow::clearHostSession() {
     hostPerms_.clear();
     hostGranted_.clear();
     hostTrustDevice_.clear();
-    pairing_->hide();
-    pairingTimer_.stop();
+    if (pairingSheet_ && !pairingSheet_->isHidden() && pairingDialog_) {
+        pairingDialog_->onShowHostStopped();
+    }
     listSessionPermissions();
     if (sessionPermSheet_ && !sessionPermSheet_->isHidden()) {
         closeOverlay();
@@ -6263,9 +6284,156 @@ void MainWindow::openTrustPeriodDialog(const QString &id, const QString &name, q
     trustPeriodCombo_->setFocus(Qt::OtherFocusReason);
 }
 
-void MainWindow::openTrustedFullDialog() {
-    showSheet(trustedFullSheet_);
-    goToPairedFromFull_->setFocus(Qt::OtherFocusReason);
+void MainWindow::openPairingDialog() {
+    if (closing_ || !pairingSheet_ || !pairingDialog_) return;
+    const bool clientAvailable = QFileInfo(coreProgram(false)).isExecutable();
+    const bool hostAvailable = QFileInfo(coreProgram(true)).isExecutable();
+    if (!clientAvailable && !hostAvailable) return;
+    pairingSucceededThisOpen_ = false;
+    returnToPairingAfterPerm_ = false;
+    const bool agentReady = !host_.attached() || (!serviceAgent_.isEmpty() && serviceAgent_ != QLatin1String("0"));
+    showSheet(pairingSheet_);
+    pairingDialog_->resetForOpen(hostAvailable, clientAvailable, host_.attached(), agentReady, permanentPairedCount_,
+                                 options_.port, formatPermSpec(options_.defaultDevicePerms));
+    pairingDialog_->defaultFocusWidget()->setFocus(Qt::OtherFocusReason);
+}
+
+void MainWindow::closePairingSheet() {
+    if (lanScanTool_) {
+        lanScanTool_->disconnect(this);
+        lanScanTool_->stopWithin(std::chrono::milliseconds(100));
+        lanScanTool_->deleteLater();
+        lanScanTool_.clear();
+    }
+    if (pairTool_) {
+        pairTool_->disconnect(this);
+        pairTool_->stopWithin(std::chrono::milliseconds(100));
+        pairTool_->deleteLater();
+        pairTool_.clear();
+    }
+    if (pairingDialog_ && pairingDialog_->hasOpenShowRequest()) {
+        if (host_.busy() && (!host_.attached() || (!serviceAgent_.isEmpty() && serviceAgent_ != QLatin1String("0")))) {
+            host_.send(QStringLiteral("pair close"));
+        }
+        pairingDialog_->clearShowRequest();
+    }
+    returnToPairingAfterPerm_ = false;
+    closeOverlay();
+    if (std::exchange(pairingSucceededThisOpen_, false) && pages_->currentIndex() == kDevicesPage && !pairedSection_->isHidden()) {
+        refreshPaired();
+    }
+}
+
+void MainWindow::startLanScan() {
+    if (!pairingDialog_) return;
+    if (lanScanTool_) {
+        lanScanTool_->disconnect(this);
+        lanScanTool_->stopWithin(std::chrono::milliseconds(100));
+        lanScanTool_->deleteLater();
+        lanScanTool_.clear();
+    }
+    auto *tool = new CoreProcess(this);
+    lanScanTool_ = tool;
+    const auto hosts = std::make_shared<QList<LanHostEntry>>();
+    auto *timeout = new QTimer(tool);
+    timeout->setSingleShot(true);
+    timeout->setInterval(5000);
+    connect(timeout, &QTimer::timeout, tool, [tool] {
+        tool->stopWithin(std::chrono::milliseconds(100));
+    });
+    connect(tool, &CoreProcess::message, this, [hosts](const CoreMessage &msg) {
+        if (msg.topic != QLatin1String("lan")) return;
+        LanHostEntry entry;
+        entry.ip = msg.value(QStringLiteral("ip"));
+        const int port = msg.value(QStringLiteral("port")).toInt();
+        entry.port = port > 0 ? port : 44100;
+        entry.name = msg.value(QStringLiteral("name"));
+        entry.pairing = msg.value(QStringLiteral("pairing")) == QLatin1String("1");
+        entry.temp = msg.value(QStringLiteral("temp")) == QLatin1String("1");
+        if (!entry.ip.isEmpty()) hosts->append(entry);
+    });
+    connect(tool, &CoreProcess::finished, this, [this, tool, timeout, hosts](int code) {
+        timeout->stop();
+        if (lanScanTool_ == tool) lanScanTool_.clear();
+        tool->deleteLater();
+        if (pairingDialog_) pairingDialog_->onLanScanResult(*hosts, code);
+    });
+    if (!tool->start(coreProgram(false), {QStringLiteral("--lan-scan"), QStringLiteral("--ui-control")})) {
+        timeout->stop();
+        lanScanTool_.clear();
+        tool->deleteLater();
+        pairingDialog_->onLanScanResult({}, -1);
+        return;
+    }
+    timeout->start();
+}
+
+void MainWindow::startClientPair(const Endpoint &endpoint, const QString &pairCode, const QString &totpCode) {
+    if (!pairingDialog_) return;
+    if (pairTool_) {
+        pairTool_->disconnect(this);
+        pairTool_->stopWithin(std::chrono::milliseconds(100));
+        pairTool_->deleteLater();
+        pairTool_.clear();
+    }
+    auto *tool = new CoreProcess(this);
+    pairTool_ = tool;
+    auto *timeout = new QTimer(tool);
+    timeout->setSingleShot(true);
+    // 25s: covers client's two 10s pairing rounds + 300ms discovery probe
+    timeout->setInterval(25000);
+    connect(timeout, &QTimer::timeout, tool, [tool] {
+        tool->stopWithin(std::chrono::milliseconds(100));
+    });
+    connect(tool, &CoreProcess::message, this, [this, endpoint](const CoreMessage &msg) {
+        if (!pairingDialog_) return;
+        pairingDialog_->onPairClientLine(msg);
+        if (msg.topic == QLatin1String("pair-client") && msg.value(QStringLiteral("ok")) == QLatin1String("1")) {
+            pairingSucceededThisOpen_ = true;
+            if (msg.value(QStringLiteral("temp")) != QLatin1String("1")) {
+                const QString rawAddr = msg.value(QStringLiteral("addr"));
+                saveFavoriteDevice(msg.value(QStringLiteral("name")), rawAddr.isEmpty() ? endpoint.address() : rawAddr);
+            }
+        }
+    });
+    connect(tool, &CoreProcess::finished, this, [this, tool, timeout](int code) {
+        timeout->stop();
+        if (pairTool_ == tool) pairTool_.clear();
+        tool->deleteLater();
+        if (pairingDialog_) pairingDialog_->onPairClientFinished(code);
+    });
+    QStringList args{QStringLiteral("--host"), endpoint.host, QStringLiteral("--port"),
+                     QString::number(endpoint.port), QStringLiteral("--pair"), pairCode};
+    if (!totpCode.isEmpty()) {
+        args << QStringLiteral("--totp") << totpCode;
+    }
+    args << QStringLiteral("--ui-control");
+    pairingDialog_->onPairClientStarted();
+    if (!tool->start(coreProgram(false), args)) {
+        timeout->stop();
+        pairTool_.clear();
+        tool->deleteLater();
+        pairingDialog_->onPairClientFinished(-1);
+        return;
+    }
+    timeout->start();
+}
+
+void MainWindow::saveFavoriteDevice(const QString &name, const QString &rawAddress) {
+    Endpoint ep;
+    QString err;
+    if (!parseEndpoint(rawAddress, options_.port, ep, err)) return;
+    for (int i = 0; i < devices_->rowCount(); ++i) {
+        if (devices_->item(i, 1)->text() == ep.address()) return;
+    }
+    const int row = devices_->rowCount();
+    settings_.beginWriteArray("devices", row + 1);
+    settings_.setArrayIndex(row);
+    settings_.setValue("name", name.trimmed().isEmpty() ? ep.host : name.trimmed());
+    settings_.setValue("address", ep.address());
+    settings_.endArray();
+    settings_.sync();
+    refreshDevices();
 }
 
 void MainWindow::updatePairedNarrowLayout() {
@@ -6330,6 +6498,7 @@ QWidget *MainWindow::pairedRow(const CoreMessage &device) {
     permBtn->setAccessibleName(tr("%1 的权限：%2").arg(name, permTip));
     head->addWidget(permBtn);
     connect(permBtn, &QPushButton::clicked, this, [this, id, name, permsSpec] {
+        returnToPairingAfterPerm_ = false;
         openDevicePermissionsDialog(id, name, permsSpec);
     });
     auto *moreBtn = button(QStringLiteral("⋯"), QStringLiteral("more-") + id.left(8), "rowMore");
@@ -6341,6 +6510,7 @@ QWidget *MainWindow::pairedRow(const CoreMessage &device) {
     permAction->setObjectName(QStringLiteral("permAction-") + id.left(8));
     connect(permAction, &QAction::triggered, this, [this, moreMenu, id, name, permsSpec] {
         moreMenu->close();
+        returnToPairingAfterPerm_ = false;
         openDevicePermissionsDialog(id, name, permsSpec);
     });
     connect(moreBtn, &QPushButton::clicked, this, [moreBtn, moreMenu] {
@@ -6632,10 +6802,9 @@ void MainWindow::updateProcesses() {
     const QString serviceTip = service ? tr("主机由系统服务运行") : QString();
     startHost_->setEnabled(hostAvailable && !host_.busy());
     startHost_->setToolTip(service ? serviceTip : hostAvailable ? QString() : tr("未安装此平台的主机核心"));
-    pairDevice_->setEnabled(hostAvailable && !closing_ && !service);
-    pairTemporary_->setEnabled(hostAvailable && !closing_ && !service);
-    pairDevice_->setToolTip(serviceTip);
-    pairTemporary_->setToolTip(serviceTip);
+    const bool canPair = (clientAvailable || hostAvailable) && !closing_;
+    openPairing_->setEnabled(canPair);
+    openPairing_->setToolTip(canPair ? QString() : tr("未安装此平台的核心程序"));
     netdiag_->setEnabled(hostAvailable && !netdiagRunning_);
     netdiag_->setToolTip(hostAvailable ? QString() : tr("未安装此平台的主机核心"));
     stopHost_->setEnabled(host_.busy() && !service);

@@ -692,6 +692,28 @@
     </message>
 </context>
 <context>
+    <name>ashdesk::CountdownRingWidget</name>
+    <message>
+        <source>剩余时间 %1</source>
+        <translation>Time left %1</translation>
+    </message>
+    <message>
+        <source>%1 分 %2 秒后换新码</source>
+        <translation>New code in %1 min %2 s</translation>
+    </message>
+</context>
+<context>
+    <name>ashdesk::OtpSixInput</name>
+    <message>
+        <source>第 %1 位</source>
+        <translation>Digit %1</translation>
+    </message>
+    <message>
+        <source>%1第 %2 位</source>
+        <translation>%1 digit %2</translation>
+    </message>
+</context>
+<context>
     <name>ashdesk::CoreProcess</name>
     <message>
         <source>未启动</source>
@@ -2581,6 +2603,225 @@
     <message>
         <source>未知设备</source>
         <translation>Unknown device</translation>
+    </message>
+    <message>
+        <source>配对</source>
+        <translation>Pair</translation>
+    </message>
+    <message>
+        <source>未安装此平台的核心程序</source>
+        <translation>The core components are not installed for this platform</translation>
+    </message>
+</context>
+<context>
+    <name>ashdesk::PairingDialog</name>
+    <message>
+        <source>配对新设备</source>
+        <translation>Pair a new device</translation>
+    </message>
+    <message>
+        <source>关闭</source>
+        <translation>Close</translation>
+    </message>
+    <message>
+        <source>展示配对码</source>
+        <translation>Show code</translation>
+    </message>
+    <message>
+        <source>输入配对码</source>
+        <translation>Enter code</translation>
+    </message>
+    <message>
+        <source>正在获取配对码…</source>
+        <translation>Getting pairing code…</translation>
+    </message>
+    <message>
+        <source>系统服务正在拉起主机，请稍候…</source>
+        <translation>System service is starting the host, please wait…</translation>
+    </message>
+    <message>
+        <source>取消</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>在另一台设备输入此码</source>
+        <translation>Enter this code on the other device</translation>
+    </message>
+    <message>
+        <source>复制</source>
+        <translation>Copy</translation>
+    </message>
+    <message>
+        <source>已复制配对码</source>
+        <translation>Pairing code copied</translation>
+    </message>
+    <message>
+        <source>只配这一次（配上的设备只能连一次，10 分钟内没连也失效）</source>
+        <translation>Pair once (the device can connect one time; unused pairing expires after 10 minutes)</translation>
+    </message>
+    <message>
+        <source>已信任的设备满了</source>
+        <translation>Trusted device limit reached</translation>
+    </message>
+    <message>
+        <source>最多 %1 台。先在「已配对」里撤销不用的设备，再来配对。</source>
+        <translation>Up to %1 devices can be trusted. Revoke unused devices in Paired first, then try again.</translation>
+    </message>
+    <message>
+        <source>只配这一次</source>
+        <translation>Pair once</translation>
+    </message>
+    <message>
+        <source>去已配对</source>
+        <translation>Go to Paired</translation>
+    </message>
+    <message>
+        <source>权限</source>
+        <translation>Permissions</translation>
+    </message>
+    <message>
+        <source>完成</source>
+        <translation>Done</translation>
+    </message>
+    <message>
+        <source>对方地址</source>
+        <translation>Peer address</translation>
+    </message>
+    <message>
+        <source>局域网自动发现，或填对方 IP[:端口]</source>
+        <translation>Auto-discovered on LAN, or enter IP[:port]</translation>
+    </message>
+    <message>
+        <source>扫描</source>
+        <translation>Scan</translation>
+    </message>
+    <message>
+        <source>扫描局域网待配对设备</source>
+        <translation>Scan LAN for pairing hosts</translation>
+    </message>
+    <message>
+        <source>配对码</source>
+        <translation>Pairing code</translation>
+    </message>
+    <message>
+        <source>动态码</source>
+        <translation>Verification code</translation>
+    </message>
+    <message>
+        <source>验证器 App 里的 6 位数字</source>
+        <translation>The 6-digit number in your authenticator app</translation>
+    </message>
+    <message>
+        <source>正在配对…</source>
+        <translation>Pairing…</translation>
+    </message>
+    <message>
+        <source>配对</source>
+        <translation>Pair</translation>
+    </message>
+    <message>
+        <source>正在扫描局域网…</source>
+        <translation>Scanning LAN…</translation>
+    </message>
+    <message>
+        <source>本机无主机核心，仅支持输入配对码</source>
+        <translation>Host core not installed; only entering a pairing code is available</translation>
+    </message>
+    <message>
+        <source>未安装客户端核心</source>
+        <translation>Client core not installed</translation>
+    </message>
+    <message>
+        <source>配对码：%1</source>
+        <translation>Pairing code: %1</translation>
+    </message>
+    <message>
+        <source>输错太多次，已换了新码</source>
+        <translation>Too many wrong tries. A new code was made.</translation>
+    </message>
+    <message>
+        <source>上一个配对码已过期，已换了新码</source>
+        <translation>Previous pairing code expired. A new code was made.</translation>
+    </message>
+    <message>
+        <source>配对窗口已关闭</source>
+        <translation>Pairing window closed</translation>
+    </message>
+    <message>
+        <source>主机已停止</source>
+        <translation>Host stopped</translation>
+    </message>
+    <message>
+        <source>主机已停止，配对已关闭</source>
+        <translation>Host stopped, pairing closed</translation>
+    </message>
+    <message>
+        <source>已和「%1」配对</source>
+        <translation>Paired with &quot;%1&quot;</translation>
+    </message>
+    <message>
+        <source>对方设备</source>
+        <translation>Peer device</translation>
+    </message>
+    <message>
+        <source>它可以连这台电脑一次。连过一次，或 10 分钟内没连，就失效。</source>
+        <translation>It can connect to this computer once. The pairing expires after that, or after 10 minutes unused.</translation>
+    </message>
+    <message>
+        <source>以后它连这台电脑不用输密码。</source>
+        <translation>From now on it can connect to this computer without a password.</translation>
+    </message>
+    <message>
+        <source>%1 的权限：%2</source>
+        <translation>Permissions for %1: %2</translation>
+    </message>
+    <message>
+        <source>未发现正在配对的局域网设备，可手动填写对方 IP[:端口]</source>
+        <translation>No pairing LAN devices found; enter IP[:port] manually</translation>
+    </message>
+    <message>
+        <source>已自动填入局域网发现设备</source>
+        <translation>Prefilled discovered LAN device</translation>
+    </message>
+    <message>
+        <source>发现 %1 台正在配对的设备，点选可填入</source>
+        <translation>Found %1 pairing devices; click one to fill</translation>
+    </message>
+    <message>
+        <source>对方开了二次验证，请输入动态码</source>
+        <translation>Two-step verification is on. Enter the code.</translation>
+    </message>
+    <message>
+        <source>动态码不对</source>
+        <translation>Wrong verification code</translation>
+    </message>
+    <message>
+        <source>这个码已经换掉了，输对方屏幕上的新码</source>
+        <translation>This code was replaced. Enter the new one on their screen.</translation>
+    </message>
+    <message>
+        <source>配对码不对</source>
+        <translation>Wrong pairing code</translation>
+    </message>
+    <message>
+        <source>对方现在没有打开配对</source>
+        <translation>The other computer is not currently accepting pairing</translation>
+    </message>
+    <message>
+        <source>连不上对方，请检查地址和局域网连接</source>
+        <translation>Could not reach peer; check address and LAN connection</translation>
+    </message>
+    <message>
+        <source>配对成功，但本机保存设备凭据失败</source>
+        <translation>Paired, but failed to save device credentials locally</translation>
+    </message>
+    <message>
+        <source>配对失败</source>
+        <translation>Pairing failed</translation>
+    </message>
+    <message>
+        <source>配对请求超时或没有收到响应</source>
+        <translation>Pairing request timed out or received no response</translation>
     </message>
 </context>
 <context>
