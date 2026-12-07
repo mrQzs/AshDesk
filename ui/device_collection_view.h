@@ -25,6 +25,7 @@ public:
     enum class Mode { HomeQuickAccess, FullDevices };
     enum class ViewMode { List, Cards };
     enum class OnlineState { Unknown, Online, Busy, Offline, Probing };
+    enum class WakeUiState { None, Sending, Waiting, Failed };
 
     struct DeviceItem {
         DeviceRecord record;
@@ -38,6 +39,8 @@ public:
         bool connecting = false;
         bool waking = false;
         bool wakeAvailable = false; // D6-01 hook
+        WakeUiState wakeUiState = WakeUiState::None;
+        int wakeElapsedSec = 0;
         bool actionBusy = false;    // disables row buttons while async revoke in flight
         bool lanEntry = false;      // UI-D5 LAN discovery item
         bool lanAlreadyAdded = false;
@@ -80,6 +83,7 @@ signals:
     void moreRequested(const QString &key, const QPoint &globalPos, QWidget *anchorButton);
     void lanAddRequested(const QString &key);
     void wakeRequested(const QString &key);
+    void wakeDetailsRequested(const QString &key);
 
 protected:
     void resizeEvent(QResizeEvent *event) override;

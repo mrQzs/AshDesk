@@ -768,8 +768,72 @@
         <translation>Wake</translation>
     </message>
     <message>
+        <source>唤醒 %1</source>
+        <translation>Wake %1</translation>
+    </message>
+    <message>
         <source>唤醒中</source>
         <translation>Waking…</translation>
+    </message>
+    <message>
+        <source>正在发送唤醒</source>
+        <translation>Sending wake signal</translation>
+    </message>
+    <message>
+        <source>等待上线</source>
+        <translation>Waiting to come online</translation>
+    </message>
+    <message>
+        <source>已等 %1</source>
+        <translation>Waited %1</translation>
+    </message>
+    <message>
+        <source>正在唤醒 %1</source>
+        <translation>Waking %1</translation>
+    </message>
+    <message>
+        <source>没能唤醒</source>
+        <translation>Couldn&apos;t wake</translation>
+    </message>
+    <message>
+        <source>看原因</source>
+        <translation>See why</translation>
+    </message>
+    <message>
+        <source>重试</source>
+        <translation>Retry</translation>
+    </message>
+    <message>
+        <source>重新唤醒 %1</source>
+        <translation>Wake %1 again</translation>
+    </message>
+    <message>
+        <source>没能唤醒「%1」</source>
+        <translation>Couldn&apos;t wake “%1”</translation>
+    </message>
+    <message>
+        <source>等了 %1 分钟，对方没有上线。可能是：</source>
+        <translation>Waited %1 minutes, but it didn&apos;t come online. Possible reasons:</translation>
+    </message>
+    <message>
+        <source>同一局域网里没有开着的 AshDesk 设备可以代发</source>
+        <translation>No AshDesk device on the same network is on to send the wake signal</translation>
+    </message>
+    <message>
+        <source>对方没开「允许网络唤醒本机」</source>
+        <translation>“Allow waking this computer over the network” is off on their side</translation>
+    </message>
+    <message>
+        <source>没有记录对方的网卡地址</source>
+        <translation>Their network card address wasn&apos;t recorded</translation>
+    </message>
+    <message>
+        <source>关闭</source>
+        <translation>Close</translation>
+    </message>
+    <message>
+        <source>再试一次</source>
+        <translation>Try again</translation>
     </message>
     <message>
         <source>在线</source>
@@ -3321,6 +3385,22 @@
     <message>
         <source>撤销配对失败</source>
         <translation>Failed to revoke pairing</translation>
+    </message>
+    <message>
+        <source>允许网络唤醒本机</source>
+        <translation>Allow waking this computer over the network</translation>
+    </message>
+    <message>
+        <source>同一局域网里有一台开着的设备时，可以把这台电脑叫醒；本机开着时也会替同一局域网里的其他设备发送唤醒信号</source>
+        <translation>Another device on the same network can wake this computer; while on, this computer also sends wake signals for other devices on the same network</translation>
+    </message>
+    <message>
+        <source>当前网卡尚未在系统电源管理中开启魔术包唤醒</source>
+        <translation>Wake on Magic Packet is currently off for this network adapter in system power settings</translation>
+    </message>
+    <message>
+        <source>没能唤醒「%1」</source>
+        <translation>Couldn&apos;t wake “%1”</translation>
     </message>
 </context>
 <context>

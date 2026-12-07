@@ -96,6 +96,7 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     options.socks5 = std::clamp(settings.value("network/socks5", 0).toInt(), 0, 65535);
     options.whitelistOn = settings.value("security/whitelistOn", false).toBool();
     options.whitelist = settings.value("security/whitelist").toStringList();
+    options.wakeOnLan = settings.value("network/wakeOnLan", true).toBool();
     auto loadShortcutGroup = [&](const char *group, ShortcutPlatform platform) {
         QMap<QString, QString> raw;
         auto &mutableSettings = const_cast<QSettings &>(settings);
@@ -165,6 +166,7 @@ void DesktopOptions::save(QSettings &settings) const {
     settings.setValue("network/socks5", socks5);
     settings.setValue("security/whitelistOn", whitelistOn);
     settings.setValue("security/whitelist", whitelist);
+    settings.setValue("network/wakeOnLan", wakeOnLan);
     auto saveShortcutGroup = [&](const char *group, const QMap<QString, QString> &map) {
         settings.beginGroup(QLatin1String(group));
         settings.remove(QString());
@@ -496,6 +498,30 @@ QStringList identityArguments(bool out, const QString &file, const QString &data
             QDir::toNativeSeparators(dataDirectory), "--ui-control"};
 }
 
+bool isValidMacAddress(const QString &mac) {
+    static const QRegularExpression re(QStringLiteral("^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$"));
+    const QString s = mac.trimmed();
+    if (!re.match(s).hasMatch()) return false;
+    const QString hex = QString(s).remove(u':').remove(u'-').toLower();
+    return hex != QLatin1String("000000000000") && hex != QLatin1String("ffffffffffff");
+}
+
+QStringList wakeArguments(const QString &target, const QString &mac, const QString &subnetCidr,
+                          const QString &rendezvous, const QString &dataDirectory) {
+    QStringList args{QStringLiteral("--wake"), target.trimmed(), QStringLiteral("--wol-mac"), mac.trimmed()};
+    if (!subnetCidr.trimmed().isEmpty()) {
+        args << QStringLiteral("--wol-sub") << subnetCidr.trimmed();
+    }
+    if (!rendezvous.trimmed().isEmpty()) {
+        args << QStringLiteral("--rendezvous") << rendezvous.trimmed();
+    }
+    if (!dataDirectory.trimmed().isEmpty()) {
+        args << QStringLiteral("--known-dir") << QDir::toNativeSeparators(dataDirectory);
+    }
+    args << QStringLiteral("--ui-control");
+    return args;
+}
+
 namespace {
 
 constexpr qsizetype kForwardItemMax = 299;        // 核心一条规则的缓冲是 300 字节（含结尾的 0）
@@ -795,6 +821,7 @@ QStringList hostArguments(const DesktopOptions &options, Pairing pairing, const 
     }
     if (!options.allowCurtain) arguments << "--no-curtain";
     if (options.lockAfterSession) arguments << "--lock-on-end";
+    if (!options.wakeOnLan) arguments << "--no-wol";
     const QString hostHotkeys = serializeHotkeysArg(options.shortcutsWin, ShortcutPlatform::Windows, true);
     if (!hostHotkeys.isEmpty()) arguments << "--hotkeys" << hostHotkeys;
     return arguments;

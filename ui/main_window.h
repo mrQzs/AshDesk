@@ -12,6 +12,7 @@
 #include "manage_groups_dialog.h"
 #include "probe_controller.h"
 #include "update_controller.h"
+#include "wake_controller.h"
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QHash>
@@ -269,6 +270,10 @@ private:
     // V6-03 M1: 会话结束后锁定开关切换走实时管道下发并原地同步 appliedHostArgs_，不触发 syncHostSettings() 重启
     void toggleLockAfterSession(bool on);
     void lockOnEndReported(const CoreMessage &reply);
+    void toggleAllowWakeOnLan(bool on);
+    void wolHostReported(const CoreMessage &reply);
+    void startWakeForKey(const QString &key);
+    void openWakeFailedDialog(const QString &key);
     void acceptReported(const CoreMessage &reply);
     void updateAllowRemoteControl();
     void resetAcceptCapability();
@@ -447,6 +452,8 @@ private:
     PairedRevokeGuard *revokeGuard_ = nullptr;
     QSet<QString> revokingKeys_;
     ProbeController probeController_;
+    WakeController wakeController_;
+    bool hostWolPmOk_ = true;
     QString connectingRecordKey_;
     bool windowFocused_ = true;
     bool pairedLoading_ = false;
@@ -681,6 +688,9 @@ private:
     QCheckBox *hostControl_ = nullptr;
     PermissionPresetPicker *defaultPermsPicker_ = nullptr;
     QCheckBox *lockAfterSession_ = nullptr;
+    QCheckBox *allowWakeOnLan_ = nullptr;
+    QFrame *wolPowerNote_ = nullptr;
+    IconView *wolPowerNoteIcon_ = nullptr;
     QCheckBox *numberHost_ = nullptr;
     QCheckBox *virtualDisplay_ = nullptr;
     QCheckBox *tempPassword_ = nullptr;
@@ -802,6 +812,8 @@ private:
     RenameDeviceSheet *renameDeviceDialog_ = nullptr;
     GlassPanel *dangerConfirmSheet_ = nullptr;
     ConfirmDangerSheet *dangerConfirmDialog_ = nullptr;
+    GlassPanel *wakeFailedSheet_ = nullptr;
+    WakeFailedDialog *wakeFailedDialog_ = nullptr;
     std::function<void()> pendingDangerAction_;
     DeviceRowMenu *deviceRowMenu_ = nullptr;
     GlassPanel *clearHistorySheet_ = nullptr;

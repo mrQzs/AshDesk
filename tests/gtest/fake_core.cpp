@@ -233,6 +233,10 @@ int serve(Passwords passwords = {false, true, false}, bool isHost = true) {
             line("@ui lock_on_end on=1");
         } else if (command == "lock-on-end off") {
             line("@ui lock_on_end on=0");
+        } else if (command == "wol allow") {
+            line("@ui wol-host on=1 pm_ok=" + std::string(std::ifstream("wol-pm-off.txt").good() ? "0" : "1"));
+        } else if (command == "wol off") {
+            line("@ui wol-host on=0 pm_ok=" + std::string(std::ifstream("wol-pm-off.txt").good() ? "0" : "1"));
         } else if (isHost && !std::ifstream("no-accept-cap.txt").good() &&
                    (command == "accept on" || command == "accept off")) {
             if (std::ifstream("accept-store.txt").good()) {
@@ -467,6 +471,12 @@ int run(int argc, char **argv) {
     }
     if (has(argc, argv, "--probe")) {
         return probe(argc, argv);
+    }
+    if (has(argc, argv, "--wake")) {
+        if (printLines("wake.txt", "@ui ") == 0) {
+            line("@ui wol ok=1 local=1 relay=0 status=dispatched");
+        }
+        return 0;
     }
     if (has(argc, argv, "--lan-scan")) {
         printLines("lan.txt", "@ui ");

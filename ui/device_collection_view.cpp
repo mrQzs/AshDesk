@@ -242,10 +242,16 @@ private:
 
 class StatusDot final : public QWidget {
 public:
-    explicit StatusDot(DeviceCollectionView::OnlineState state, bool reduceMotion, QWidget *parent = nullptr)
-        : QWidget(parent), state_(state) {
+    explicit StatusDot(DeviceCollectionView::OnlineState state, DeviceCollectionView::WakeUiState wakeState,
+                       bool reduceMotion, QWidget *parent = nullptr)
+        : QWidget(parent), state_(state), wakeState_(wakeState) {
         setFixedSize(10, 10);
-        if (state_ == DeviceCollectionView::OnlineState::Probing && !reduceMotion) {
+        const bool shouldPulse =
+            wakeState_ == DeviceCollectionView::WakeUiState::Sending ||
+            wakeState_ == DeviceCollectionView::WakeUiState::Waiting ||
+            (wakeState_ == DeviceCollectionView::WakeUiState::None &&
+             state_ == DeviceCollectionView::OnlineState::Probing);
+        if (shouldPulse && !reduceMotion) {
             auto *pulse = new QTimer(this);
             pulse->setInterval(550);
             connect(pulse, &QTimer::timeout, this, [this] {
@@ -260,6 +266,19 @@ protected:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
+        if (wakeState_ == DeviceCollectionView::WakeUiState::Sending ||
+            wakeState_ == DeviceCollectionView::WakeUiState::Waiting) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(0x9C, 0xA3, 0xAF, dimmed_ ? 95 : 190));
+            p.drawEllipse(QRectF(1.0, 1.0, 8.0, 8.0));
+            return;
+        }
+        if (wakeState_ == DeviceCollectionView::WakeUiState::Failed) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(0xD9, 0x30, 0x36));
+            p.drawEllipse(QRectF(1.0, 1.0, 8.0, 8.0));
+            return;
+        }
         if (state_ == DeviceCollectionView::OnlineState::Offline) {
             p.setPen(QPen(QColor(0x9C, 0xA3, 0xAF), 1.5));
             p.setBrush(Qt::NoBrush);
@@ -290,6 +309,7 @@ protected:
 
 private:
     DeviceCollectionView::OnlineState state_;
+    DeviceCollectionView::WakeUiState wakeState_;
     bool dimmed_ = false;
 };
 
@@ -628,13 +648,41 @@ QWidget *DeviceCollectionView::buildListRow(const DeviceItem &item, const QStrin
     auto *statusLayout = new QHBoxLayout(statusBox);
     statusLayout->setContentsMargins(0, 0, 0, 0);
     statusLayout->setSpacing(6);
-    statusLayout->addWidget(new StatusDot(item.onlineState, reduceMotion_), 0, Qt::AlignVCenter);
+    statusLayout->addWidget(new StatusDot(item.onlineState, item.wakeUiState, reduceMotion_), 0, Qt::AlignVCenter);
+    auto *statusCol = new QVBoxLayout;
+    statusCol->setContentsMargins(0, 0, 0, 0);
+    statusCol->setSpacing(1);
+    auto *statusRow = new QHBoxLayout;
+    statusRow->setContentsMargins(0, 0, 0, 0);
+    statusRow->setSpacing(6);
     auto *statusLabel = new QLabel(formatStatusText(item));
     statusLabel->setObjectName(QStringLiteral("deviceStatus-") + suffix);
     statusLabel->setTextFormat(Qt::PlainText);
     statusLabel->setToolTip(statusTip);
     statusLabel->setMinimumWidth(0);
-    statusLayout->addWidget(statusLabel, 1);
+    statusRow->addWidget(statusLabel, 0, Qt::AlignVCenter);
+    if (item.wakeUiState == WakeUiState::Failed) {
+        auto *whyBtn = new QPushButton(QCoreApplication::translate("ashdesk", "看原因"));
+        whyBtn->setObjectName(QStringLiteral("deviceWakeWhy-") + suffix);
+        whyBtn->setProperty("role", QStringLiteral("link"));
+        whyBtn->setCursor(Qt::PointingHandCursor);
+        whyBtn->setFlat(true);
+        connect(whyBtn, &QPushButton::clicked, this, [this, key = rec.key] { emit wakeDetailsRequested(key); });
+        statusRow->addWidget(whyBtn, 0, Qt::AlignVCenter);
+    }
+    statusRow->addStretch(1);
+    statusCol->addLayout(statusRow);
+    if (item.wakeUiState == WakeUiState::Waiting) {
+        const QString waited = QStringLiteral("%1:%2")
+                                   .arg(std::max(0, item.wakeElapsedSec) / 60)
+                                   .arg(std::max(0, item.wakeElapsedSec) % 60, 2, 10, u'0');
+        auto *elapsedLabel = new QLabel(QCoreApplication::translate("ashdesk", "已等 %1").arg(waited));
+        elapsedLabel->setObjectName(QStringLiteral("deviceWakeElapsed-") + suffix);
+        elapsedLabel->setTextFormat(Qt::PlainText);
+        elapsedLabel->setProperty("role", QStringLiteral("subtitle"));
+        statusCol->addWidget(elapsedLabel);
+    }
+    statusLayout->addLayout(statusCol, 1);
     hl->addWidget(statusBox, 0, Qt::AlignVCenter);
 
     if (mode_ == Mode::FullDevices && !narrow_) {
@@ -710,10 +758,23 @@ QWidget *DeviceCollectionView::buildListRow(const DeviceItem &item, const QStrin
         connBtn->setCursor(Qt::PointingHandCursor);
         connBtn->setMinimumWidth(narrow_ ? 64 : 76);
         connBtn->setFixedHeight(32);
-        if (item.wakeAvailable && item.onlineState == OnlineState::Offline) {
-            connBtn->setText(item.waking ? QCoreApplication::translate("ashdesk", "唤醒中")
-                                         : QCoreApplication::translate("ashdesk", "唤醒"));
+        if (item.wakeUiState == WakeUiState::Sending || item.wakeUiState == WakeUiState::Waiting) {
+            connBtn->setText(QCoreApplication::translate("ashdesk", "唤醒中"));
+            connBtn->setIcon(makeSpinnerIcon(textColor_));
+            connBtn->setIconSize(QSize(14, 14));
+            connBtn->setEnabled(false);
+            connBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "正在唤醒 %1").arg(rec.displayName()));
+        } else if (item.wakeUiState == WakeUiState::Failed) {
+            connBtn->setText(QCoreApplication::translate("ashdesk", "重试"));
+            connBtn->setEnabled(!item.actionBusy);
+            connBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "重新唤醒 %1").arg(rec.displayName()));
+            connect(connBtn, &QPushButton::clicked, this, [this, key = rec.key] { emit wakeRequested(key); });
+        } else if (item.wakeAvailable && item.onlineState == OnlineState::Offline) {
+            connBtn->setText(QCoreApplication::translate("ashdesk", "唤醒"));
+            connBtn->setIcon(lineIcon(QStringLiteral("zap"), textColor_));
+            connBtn->setIconSize(QSize(14, 14));
             connBtn->setEnabled(!item.waking && !item.actionBusy);
+            connBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "唤醒 %1").arg(rec.displayName()));
             connect(connBtn, &QPushButton::clicked, this, [this, key = rec.key] { emit wakeRequested(key); });
         } else {
             connBtn->setText(item.connecting ? QCoreApplication::translate("ashdesk", "连接中")
@@ -790,7 +851,7 @@ QWidget *DeviceCollectionView::buildCardTile(const DeviceItem &item, const QStri
     auto *meta = new QHBoxLayout;
     meta->setContentsMargins(4, 0, 4, 2);
     meta->setSpacing(6);
-    auto *dot = new StatusDot(item.onlineState, reduceMotion_);
+    auto *dot = new StatusDot(item.onlineState, item.wakeUiState, reduceMotion_);
     const QString statusTip = formatStatusTooltip(item);
     dot->setToolTip(statusTip);
     meta->addWidget(dot, 0, Qt::AlignVCenter);
@@ -836,24 +897,41 @@ QWidget *DeviceCollectionView::buildCardTile(const DeviceItem &item, const QStri
             auto *connBtn = new QPushButton;
             connBtn->setObjectName(QStringLiteral("deviceConnect-") + suffix);
             connBtn->setCursor(Qt::PointingHandCursor);
-            connBtn->setText(item.wakeAvailable && item.onlineState == OnlineState::Offline
-                                 ? QCoreApplication::translate("ashdesk", "唤醒")
-                                 : (item.connecting ? QCoreApplication::translate("ashdesk", "连接中")
-                                                    : QCoreApplication::translate("ashdesk", "连接")));
-            connBtn->setProperty("connecting", item.connecting);
-            connBtn->setProperty("aria-busy", item.connecting);
-            if (item.connecting && !(item.wakeAvailable && item.onlineState == OnlineState::Offline)) {
+            if (item.wakeUiState == WakeUiState::Sending || item.wakeUiState == WakeUiState::Waiting) {
+                connBtn->setText(QCoreApplication::translate("ashdesk", "唤醒中"));
+                connBtn->setProperty("aria-busy", true);
                 connBtn->setIcon(makeSpinnerIcon(textColor_));
                 connBtn->setIconSize(QSize(14, 14));
-                connBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "正在连接 %1").arg(rec.displayName()));
-            } else if (!(item.wakeAvailable && item.onlineState == OnlineState::Offline)) {
-                connBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "连接 %1").arg(rec.displayName()));
+                connBtn->setEnabled(false);
+                connBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "正在唤醒 %1").arg(rec.displayName()));
+            } else if (item.wakeUiState == WakeUiState::Failed) {
+                connBtn->setText(QCoreApplication::translate("ashdesk", "重试"));
+                connBtn->setEnabled(!item.actionBusy);
+                connBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "重新唤醒 %1").arg(rec.displayName()));
+                connect(connBtn, &QPushButton::clicked, this, [this, key = rec.key] { emit wakeRequested(key); });
+            } else if (item.wakeAvailable && item.onlineState == OnlineState::Offline) {
+                connBtn->setText(QCoreApplication::translate("ashdesk", "唤醒"));
+                connBtn->setIcon(lineIcon(QStringLiteral("zap"), textColor_));
+                connBtn->setIconSize(QSize(14, 14));
+                connBtn->setEnabled(!item.waking && !item.actionBusy);
+                connBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "唤醒 %1").arg(rec.displayName()));
+                connect(connBtn, &QPushButton::clicked, this, [this, key = rec.key] { emit wakeRequested(key); });
+            } else {
+                connBtn->setText(item.connecting ? QCoreApplication::translate("ashdesk", "连接中")
+                                                 : QCoreApplication::translate("ashdesk", "连接"));
+                connBtn->setProperty("connecting", item.connecting);
+                connBtn->setProperty("aria-busy", item.connecting);
+                if (item.connecting) {
+                    connBtn->setIcon(makeSpinnerIcon(textColor_));
+                    connBtn->setIconSize(QSize(14, 14));
+                    connBtn->setAccessibleName(
+                        QCoreApplication::translate("ashdesk", "正在连接 %1").arg(rec.displayName()));
+                } else {
+                    connBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "连接 %1").arg(rec.displayName()));
+                }
+                connBtn->setEnabled(!item.connecting && !item.actionBusy && !item.closedByPeer);
+                connect(connBtn, &QPushButton::clicked, this, [this, key = rec.key] { emit connectRequested(key); });
             }
-            connBtn->setEnabled(!item.connecting && !item.waking && !item.actionBusy && !item.closedByPeer);
-            connect(connBtn, &QPushButton::clicked, this, [this, item, key = rec.key] {
-                if (item.wakeAvailable && item.onlineState == OnlineState::Offline) emit wakeRequested(key);
-                else emit connectRequested(key);
-            });
             actRow->addWidget(connBtn, 1);
         } else {
             actRow->addStretch(1);
@@ -882,6 +960,15 @@ QWidget *DeviceCollectionView::buildCardTile(const DeviceItem &item, const QStri
 }
 
 QString DeviceCollectionView::formatStatusText(const DeviceItem &item) const {
+    if (item.wakeUiState == WakeUiState::Sending) {
+        return QCoreApplication::translate("ashdesk", "正在发送唤醒");
+    }
+    if (item.wakeUiState == WakeUiState::Waiting) {
+        return QCoreApplication::translate("ashdesk", "等待上线");
+    }
+    if (item.wakeUiState == WakeUiState::Failed) {
+        return QCoreApplication::translate("ashdesk", "没能唤醒");
+    }
     if (!item.statusText.isEmpty()) return item.statusText;
     if (item.closedByPeer) return QCoreApplication::translate("ashdesk", "已关闭远程控制");
     switch (item.onlineState) {

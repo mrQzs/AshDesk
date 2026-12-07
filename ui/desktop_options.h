@@ -118,6 +118,8 @@ struct DesktopOptions {
     // 访问白名单（「只允许这些来源连接」）：默认关，关掉时保留已保存的规则列表
     bool whitelistOn = false;
     QStringList whitelist;
+    // 允许网络唤醒本机（--no-wol 反向控制，默认开启；同局域网在线节点可代发）
+    bool wakeOnLan = true;
     // 自定义快捷键：Windows 与 macOS 分组独立存盘，仅存非默认项（"-" 表示已清空）
     QMap<QString, QString> shortcutsWin;
     QMap<QString, QString> shortcutsMac;
@@ -284,6 +286,10 @@ int retryWaitSeconds(const QString &wait, const QString &text);
 // 身份的加密导出、导入（docs/CrossDesk借鉴设计.md CD13），交给客户端核心：--identity-export / --identity-import 文件
 // --identity-dir 数据目录 --ui-control；口令不进命令行，核心起来以后从 stdin 读一行
 QStringList identityArguments(bool out, const QString &file, const QString &dataDirectory);
+// 唤醒离线设备（--wake <目标> --wol-mac <MAC> [--wol-sub <IPv4/prefix>] [--rendezvous <srv>] [--known-dir <dir>] --ui-control）
+QStringList wakeArguments(const QString &target, const QString &mac, const QString &subnetCidr,
+                          const QString &rendezvous, const QString &dataDirectory);
+bool isValidMacAddress(const QString &mac);
 
 // 界面配置的格式版本：存储结构变化时加一，并在 prepareSettings 里迁移旧版本
 // 版本 2：最近连接从一串地址改为带别名、分组的数组

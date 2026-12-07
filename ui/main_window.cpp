@@ -632,8 +632,8 @@ QLabel#stepText[step=done] { color: @text; }
 QLabel#stepText[step=active] { color: @text; font-weight: 600; }
 QWidget#dialogIcon[tone=warn] { background: @warnSoft; }
 QWidget#dialogIcon[tone=error] { background: @dangerSoft; }
-QFrame#passwordReason, QFrame#importWarning { background: @warnNote; border-radius: 10px; }
-QLabel#passwordReasonText, QLabel#importWarningText { color: @warnText; font-size: 13px; font-weight: 500; }
+QFrame#passwordReason, QFrame#importWarning, QFrame#wolPowerNote { background: @warnNote; border-radius: 10px; }
+QLabel#passwordReasonText, QLabel#importWarningText, QLabel#wolPowerNoteText { color: @warnText; font-size: 13px; font-weight: 500; }
 QFrame#whitelistEmptyBanner { background: @warnNote; border: 1px solid @warnLine; border-radius: 10px; }
 QLabel#whitelistEmptyNote { color: @warnText; font-size: 13px; font-weight: 500; }
 QLabel#sheetTitle { font-size: 16px; font-weight: 600; }
@@ -1083,6 +1083,47 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
         });
     connect(&probeController_, &ProbeController::targetsUpdated, this, &MainWindow::onProbeTargetsUpdated);
     connect(&probeController_, &ProbeController::viewportSettled, this, [this] { syncProbeTargets(false); });
+    const QPointer<MainWindow> wakeSelf(this);
+    wakeController_.setWakeRunner(
+        [wakeSelf](const QString &recordKey, std::function<void(const WakeController::WakeAck &)> onAck) {
+            if (!wakeSelf) return;
+            const DeviceRecord *rec = wakeSelf->deviceBook_.findByKey(recordKey);
+            if (!rec || !rec->canWake()) {
+                if (onAck) onAck({false, false, 0, QStringLiteral("unknown")});
+                return;
+            }
+            QString digits;
+            const QString rdv = parseNumber(rec->connectTarget, digits) > 0
+                                    ? signalServer(wakeSelf->options_)
+                                    : QString();
+            const auto result = std::make_shared<WakeController::WakeAck>();
+            wakeSelf->runCoreTool(
+                wakeSelf->coreProgram(false),
+                wakeArguments(rec->connectTarget, rec->macAddress, rec->broadcastAddr, rdv, wakeSelf->dataDirectory_),
+                [result](const CoreMessage &msg) {
+                    if (msg.topic == "wol") {
+                        result->ok = msg.value("ok") == "1";
+                        result->local = msg.value("local") == "1";
+                        result->relay = msg.value("relay").toInt();
+                        result->status = msg.value("status");
+                    }
+                },
+                [wakeSelf, result, onAck](int) {
+                    if (!wakeSelf || !onAck) return;
+                    onAck(*result);
+                });
+        });
+    wakeController_.setProbeHandler([this](const QString &probeTarget) {
+        probeController_.probeNow({probeTarget}, ProbeController::ProbeReason::WakePolling);
+    });
+    connect(&wakeController_, &WakeController::peerWakeDisabled, this, [this](const QString &key) {
+        if (deviceBook_.updateWakeInfo(key, false, {}, {})) {
+            deviceBook_.save(settings_);
+        }
+        refreshDeviceViews();
+    });
+    connect(&wakeController_, &WakeController::stateChanged, this, [this](const QString &) { refreshDeviceViews(); });
+    connect(&wakeController_, &WakeController::wakeSucceeded, this, [this](const QString &) { refreshDeviceViews(); });
     if (homeDevicesView_ && homeDevicesView_->scrollArea()) {
         connect(homeDevicesView_->scrollArea()->verticalScrollBar(), &QScrollBar::valueChanged, &probeController_,
                 &ProbeController::notifyViewportChanged);
@@ -1493,6 +1534,8 @@ QWidget *MainWindow::buildHome() {
     connect(allDevicesLink_, &QPushButton::clicked, this, [this] { showPage(kDevicesPage); });
     connect(homeDevicesView_, &DeviceCollectionView::connectRequested, this,
             [this](const QString &key) { connectToRecordKey(key, true); });
+    connect(homeDevicesView_, &DeviceCollectionView::wakeRequested, this, &MainWindow::startWakeForKey);
+    connect(homeDevicesView_, &DeviceCollectionView::wakeDetailsRequested, this, &MainWindow::openWakeFailedDialog);
     connect(homeDevicesView_, &DeviceCollectionView::favoriteToggled, this, [this](const QString &key, bool favorite) {
         deviceBook_.setFavorite(key, favorite);
         deviceBook_.save(settings_);
@@ -1628,6 +1671,8 @@ QWidget *MainWindow::buildDevices() {
         }
         connectToRecordKey(key, false);
     });
+    connect(devicesView_, &DeviceCollectionView::wakeRequested, this, &MainWindow::startWakeForKey);
+    connect(devicesView_, &DeviceCollectionView::wakeDetailsRequested, this, &MainWindow::openWakeFailedDialog);
     connect(devicesView_, &DeviceCollectionView::lanAddRequested, this, [this](const QString &key) {
         const LanDevice *lan = findLanDeviceByKey(key);
         if (!lan) return;
@@ -1902,6 +1947,31 @@ QWidget *MainWindow::buildAdvancedSettings() {
          {tr("权限"), "lock"}, {tr("连接记录"), "history"}, {tr("诊断"), "diagnose"}});
     rendezvous_ = textField("rendezvous", options_.rendezvous, tr("主机:端口，留空用内置的"));
     settingsRow(sections[int(AdvancedSection::Network)], tr("信令服务器"), rendezvous_);
+
+    QVBoxLayout *lanGroup = settingsGroup(sections[int(AdvancedSection::Network)], "netLanGroup", tr("局域网"));
+    auto *wolSub = label(
+        tr("同一局域网里有一台开着的设备时，可以把这台电脑叫醒；本机开着时也会替同一局域网里的其他设备发送唤醒信号"));
+    wolSub->setProperty("role", "subtitle");
+    allowWakeOnLan_ = toggleSwitch("allowWakeOnLan", {}, options_.wakeOnLan);
+    allowWakeOnLan_->setAccessibleName(tr("允许网络唤醒本机"));
+    allowWakeOnLan_->setAccessibleDescription(wolSub->text());
+    settingsSubRow(lanGroup, tr("允许网络唤醒本机"), wolSub, allowWakeOnLan_);
+
+    wolPowerNote_ = new QFrame;
+    wolPowerNote_->setObjectName("wolPowerNote");
+    {
+        auto *noteLayout = new QHBoxLayout(wolPowerNote_);
+        noteLayout->setContentsMargins(12, 8, 12, 8);
+        noteLayout->setSpacing(8);
+        wolPowerNoteIcon_ = new IconView(16);
+        auto *noteText = label(tr("当前网卡尚未在系统电源管理中开启魔术包唤醒"), "wolPowerNoteText");
+        noteText->setWordWrap(true);
+        noteLayout->addWidget(wolPowerNoteIcon_, 0, Qt::AlignTop);
+        noteLayout->addWidget(noteText, 1);
+    }
+    wolPowerNote_->hide();
+    lanGroup->addWidget(wolPowerNote_);
+    connect(allowWakeOnLan_, &QCheckBox::toggled, this, &MainWindow::toggleAllowWakeOnLan);
     port_ = spinBox("port", 1, 65535, options_.port, {});
     settingsRow(sections[int(AdvancedSection::Transport)], tr("默认 UDP 端口"), port_);
 
@@ -3396,6 +3466,7 @@ void MainWindow::saveOptions() {
     options_.rendezvous = rendezvous_->text().trimmed();
     probeController_.setCustomRendezvousServer(!options_.rendezvous.trimmed().isEmpty());
     options_.whitelistOn = whitelistToggle_->isChecked();
+    if (allowWakeOnLan_) options_.wakeOnLan = allowWakeOnLan_->isChecked();
     if (autoCheckUpdateToggle_) options_.autoCheckUpdate = autoCheckUpdateToggle_->isChecked();
     if (autoAfterSessionToggle_) options_.autoUpdateAfterSession = autoAfterSessionToggle_->isChecked();
     options_.save(settings_);
@@ -3648,6 +3719,8 @@ void MainWindow::applyTheme() {
     passwordNoteIcon_->setIcon(warnIcon_);
     importWarnIcon_->setIcon(warnIcon_);
     whitelistEmptyIcon_->setIcon(warnIcon_);
+    if (wolPowerNoteIcon_) wolPowerNoteIcon_->setIcon(warnIcon_);
+    if (wakeFailedDialog_) wakeFailedDialog_->setColors(warnText, text, muted);
     if (pairingDialog_) {
         pairingDialog_->applyTheme(line, accent, text, text, muted, warnText, dangerText, goodText);
     }
@@ -3862,6 +3935,8 @@ void MainWindow::keyPressEvent(QKeyEvent *event) {
             closeOverlay();
         } else if (dangerConfirmSheet_ && !dangerConfirmSheet_->isHidden()) {
             pendingDangerAction_ = nullptr;
+            closeOverlay();
+        } else if (wakeFailedSheet_ && !wakeFailedSheet_->isHidden()) {
             closeOverlay();
         } else if (addDeviceSheet_ && !addDeviceSheet_->isHidden()) {
             closeOverlay();
@@ -5266,6 +5341,20 @@ void MainWindow::buildSecuritySheets() {
             if (action) action();
         });
     }
+
+    // 18. 网络唤醒失败排查浮层（D6-01 / DS-26）
+    wakeFailedSheet_ = addSheet(modalOverlay_, "wakeFailedPanel", 440);
+    allSheets_.append(wakeFailedSheet_);
+    {
+        auto *layout = sheetLayout(wakeFailedSheet_);
+        wakeFailedDialog_ = new WakeFailedDialog;
+        layout->addWidget(wakeFailedDialog_);
+        connect(wakeFailedDialog_, &WakeFailedDialog::closed, this, &MainWindow::closeOverlay);
+        connect(wakeFailedDialog_, &WakeFailedDialog::retryRequested, this, [this](const QString &key) {
+            closeOverlay();
+            startWakeForKey(key);
+        });
+    }
 }
 
 void MainWindow::buildShortcutsSection(QVBoxLayout *shortcuts) {
@@ -5919,6 +6008,19 @@ void MainWindow::clientMessage(const CoreMessage &message) {
     updateLanDiscoveryState();
         }
         return;
+    } else if (message.topic == "wol-info") {
+        if (!activePeerKey_.isEmpty()) {
+            const bool wakeAllowed = message.value("wake") == QLatin1String("1");
+            const QString mac = message.value("mac");
+            const QString ip = message.value("ip").trimmed();
+            const QString prefix = message.value("prefix").trimmed();
+            const QString sub = (!ip.isEmpty() && !prefix.isEmpty()) ? (ip + u'/' + prefix) : message.value("bcast");
+            if (deviceBook_.updateWakeInfo(activePeerKey_, wakeAllowed, mac, sub)) {
+                deviceBook_.save(settings_);
+                refreshDeviceViews();
+            }
+        }
+        return;
     }
     showStatus();
 }
@@ -5966,6 +6068,8 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         tempReported(message);
     } else if (message.topic == "lock_on_end") {
         lockOnEndReported(message);
+    } else if (message.topic == "wol-host") {
+        wolHostReported(message);
     } else if (message.topic == "whitelist-item") {
         if (whitelistQueryPending_) {
             whitelistQueried_.append(message.value("rule"));
@@ -6605,6 +6709,56 @@ void MainWindow::lockOnEndReported(const CoreMessage &reply) {
     lockAfterSession_->setChecked(on);
 }
 
+void MainWindow::toggleAllowWakeOnLan(bool on) {
+    options_.wakeOnLan = on;
+    saveOptions();
+    if (wolPowerNote_) {
+        wolPowerNote_->setVisible(on && !hostWolPmOk_);
+    }
+    if (!host_.busy()) {
+        return;
+    }
+    const QStringList next = hostArguments(options_, host_.attached() ? Pairing::None : hostPairing_, hostStore());
+    if (next != appliedHostArgs_) {
+        appliedHostArgs_ = next;
+    }
+    host_.send(on ? QStringLiteral("wol allow") : QStringLiteral("wol off"));
+}
+
+void MainWindow::wolHostReported(const CoreMessage &reply) {
+    const bool on = reply.value("on") != "0";
+    hostWolPmOk_ = reply.value("pm_ok") != "0";
+    if (allowWakeOnLan_ && allowWakeOnLan_->isChecked() != on) {
+        const QSignalBlocker blocker(allowWakeOnLan_);
+        allowWakeOnLan_->setChecked(on);
+        options_.wakeOnLan = on;
+        options_.save(settings_);
+    }
+    if (wolPowerNote_) {
+        wolPowerNote_->setVisible((allowWakeOnLan_ ? allowWakeOnLan_->isChecked() : options_.wakeOnLan) &&
+                                  !hostWolPmOk_);
+    }
+}
+
+void MainWindow::startWakeForKey(const QString &key) {
+    const DeviceRecord *rec = deviceBook_.findByKey(key);
+    if (!rec || !rec->canWake()) return;
+    wakeController_.startWake(key, probeAddress(rec->connectTarget));
+}
+
+void MainWindow::openWakeFailedDialog(const QString &key) {
+    if (closing_ || !wakeFailedSheet_ || !wakeFailedDialog_) return;
+    const DeviceRecord *rec = deviceBook_.findByKey(key);
+    if (!rec) return;
+    const WakeController::WakeSession session = wakeController_.sessionFor(key);
+    wakeFailedDialog_->setContext(key, rec->displayName(), rec->displayId(), session.lastAckStatus);
+    wakeFailedSheet_->setAccessibleName(tr("没能唤醒「%1」").arg(rec->displayName()));
+    showSheet(wakeFailedSheet_);
+    if (QPushButton *retryBtn = wakeFailedDialog_->retryButton()) {
+        retryBtn->setFocus(Qt::OtherFocusReason);
+    }
+}
+
 void MainWindow::setRemoteControlAllowed(bool allowed) {
     const bool hasHostCore = QFileInfo(coreProgram(true)).isExecutable() || host_.attached();
     if (!hasHostCore || hostAcceptCapabilityTimedOut_) {
@@ -7055,6 +7209,8 @@ void MainWindow::confirmClearHistory() {
 
 void MainWindow::clearHostSession() {
     hostPhase_.clear();
+    hostWolPmOk_ = true;
+    if (wolPowerNote_) wolPowerNote_->hide();
     hostSessionClock_.invalidate();
     hostPerms_.clear();
     hostGranted_.clear();
@@ -7367,6 +7523,10 @@ void MainWindow::onProbeTargetsUpdated(const QStringList &addrs) {
             }
         }
         matched = true;
+    }
+    for (const QString &addr : addrs) {
+        const ProbeController::TargetEntry entry = probeController_.entryFor(addr);
+        wakeController_.onProbeStateChanged(addr, entry.state);
     }
     if (lastSeenSaveDirty_) {
         persistLastSeenIfNeeded(firstSeenObserved);
@@ -8577,6 +8737,18 @@ QList<DeviceCollectionView::DeviceItem> MainWindow::buildCollectionItems(const Q
             item.onlineState = DeviceCollectionView::OnlineState::Unknown;
         }
         item.connecting = !connectingRecordKey_.isEmpty() && rec.key == connectingRecordKey_;
+        item.wakeAvailable = rec.canWake();
+        const WakeController::WakeSession ws = wakeController_.sessionFor(rec.key);
+        if (ws.phase == WakeController::Phase::Sending) {
+            item.wakeUiState = DeviceCollectionView::WakeUiState::Sending;
+            item.waking = true;
+        } else if (ws.phase == WakeController::Phase::Waiting) {
+            item.wakeUiState = DeviceCollectionView::WakeUiState::Waiting;
+            item.wakeElapsedSec = ws.elapsedSec;
+            item.waking = true;
+        } else if (ws.phase == WakeController::Phase::Failed) {
+            item.wakeUiState = DeviceCollectionView::WakeUiState::Failed;
+        }
         item.actionBusy = revokingKeys_.contains(rec.key);
         if (showTrustLine && rec.paired) {
             const TrustDisplay trust = formatTrustState(rec.paired->temp, rec.paired->expiresUnix, nowUnix);
@@ -9084,6 +9256,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     importPass_->setText({});
     serviceTimer_.stop();
     restoreGuardPollTimer_.stop();
+    wakeController_.stop();
     probeController_.stop();
     persistLastSeenIfNeeded(true);
     lanDiscovery_.stopImmediately();

@@ -510,6 +510,31 @@ bool DeviceBook::updateOnlineState(const QString &key, bool online, const QStrin
     return updated;
 }
 
+bool DeviceBook::updateWakeInfo(const QString &key, bool wakeAllowed, const QString &macAddress,
+                                const QString &subnetCidr) {
+    DeviceRecord *rec = findMutableByKey(key);
+    if (!rec) return false;
+    bool updated = false;
+    if (rec->peerWakeAllowed != wakeAllowed) {
+        rec->peerWakeAllowed = wakeAllowed;
+        updated = true;
+    }
+    const QString cleanMac = macAddress.trimmed().toUpper();
+    if (wakeAllowed && isValidMacAddress(cleanMac) && rec->macAddress != cleanMac) {
+        rec->macAddress = cleanMac;
+        updated = true;
+    }
+    const QString cleanSub = subnetCidr.trimmed();
+    if (wakeAllowed && !cleanSub.isEmpty() && rec->broadcastAddr != cleanSub) {
+        rec->broadcastAddr = cleanSub;
+        updated = true;
+    }
+    if (updated) {
+        emit changed();
+    }
+    return updated;
+}
+
 bool DeviceBook::bindPairedId(const QString &key, const QString &pairedId) {
     DeviceRecord *rec = findMutableByKey(key);
     const QString norm = normalizePairedHex(pairedId);

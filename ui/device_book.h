@@ -63,6 +63,9 @@ struct DeviceRecord {
 
     bool isInboundOnly() const { return connectTarget.isEmpty() && key.startsWith(QLatin1String("dev:")); }
     bool isPaired() const { return paired.has_value(); }
+    bool canWake() const {
+        return !connectTarget.isEmpty() && peerWakeAllowed && isValidMacAddress(macAddress);
+    }
     bool hasExplicitEntry() const {
         return addedManually || favorite || lastConnectedAt > 0 || paired.has_value();
     }
@@ -161,6 +164,7 @@ public:
     bool renameAndGroup(const QString &key, const QString &customName, const QString &group);
     bool updateOnlineState(const QString &key, bool online, const QString &remoteName,
                            qint64 nowUnix = QDateTime::currentSecsSinceEpoch());
+    bool updateWakeInfo(const QString &key, bool wakeAllowed, const QString &macAddress, const QString &subnetCidr);
     bool bindPairedId(const QString &key, const QString &pairedId);
     bool clearPairedBinding(const QString &key);
     bool removeRecord(const QString &key);

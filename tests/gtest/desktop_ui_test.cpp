@@ -18,6 +18,7 @@
 #include "security_dialogs.h"
 #include "single_instance.h"
 #include "update_controller.h"
+#include "wake_controller.h"
 
 #include <gtest/gtest.h>
 #include <QAccessible>
@@ -133,6 +134,8 @@ struct MainWindowTestAccess {
     static PairedRevokeGuard *revokeGuard(const MainWindow &w) { return w.revokeGuard_; }
     static ProbeController &probeController(MainWindow &w) { return w.probeController_; }
     static const ProbeController &probeController(const MainWindow &w) { return w.probeController_; }
+    static WakeController &wakeController(MainWindow &w) { return w.wakeController_; }
+    static const WakeController &wakeController(const MainWindow &w) { return w.wakeController_; }
     static bool manageGroupsVisible(const MainWindow &w) {
         return w.manageGroupsSheet_ && !w.manageGroupsSheet_->isHidden();
     }
@@ -13540,6 +13543,223 @@ TEST(DesktopPresence, ConnectButtonShowsSpinnerImmediatelyAndResetsOnCancelOrFin
     EXPECT_EQ(restoredBtn->text(), QStringLiteral("连接"));
     EXPECT_TRUE(restoredBtn->isEnabled());
     EXPECT_TRUE(ashdesk::MainWindowTestAccess::probeController(window).isPollingAllowed());
+    window.close();
+}
+
+TEST(DesktopWakeOnLan, WakeButtonAppearsOnlyWhenOfflineWithMacAndPeerAllowed) {
+    const FakeCores cores;
+    cores.write("probe.txt",
+                "@ui probe addr=192.0.2.10:44100 online=1 name=OnlineMac busy=0\n"
+                "@ui probe addr=192.0.2.11:44100 online=0\n"
+                "@ui probe addr=192.0.2.12:44100 online=0\n"
+                "@ui probe addr=192.0.2.13:44100 online=0\n");
+
+    const QString iniPath = cores.directory.filePath(QStringLiteral("desktop.ini"));
+    {
+        ashdesk::DeviceBook book;
+        book.upsertManual(QStringLiteral("192.0.2.10:44100"), 44100, QStringLiteral("DevOnline"), {});
+        book.updateWakeInfo(QStringLiteral("192.0.2.10:44100"), true, QStringLiteral("AA:BB:CC:DD:EE:01"),
+                            QStringLiteral("192.0.2.10/24"));
+
+        book.upsertManual(QStringLiteral("192.0.2.11:44100"), 44100, QStringLiteral("DevNoMac"), {});
+        book.updateWakeInfo(QStringLiteral("192.0.2.11:44100"), true, QString(), QString());
+
+        book.upsertManual(QStringLiteral("192.0.2.12:44100"), 44100, QStringLiteral("DevDisallowed"), {});
+        book.updateWakeInfo(QStringLiteral("192.0.2.12:44100"), false, QStringLiteral("AA:BB:CC:DD:EE:02"),
+                            QStringLiteral("192.0.2.12/24"));
+        if (ashdesk::DeviceRecord *dis = book.findMutableByKey(QStringLiteral("192.0.2.12:44100"))) {
+            dis->macAddress = QStringLiteral("AA:BB:CC:DD:EE:02");
+        }
+
+        book.upsertManual(QStringLiteral("192.0.2.13:44100"), 44100, QStringLiteral("DevWakeable"), {});
+        book.updateWakeInfo(QStringLiteral("192.0.2.13:44100"), true, QStringLiteral("AA:BB:CC:DD:EE:03"),
+                            QStringLiteral("192.0.2.13/24"));
+
+        QSettings saveSettings(iniPath, QSettings::IniFormat);
+        saveSettings.setValue(QStringLiteral("meta/version"), ashdesk::kSettingsVersion);
+        ASSERT_TRUE(book.save(saveSettings));
+    }
+
+    QSettings settings(iniPath, QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav1")->click();
+    auto *all = control<ashdesk::DeviceCollectionView>(window, "allDevices");
+    ASSERT_TRUE(waitUntil([&] {
+        auto *lbl = all->findChild<QLabel *>(QStringLiteral("deviceStatus-192_0_2_13_44100"));
+        return lbl && lbl->text() == QStringLiteral("离线");
+    }));
+
+    EXPECT_EQ(all->connectButton(QStringLiteral("192.0.2.10:44100"))->text(), QStringLiteral("连接"));
+    EXPECT_EQ(all->connectButton(QStringLiteral("192.0.2.11:44100"))->text(), QStringLiteral("连接"));
+    EXPECT_EQ(all->connectButton(QStringLiteral("192.0.2.12:44100"))->text(), QStringLiteral("连接"));
+    QPushButton *wakeBtn = all->connectButton(QStringLiteral("192.0.2.13:44100"));
+    ASSERT_NE(wakeBtn, nullptr);
+    EXPECT_EQ(wakeBtn->text(), QStringLiteral("唤醒"));
+    EXPECT_EQ(wakeBtn->accessibleName(), QStringLiteral("唤醒 DevWakeable"));
+
+    // Simulate receiving @ui wol-info on active client session -> DeviceBook updates metadata
+    cores.write("known.txt", "trusted");
+    all->connectButton(QStringLiteral("192.0.2.10:44100"))->click();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    ASSERT_TRUE(waitUntil([&] { return client->busy(); }));
+    client->consume("@ui wol-info wake=1 mac=11:22:33:44:55:66 ip=10.0.0.5 prefix=24\n");
+    const ashdesk::DeviceRecord *updated =
+        ashdesk::MainWindowTestAccess::deviceBook(window).findByKey(QStringLiteral("192.0.2.10:44100"));
+    ASSERT_NE(updated, nullptr);
+    EXPECT_TRUE(updated->peerWakeAllowed);
+    EXPECT_EQ(updated->macAddress, QStringLiteral("11:22:33:44:55:66"));
+    EXPECT_EQ(updated->broadcastAddr, QStringLiteral("10.0.0.5/24"));
+
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    window.close();
+}
+
+TEST(DesktopWakeOnLan, WakeLifecycleUsesSerialProbeNowEvenWhenBlurredAndTransitionsToOnlineOrTimeoutDialog) {
+    const FakeCores cores;
+    cores.write("probe.txt", "@ui probe addr=482113905@ashdesk.net:44100 online=0\n");
+    cores.write("wake.txt", "@ui wol ok=1 local=0 relay=0 status=no-neighbor\n");
+
+    const QString iniPath = cores.directory.filePath(QStringLiteral("desktop.ini"));
+    {
+        ashdesk::DeviceBook book;
+        book.upsertManual(QStringLiteral("482113905"), 44100, QStringLiteral("OfficeNode"), {});
+        book.updateWakeInfo(QStringLiteral("482113905"), true, QStringLiteral("AA:BB:CC:DD:EE:FF"),
+                            QStringLiteral("192.168.1.50/24"));
+        QSettings saveSettings(iniPath, QSettings::IniFormat);
+        saveSettings.setValue(QStringLiteral("meta/version"), ashdesk::kSettingsVersion);
+        ASSERT_TRUE(book.save(saveSettings));
+    }
+
+    QSettings settings(iniPath, QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav1")->click();
+    auto *all = control<ashdesk::DeviceCollectionView>(window, "allDevices");
+    ASSERT_TRUE(waitUntil([&] {
+        QPushButton *btn = all->connectButton(QStringLiteral("482113905"));
+        return btn && btn->text() == QStringLiteral("唤醒");
+    }));
+
+    // 1. Click "唤醒" -> Sending phase + blur window
+    const qsizetype probesBeforeWake = cores.probes().size();
+    all->connectButton(QStringLiteral("482113905"))->click();
+    EXPECT_EQ(all->findChild<QLabel *>(QStringLiteral("deviceStatus-482113905"))->text(),
+              QStringLiteral("正在发送唤醒"));
+    QPushButton *sendingBtn = all->connectButton(QStringLiteral("482113905"));
+    ASSERT_NE(sendingBtn, nullptr);
+    EXPECT_EQ(sendingBtn->text(), QStringLiteral("唤醒中"));
+    EXPECT_FALSE(sendingBtn->isEnabled());
+    EXPECT_EQ(sendingBtn->accessibleName(), QStringLiteral("正在唤醒 OfficeNode"));
+
+    ASSERT_TRUE(waitUntil([&] {
+        for (const QString &call : cores.calls()) {
+            if (call.startsWith(QStringLiteral("--wake 482113905 --wol-mac AA:BB:CC:DD:EE:FF"))) return true;
+        }
+        return false;
+    }));
+
+    QEvent deactivate(QEvent::WindowDeactivate);
+    QCoreApplication::sendEvent(&window, &deactivate);
+    EXPECT_FALSE(ashdesk::MainWindowTestAccess::probeController(window).isPollingAllowed());
+
+    // 2. Advance 3.1s -> Waiting ("等待上线" + "已等 0:03"), still probes serially via probeNow while blurred
+    auto &wakeCtrl = ashdesk::MainWindowTestAccess::wakeController(window);
+    wakeCtrl.advanceTimeForTest(3100);
+    EXPECT_EQ(all->findChild<QLabel *>(QStringLiteral("deviceStatus-482113905"))->text(),
+              QStringLiteral("等待上线"));
+    auto *elapsedLbl = all->findChild<QLabel *>(QStringLiteral("deviceWakeElapsed-482113905"));
+    ASSERT_NE(elapsedLbl, nullptr);
+    EXPECT_EQ(elapsedLbl->text(), QStringLiteral("已等 0:03"));
+    ASSERT_TRUE(waitUntil([&] { return cores.probes().size() > probesBeforeWake; }));
+
+    // 3. Branch A: peer comes online -> returns immediately to "在线" + "连接"
+    cores.write("probe.txt", "@ui probe addr=482113905@ashdesk.net:44100 online=1 busy=0\n");
+    wakeCtrl.advanceTimeForTest(3000);
+    ASSERT_TRUE(waitUntil([&] {
+        auto *lbl = all->findChild<QLabel *>(QStringLiteral("deviceStatus-482113905"));
+        QPushButton *btn = all->connectButton(QStringLiteral("482113905"));
+        return lbl && lbl->text() == QStringLiteral("在线") && btn && btn->text() == QStringLiteral("连接") &&
+               btn->isEnabled();
+    }));
+
+    // 4. Branch B: peer goes offline again, wake times out at 120s -> "没能唤醒" + "看原因" + "重试"
+    cores.write("probe.txt", "@ui probe addr=482113905@ashdesk.net:44100 online=0\n");
+    ashdesk::MainWindowTestAccess::probeController(window).probeNow(
+        {QStringLiteral("482113905@ashdesk.net:44100")}, ashdesk::ProbeController::ProbeReason::ManualRefresh);
+    ASSERT_TRUE(waitUntil([&] {
+        QPushButton *btn = all->connectButton(QStringLiteral("482113905"));
+        return btn && btn->text() == QStringLiteral("唤醒");
+    }));
+
+    all->connectButton(QStringLiteral("482113905"))->click();
+    wakeCtrl.advanceTimeForTest(2100);
+    wakeCtrl.advanceTimeForTest(120000);
+    EXPECT_EQ(all->findChild<QLabel *>(QStringLiteral("deviceStatus-482113905"))->text(),
+              QStringLiteral("没能唤醒"));
+    auto *whyBtn = all->findChild<QPushButton *>(QStringLiteral("deviceWakeWhy-482113905"));
+    ASSERT_NE(whyBtn, nullptr);
+    EXPECT_EQ(whyBtn->text(), QStringLiteral("看原因"));
+    QPushButton *retryRowBtn = all->connectButton(QStringLiteral("482113905"));
+    ASSERT_NE(retryRowBtn, nullptr);
+    EXPECT_EQ(retryRowBtn->text(), QStringLiteral("重试"));
+    EXPECT_EQ(retryRowBtn->accessibleName(), QStringLiteral("重新唤醒 OfficeNode"));
+
+    // Open "看原因" dialog and click "再试一次" -> back to Sending
+    whyBtn->click();
+    auto *dlg = window.findChild<ashdesk::WakeFailedDialog *>(QStringLiteral("wakeFailedDialog"));
+    ASSERT_NE(dlg, nullptr);
+    EXPECT_TRUE(dlg->isVisible());
+    EXPECT_EQ(control<QLabel>(*dlg, "wakeFailedTitle")->text(), QStringLiteral("没能唤醒「OfficeNode」"));
+    EXPECT_EQ(control<QLabel>(*dlg, "wakeReason0")->text(),
+              QStringLiteral("• 同一局域网里没有开着的 AshDesk 设备可以代发"));
+    EXPECT_TRUE(control<QLabel>(*dlg, "wakeReason0")->font().bold());
+    EXPECT_EQ(control<QLabel>(*dlg, "wakeReason1")->text(), QStringLiteral("• 对方没开「允许网络唤醒本机」"));
+    EXPECT_EQ(control<QLabel>(*dlg, "wakeReason2")->text(), QStringLiteral("• 没有记录对方的网卡地址"));
+
+    dlg->retryButton()->click();
+    EXPECT_FALSE(dlg->isVisible());
+    EXPECT_EQ(all->findChild<QLabel *>(QStringLiteral("deviceStatus-482113905"))->text(),
+              QStringLiteral("正在发送唤醒"));
+    window.close();
+}
+
+TEST(DesktopWakeOnLan, AllowWakeOnLanSwitchTogglesPipeCommandAndDisplaysPowerManagementNote) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath(QStringLiteral("desktop.ini")), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    control<QPushButton>(window, "nav3")->click();
+    auto *wolToggle = control<ashdesk::ToggleSwitch>(window, "allowWakeOnLan");
+    auto *wolNote = control<QFrame>(window, "wolPowerNote");
+    EXPECT_TRUE(wolToggle->isChecked());
+    EXPECT_TRUE(wolNote->isHidden());
+
+    ashdesk::DesktopOptions opts;
+    EXPECT_TRUE(opts.wakeOnLan);
+    EXPECT_FALSE(ashdesk::hostArguments(opts).contains(QStringLiteral("--no-wol")));
+    opts.wakeOnLan = false;
+    EXPECT_TRUE(ashdesk::hostArguments(opts).contains(QStringLiteral("--no-wol")));
+
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    const CoreOutput hostOutput(host);
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("主机运行中"); }));
+
+    cores.write("wol-pm-off.txt", "1");
+    wolToggle->click();
+    ASSERT_TRUE(waitUntil([&] { return commandsSeen(hostOutput.text()).contains(QStringLiteral("wol off")); }));
+    EXPECT_FALSE(ashdesk::DesktopOptions::load(settings).wakeOnLan);
+    EXPECT_TRUE(wolNote->isHidden());
+
+    wolToggle->click();
+    ASSERT_TRUE(waitUntil([&] { return commandsSeen(hostOutput.text()).contains(QStringLiteral("wol allow")); }));
+    ASSERT_TRUE(waitUntil([&] { return !wolNote->isHidden(); }));
+
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
     window.close();
 }
 

@@ -90,6 +90,7 @@ constexpr Symbol kSymbols[] = {
     {"reset", R"(<path d="M4 12a8 8 0 1 0 2.34-5.66L4 8.5"/><path d="M4 3.5v5h5"/>)"},
     {"check", R"(<path d="M5 12.5 9.5 17 19 7.5"/>)"},
     {"close", R"(<path d="M6 6l12 12M18 6 6 18"/>)"},
+    {"zap", R"(<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>)"},
 };
 
 // NavButton 的两种样子（glass.css 的 .rail-btn、.subnav > button）。字号设计稿是 11.5 px，取整到 12
