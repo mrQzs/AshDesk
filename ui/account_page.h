@@ -58,6 +58,7 @@ public:
     void setSyncBusy(bool busy);
     void showSyncError(const QString &text);
     void setPendingSyncConflicts(int count);
+    void setSyncSecretsChecked(bool checked);
     QVBoxLayout *syncExtensionLayout() const { return syncExtensionLayout_; }
 
     static QString formatActiveTime(qint64 lastSeenMs, qint64 nowMs = 0);
@@ -265,7 +266,7 @@ class AccountLogoutDialog final : public QWidget {
 public:
     explicit AccountLogoutDialog(QWidget *parent = nullptr);
 
-    void reset(bool showClearSecretsOption = true);
+    void reset(bool showClearSecretsOption = true, bool showPskRetainedNotice = false);
     QPushButton *cancelButton() const { return cancelBtn_; }
 
 signals:
@@ -274,6 +275,7 @@ signals:
 
 private:
     QCheckBox *clearSecretsCheck_ = nullptr;
+    QLabel *pskRetainedLabel_ = nullptr;
     QPushButton *cancelBtn_ = nullptr;
     QPushButton *confirmBtn_ = nullptr;
 };

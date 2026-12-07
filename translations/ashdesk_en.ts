@@ -1257,6 +1257,14 @@
         <source>清除已保存的密码</source>
         <translation>Clear saved password</translation>
     </message>
+    <message>
+        <source>账号密码不对</source>
+        <translation>Wrong account password</translation>
+    </message>
+    <message>
+        <source>账号服务器安全参数异常，已停止同步</source>
+        <translation>Account server security parameters look invalid. Sync stopped.</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::CodeInput</name>
@@ -4044,6 +4052,18 @@ Log file: %3</translation>
         <source>当前系统钥匙串不可用，无法在本地保存密码</source>
         <translation>System keychain is unavailable. Passwords cannot be saved on this computer.</translation>
     </message>
+    <message>
+        <source>另一台设备刚启用了同步，请输入同步口令解锁</source>
+        <translation>Another device just enabled sync. Enter your sync passphrase to unlock.</translation>
+    </message>
+    <message>
+        <source>已重设同步口令并更新恢复码</source>
+        <translation>Sync passphrase reset and recovery code updated</translation>
+    </message>
+    <message>
+        <source>已清空云端的密码与密钥</source>
+        <translation>Cleared cloud passwords and keys</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::PairingDialog</name>
@@ -4769,6 +4789,10 @@ Log file: %3</translation>
         <source>退出登录？</source>
         <translation>Sign out?</translation>
     </message>
+    <message>
+        <source>已导入到核心的共享密钥会留在本机</source>
+        <translation>Shared keys imported into the core stay on this computer</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::DeviceSyncEngine</name>
@@ -4890,6 +4914,360 @@ Log file: %3</translation>
     <message>
         <source>这台电脑：已从列表移除 · %1：%2</source>
         <translation>This computer: Removed from list · %1: %2</translation>
+    </message>
+</context>
+<context>
+    <name>ashdesk::SecretsSyncEngine</name>
+    <message>
+        <source>云端凭据库已被清空，已关闭本机的密码与密钥同步</source>
+        <translation>Cloud credential vault was cleared. Turned off password and key sync on this computer.</translation>
+    </message>
+    <message>
+        <source>检测到异常加密凭据条目，已拒绝并忽略</source>
+        <translation>Rejected an invalid encrypted credential item</translation>
+    </message>
+</context>
+<context>
+    <name>ashdesk::SecretsSetupDialog</name>
+    <message>
+        <source>设置密码与密钥的同步口令</source>
+        <translation>Set Sync Passphrase for Passwords &amp; Keys</translation>
+    </message>
+    <message>
+        <source>同步口令只留在本机和您的脑海里，AshDesk 服务器和客服永远无法找回。</source>
+        <translation>Your sync passphrase stays only on this computer and with you. AshDesk servers and support can never recover it.</translation>
+    </message>
+    <message>
+        <source>口令长度 10–128 位，且不能和账号登录密码相同。</source>
+        <translation>Use 10–128 characters, different from your account password.</translation>
+    </message>
+    <message>
+        <source>输入同步口令（10–128 位）</source>
+        <translation>Enter sync passphrase (10–128 characters)</translation>
+    </message>
+    <message>
+        <source>显示或隐藏同步口令</source>
+        <translation>Show or hide sync passphrase</translation>
+    </message>
+    <message>
+        <source>再次输入同步口令</source>
+        <translation>Confirm sync passphrase</translation>
+    </message>
+    <message>
+        <source>取消</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>下一步</source>
+        <translation>Next</translation>
+    </message>
+    <message>
+        <source>保存你的 16 位恢复码</source>
+        <translation>Save Your 16-Character Recovery Code</translation>
+    </message>
+    <message>
+        <source>如果以后忘了同步口令，只能靠这组 16 位恢复码重设。请现在保存好。</source>
+        <translation>If you forget your sync passphrase, only this 16-character recovery code can reset it. Save it now.</translation>
+    </message>
+    <message>
+        <source>复制恢复码</source>
+        <translation>Copy Recovery Code</translation>
+    </message>
+    <message>
+        <source>存成文本文件…</source>
+        <translation>Save as Text File...</translation>
+    </message>
+    <message>
+        <source>恢复码以明文保存在文件里，请存放到安全的位置，用完后可删除。</source>
+        <translation>The recovery code is saved in plain text. Store it somewhere safe and delete the file when done.</translation>
+    </message>
+    <message>
+        <source>我已经存好了，知道忘了口令又没恢复码时无法找回</source>
+        <translation>I saved it and understand there is no recovery without the passphrase or this code</translation>
+    </message>
+    <message>
+        <source>上一步</source>
+        <translation>Back</translation>
+    </message>
+    <message>
+        <source>完成并启用同步</source>
+        <translation>Finish and Enable Sync</translation>
+    </message>
+    <message>
+        <source>已复制恢复码（60 秒后自动清空剪贴板）</source>
+        <translation>Recovery code copied (clipboard clears in 60 seconds)</translation>
+    </message>
+    <message>
+        <source>同步口令至少需要 10 位</source>
+        <translation>Sync passphrase must be at least 10 characters</translation>
+    </message>
+    <message>
+        <source>同步口令不能超过 128 位</source>
+        <translation>Sync passphrase cannot exceed 128 characters</translation>
+    </message>
+    <message>
+        <source>两次输入的同步口令不一致</source>
+        <translation>Sync passphrases do not match</translation>
+    </message>
+    <message>
+        <source>同步口令不能和账号密码相同</source>
+        <translation>Sync passphrase cannot match your account password</translation>
+    </message>
+    <message>
+        <source>保存恢复码</source>
+        <translation>Save Recovery Code</translation>
+    </message>
+    <message>
+        <source>文本文件 (*.txt);;所有文件 (*)</source>
+        <translation>Text Files (*.txt);;All Files (*)</translation>
+    </message>
+    <message>
+        <source>无法写入恢复码文件</source>
+        <translation>Could not write recovery code file</translation>
+    </message>
+    <message>
+        <source>AshDesk 同步恢复码（明文保存，请妥善保管，用完后可删除）
+账号：%1
+恢复码：%2
+</source>
+        <translation>AshDesk Sync Recovery Code (saved in plain text; keep safe and delete when done)
+Account: %1
+Recovery Code: %2
+</translation>
+    </message>
+    <message>
+        <source>已保存恢复码文件</source>
+        <translation>Saved recovery code file</translation>
+    </message>
+    <message>
+        <source>恢复码无效，请返回重试</source>
+        <translation>Invalid recovery code. Go back and try again.</translation>
+    </message>
+</context>
+<context>
+    <name>ashdesk::SecretsUnlockDialog</name>
+    <message>
+        <source>解锁密码与密钥同步</source>
+        <translation>Unlock Password &amp; Key Sync</translation>
+    </message>
+    <message>
+        <source>输入同步口令</source>
+        <translation>Enter sync passphrase</translation>
+    </message>
+    <message>
+        <source>显示或隐藏同步口令</source>
+        <translation>Show or hide sync passphrase</translation>
+    </message>
+    <message>
+        <source>忘了口令？用恢复码重设</source>
+        <translation>Forgot passphrase? Reset with recovery code</translation>
+    </message>
+    <message>
+        <source>清空云端的密码与密钥</source>
+        <translation>Clear cloud passwords and keys</translation>
+    </message>
+    <message>
+        <source>跳过</source>
+        <translation>Skip</translation>
+    </message>
+    <message>
+        <source>解锁并同步</source>
+        <translation>Unlock and Sync</translation>
+    </message>
+    <message>
+        <source>另一台电脑更新了同步口令，请重新输入</source>
+        <translation>Another computer updated the sync passphrase. Enter it again.</translation>
+    </message>
+    <message>
+        <source>这台电脑第一次同步密码与密钥，请输入同步口令解锁</source>
+        <translation>First time syncing passwords and keys on this computer. Enter your sync passphrase to unlock.</translation>
+    </message>
+    <message>
+        <source>同步口令输错次数过多，请 %1 秒后再试</source>
+        <translation>Too many wrong attempts. Try again in %1 s.</translation>
+    </message>
+    <message>
+        <source>请输入同步口令</source>
+        <translation>Enter your sync passphrase</translation>
+    </message>
+    <message>
+        <source>同步口令不对</source>
+        <translation>Wrong sync passphrase</translation>
+    </message>
+</context>
+<context>
+    <name>ashdesk::SecretsRecoveryResetDialog</name>
+    <message>
+        <source>用恢复码重设同步口令</source>
+        <translation>Reset Sync Passphrase with Recovery Code</translation>
+    </message>
+    <message>
+        <source>输入 16 位恢复码（例如 XXXX-XXXX-XXXX-XXXX，大小写、连字符和空格均可）</source>
+        <translation>Enter your 16-character recovery code (e.g. XXXX-XXXX-XXXX-XXXX; case, hyphens, and spaces do not matter)</translation>
+    </message>
+    <message>
+        <source>取消</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>验证恢复码</source>
+        <translation>Verify Recovery Code</translation>
+    </message>
+    <message>
+        <source>设置新的同步口令</source>
+        <translation>Set New Sync Passphrase</translation>
+    </message>
+    <message>
+        <source>口令长度 10–128 位，且不能和账号登录密码相同。</source>
+        <translation>Use 10–128 characters, different from your account password.</translation>
+    </message>
+    <message>
+        <source>输入新的同步口令（10–128 位）</source>
+        <translation>Enter new sync passphrase (10–128 characters)</translation>
+    </message>
+    <message>
+        <source>再次输入新的同步口令</source>
+        <translation>Confirm new sync passphrase</translation>
+    </message>
+    <message>
+        <source>上一步</source>
+        <translation>Back</translation>
+    </message>
+    <message>
+        <source>下一步</source>
+        <translation>Next</translation>
+    </message>
+    <message>
+        <source>保存你的新 16 位恢复码</source>
+        <translation>Save Your New 16-Character Recovery Code</translation>
+    </message>
+    <message>
+        <source>旧恢复码在重设完成后会失效，请保存这组新恢复码。</source>
+        <translation>Your old recovery code will stop working after the reset. Save this new one.</translation>
+    </message>
+    <message>
+        <source>复制恢复码</source>
+        <translation>Copy Recovery Code</translation>
+    </message>
+    <message>
+        <source>存成文本文件…</source>
+        <translation>Save as Text File...</translation>
+    </message>
+    <message>
+        <source>我已经存好了，知道忘了口令又没恢复码时无法找回</source>
+        <translation>I saved it and understand there is no recovery without the passphrase or this code</translation>
+    </message>
+    <message>
+        <source>完成并更新同步</source>
+        <translation>Finish and Update Sync</translation>
+    </message>
+    <message>
+        <source>已复制恢复码（60 秒后自动清空剪贴板）</source>
+        <translation>Recovery code copied (clipboard clears in 60 seconds)</translation>
+    </message>
+    <message>
+        <source>恢复码格式不对，请输入 16 位字符</source>
+        <translation>Invalid recovery code format. Enter 16 characters.</translation>
+    </message>
+    <message>
+        <source>恢复码不对，请检查后重试</source>
+        <translation>Wrong recovery code. Check and try again.</translation>
+    </message>
+    <message>
+        <source>同步口令至少需要 10 位</source>
+        <translation>Sync passphrase must be at least 10 characters</translation>
+    </message>
+    <message>
+        <source>同步口令不能超过 128 位</source>
+        <translation>Sync passphrase cannot exceed 128 characters</translation>
+    </message>
+    <message>
+        <source>两次输入的同步口令不一致</source>
+        <translation>Sync passphrases do not match</translation>
+    </message>
+    <message>
+        <source>同步口令不能和账号密码相同</source>
+        <translation>Sync passphrase cannot match your account password</translation>
+    </message>
+    <message>
+        <source>保存恢复码</source>
+        <translation>Save Recovery Code</translation>
+    </message>
+    <message>
+        <source>文本文件 (*.txt);;所有文件 (*)</source>
+        <translation>Text Files (*.txt);;All Files (*)</translation>
+    </message>
+    <message>
+        <source>无法写入恢复码文件</source>
+        <translation>Could not write recovery code file</translation>
+    </message>
+    <message>
+        <source>AshDesk 同步恢复码（明文保存，请妥善保管，用完后可删除）
+账号：%1
+恢复码：%2
+</source>
+        <translation>AshDesk Sync Recovery Code (saved in plain text; keep safe and delete when done)
+Account: %1
+Recovery Code: %2
+</translation>
+    </message>
+    <message>
+        <source>已保存恢复码文件</source>
+        <translation>Saved recovery code file</translation>
+    </message>
+</context>
+<context>
+    <name>ashdesk::SecretsClearConfirmDialog</name>
+    <message>
+        <source>清空云端的密码与密钥</source>
+        <translation>Clear Cloud Passwords and Keys</translation>
+    </message>
+    <message>
+        <source>将永久删除云端保存的所有同步密码与共享密钥，其它设备也将停止同步凭据。本机已保存的数据不会被删除。</source>
+        <translation>This permanently deletes all synced passwords and shared keys from the cloud and stops credential sync on other devices. Local data on this computer stays untouched.</translation>
+    </message>
+    <message>
+        <source>输入账号密码以确认</source>
+        <translation>Enter account password to confirm</translation>
+    </message>
+    <message>
+        <source>取消</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>确认清空云端</source>
+        <translation>Confirm Clear Cloud</translation>
+    </message>
+    <message>
+        <source>请输入账号密码</source>
+        <translation>Enter account password</translation>
+    </message>
+    <message>
+        <source>账号密码不对</source>
+        <translation>Wrong account password</translation>
+    </message>
+</context>
+<context>
+    <name>ashdesk::SecretsPskConflictDialog</name>
+    <message>
+        <source>共享密钥冲突</source>
+        <translation>Shared Key Conflict</translation>
+    </message>
+    <message>
+        <source>本地已有一份共享密钥，云端也有一份。你想保留哪一份？</source>
+        <translation>This computer already has a shared key, and another one is in the cloud. Which one do you want to keep?</translation>
+    </message>
+    <message>
+        <source>取消</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>用云端的覆盖本地</source>
+        <translation>Overwrite Local with Cloud</translation>
+    </message>
+    <message>
+        <source>保留本地的，上传到云端</source>
+        <translation>Keep Local and Upload to Cloud</translation>
     </message>
 </context>
 </TS>

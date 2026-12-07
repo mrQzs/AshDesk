@@ -139,6 +139,72 @@ struct SyncDevicePutResult {
     std::optional<SyncDeviceItem> serverRecord;
 };
 
+struct SecretsEnvelopeResponse {
+    AccountApiStatus status;
+    bool configured = false;
+    uint32_t secKeyEpoch = 0;
+    PreloginKdfParams kdf;
+    QByteArray passphraseEnvelope;
+    QByteArray recoveryEnvelope;
+};
+
+struct SyncSecretItem {
+    QByteArray secretIdRaw;
+    QString secretIdHex;
+    uint32_t keyEpoch = 0;
+    uint64_t version = 0;
+    uint64_t syncSeq = 0;
+    bool deleted = false;
+    qint64 updatedAtMs = 0;
+    QString updatedByDevice;
+    QByteArray ciphertext;
+};
+
+struct SecretsEnvelopePutRequest {
+    uint32_t secKeyEpoch = 1;
+    PreloginKdfParams kdf;
+    QByteArray passphraseEnvelope;
+    QByteArray recoveryEnvelope;
+    QByteArray newSecProofVerifier;
+    uint32_t expectedOldEpoch = 0;
+    QByteArray oldSecProofKey;
+    QByteArray secProofHmac;
+    QList<SyncSecretItem> rotatedItems;
+};
+
+struct SecretsEnvelopePutResult {
+    AccountApiStatus status;
+    uint32_t secKeyEpoch = 0;
+    uint32_t currentSecKeyEpoch = 0;
+    bool epochMismatch = false;
+};
+
+struct SecretsPullResult {
+    AccountApiStatus status;
+    uint32_t secKeyEpoch = 0;
+    uint64_t serverSeq = 0;
+    uint64_t minRetainedSeq = 0;
+    bool hasMore = false;
+    QList<SyncSecretItem> items;
+};
+
+struct SyncSecretPutRequest {
+    QString secretIdHex;
+    uint64_t baseVersion = 0;
+    QString clientMutationId;
+    uint32_t keyEpoch = 0;
+    bool deleted = false;
+    QByteArray ciphertext;
+};
+
+struct SyncSecretPutResult {
+    AccountApiStatus status;
+    uint64_t version = 0;
+    uint64_t syncSeq = 0;
+    uint32_t currentSecEpoch = 0;
+    std::optional<SyncSecretItem> serverRecord;
+};
+
 class AccountClient final : public QObject {
     Q_OBJECT
 public:
@@ -183,6 +249,14 @@ public:
     // D1-02 device sync transport
     void pullSyncDevices(uint64_t sinceSeq, int limit, std::function<void(const SyncDevicesPullResult &)> done);
     void putSyncDevice(const SyncDevicePutRequest &req, std::function<void(const SyncDevicePutResult &)> done);
+
+    // D1-03 secrets sync transport
+    void getSecretsEnvelope(std::function<void(const SecretsEnvelopeResponse &)> done);
+    void putSecretsEnvelope(const SecretsEnvelopePutRequest &req,
+                            std::function<void(const SecretsEnvelopePutResult &)> done);
+    void pullSyncSecrets(uint64_t sinceSeq, int limit, std::function<void(const SecretsPullResult &)> done);
+    void putSyncSecret(const SyncSecretPutRequest &req, std::function<void(const SyncSecretPutResult &)> done);
+    void clearCloudSecrets(const QByteArray &authVerifier, std::function<void(const AccountApiStatus &)> done);
 
     // Generic authenticated JSON transport shared with D1-02 / D1-03 / X-03 sync engines.
     using JsonCallback = std::function<void(const AccountApiStatus &, const QJsonObject &)>;

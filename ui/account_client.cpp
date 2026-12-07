@@ -73,6 +73,36 @@ QNetworkProxy buildOutboundProxy(const DesktopOptions &options) {
     return proxy;
 }
 
+std::optional<SyncSecretItem> parseSyncSecretItem(const QJsonObject &obj) {
+    const QString hex = obj.value(QStringLiteral("secret_id")).toString().trimmed().toLower();
+    const QByteArray raw = QByteArray::fromHex(hex.toLatin1());
+    if (raw.size() != 16 || hex.size() != 32) return std::nullopt;
+    SyncSecretItem item;
+    item.secretIdRaw = raw;
+    item.secretIdHex = hex;
+    item.keyEpoch = clampUint32(obj.value(QStringLiteral("key_epoch")).toInteger());
+    item.version = clampUint64(obj.value(QStringLiteral("version")).toInteger());
+    item.syncSeq = clampUint64(obj.value(QStringLiteral("sync_seq")).toInteger());
+    item.deleted = obj.value(QStringLiteral("deleted")).toBool();
+    item.updatedAtMs = obj.value(QStringLiteral("updated_at_ms")).toInteger();
+    item.updatedByDevice = obj.value(QStringLiteral("updated_by_device")).toString();
+    item.ciphertext = QByteArray::fromBase64(obj.value(QStringLiteral("ciphertext_b64")).toString().toLatin1());
+    return item;
+}
+
+PreloginKdfParams parseSecretsKdfObject(const QJsonObject &kdfObj) {
+    PreloginKdfParams kdf;
+    const QString alg = kdfObj.value(QStringLiteral("alg")).toString().trimmed().toLower();
+    kdf.alg = (alg == QLatin1String("argon2id")) ? KdfAlgorithm::Argon2id : static_cast<KdfAlgorithm>(0);
+    kdf.salt = QByteArray::fromBase64(kdfObj.value(QStringLiteral("salt")).toString().toLatin1());
+    const qint64 memVal = kdfObj.contains(QStringLiteral("m_kib")) ? kdfObj.value(QStringLiteral("m_kib")).toInteger()
+                                                                   : kdfObj.value(QStringLiteral("m")).toInteger();
+    kdf.memoryKib = clampUint32(memVal);
+    kdf.iterations = clampUint32(kdfObj.value(QStringLiteral("t")).toInteger());
+    kdf.parallelism = clampUint32(kdfObj.value(QStringLiteral("p")).toInteger());
+    return kdf;
+}
+
 } // namespace
 
 AccountClient::AccountClient(QObject *parent) : QObject(parent) {}
@@ -115,6 +145,9 @@ QString AccountClient::localizedErrorMessage(const AccountApiStatus &status) {
     }
     if (status.errorCode == QLatin1String("current_password_wrong")) {
         return QCoreApplication::translate("ashdesk", "当前密码不对");
+    }
+    if (status.errorCode == QLatin1String("wrong_password")) {
+        return QCoreApplication::translate("ashdesk", "账号密码不对");
     }
     if (status.errorCode == QLatin1String("email_exists")) {
         return QCoreApplication::translate("ashdesk", "这个邮箱已经注册过了，请直接登录");
@@ -665,6 +698,36 @@ std::optional<SyncDeviceItem> parseSyncDeviceItem(const QJsonObject &obj) {
     return item;
 }
 
+std::optional<SyncSecretItem> parseSyncSecretItem(const QJsonObject &obj) {
+    const QString hex = obj.value(QStringLiteral("secret_id")).toString().trimmed().toLower();
+    const QByteArray raw = QByteArray::fromHex(hex.toLatin1());
+    if (raw.size() != 16 || hex.size() != 32) return std::nullopt;
+    SyncSecretItem item;
+    item.secretIdRaw = raw;
+    item.secretIdHex = hex;
+    item.keyEpoch = clampUint32(obj.value(QStringLiteral("key_epoch")).toInteger());
+    item.version = clampUint64(obj.value(QStringLiteral("version")).toInteger());
+    item.syncSeq = clampUint64(obj.value(QStringLiteral("sync_seq")).toInteger());
+    item.deleted = obj.value(QStringLiteral("deleted")).toBool();
+    item.updatedAtMs = obj.value(QStringLiteral("updated_at_ms")).toInteger();
+    item.updatedByDevice = obj.value(QStringLiteral("updated_by_device")).toString();
+    item.ciphertext = QByteArray::fromBase64(obj.value(QStringLiteral("ciphertext_b64")).toString().toLatin1());
+    return item;
+}
+
+PreloginKdfParams parseSecretsKdfObject(const QJsonObject &kdfObj) {
+    PreloginKdfParams kdf;
+    const QString alg = kdfObj.value(QStringLiteral("alg")).toString().trimmed().toLower();
+    kdf.alg = (alg == QLatin1String("argon2id")) ? KdfAlgorithm::Argon2id : static_cast<KdfAlgorithm>(0);
+    kdf.salt = QByteArray::fromBase64(kdfObj.value(QStringLiteral("salt")).toString().toLatin1());
+    const qint64 memVal = kdfObj.contains(QStringLiteral("m_kib")) ? kdfObj.value(QStringLiteral("m_kib")).toInteger()
+                                                                   : kdfObj.value(QStringLiteral("m")).toInteger();
+    kdf.memoryKib = clampUint32(memVal);
+    kdf.iterations = clampUint32(kdfObj.value(QStringLiteral("t")).toInteger());
+    kdf.parallelism = clampUint32(kdfObj.value(QStringLiteral("p")).toInteger());
+    return kdf;
+}
+
 } // namespace
 
 void AccountClient::pullSyncDevices(uint64_t sinceSeq, int limit,
@@ -721,6 +784,158 @@ void AccountClient::putSyncDevice(const SyncDevicePutRequest &req,
                     });
 }
 
+void AccountClient::getSecretsEnvelope(std::function<void(const SecretsEnvelopeResponse &)> done) {
+    sendJsonRequest(QByteArrayLiteral("GET"), QStringLiteral("/api/v1/sync/secrets/envelope"), {}, true, false,
+                    kDefaultHttpTimeoutMs,
+                    [done = std::move(done)](const AccountApiStatus &st, const QJsonObject &obj) {
+                        SecretsEnvelopeResponse res;
+                        res.status = st;
+                        if (st.httpStatus == 404) {
+                            res.status.ok = true;
+                            res.status.kind = AccountErrorKind::None;
+                            res.configured = false;
+                            if (done) done(res);
+                            return;
+                        }
+                        if (!st.ok) {
+                            if (done) done(res);
+                            return;
+                        }
+                        const QByteArray passEnv = QByteArray::fromBase64(
+                            obj.value(QStringLiteral("passphrase_envelope")).toString().toLatin1());
+                        const QByteArray recEnv = QByteArray::fromBase64(
+                            obj.value(QStringLiteral("recovery_envelope")).toString().toLatin1());
+                        const uint32_t epoch = clampUint32(obj.value(QStringLiteral("sec_key_epoch")).toInteger());
+                        const bool hasConfiguredFlag = obj.contains(QStringLiteral("configured"));
+                        const bool configuredFlag =
+                            hasConfiguredFlag ? obj.value(QStringLiteral("configured")).toBool() : (epoch > 0 && !passEnv.isEmpty());
+                        if (!configuredFlag || epoch == 0 || passEnv.isEmpty()) {
+                            res.configured = false;
+                            if (done) done(res);
+                            return;
+                        }
+                        res.configured = true;
+                        res.secKeyEpoch = epoch;
+                        res.passphraseEnvelope = passEnv;
+                        res.recoveryEnvelope = recEnv;
+                        res.kdf = parseSecretsKdfObject(obj.value(QStringLiteral("kdf")).toObject());
+                        if (!validatePreloginKdf(res.kdf)) {
+                            res.configured = false;
+                            res.status.ok = false;
+                            res.status.kind = AccountErrorKind::BadResponse;
+                            res.status.errorCode = QStringLiteral("unsafe_kdf_params");
+                            res.status.message = QCoreApplication::translate("ashdesk", "账号服务器安全参数异常，已停止同步");
+                        }
+                        if (done) done(res);
+                    });
+}
+
+void AccountClient::putSecretsEnvelope(const SecretsEnvelopePutRequest &req,
+                                       std::function<void(const SecretsEnvelopePutResult &)> done) {
+    QJsonObject kdfObj = kdfToJson(req.kdf);
+    kdfObj.insert(QStringLiteral("m_kib"), static_cast<qint64>(req.kdf.memoryKib));
+    kdfObj.insert(QStringLiteral("ver"), 1);
+
+    QJsonObject body;
+    body.insert(QStringLiteral("sec_key_epoch"), static_cast<qint64>(req.secKeyEpoch));
+    body.insert(QStringLiteral("kdf"), kdfObj);
+    body.insert(QStringLiteral("passphrase_envelope"), QString::fromLatin1(req.passphraseEnvelope.toBase64()));
+    body.insert(QStringLiteral("recovery_envelope"), QString::fromLatin1(req.recoveryEnvelope.toBase64()));
+    body.insert(QStringLiteral("new_sec_proof_verifier"), QString::fromLatin1(req.newSecProofVerifier.toBase64()));
+    if (req.expectedOldEpoch > 0) {
+        body.insert(QStringLiteral("expected_epoch"), static_cast<qint64>(req.expectedOldEpoch));
+        body.insert(QStringLiteral("old_sec_proof_key"), QString::fromLatin1(req.oldSecProofKey.toBase64()));
+        body.insert(QStringLiteral("sec_proof_hmac"), QString::fromLatin1(req.secProofHmac.toBase64()));
+        QJsonArray itemsArr;
+        for (const SyncSecretItem &item : req.rotatedItems) {
+            QJsonObject it;
+            it.insert(QStringLiteral("secret_id"), item.secretIdHex);
+            it.insert(QStringLiteral("key_epoch"), static_cast<qint64>(item.keyEpoch));
+            it.insert(QStringLiteral("base_version"), static_cast<qint64>(item.version));
+            it.insert(QStringLiteral("deleted"), item.deleted);
+            it.insert(QStringLiteral("ciphertext_b64"), QString::fromLatin1(item.ciphertext.toBase64()));
+            itemsArr.append(it);
+        }
+        body.insert(QStringLiteral("items"), itemsArr);
+    }
+
+    sendJsonRequest(QByteArrayLiteral("PUT"), QStringLiteral("/api/v1/sync/secrets/envelope"), body, true, false,
+                    kDefaultHttpTimeoutMs,
+                    [done = std::move(done)](const AccountApiStatus &st, const QJsonObject &obj) {
+                        SecretsEnvelopePutResult res;
+                        res.status = st;
+                        res.secKeyEpoch = clampUint32(obj.value(QStringLiteral("sec_key_epoch")).toInteger());
+                        res.currentSecKeyEpoch =
+                            clampUint32(obj.value(QStringLiteral("current_sec_key_epoch")).toInteger());
+                        res.epochMismatch = (st.httpStatus == 409 || st.errorCode == QLatin1String("epoch_mismatch"));
+                        if (done) done(res);
+                    });
+}
+
+void AccountClient::pullSyncSecrets(uint64_t sinceSeq, int limit,
+                                    std::function<void(const SecretsPullResult &)> done) {
+    const int safeLimit = std::clamp(limit, 1, 256);
+    const QString path = QStringLiteral("/api/v1/sync/secrets?since_seq=%1&limit=%2")
+                             .arg(static_cast<qulonglong>(sinceSeq))
+                             .arg(safeLimit);
+    sendJsonRequest(QByteArrayLiteral("GET"), path, {}, true, false, kDefaultHttpTimeoutMs,
+                    [done = std::move(done)](const AccountApiStatus &st, const QJsonObject &obj) {
+                        SecretsPullResult res;
+                        res.status = st;
+                        res.secKeyEpoch = clampUint32(obj.value(QStringLiteral("sec_key_epoch")).toInteger());
+                        res.serverSeq = clampUint64(obj.value(QStringLiteral("server_seq")).toInteger());
+                        res.minRetainedSeq = clampUint64(obj.value(QStringLiteral("min_retained_seq")).toInteger());
+                        res.hasMore = obj.value(QStringLiteral("has_more")).toBool();
+                        if (st.ok) {
+                            const QJsonArray arr = obj.value(QStringLiteral("items")).toArray();
+                            res.items.reserve(arr.size());
+                            for (const QJsonValue &val : arr) {
+                                if (auto parsed = parseSyncSecretItem(val.toObject())) {
+                                    res.items.append(std::move(*parsed));
+                                }
+                            }
+                        }
+                        if (done) done(res);
+                    });
+}
+
+void AccountClient::putSyncSecret(const SyncSecretPutRequest &req,
+                                  std::function<void(const SyncSecretPutResult &)> done) {
+    QJsonObject body;
+    body.insert(QStringLiteral("base_version"), static_cast<qint64>(req.baseVersion));
+    body.insert(QStringLiteral("client_mutation_id"), req.clientMutationId);
+    body.insert(QStringLiteral("key_epoch"), static_cast<qint64>(req.keyEpoch));
+    body.insert(QStringLiteral("deleted"), req.deleted);
+    body.insert(QStringLiteral("ciphertext_b64"), QString::fromLatin1(req.ciphertext.toBase64()));
+
+    const QString encodedHex = QString::fromLatin1(QUrl::toPercentEncoding(req.secretIdHex));
+    sendJsonRequest(QByteArrayLiteral("PUT"), QStringLiteral("/api/v1/sync/secrets/") + encodedHex, body, true, false,
+                    kDefaultHttpTimeoutMs,
+                    [done = std::move(done)](const AccountApiStatus &st, const QJsonObject &obj) {
+                        SyncSecretPutResult res;
+                        res.status = st;
+                        res.version = clampUint64(obj.value(QStringLiteral("version")).toInteger());
+                        res.syncSeq = clampUint64(obj.value(QStringLiteral("sync_seq")).toInteger());
+                        res.currentSecEpoch = clampUint32(obj.value(QStringLiteral("current_sec_epoch")).toInteger());
+                        if (obj.contains(QStringLiteral("server_record")) &&
+                            obj.value(QStringLiteral("server_record")).isObject()) {
+                            res.serverRecord =
+                                parseSyncSecretItem(obj.value(QStringLiteral("server_record")).toObject());
+                        }
+                        if (done) done(res);
+                    });
+}
+
+void AccountClient::clearCloudSecrets(const QByteArray &authVerifier, std::function<void(const AccountApiStatus &)> done) {
+    QJsonObject body;
+    body.insert(QStringLiteral("auth_verifier"), QString::fromLatin1(authVerifier.toBase64()));
+    sendJsonRequest(QByteArrayLiteral("DELETE"), QStringLiteral("/api/v1/sync/secrets"), body, true, false,
+                    kDefaultHttpTimeoutMs,
+                    [done = std::move(done)](const AccountApiStatus &st, const QJsonObject &) {
+                        if (done) done(st);
+                    });
+}
+
 void AccountClient::authedGetJson(const QString &path, JsonCallback done) {
     sendJsonRequest(QByteArrayLiteral("GET"), path, {}, true, false, kDefaultHttpTimeoutMs, std::move(done));
 }
@@ -735,6 +950,36 @@ void AccountClient::authedPutJson(const QString &path, const QJsonObject &body, 
 
 void AccountClient::authedDeleteJson(const QString &path, const QJsonObject &body, JsonCallback done) {
     sendJsonRequest(QByteArrayLiteral("DELETE"), path, body, true, false, kDefaultHttpTimeoutMs, std::move(done));
+}
+
+std::optional<SyncSecretItem> parseSyncSecretItem(const QJsonObject &obj) {
+    const QString hex = obj.value(QStringLiteral("secret_id")).toString().trimmed().toLower();
+    const QByteArray raw = QByteArray::fromHex(hex.toLatin1());
+    if (raw.size() != 16 || hex.size() != 32) return std::nullopt;
+    SyncSecretItem item;
+    item.secretIdRaw = raw;
+    item.secretIdHex = hex;
+    item.keyEpoch = clampUint32(obj.value(QStringLiteral("key_epoch")).toInteger());
+    item.version = clampUint64(obj.value(QStringLiteral("version")).toInteger());
+    item.syncSeq = clampUint64(obj.value(QStringLiteral("sync_seq")).toInteger());
+    item.deleted = obj.value(QStringLiteral("deleted")).toBool();
+    item.updatedAtMs = obj.value(QStringLiteral("updated_at_ms")).toInteger();
+    item.updatedByDevice = obj.value(QStringLiteral("updated_by_device")).toString();
+    item.ciphertext = QByteArray::fromBase64(obj.value(QStringLiteral("ciphertext_b64")).toString().toLatin1());
+    return item;
+}
+
+PreloginKdfParams parseSecretsKdfObject(const QJsonObject &kdfObj) {
+    PreloginKdfParams kdf;
+    const QString alg = kdfObj.value(QStringLiteral("alg")).toString().trimmed().toLower();
+    kdf.alg = (alg == QLatin1String("argon2id")) ? KdfAlgorithm::Argon2id : static_cast<KdfAlgorithm>(0);
+    kdf.salt = QByteArray::fromBase64(kdfObj.value(QStringLiteral("salt")).toString().toLatin1());
+    const qint64 memVal = kdfObj.contains(QStringLiteral("m_kib")) ? kdfObj.value(QStringLiteral("m_kib")).toInteger()
+                                                                   : kdfObj.value(QStringLiteral("m")).toInteger();
+    kdf.memoryKib = clampUint32(memVal);
+    kdf.iterations = clampUint32(kdfObj.value(QStringLiteral("t")).toInteger());
+    kdf.parallelism = clampUint32(kdfObj.value(QStringLiteral("p")).toInteger());
+    return kdf;
 }
 
 } // namespace ashdesk

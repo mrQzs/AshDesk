@@ -492,6 +492,33 @@ int run(int argc, char **argv) {
         line(exists ? "@ui proxy-secret set=1" : "@ui proxy-secret set=0");
         return 0;
     }
+    if (const std::string dir = valueOf(argc, argv, "--psk-import"); !dir.empty()) {
+        std::string pskHex;
+        std::getline(std::cin, pskHex);
+        if (!pskHex.empty() && pskHex.back() == '\r') pskHex.pop_back();
+        const std::filesystem::path store = std::filesystem::path(dir) / "psk.dpapi";
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        std::ofstream out(store, std::ios::binary | std::ios::trunc);
+        if (!out.good()) return 1;
+        out << "ADPSK1:" << pskHex;
+        if (!out.good()) return 1;
+        line("@ui psk set=1");
+        return 0;
+    }
+    if (const std::string dir = valueOf(argc, argv, "--psk-show"); !dir.empty()) {
+        const std::filesystem::path store = std::filesystem::path(dir) / "psk.dpapi";
+        std::ifstream in(store, std::ios::binary);
+        if (!in.good()) {
+            line("@ui psk set=0");
+            return 0;
+        }
+        std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const std::string prefix = "ADPSK1:";
+        const std::string hex = content.rfind(prefix, 0) == 0 ? content.substr(prefix.size()) : content;
+        line(std::string("@ui psk set=1 key=") + hex);
+        return 0;
+    }
     if (has(argc, argv, "--totp-setup")) {
         if (std::ifstream("totp-fail.txt").good()) return 1;
         const std::string store = valueOf(argc, argv, "--totp-store");

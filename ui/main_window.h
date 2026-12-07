@@ -18,6 +18,8 @@
 #include "lan_discovery_controller.h"
 #include "manage_groups_dialog.h"
 #include "probe_controller.h"
+#include "secrets_passphrase_dialogs.h"
+#include "secrets_sync.h"
 #include "sync_conflict_dialog.h"
 #include "sync_coordinator.h"
 #include "update_controller.h"
@@ -483,6 +485,16 @@ private:
     void openAccountChangePassword();
     void openAccountLogout();
     void performAccountLogout(bool clearSyncedSecrets, std::function<void()> onLocalCleared = {});
+    void applyCloudProxySecretToCore(const QByteArray &secretUtf8, bool clearing);
+    void applyCloudPskToCore(const QByteArray &pskRaw);
+    void syncLocalPskFromCore();
+    void openSecretsSetupDialog();
+    void openSecretsUnlockDialog(const SecretsEnvelopeResponse &envelope, bool epochChanged,
+                                 const QString &overrideNotice = {});
+    void openSecretsRecoveryResetDialog();
+    void openSecretsClearConfirmDialog();
+    void openSecretsPskConflictDialog(const QByteArray &localPskRaw, const QByteArray &cloudPskRaw,
+                                      uint64_t remoteVersion);
     void onAccountSessionEstablished(const AccountSessionData &session, bool keepSignedIn);
     void onAccountSessionCleared();
     void onAccountSyncOptionChanged(const QString &category, bool enabled);
@@ -513,6 +525,17 @@ private:
     QPushButton *diagDumpContinue_ = nullptr;
     GlassPanel *syncConflictSheet_ = nullptr;
     SyncConflictDialog *syncConflictDialog_ = nullptr;
+    GlassPanel *secretsSetupSheet_ = nullptr;
+    SecretsSetupDialog *secretsSetupDialog_ = nullptr;
+    GlassPanel *secretsUnlockSheet_ = nullptr;
+    SecretsUnlockDialog *secretsUnlockDialog_ = nullptr;
+    GlassPanel *secretsRecoverySheet_ = nullptr;
+    SecretsRecoveryResetDialog *secretsRecoveryDialog_ = nullptr;
+    GlassPanel *secretsClearSheet_ = nullptr;
+    SecretsClearConfirmDialog *secretsClearDialog_ = nullptr;
+    GlassPanel *secretsPskConflictSheet_ = nullptr;
+    SecretsPskConflictDialog *secretsPskConflictDialog_ = nullptr;
+    bool pendingEnableSecretsAfterUnlock_ = false;
     bool deviceConflictsDeferred_ = false;
     std::function<QString(const QString &suggestedName)> diagnosticsFilePicker_;
 #ifdef ASHDESK_BUILD_TESTS
@@ -601,6 +624,7 @@ private:
     QString pairedFailed_;
     DeviceBook deviceBook_;
     DeviceSyncEngine deviceSync_;
+    SecretsSyncEngine secretsSync_;
     std::unique_ptr<ISyncCoordinator> syncCoordinator_;
     PairedRevokeGuard *revokeGuard_ = nullptr;
     QSet<QString> revokingKeys_;

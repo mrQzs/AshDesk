@@ -791,7 +791,16 @@ void AccountPage::buildUi() {
     bindToggle(syncDevicesToggle_, QStringLiteral("devices"));
     bindToggle(syncBasicToggle_, QStringLiteral("basic"));
     bindToggle(syncAdvancedToggle_, QStringLiteral("advanced"));
-    bindToggle(syncSecretsToggle_, QStringLiteral("secrets"));
+    connect(syncSecretsToggle_, &QCheckBox::toggled, this, [this](bool on) {
+        if (on && syncCoordinator_) {
+            syncCoordinator_->onSyncToggleChanged(QStringLiteral("secrets"), true);
+            return;
+        }
+        emit syncOptionChanged(QStringLiteral("secrets"), on);
+        if (syncCoordinator_) {
+            syncCoordinator_->onSyncToggleChanged(QStringLiteral("secrets"), on);
+        }
+    });
 
     updateCodeCooldownText();
     updateForgotCooldownText();
@@ -947,6 +956,11 @@ void AccountPage::setPendingSyncConflicts(int count) {
         syncConflictLabel_->setText(tr("有 %1 项同步冲突等你处理").arg(count));
         syncConflictBanner_->show();
     }
+}
+
+void AccountPage::setSyncSecretsChecked(bool checked) {
+    const QSignalBlocker blocker(syncSecretsToggle_);
+    syncSecretsToggle_->setChecked(checked);
 }
 
 void AccountPage::setAuthMode(bool registerMode) {
@@ -1989,6 +2003,13 @@ AccountLogoutDialog::AccountLogoutDialog(QWidget *parent) : QWidget(parent) {
     clearSecretsCheck_->setObjectName(QStringLiteral("logoutClearSecrets"));
     layout->addWidget(clearSecretsCheck_);
 
+    pskRetainedLabel_ = new QLabel(tr("已导入到核心的共享密钥会留在本机"));
+    pskRetainedLabel_->setObjectName(QStringLiteral("logoutPskRetainedNotice"));
+    pskRetainedLabel_->setProperty("role", "muted");
+    pskRetainedLabel_->setWordWrap(true);
+    pskRetainedLabel_->hide();
+    layout->addWidget(pskRetainedLabel_);
+
     auto *actions = new QHBoxLayout;
     actions->setContentsMargins(0, 6, 0, 0);
     actions->setSpacing(8);
@@ -2006,9 +2027,10 @@ AccountLogoutDialog::AccountLogoutDialog(QWidget *parent) : QWidget(parent) {
     connect(confirmBtn_, &QPushButton::clicked, this, [this] { emit confirmed(clearSecretsCheck_->isChecked()); });
 }
 
-void AccountLogoutDialog::reset(bool showClearSecretsOption) {
+void AccountLogoutDialog::reset(bool showClearSecretsOption, bool showPskRetainedNotice) {
     clearSecretsCheck_->setChecked(false);
     clearSecretsCheck_->setVisible(showClearSecretsOption);
+    pskRetainedLabel_->setVisible(showClearSecretsOption && showPskRetainedNotice);
 }
 
 } // namespace ashdesk
