@@ -108,7 +108,7 @@ QString validateClientRule(const ForwardRule &rule, const QSet<quint16> &usedPor
 // 校验一条主机允许转发的目标（主机:端口）；合规返回空串，否则返回给用户看的原因
 QString validateForwardAllowTarget(const QString &target);
 
-// 访问白名单条数与单条长度上限（对齐引擎 ADP_WL_MAX_RULES / ADP_WL_RULE_MAX）
+// 访问白名单条数与单条规则长度上限
 constexpr int kMaxWhitelistRules = 64;
 constexpr qsizetype kMaxWhitelistRuleLength = 47;
 // 去首尾空白并把全角数字规整为半角数字

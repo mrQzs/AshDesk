@@ -2260,6 +2260,7 @@ void MainWindow::updateWhitelistState() {
         }
     }
     whitelistEmptyBanner_->setVisible(!hasValidRule);
+    whitelistEmptyNote_->setVisible(!hasValidRule);
     const bool atLimit = whitelistRows_.size() >= kMaxWhitelistRules;
     addWhitelistRule_->setEnabled(!atLimit);
     addWhitelistRule_->setToolTip(atLimit ? tr("最多添加 64 条来源规则") : QString());

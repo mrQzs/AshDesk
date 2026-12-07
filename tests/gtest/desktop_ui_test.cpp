@@ -8258,7 +8258,7 @@ TEST(DesktopWhitelist, SecuritySectionShowsEmptyWarningValidatesOnBlurSyncsHostA
     window.show();
     control<QPushButton>(window, "startHost")->click();
     auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
-    ASSERT_TRUE(waitUntil([&] { return host->busy() && ashdesk::MainWindowTestAccess::hostLogText(window).contains("@ui number id=123456789"); }));
+    ASSERT_TRUE(waitUntil([&] { return host->busy() && control<QPushButton>(window, "copyNumber")->text() == QStringLiteral("123 456 789"); }));
 
     control<QPushButton>(window, "nav3")->click();
     control<QPushButton>(window, "advNav3")->click();
