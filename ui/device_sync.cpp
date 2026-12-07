@@ -100,6 +100,7 @@ void DeviceSyncEngine::clearSessionContext() {
     cfgKeyEpoch_ = 0;
     syncing_ = false;
     pendingResync_ = false;
+    pendingRotationResync_ = false;
     backoffStep_ = 0;
     realignAttempted_ = false;
     bypassRollbackGateOnce_ = false;
@@ -157,7 +158,7 @@ void DeviceSyncEngine::syncFullForRotation(const AccountSessionData &session, st
     }
     if (done) rotationWaiters_.append(std::move(done));
     if (syncing_) {
-        pendingResync_ = true;
+        pendingRotationResync_ = true;
         return;
     }
     debounceTimer_->stop();
@@ -765,6 +766,19 @@ void DeviceSyncEngine::pushNext() {
 void DeviceSyncEngine::finishSyncCycle(bool clean) {
     syncing_ = false;
     emit syncFinished(clean);
+    if (pendingRotationResync_) {
+        pendingRotationResync_ = false;
+        pendingResync_ = false;
+        debounceTimer_->stop();
+        backoffTimer_->stop();
+        syncing_ = true;
+        higherSchemaReadOnlyNotified_ = false;
+        realignAttempted_ = false;
+        bypassRollbackGateOnce_ = false;
+        emit syncStarted();
+        startPull(0, true);
+        return;
+    }
     if (pendingResync_) {
         pendingResync_ = false;
         syncNow();

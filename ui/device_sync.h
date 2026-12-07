@@ -174,6 +174,7 @@ private:
 
     bool syncing_ = false;
     bool pendingResync_ = false;
+    bool pendingRotationResync_ = false;
     int backoffStep_ = 0;
     QTimer *debounceTimer_ = nullptr;
     QTimer *backoffTimer_ = nullptr;

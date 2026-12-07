@@ -131,6 +131,7 @@ private:
 
     bool syncing_ = false;
     bool pendingResync_ = false;
+    bool pendingRotationResync_ = false;
     bool applyingRemote_ = false;
     bool epochUpgradeInFlight_ = false;
     QTimer debounceTimer_;

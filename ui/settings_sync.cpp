@@ -105,6 +105,7 @@ void SettingsSyncEngine::clearSessionContext() {
     cfgKeyEpoch_ = 0;
     syncing_ = false;
     pendingResync_ = false;
+    pendingRotationResync_ = false;
     epochUpgradeInFlight_ = false;
     debounceTimer_.stop();
     basicLedger_ = {};
@@ -236,7 +237,7 @@ void SettingsSyncEngine::syncOnceForRotation(std::function<void(bool clean)> onD
     }
     if (onDone) rotationWaiters_.append(std::move(onDone));
     if (syncing_) {
-        pendingResync_ = true;
+        pendingRotationResync_ = true;
         return;
     }
     startCycle(true);
@@ -510,7 +511,8 @@ void SettingsSyncEngine::runProxyPreflight(const PendingProxyCandidate &candidat
     client_.probeAccountMetaWithProxy(
         probeOpts, kProxyPreflightTimeoutMs,
         [this, self, expectedAccount, candidate, onDone = std::move(onDone)](bool reachable) {
-            if (!self || accountId_ != expectedAccount) {
+            if (!self) return;
+            if (accountId_ != expectedAccount) {
                 if (onDone) onDone();
                 return;
             }
@@ -624,6 +626,12 @@ void SettingsSyncEngine::runNextCategoryPush(int stepIdx, bool forceForRotation)
 void SettingsSyncEngine::finishCycle(bool clean) {
     syncing_ = false;
     emit syncFinished(clean);
+    if (pendingRotationResync_) {
+        pendingRotationResync_ = false;
+        pendingResync_ = false;
+        startCycle(true);
+        return;
+    }
     if (pendingResync_) {
         pendingResync_ = false;
         syncNow();
@@ -678,7 +686,10 @@ void SettingsSyncEngine::resolveConflictUseRemote() {
     l.dirty = false;
     l.pendingMutationId.clear();
     saveLedgerToSettings(conflict.category);
-    applyRemoteCategoryToOptions(conflict.category, conflict.remoteJson, [this] { emit conflictsChanged(); });
+    applyRemoteCategoryToOptions(conflict.category, conflict.remoteJson,
+                                 [self = QPointer<SettingsSyncEngine>(this)] {
+                                     if (self) emit self->conflictsChanged();
+                                 });
 }
 
 void SettingsSyncEngine::resolveConflictUseLocal() {

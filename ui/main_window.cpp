@@ -12409,17 +12409,26 @@ void MainWindow::startKeyRotationTransaction(const QString &removedDeviceName, i
                     applyCfgKeyUpgrade(newKCfg, newEnv, finalEpoch);
                     secureWipe(newKCfg);
                     pendingRemovedDeviceName_.clear();
-                    for (const RotatedDeviceSlot &extra : leftoverSlots) {
-                        SyncDevicePutRequest putExtra;
-                        putExtra.recordIdHex = extra.recordIdHex;
-                        putExtra.baseVersion = 0;
-                        putExtra.clientMutationId = QUuid::createUuid().toString(QUuid::WithoutBraces);
-                        putExtra.keyEpoch = finalEpoch;
-                        putExtra.deleted = extra.deleted;
-                        putExtra.ciphertext = extra.ciphertext;
-                        accountClient_.putSyncDevice(putExtra, [](const SyncDevicePutResult &) {});
+                    if (leftoverSlots.isEmpty()) {
+                        if (options_.syncDevices) deviceSync_.syncNow();
+                    } else {
+                        auto remaining = std::make_shared<qsizetype>(leftoverSlots.size());
+                        for (const RotatedDeviceSlot &extra : leftoverSlots) {
+                            SyncDevicePutRequest putExtra;
+                            putExtra.recordIdHex = extra.recordIdHex;
+                            putExtra.baseVersion = 0;
+                            putExtra.clientMutationId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+                            putExtra.keyEpoch = finalEpoch;
+                            putExtra.deleted = extra.deleted;
+                            putExtra.ciphertext = extra.ciphertext;
+                            accountClient_.putSyncDevice(putExtra, [self, remaining](const SyncDevicePutResult &) {
+                                if (!self) return;
+                                if (--(*remaining) == 0 && self->options_.syncDevices) {
+                                    self->deviceSync_.syncNow();
+                                }
+                            });
+                        }
                     }
-                    if (options_.syncDevices) deviceSync_.syncNow();
                     if (accountPage_ && (options_.syncSecrets || secretsSync_.secKeyEpoch() > 0)) {
                         accountPage_->showDeviceRemovedPassphraseHint(removedDeviceName);
                     }
