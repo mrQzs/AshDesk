@@ -642,6 +642,85 @@ void AccountClient::removeDevice(const QString &deviceId, std::function<void(con
                     });
 }
 
+namespace {
+
+uint64_t clampUint64(qint64 value) {
+    return static_cast<uint64_t>(std::max<qint64>(0, value));
+}
+
+std::optional<SyncDeviceItem> parseSyncDeviceItem(const QJsonObject &obj) {
+    const QString hex = obj.value(QStringLiteral("record_id")).toString().trimmed().toLower();
+    const QByteArray raw = QByteArray::fromHex(hex.toLatin1());
+    if (raw.size() != 16 || hex.size() != 32) return std::nullopt;
+    SyncDeviceItem item;
+    item.recordIdRaw = raw;
+    item.recordIdHex = hex;
+    item.keyEpoch = clampUint32(obj.value(QStringLiteral("key_epoch")).toInteger());
+    item.version = clampUint64(obj.value(QStringLiteral("version")).toInteger());
+    item.syncSeq = clampUint64(obj.value(QStringLiteral("sync_seq")).toInteger());
+    item.deleted = obj.value(QStringLiteral("deleted")).toBool();
+    item.updatedAtMs = obj.value(QStringLiteral("updated_at_ms")).toInteger();
+    item.updatedByDevice = obj.value(QStringLiteral("updated_by_device")).toString();
+    item.ciphertext = QByteArray::fromBase64(obj.value(QStringLiteral("ciphertext_b64")).toString().toLatin1());
+    return item;
+}
+
+} // namespace
+
+void AccountClient::pullSyncDevices(uint64_t sinceSeq, int limit,
+                                    std::function<void(const SyncDevicesPullResult &)> done) {
+    const int safeLimit = std::clamp(limit, 1, 256);
+    const QString path = QStringLiteral("/api/v1/sync/devices?since_seq=%1&limit=%2")
+                             .arg(static_cast<qulonglong>(sinceSeq))
+                             .arg(safeLimit);
+    sendJsonRequest(QByteArrayLiteral("GET"), path, {}, true, false, kDefaultHttpTimeoutMs,
+                    [done = std::move(done)](const AccountApiStatus &st, const QJsonObject &obj) {
+                        SyncDevicesPullResult res;
+                        res.status = st;
+                        res.minRetainedSeq = clampUint64(obj.value(QStringLiteral("min_retained_seq")).toInteger());
+                        res.cfgKeyEpoch = clampUint32(obj.value(QStringLiteral("cfg_key_epoch")).toInteger());
+                        res.serverSeq = clampUint64(obj.value(QStringLiteral("server_seq")).toInteger());
+                        res.hasMore = obj.value(QStringLiteral("has_more")).toBool();
+                        if (st.ok) {
+                            const QJsonArray arr = obj.value(QStringLiteral("items")).toArray();
+                            res.items.reserve(arr.size());
+                            for (const QJsonValue &val : arr) {
+                                if (auto parsed = parseSyncDeviceItem(val.toObject())) {
+                                    res.items.append(std::move(*parsed));
+                                }
+                            }
+                        }
+                        if (done) done(res);
+                    });
+}
+
+void AccountClient::putSyncDevice(const SyncDevicePutRequest &req,
+                                  std::function<void(const SyncDevicePutResult &)> done) {
+    QJsonObject body;
+    body.insert(QStringLiteral("base_version"), static_cast<qint64>(req.baseVersion));
+    body.insert(QStringLiteral("client_mutation_id"), req.clientMutationId);
+    body.insert(QStringLiteral("key_epoch"), static_cast<qint64>(req.keyEpoch));
+    body.insert(QStringLiteral("deleted"), req.deleted);
+    body.insert(QStringLiteral("ciphertext_b64"), QString::fromLatin1(req.ciphertext.toBase64()));
+
+    const QString encodedHex = QString::fromLatin1(QUrl::toPercentEncoding(req.recordIdHex));
+    sendJsonRequest(QByteArrayLiteral("PUT"), QStringLiteral("/api/v1/sync/devices/") + encodedHex, body, true, false,
+                    kDefaultHttpTimeoutMs,
+                    [done = std::move(done)](const AccountApiStatus &st, const QJsonObject &obj) {
+                        SyncDevicePutResult res;
+                        res.status = st;
+                        res.version = clampUint64(obj.value(QStringLiteral("version")).toInteger());
+                        res.syncSeq = clampUint64(obj.value(QStringLiteral("sync_seq")).toInteger());
+                        res.currentCfgEpoch = clampUint32(obj.value(QStringLiteral("current_cfg_epoch")).toInteger());
+                        if (obj.contains(QStringLiteral("server_record")) &&
+                            obj.value(QStringLiteral("server_record")).isObject()) {
+                            res.serverRecord =
+                                parseSyncDeviceItem(obj.value(QStringLiteral("server_record")).toObject());
+                        }
+                        if (done) done(res);
+                    });
+}
+
 void AccountClient::authedGetJson(const QString &path, JsonCallback done) {
     sendJsonRequest(QByteArrayLiteral("GET"), path, {}, true, false, kDefaultHttpTimeoutMs, std::move(done));
 }

@@ -6,6 +6,7 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <QTimer>
+#include <QUuid>
 #include <algorithm>
 
 namespace ashdesk {
@@ -55,6 +56,19 @@ QList<DeviceRecord> readRecordArray(QSettings &settings, const QString &arrayNam
         rec.macAddress = settings.value(QStringLiteral("macAddress")).toString().trimmed();
         rec.broadcastAddr = settings.value(QStringLiteral("broadcastAddr")).toString().trimmed();
         rec.peerWakeAllowed = settings.value(QStringLiteral("peerWakeAllowed")).toBool();
+        rec.updatedAt = settings.value(QStringLiteral("updatedAt")).toLongLong();
+        rec.syncVersion = settings.value(QStringLiteral("syncVersion")).toULongLong();
+        rec.syncKeyEpoch = settings.value(QStringLiteral("syncKeyEpoch")).toUInt();
+        rec.dirtyMask = static_cast<uint8_t>(settings.value(QStringLiteral("dirtyMask")).toUInt());
+        rec.pendingMutationId = settings.value(QStringLiteral("pendingMutationId")).toString().trimmed();
+        rec.readOnlyHigherSchema = settings.value(QStringLiteral("readOnlyHigherSchema")).toBool();
+        rec.rawRemoteJson = settings.value(QStringLiteral("rawRemoteJson")).toByteArray();
+        rec.syncBase.customName = settings.value(QStringLiteral("baseCustomName")).toString();
+        rec.syncBase.group = normalizeSanitizedGroup(settings.value(QStringLiteral("baseGroup")).toString());
+        rec.syncBase.favorite = settings.value(QStringLiteral("baseFavorite")).toBool();
+        rec.syncBase.macAddress = settings.value(QStringLiteral("baseMacAddress")).toString();
+        rec.syncBase.broadcastAddr = settings.value(QStringLiteral("baseBroadcastAddr")).toString();
+        rec.syncBase.peerWakeAllowed = settings.value(QStringLiteral("basePeerWakeAllowed")).toBool();
         out.append(rec);
     }
     settings.endArray();
@@ -89,6 +103,55 @@ void writeRecordArray(QSettings &settings, const QString &arrayName, const QList
         settings.setValue(QStringLiteral("macAddress"), rec.macAddress);
         settings.setValue(QStringLiteral("broadcastAddr"), rec.broadcastAddr);
         settings.setValue(QStringLiteral("peerWakeAllowed"), rec.peerWakeAllowed);
+        if (rec.updatedAt > 0) settings.setValue(QStringLiteral("updatedAt"), rec.updatedAt);
+        if (rec.syncVersion > 0) settings.setValue(QStringLiteral("syncVersion"), static_cast<qulonglong>(rec.syncVersion));
+        if (rec.syncKeyEpoch > 0) settings.setValue(QStringLiteral("syncKeyEpoch"), rec.syncKeyEpoch);
+        if (rec.dirtyMask != 0) settings.setValue(QStringLiteral("dirtyMask"), static_cast<uint>(rec.dirtyMask));
+        if (!rec.pendingMutationId.isEmpty()) settings.setValue(QStringLiteral("pendingMutationId"), rec.pendingMutationId);
+        if (rec.readOnlyHigherSchema) settings.setValue(QStringLiteral("readOnlyHigherSchema"), true);
+        if (!rec.rawRemoteJson.isEmpty()) settings.setValue(QStringLiteral("rawRemoteJson"), rec.rawRemoteJson);
+        if (rec.syncVersion > 0 || rec.dirtyMask != 0) {
+            settings.setValue(QStringLiteral("baseCustomName"), rec.syncBase.customName);
+            settings.setValue(QStringLiteral("baseGroup"), rec.syncBase.group);
+            settings.setValue(QStringLiteral("baseFavorite"), rec.syncBase.favorite);
+            settings.setValue(QStringLiteral("baseMacAddress"), rec.syncBase.macAddress);
+            settings.setValue(QStringLiteral("baseBroadcastAddr"), rec.syncBase.broadcastAddr);
+            settings.setValue(QStringLiteral("basePeerWakeAllowed"), rec.syncBase.peerWakeAllowed);
+        }
+    }
+    settings.endArray();
+}
+
+QList<DeviceBook::PendingTombstone> readTombstones(QSettings &settings, const QString &keyName) {
+    QList<DeviceBook::PendingTombstone> out;
+    const int count = settings.beginReadArray(keyName);
+    out.reserve(count);
+    for (int i = 0; i < count; ++i) {
+        settings.setArrayIndex(i);
+        DeviceBook::PendingTombstone t;
+        t.key = settings.value(QStringLiteral("key")).toString().trimmed();
+        t.syncVersion = settings.value(QStringLiteral("syncVersion")).toULongLong();
+        t.syncKeyEpoch = settings.value(QStringLiteral("syncKeyEpoch")).toUInt();
+        t.updatedAt = settings.value(QStringLiteral("updatedAt")).toLongLong();
+        t.pendingMutationId = settings.value(QStringLiteral("pendingMutationId")).toString().trimmed();
+        if (!t.key.isEmpty()) out.append(t);
+    }
+    settings.endArray();
+    return out;
+}
+
+void writeTombstones(QSettings &settings, const QString &keyName, const QList<DeviceBook::PendingTombstone> &list) {
+    settings.remove(keyName);
+    if (list.isEmpty()) return;
+    settings.beginWriteArray(keyName, static_cast<int>(list.size()));
+    for (qsizetype i = 0; i < list.size(); ++i) {
+        settings.setArrayIndex(static_cast<int>(i));
+        const auto &t = list[i];
+        settings.setValue(QStringLiteral("key"), t.key);
+        settings.setValue(QStringLiteral("syncVersion"), static_cast<qulonglong>(t.syncVersion));
+        settings.setValue(QStringLiteral("syncKeyEpoch"), t.syncKeyEpoch);
+        settings.setValue(QStringLiteral("updatedAt"), t.updatedAt);
+        settings.setValue(QStringLiteral("pendingMutationId"), t.pendingMutationId);
     }
     settings.endArray();
 }
@@ -434,8 +497,8 @@ QString DeviceBook::upsertManual(const QString &rawTarget, int defaultPort, cons
 
     const QString cleanName = customName.trimmed().left(64);
     const QString cleanGroup = normalizeSanitizedGroup(group);
-    if (!cleanGroup.isEmpty()) {
-        ensureGroupRegistered(cleanGroup);
+    if (!cleanGroup.isEmpty() && ensureGroupRegistered(cleanGroup)) {
+        setGroupsDirtyWithNewMutation();
     }
 
     if (DeviceRecord *existing = findMutableByKey(norm.key)) {
@@ -448,6 +511,7 @@ QString DeviceBook::upsertManual(const QString &rawTarget, int defaultPort, cons
             existing->customName.clear();
         }
         existing->group = cleanGroup;
+        existing->markDirty(DeviceRecord::kDirtyName | DeviceRecord::kDirtyGroup | DeviceRecord::kDirtyPresence);
     } else {
         DeviceRecord rec;
         rec.key = norm.key;
@@ -457,9 +521,11 @@ QString DeviceBook::upsertManual(const QString &rawTarget, int defaultPort, cons
             rec.customName = cleanName;
         }
         rec.group = cleanGroup;
+        rec.markDirty(DeviceRecord::kDirtyName | DeviceRecord::kDirtyGroup | DeviceRecord::kDirtyPresence);
         records_.append(rec);
     }
     emit changed();
+    emit syncMutationOccurred();
     return norm.key;
 }
 
@@ -476,6 +542,7 @@ QString DeviceBook::addFromLan(const QString &code, const QString &ipPort, const
         if (!cleanMachine.isEmpty()) {
             existing->remoteName = cleanMachine;
         }
+        existing->markDirty(DeviceRecord::kDirtyPresence);
     } else {
         DeviceRecord rec;
         rec.key = norm.key;
@@ -483,9 +550,11 @@ QString DeviceBook::addFromLan(const QString &code, const QString &ipPort, const
         rec.addedManually = true;
         // Leave customName empty so displayName() falls back to remoteName and rename reset clears cleanly.
         rec.remoteName = cleanMachine;
+        rec.markDirty(DeviceRecord::kDirtyPresence);
         records_.append(rec);
     }
     emit changed();
+    emit syncMutationOccurred();
     return norm.key;
 }
 
@@ -494,7 +563,9 @@ bool DeviceBook::setFavorite(const QString &key, bool favorite) {
     if (!rec) return false;
     if (rec->favorite == favorite) return true;
     rec->favorite = favorite;
+    rec->markDirty(DeviceRecord::kDirtyFavorite);
     emit changed();
+    emit syncMutationOccurred();
     return true;
 }
 
@@ -503,13 +574,20 @@ bool DeviceBook::renameAndGroup(const QString &key, const QString &customName, c
     if (!rec) return false;
     const QString cleanName = customName.trimmed().left(64);
     const QString cleanGroup = normalizeSanitizedGroup(group);
-    if (!cleanGroup.isEmpty()) {
-        ensureGroupRegistered(cleanGroup);
+    if (!cleanGroup.isEmpty() && ensureGroupRegistered(cleanGroup)) {
+        setGroupsDirtyWithNewMutation();
     }
     const QString fallbackId = rec->displayId();
-    rec->customName = (!cleanName.isEmpty() && cleanName != fallbackId && cleanName != rec->connectTarget) ? cleanName : QString();
+    const QString nextName =
+        (!cleanName.isEmpty() && cleanName != fallbackId && cleanName != rec->connectTarget) ? cleanName : QString();
+    uint8_t bits = 0;
+    if (rec->customName != nextName) bits |= DeviceRecord::kDirtyName;
+    if (rec->group != cleanGroup) bits |= DeviceRecord::kDirtyGroup;
+    rec->customName = nextName;
     rec->group = cleanGroup;
+    if (bits != 0) rec->markDirty(bits);
     emit changed();
+    if (bits != 0) emit syncMutationOccurred();
     return true;
 }
 
@@ -552,7 +630,9 @@ bool DeviceBook::updateWakeInfo(const QString &key, bool wakeAllowed, const QStr
         updated = true;
     }
     if (updated) {
+        rec->markDirty(DeviceRecord::kDirtyWake);
         emit changed();
+        emit syncMutationOccurred();
     }
     return updated;
 }
@@ -586,8 +666,20 @@ bool DeviceBook::clearPairedBinding(const QString &key) {
 bool DeviceBook::removeRecord(const QString &key) {
     for (qsizetype i = 0; i < records_.size(); ++i) {
         if (records_[i].key == key) {
+            const DeviceRecord removed = records_[i];
+            const bool emitSync = !removed.isInboundOnly();
+            if (emitSync && removed.syncVersion > 0) {
+                PendingTombstone tomb;
+                tomb.key = removed.key;
+                tomb.syncVersion = removed.syncVersion;
+                tomb.syncKeyEpoch = removed.syncKeyEpoch;
+                tomb.updatedAt = QDateTime::currentMSecsSinceEpoch();
+                tomb.pendingMutationId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+                addOrUpdatePendingTombstone(tomb);
+            }
             records_.removeAt(i);
             emit changed();
+            if (emitSync) emit syncMutationOccurred();
             return true;
         }
     }
@@ -703,8 +795,10 @@ bool DeviceBook::addGroup(const QString &name, QString *errorOut) {
         return false;
     }
     groups_.append(val.normalized);
+    setGroupsDirtyWithNewMutation();
     emit groupsChanged();
     emit changed();
+    emit syncMutationOccurred();
     return true;
 }
 
@@ -723,11 +817,14 @@ bool DeviceBook::renameGroup(const QString &oldName, const QString &newName, QSt
     for (DeviceRecord &r : records_) {
         if (r.group == oldName) {
             r.group = val.normalized;
+            r.markDirty(DeviceRecord::kDirtyGroup);
         }
     }
+    setGroupsDirtyWithNewMutation();
     emit groupRenamed(oldName, val.normalized);
     emit groupsChanged();
     emit changed();
+    emit syncMutationOccurred();
     return true;
 }
 
@@ -738,11 +835,14 @@ bool DeviceBook::deleteGroup(const QString &name) {
     for (DeviceRecord &r : records_) {
         if (r.group == name) {
             r.group.clear();
+            r.markDirty(DeviceRecord::kDirtyGroup);
         }
     }
+    setGroupsDirtyWithNewMutation();
     emit groupDeleted(name);
     emit groupsChanged();
     emit changed();
+    emit syncMutationOccurred();
     return true;
 }
 
@@ -872,6 +972,21 @@ bool DeviceBook::load(QSettings &settings) {
         if (!r.group.isEmpty()) ensureGroupRegistered(r.group);
     }
 
+    const QString metaPrefix = recoveredFromBackup ? QStringLiteral("deviceSyncMetaBackup/")
+                                                   : QStringLiteral("deviceSyncMeta/");
+    syncedAccountId_ = settings.value(metaPrefix + QStringLiteral("accountId")).toString();
+    localDeviceSyncSeq_ = settings.value(metaPrefix + QStringLiteral("seq")).toULongLong();
+    localAccountCfgEpoch_ = settings.value(metaPrefix + QStringLiteral("cfgEpoch")).toUInt();
+    groupsSyncVersion_ = settings.value(metaPrefix + QStringLiteral("groupsVersion")).toULongLong();
+    groupsKeyEpoch_ = settings.value(metaPrefix + QStringLiteral("groupsEpoch")).toUInt();
+    groupsDirty_ = settings.value(metaPrefix + QStringLiteral("groupsDirty")).toBool();
+    groupsMutationId_ = settings.value(metaPrefix + QStringLiteral("groupsMutationId")).toString();
+    groupsUpdatedAt_ = settings.value(metaPrefix + QStringLiteral("groupsUpdatedAt")).toLongLong();
+    baseGroups_ = settings.value(metaPrefix + QStringLiteral("baseGroups")).toStringList();
+    pendingTombstones_ =
+        readTombstones(settings, recoveredFromBackup ? QStringLiteral("pendingTombstonesBackup")
+                                                       : QStringLiteral("pendingTombstones"));
+
     emit groupsChanged();
     emit changed();
     return recoveredFromBackup || !records_.isEmpty() || !groups_.isEmpty();
@@ -883,9 +998,23 @@ bool DeviceBook::save(QSettings &settings, QString *errorOut) const {
         return false;
     };
 
+    const auto writeSyncMeta = [&](const QString &prefix) {
+        settings.setValue(prefix + QStringLiteral("accountId"), syncedAccountId_);
+        settings.setValue(prefix + QStringLiteral("seq"), static_cast<qulonglong>(localDeviceSyncSeq_));
+        settings.setValue(prefix + QStringLiteral("cfgEpoch"), localAccountCfgEpoch_);
+        settings.setValue(prefix + QStringLiteral("groupsVersion"), static_cast<qulonglong>(groupsSyncVersion_));
+        settings.setValue(prefix + QStringLiteral("groupsEpoch"), groupsKeyEpoch_);
+        settings.setValue(prefix + QStringLiteral("groupsDirty"), groupsDirty_);
+        settings.setValue(prefix + QStringLiteral("groupsMutationId"), groupsMutationId_);
+        settings.setValue(prefix + QStringLiteral("groupsUpdatedAt"), groupsUpdatedAt_);
+        settings.setValue(prefix + QStringLiteral("baseGroups"), baseGroups_);
+    };
+
     // Write backup arrays first so an interrupted primary write can be recovered on next startup
     writeRecordArray(settings, QStringLiteral("deviceBookBackup"), records_);
     writeGroupArray(settings, QStringLiteral("deviceGroupsBackup"), groups_);
+    writeSyncMeta(QStringLiteral("deviceSyncMetaBackup/"));
+    writeTombstones(settings, QStringLiteral("pendingTombstonesBackup"), pendingTombstones_);
     settings.sync();
     if (settings.status() != QSettings::NoError) {
         return fail(QCoreApplication::translate("ashdesk", "保存失败，请检查配置目录权限"));
@@ -893,6 +1022,8 @@ bool DeviceBook::save(QSettings &settings, QString *errorOut) const {
 
     writeRecordArray(settings, QStringLiteral("deviceBook"), records_);
     writeGroupArray(settings, QStringLiteral("deviceGroups"), groups_);
+    writeSyncMeta(QStringLiteral("deviceSyncMeta/"));
+    writeTombstones(settings, QStringLiteral("pendingTombstones"), pendingTombstones_);
     settings.sync();
     if (settings.status() != QSettings::NoError) {
         return fail(QCoreApplication::translate("ashdesk", "保存失败，请检查配置目录权限"));
@@ -900,6 +1031,8 @@ bool DeviceBook::save(QSettings &settings, QString *errorOut) const {
 
     settings.remove(QStringLiteral("deviceBookBackup"));
     settings.remove(QStringLiteral("deviceGroupsBackup"));
+    settings.remove(QStringLiteral("deviceSyncMetaBackup"));
+    settings.remove(QStringLiteral("pendingTombstonesBackup"));
     settings.sync();
     if (settings.status() != QSettings::NoError) {
         return fail(QCoreApplication::translate("ashdesk", "保存失败，请检查配置目录权限"));
@@ -910,6 +1043,16 @@ bool DeviceBook::save(QSettings &settings, QString *errorOut) const {
 void DeviceBook::clear() {
     records_.clear();
     groups_.clear();
+    syncedAccountId_.clear();
+    localDeviceSyncSeq_ = 0;
+    localAccountCfgEpoch_ = 0;
+    groupsSyncVersion_ = 0;
+    groupsKeyEpoch_ = 0;
+    groupsDirty_ = false;
+    groupsMutationId_.clear();
+    groupsUpdatedAt_ = 0;
+    baseGroups_.clear();
+    pendingTombstones_.clear();
     emit groupsChanged();
     emit changed();
 }
@@ -942,10 +1085,149 @@ void DeviceBook::trimTransientRecent() {
     }
 }
 
-void DeviceBook::ensureGroupRegistered(const QString &groupName) {
+bool DeviceBook::ensureGroupRegistered(const QString &groupName) {
     const QString clean = normalizeSanitizedGroup(groupName);
-    if (clean.isEmpty() || groups_.contains(clean) || groups_.size() >= kMaxDeviceGroups) return;
+    if (clean.isEmpty() || groups_.contains(clean) || groups_.size() >= kMaxDeviceGroups) return false;
     groups_.append(clean);
+    return true;
+}
+
+void DeviceRecord::markDirty(uint8_t bits, qint64 nowMs) {
+    if (isInboundOnly()) return;
+    dirtyMask |= bits;
+    updatedAt = nowMs > 0 ? nowMs : QDateTime::currentMSecsSinceEpoch();
+    if (pendingMutationId.isEmpty()) {
+        pendingMutationId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    }
+}
+
+void DeviceRecord::clearSyncDirty() {
+    dirtyMask = 0;
+    pendingMutationId.clear();
+    syncBase = currentSyncFields();
+}
+
+void DeviceBook::setSyncCursor(quint64 seq, quint32 epoch) {
+    localDeviceSyncSeq_ = seq;
+    localAccountCfgEpoch_ = epoch;
+}
+
+bool DeviceBook::bindSyncedAccount(const QString &accountId) {
+    if (syncedAccountId_ == accountId) return false;
+    syncedAccountId_ = accountId;
+    resetSyncVersionOnly();
+    return true;
+}
+
+void DeviceBook::resetSyncVersionOnly() {
+    localDeviceSyncSeq_ = 0;
+    localAccountCfgEpoch_ = 0;
+    groupsSyncVersion_ = 0;
+    groupsKeyEpoch_ = 0;
+    groupsDirty_ = !groups_.isEmpty();
+    groupsMutationId_ = groupsDirty_ ? QUuid::createUuid().toString(QUuid::WithoutBraces) : QString();
+    groupsUpdatedAt_ = groupsDirty_ ? QDateTime::currentMSecsSinceEpoch() : 0;
+    baseGroups_.clear();
+    pendingTombstones_.clear();
+    for (DeviceRecord &rec : records_) {
+        rec.syncVersion = 0;
+        rec.syncKeyEpoch = 0;
+        rec.dirtyMask = 0;
+        rec.pendingMutationId.clear();
+        rec.readOnlyHigherSchema = false;
+        rec.rawRemoteJson.clear();
+        rec.syncBase = {};
+    }
+}
+
+void DeviceBook::markGroupsSynced(const QStringList &syncedGroups, quint64 version, quint32 epoch) {
+    baseGroups_ = syncedGroups;
+    groupsSyncVersion_ = version;
+    groupsKeyEpoch_ = epoch;
+    groupsDirty_ = false;
+    groupsMutationId_.clear();
+}
+
+void DeviceBook::applySyncedGroups(const QStringList &remoteGroups, quint64 version, quint32 epoch) {
+    QStringList sanitized;
+    for (const QString &g : remoteGroups) {
+        const QString clean = normalizeSanitizedGroup(g);
+        if (!clean.isEmpty() && !sanitized.contains(clean) && sanitized.size() < kMaxDeviceGroups) {
+            sanitized.append(clean);
+        }
+    }
+    groups_ = sanitized;
+    baseGroups_ = sanitized;
+    groupsSyncVersion_ = version;
+    groupsKeyEpoch_ = epoch;
+    groupsDirty_ = false;
+    groupsMutationId_.clear();
+    emit groupsChanged();
+    emit changed();
+}
+
+void DeviceBook::setGroupsDirtyWithNewMutation(qint64 nowMs) {
+    groupsDirty_ = true;
+    groupsUpdatedAt_ = nowMs > 0 ? nowMs : QDateTime::currentMSecsSinceEpoch();
+    groupsMutationId_ = QUuid::createUuid().toString(QUuid::WithoutBraces);
+}
+
+void DeviceBook::upsertSyncedRecord(const DeviceRecord &record) {
+    for (DeviceRecord &rec : records_) {
+        if (rec.key == record.key) {
+            const std::optional<PairedState> runtimePaired = rec.paired;
+            const QString runtimePairedId = rec.pairedId;
+            rec = record;
+            if (!rec.paired.has_value() && runtimePaired.has_value()) rec.paired = runtimePaired;
+            if (rec.pairedId.isEmpty() && !runtimePairedId.isEmpty()) rec.pairedId = runtimePairedId;
+            if (!rec.group.isEmpty()) ensureGroupRegistered(rec.group);
+            emit changed();
+            return;
+        }
+    }
+    records_.append(record);
+    if (!record.group.isEmpty()) ensureGroupRegistered(record.group);
+    emit changed();
+}
+
+bool DeviceBook::removeSyncedRecord(const QString &key) {
+    for (qsizetype i = 0; i < records_.size(); ++i) {
+        if (records_[i].key != key) continue;
+        if (records_[i].paired.has_value()) {
+            // S3: retain engine paired entry as transient dev:<32hex> in memory without pushing to cloud
+            PairedState st = *records_[i].paired;
+            records_.removeAt(i);
+            const QString devKey = QStringLiteral("dev:") + st.id;
+            if (!findByKey(devKey)) {
+                DeviceRecord inbound;
+                inbound.key = devKey;
+                inbound.pairedId = st.id;
+                inbound.paired = std::move(st);
+                records_.append(inbound);
+            }
+        } else {
+            records_.removeAt(i);
+        }
+        emit changed();
+        return true;
+    }
+    return false;
+}
+
+void DeviceBook::removePendingTombstone(const QString &key) {
+    for (qsizetype i = pendingTombstones_.size() - 1; i >= 0; --i) {
+        if (pendingTombstones_[i].key == key) pendingTombstones_.removeAt(i);
+    }
+}
+
+void DeviceBook::addOrUpdatePendingTombstone(const PendingTombstone &tombstone) {
+    for (PendingTombstone &existing : pendingTombstones_) {
+        if (existing.key == tombstone.key) {
+            existing = tombstone;
+            return;
+        }
+    }
+    pendingTombstones_.append(tombstone);
 }
 
 // ---------------- PairedRevokeGuard ----------------

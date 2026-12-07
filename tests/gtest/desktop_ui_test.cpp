@@ -10,6 +10,7 @@
 #include "desktop_options.h"
 #include "device_book.h"
 #include "device_collection_view.h"
+#include "device_sync.h"
 #include "diagnostics.h"
 #include "driver_install.h"
 #include "e2ee_crypto.h"
@@ -74,6 +75,7 @@
 #include <QTimer>
 #include <QToolTip>
 #include <QUdpSocket>
+#include <QUrlQuery>
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -16772,6 +16774,453 @@ TEST(DesktopAccountUi, KeepSignedInPersistsCfgWrapKeyAndDisablesWhenKeystoreUnav
         EXPECT_FALSE(control<QLabel>(w3, "accountKeystoreNotice")->isHidden());
         w3.close();
     }
+}
+
+namespace {
+
+struct MockSyncDevicesHttpServer {
+    struct StoredSlot {
+        QByteArray recordIdRaw;
+        QString recordIdHex;
+        uint32_t keyEpoch = 1;
+        uint64_t version = 1;
+        uint64_t syncSeq = 1;
+        bool deleted = false;
+        qint64 updatedAtMs = 0;
+        QString lastMutationId;
+        QString updatedByDevice;
+        QByteArray ciphertext;
+    };
+
+    QTcpServer server;
+    uint32_t cfgKeyEpoch = 1;
+    uint64_t devSyncSeq = 0;
+    uint64_t minRetainedSeq = 0;
+    QList<StoredSlot> storedSlots;
+    QByteArray lastCapturedBody;
+    QString lastCapturedPath;
+
+    MockSyncDevicesHttpServer() {
+        EXPECT_TRUE(server.listen(QHostAddress::LocalHost, 0));
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [this] {
+            while (QTcpSocket *sock = server.nextPendingConnection()) {
+                auto buf = std::make_shared<QByteArray>();
+                QObject::connect(sock, &QTcpSocket::readyRead, sock, [this, sock, buf] {
+                    buf->append(sock->readAll());
+                    const qsizetype hdrEnd = buf->indexOf("\r\n\r\n");
+                    if (hdrEnd < 0) return;
+                    const QByteArray hdr = buf->left(hdrEnd);
+                    qsizetype contentLen = 0;
+                    for (const QByteArray &line : hdr.split('\n')) {
+                        if (line.toLower().startsWith("content-length:")) {
+                            contentLen = line.mid(15).trimmed().toInt();
+                        }
+                    }
+                    if (buf->size() < hdrEnd + 4 + contentLen) return;
+                    const QList<QByteArray> parts = hdr.split('\n').first().trimmed().split(' ');
+                    const QByteArray method = parts.value(0);
+                    const QByteArray fullPath = parts.value(1);
+                    const QByteArray bodyBytes = buf->mid(hdrEnd + 4, contentLen);
+                    const QJsonObject reqObj = QJsonDocument::fromJson(bodyBytes).object();
+
+                    int code = 200;
+                    QByteArray json;
+                    if (method == "GET" && fullPath.startsWith("/api/v1/sync/devices")) {
+                        const QUrl u(QString::fromUtf8(fullPath));
+                        const QUrlQuery q(u);
+                        const uint64_t sinceSeq = q.queryItemValue(QStringLiteral("since_seq")).toULongLong();
+                        if (sinceSeq > 0 && sinceSeq < minRetainedSeq) {
+                            code = 410;
+                            QJsonObject err;
+                            err.insert("error", "cursor_expired");
+                            err.insert("min_retained_seq", static_cast<qint64>(minRetainedSeq));
+                            json = QJsonDocument(err).toJson(QJsonDocument::Compact);
+                        } else {
+                            QJsonArray arr;
+                            for (const StoredSlot &s : std::as_const(storedSlots)) {
+                                if (s.syncSeq > sinceSeq) arr.append(slotToJson(s));
+                            }
+                            QJsonObject resp;
+                            resp.insert("cfg_key_epoch", static_cast<qint64>(cfgKeyEpoch));
+                            resp.insert("server_seq", static_cast<qint64>(devSyncSeq));
+                            resp.insert("min_retained_seq", static_cast<qint64>(minRetainedSeq));
+                            resp.insert("has_more", false);
+                            resp.insert("items", arr);
+                            json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
+                        }
+                    } else if (method == "PUT" && fullPath.startsWith("/api/v1/sync/devices/")) {
+                        lastCapturedPath = QString::fromUtf8(fullPath);
+                        lastCapturedBody = bodyBytes;
+                        const QString hex = QString::fromUtf8(fullPath.mid(21));
+                        const QByteArray recIdRaw = QByteArray::fromHex(hex.toLatin1());
+                        const uint64_t baseVer = static_cast<uint64_t>(reqObj.value("base_version").toInteger());
+                        const QString mutId = reqObj.value("client_mutation_id").toString();
+                        const uint32_t reqEpoch = static_cast<uint32_t>(reqObj.value("key_epoch").toInteger());
+                        const bool del = reqObj.value("deleted").toBool();
+                        const QByteArray ct = QByteArray::fromBase64(reqObj.value("ciphertext_b64").toString().toLatin1());
+
+                        if (reqEpoch != cfgKeyEpoch) {
+                            code = 409;
+                            QJsonObject err{{"error", "epoch_mismatch"},
+                                            {"current_cfg_epoch", static_cast<qint64>(cfgKeyEpoch)}};
+                            json = QJsonDocument(err).toJson(QJsonDocument::Compact);
+                        } else {
+                            StoredSlot *found = nullptr;
+                            for (StoredSlot &s : storedSlots) {
+                                if (s.recordIdHex == hex) {
+                                    found = &s;
+                                    break;
+                                }
+                            }
+                            if (!found) {
+                                if (baseVer != 0) {
+                                    code = 400;
+                                    json = R"({"error":"invalid_version"})";
+                                } else {
+                                    StoredSlot created{recIdRaw,
+                                                       hex,
+                                                       cfgKeyEpoch,
+                                                       1,
+                                                       ++devSyncSeq,
+                                                       del,
+                                                       QDateTime::currentMSecsSinceEpoch(),
+                                                       mutId,
+                                                       QStringLiteral("dev-A"),
+                                                       ct};
+                                    storedSlots.append(created);
+                                    QJsonObject resp{{"version", 1}, {"sync_seq", static_cast<qint64>(created.syncSeq)}};
+                                    json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
+                                }
+                            } else if (found->version == baseVer + 1 && !mutId.isEmpty() &&
+                                       found->lastMutationId == mutId) {
+                                QJsonObject resp{{"version", static_cast<qint64>(found->version)},
+                                                 {"sync_seq", static_cast<qint64>(found->syncSeq)}};
+                                json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
+                            } else if (baseVer != found->version) {
+                                code = 409;
+                                QJsonObject err{{"error", "version_mismatch"}, {"server_record", slotToJson(*found)}};
+                                json = QJsonDocument(err).toJson(QJsonDocument::Compact);
+                            } else {
+                                found->version += 1;
+                                found->syncSeq = ++devSyncSeq;
+                                found->deleted = del;
+                                found->ciphertext = ct;
+                                found->lastMutationId = mutId;
+                                QJsonObject resp{{"version", static_cast<qint64>(found->version)},
+                                                 {"sync_seq", static_cast<qint64>(found->syncSeq)}};
+                                json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
+                            }
+                        }
+                    } else {
+                        code = 404;
+                        json = R"({"error":"not_found"})";
+                    }
+
+                    const QByteArray reply = "HTTP/1.1 " + QByteArray::number(code) + " OK\r\n" +
+                                             "Content-Type: application/json\r\nContent-Length: " +
+                                             QByteArray::number(json.size()) + "\r\nConnection: close\r\n\r\n" + json;
+                    sock->write(reply);
+                    sock->flush();
+                    sock->disconnectFromHost();
+                });
+                QObject::connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+            }
+        });
+    }
+
+    static QJsonObject slotToJson(const StoredSlot &s) {
+        return QJsonObject{
+            {"record_id", s.recordIdHex},
+            {"key_epoch", static_cast<qint64>(s.keyEpoch)},
+            {"version", static_cast<qint64>(s.version)},
+            {"sync_seq", static_cast<qint64>(s.syncSeq)},
+            {"deleted", s.deleted},
+            {"updated_at_ms", s.updatedAtMs},
+            {"updated_by_device", s.updatedByDevice},
+            {"ciphertext_b64", QString::fromLatin1(s.ciphertext.toBase64())},
+        };
+    }
+
+    QString baseUrl() const { return QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort()); }
+};
+
+} // namespace
+
+TEST(DesktopDeviceSync, ZeroKnowledgePaddingAadTamperAndRollbackRejection) {
+    const QByteArray kCfg(32, '\x42');
+    const QString accountId = QStringLiteral("11111111-2222-3333-4444-555555555555");
+
+    // 1. Different-length custom names pad to identical ciphertext bucket length and omit plaintext identifiers
+    ashdesk::DeviceRecord recShort;
+    recShort.key = QStringLiteral("482113905");
+    recShort.connectTarget = QStringLiteral("482113905");
+    recShort.customName = QStringLiteral("A");
+    recShort.group = QStringLiteral("G");
+
+    ashdesk::DeviceRecord recLong = recShort;
+    recLong.customName = QStringLiteral("Production Rendering Workstation Node 01");
+    recLong.group = QStringLiteral("Studio Team");
+
+    const QByteArray idA = ashdesk::DeviceSyncEngine::computeRecordIdRaw(kCfg, recShort.key);
+    const QByteArray ctShort = ashdesk::DeviceSyncEngine::encryptDevicePayload(
+        kCfg, accountId, idA, 1, 1, false,
+        ashdesk::DeviceSyncEngine::serializeRecordPlaintext(recShort, QStringLiteral("dev-1"), QStringLiteral("HostA")));
+    const QByteArray ctLong = ashdesk::DeviceSyncEngine::encryptDevicePayload(
+        kCfg, accountId, idA, 1, 1, false,
+        ashdesk::DeviceSyncEngine::serializeRecordPlaintext(recLong, QStringLiteral("dev-1"), QStringLiteral("HostA")));
+    EXPECT_EQ(ctShort.size(), ctLong.size());
+    EXPECT_FALSE(ctShort.contains("482113905"));
+    EXPECT_FALSE(ctLong.contains("Production Rendering Workstation"));
+
+    // 2. Swapping record_id or forging deleted=true fails AEAD verification
+    ashdesk::SyncDeviceItem validItem;
+    validItem.recordIdRaw = idA;
+    validItem.recordIdHex = QString::fromLatin1(idA.toHex());
+    validItem.keyEpoch = 1;
+    validItem.version = 1;
+    validItem.syncSeq = 1;
+    validItem.deleted = false;
+    validItem.ciphertext = ctShort;
+    ASSERT_TRUE(ashdesk::DeviceSyncEngine::decryptDeviceItem(kCfg, accountId, validItem).has_value());
+
+    ashdesk::SyncDeviceItem forgedDelete = validItem;
+    forgedDelete.deleted = true;
+    EXPECT_FALSE(ashdesk::DeviceSyncEngine::decryptDeviceItem(kCfg, accountId, forgedDelete).has_value());
+
+    ashdesk::SyncDeviceItem swappedId = validItem;
+    swappedId.recordIdRaw = ashdesk::DeviceSyncEngine::computeRecordIdRaw(kCfg, QStringLiteral("999888777"));
+    EXPECT_FALSE(ashdesk::DeviceSyncEngine::decryptDeviceItem(kCfg, accountId, swappedId).has_value());
+
+    // 3. Same-epoch monotonicity rejects stale replay (version <= syncVersion)
+    MockSyncDevicesHttpServer mock;
+    ashdesk::AccountClient client;
+    client.setBaseUrl(mock.baseUrl());
+    client.setTokens(QStringLiteral("acc"), QStringLiteral("ref"));
+
+    ashdesk::DeviceBook book;
+    book.upsertManual(QStringLiteral("482113905"), 44100, QStringLiteral("NewestLocal"), QStringLiteral("Lab"));
+    ashdesk::DeviceRecord *mut = book.findMutableByKey(QStringLiteral("482113905"));
+    ASSERT_NE(mut, nullptr);
+    mut->syncVersion = 5;
+    mut->syncKeyEpoch = 1;
+    mut->clearSyncDirty();
+    book.setSyncCursor(1, 1);
+
+    // Server replays old version=3 for same epoch=1
+    ashdesk::DeviceRecord staleRec = *mut;
+    staleRec.customName = QStringLiteral("StaleReplay");
+    const QByteArray staleCt = ashdesk::DeviceSyncEngine::encryptDevicePayload(
+        kCfg, accountId, idA, 1, 3, false,
+        ashdesk::DeviceSyncEngine::serializeRecordPlaintext(staleRec, QStringLiteral("dev-old"), QStringLiteral("Old")));
+    mock.storedSlots.append(
+        {idA, QString::fromLatin1(idA.toHex()), 1, 3, ++mock.devSyncSeq, false, 1000, {}, {}, staleCt});
+
+    ashdesk::AccountSessionData sess;
+    sess.accountId = accountId;
+    sess.email = QStringLiteral("alex@example.com");
+    sess.refreshToken = QStringLiteral("ref");
+    sess.cachedCfgKey = kCfg;
+    sess.cfgKeyEpoch = 1;
+
+    ashdesk::DeviceSyncEngine engine(book, client);
+    engine.setSessionContext(&sess, true);
+    bool done = false;
+    QObject::connect(&engine, &ashdesk::DeviceSyncEngine::syncFinished, &engine, [&](bool) { done = true; });
+    engine.syncNow();
+    ASSERT_TRUE(waitUntil([&] { return done; }));
+
+    const ashdesk::DeviceRecord *after = book.findByKey(QStringLiteral("482113905"));
+    ASSERT_NE(after, nullptr);
+    EXPECT_EQ(after->customName, QStringLiteral("NewestLocal"));
+    EXPECT_EQ(after->syncVersion, 5u);
+}
+
+TEST(DesktopDeviceSync, CrossEpochRotationPreservesTombstonesAndOfflineDirtyFields) {
+    MockSyncDevicesHttpServer mock;
+    const QByteArray kCfgNew(32, '\x22');
+    const QString accountId = QStringLiteral("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+
+    // Device C previously synced at epoch 1 with 2 records: 111222333 (clean) & 444555666 (offline group dirty)
+    ashdesk::DeviceBook bookC;
+    bookC.bindSyncedAccount(accountId);
+    bookC.upsertManual(QStringLiteral("111222333"), 44100, QStringLiteral("CleanPeer"), QStringLiteral("OldGrp"));
+    bookC.upsertManual(QStringLiteral("444555666"), 44100, QStringLiteral("SharedPeer"), QStringLiteral("Default"));
+    for (const QString &k : {QStringLiteral("111222333"), QStringLiteral("444555666")}) {
+        auto *r = bookC.findMutableByKey(k);
+        ASSERT_NE(r, nullptr);
+        r->syncVersion = 4;
+        r->syncKeyEpoch = 1;
+        r->clearSyncDirty();
+    }
+    bookC.setSyncCursor(10, 1);
+
+    // Offline edit on C: changes group of 444555666 to "OfflineGroup"
+    ASSERT_TRUE(bookC.renameAndGroup(QStringLiteral("444555666"), QStringLiteral("SharedPeer"), QStringLiteral("OfflineGroup")));
+
+    // Device A rotated epoch 1 -> 2: deleted 111222333 (tombstone version=1) and renamed 444555666 -> "RenamedByA" (version=1)
+    mock.cfgKeyEpoch = 2;
+    mock.devSyncSeq = 20;
+    mock.minRetainedSeq = 21;
+    const QByteArray idDel = ashdesk::DeviceSyncEngine::computeRecordIdRaw(kCfgNew, QStringLiteral("111222333"));
+    const QByteArray ctDel = ashdesk::DeviceSyncEngine::encryptDevicePayload(
+        kCfgNew, accountId, idDel, 2, 1, true,
+        ashdesk::DeviceSyncEngine::serializeTombstonePlaintext(QStringLiteral("111222333"), 2000,
+                                                               QStringLiteral("dev-A"), QStringLiteral("HostA")));
+    mock.storedSlots.append({idDel, QString::fromLatin1(idDel.toHex()), 2, 1, ++mock.devSyncSeq, true, 2000, {},
+                             QStringLiteral("dev-A"), ctDel});
+
+    ashdesk::DeviceRecord recA;
+    recA.key = QStringLiteral("444555666");
+    recA.connectTarget = QStringLiteral("444555666");
+    recA.customName = QStringLiteral("RenamedByA");
+    recA.group = QStringLiteral("Default");
+    const QByteArray idLive = ashdesk::DeviceSyncEngine::computeRecordIdRaw(kCfgNew, QStringLiteral("444555666"));
+    const QByteArray ctLive = ashdesk::DeviceSyncEngine::encryptDevicePayload(
+        kCfgNew, accountId, idLive, 2, 1, false,
+        ashdesk::DeviceSyncEngine::serializeRecordPlaintext(recA, QStringLiteral("dev-A"), QStringLiteral("HostA")));
+    mock.storedSlots.append({idLive, QString::fromLatin1(idLive.toHex()), 2, 1, ++mock.devSyncSeq, false, 2000, {},
+                             QStringLiteral("dev-A"), ctLive});
+
+    ashdesk::AccountClient client;
+    client.setBaseUrl(mock.baseUrl());
+    client.setTokens(QStringLiteral("acc"), QStringLiteral("ref"));
+    ashdesk::AccountSessionData sessNew;
+    sessNew.accountId = accountId;
+    sessNew.email = QStringLiteral("alex@example.com");
+    sessNew.refreshToken = QStringLiteral("ref");
+    sessNew.cachedCfgKey = kCfgNew;
+    sessNew.cfgKeyEpoch = 2;
+
+    ashdesk::DeviceSyncEngine engine(bookC, client);
+    engine.setLocalDeviceMeta(QStringLiteral("dev-C"), QStringLiteral("HostC"));
+    engine.setSessionContext(&sessNew, true);
+    bool done = false;
+    QObject::connect(&engine, &ashdesk::DeviceSyncEngine::syncFinished, &engine, [&](bool clean) {
+        if (clean) done = true;
+    });
+    engine.syncNow();
+    ASSERT_TRUE(waitUntil([&] { return done; }));
+
+    // 111222333 removed via migrated tombstone; 444555666 merged both "RenamedByA" & "OfflineGroup" cleanly at v2!
+    EXPECT_EQ(bookC.findByKey(QStringLiteral("111222333")), nullptr);
+    const ashdesk::DeviceRecord *merged = bookC.findByKey(QStringLiteral("444555666"));
+    ASSERT_NE(merged, nullptr);
+    EXPECT_EQ(merged->customName, QStringLiteral("RenamedByA"));
+    EXPECT_EQ(merged->group, QStringLiteral("OfflineGroup"));
+    EXPECT_EQ(merged->syncVersion, 2u);
+    EXPECT_EQ(merged->syncKeyEpoch, 2u);
+    EXPECT_TRUE(engine.conflicts().isEmpty());
+}
+
+TEST(DesktopDeviceSync, PassiveConnectionTimestampDoesNotTriggerFalseConflict) {
+    MockSyncDevicesHttpServer mock;
+    const QByteArray kCfg(32, '\x55');
+    const QString accountId = QStringLiteral("bbbbbbbb-cccc-dddd-eeee-ffffffffffff");
+
+    ashdesk::DeviceBook book;
+    book.bindSyncedAccount(accountId);
+    book.upsertManual(QStringLiteral("777888999"), 44100, QStringLiteral("RenderBox"), QStringLiteral("Art"));
+    auto *rec = book.findMutableByKey(QStringLiteral("777888999"));
+    ASSERT_NE(rec, nullptr);
+    rec->syncVersion = 2;
+    rec->syncKeyEpoch = 1;
+    rec->lastConnectedAt = 1700000000;
+    rec->clearSyncDirty();
+    book.setSyncCursor(1, 1);
+
+    // Passive connect and online state probes must NOT mark dirty or emit syncMutationOccurred()
+    int mutationSignals = 0;
+    QObject::connect(&book, &ashdesk::DeviceBook::syncMutationOccurred, &book, [&] { ++mutationSignals; });
+    book.rememberConnect(QStringLiteral("777888999"), 44100, 1700005000);
+    book.updateOnlineState(QStringLiteral("777888999"), true, QStringLiteral("RenderBoxHost"), 1700005005);
+    EXPECT_EQ(book.findByKey(QStringLiteral("777888999"))->dirtyMask, 0u);
+    EXPECT_EQ(mutationSignals, 0);
+
+    // Remote renamed to "RenderBox-V2" at version=3 with older timestamp
+    ashdesk::DeviceRecord remoteRec;
+    remoteRec.key = QStringLiteral("777888999");
+    remoteRec.connectTarget = QStringLiteral("777888999");
+    remoteRec.customName = QStringLiteral("RenderBox-V2");
+    remoteRec.group = QStringLiteral("Art");
+    remoteRec.lastConnectedAt = 1700001000;
+    const QByteArray idRaw = ashdesk::DeviceSyncEngine::computeRecordIdRaw(kCfg, remoteRec.key);
+    const QByteArray ct = ashdesk::DeviceSyncEngine::encryptDevicePayload(
+        kCfg, accountId, idRaw, 1, 3, false,
+        ashdesk::DeviceSyncEngine::serializeRecordPlaintext(remoteRec, QStringLiteral("dev-A"), QStringLiteral("HostA")));
+    mock.storedSlots.append({idRaw, QString::fromLatin1(idRaw.toHex()), 1, 3, ++mock.devSyncSeq, false, 3000, {},
+                             QStringLiteral("dev-A"), ct});
+
+    ashdesk::AccountClient client;
+    client.setBaseUrl(mock.baseUrl());
+    client.setTokens(QStringLiteral("acc"), QStringLiteral("ref"));
+    ashdesk::AccountSessionData sess;
+    sess.accountId = accountId;
+    sess.email = QStringLiteral("alex@example.com");
+    sess.refreshToken = QStringLiteral("ref");
+    sess.cachedCfgKey = kCfg;
+    sess.cfgKeyEpoch = 1;
+
+    ashdesk::DeviceSyncEngine engine(book, client);
+    engine.setSessionContext(&sess, true);
+    bool done = false;
+    QObject::connect(&engine, &ashdesk::DeviceSyncEngine::syncFinished, &engine, [&](bool) { done = true; });
+    engine.syncNow();
+    ASSERT_TRUE(waitUntil([&] { return done; }));
+
+    EXPECT_TRUE(engine.conflicts().isEmpty());
+    const auto *after = book.findByKey(QStringLiteral("777888999"));
+    ASSERT_NE(after, nullptr);
+    EXPECT_EQ(after->customName, QStringLiteral("RenderBox-V2"));
+    EXPECT_EQ(after->lastConnectedAt, 1700005000);
+    EXPECT_EQ(after->syncVersion, 3u);
+}
+
+TEST(DesktopDeviceSync, InvalidVersionTriggersSingleRealignmentWithoutInfiniteLoop) {
+    MockSyncDevicesHttpServer mock;
+    const QByteArray kCfg(32, '\x66');
+    const QString accountId = QStringLiteral("cccccccc-dddd-eeee-ffff-111111111111");
+
+    // Client holds stale syncVersion = 8 (ahead of server) and server has version 1
+    ashdesk::DeviceBook book;
+    book.bindSyncedAccount(accountId);
+    book.upsertManual(QStringLiteral("555666777"), 44100, QStringLiteral("LocalEdit"), QStringLiteral("Ops"));
+    auto *rec = book.findMutableByKey(QStringLiteral("555666777"));
+    ASSERT_NE(rec, nullptr);
+    rec->syncVersion = 8;
+    rec->syncKeyEpoch = 1;
+    rec->syncBase = {};
+    rec->syncBase.customName = QStringLiteral("BaseName");
+    rec->syncBase.group = QStringLiteral("Ops");
+    rec->dirtyMask = ashdesk::DeviceRecord::kDirtyName;
+    book.setSyncCursor(1, 1);
+
+    // Server only has empty slots or restored older snapshot v1, returning 400 invalid_version on base_version=8
+    ashdesk::AccountClient client;
+    client.setBaseUrl(mock.baseUrl());
+    client.setTokens(QStringLiteral("acc"), QStringLiteral("ref"));
+    ashdesk::AccountSessionData sess;
+    sess.accountId = accountId;
+    sess.email = QStringLiteral("alex@example.com");
+    sess.refreshToken = QStringLiteral("ref");
+    sess.cachedCfgKey = kCfg;
+    sess.cfgKeyEpoch = 1;
+
+    ashdesk::DeviceSyncEngine engine(book, client);
+    engine.setSessionContext(&sess, true);
+    int finishedCount = 0;
+    bool lastClean = false;
+    QString lastNotice;
+    QObject::connect(&engine, &ashdesk::DeviceSyncEngine::syncStatusNotice, &engine,
+                     [&](const QString &msg) { lastNotice = msg; });
+    QObject::connect(&engine, &ashdesk::DeviceSyncEngine::syncFinished, &engine, [&](bool clean) {
+        ++finishedCount;
+        lastClean = clean;
+    });
+    engine.syncNow();
+    ASSERT_TRUE(waitUntil([&] { return finishedCount == 1; }));
+    EXPECT_TRUE(lastClean);
+    EXPECT_EQ(lastNotice, QStringLiteral("同步校验异常，正在重新对齐列表"));
+    EXPECT_EQ(book.findByKey(QStringLiteral("555666777"))->syncVersion, 1u);
 }
 
 int main(int argc, char **argv) {

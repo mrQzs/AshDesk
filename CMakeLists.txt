@@ -167,7 +167,7 @@ target_include_directories(ashdesk_crypto SYSTEM PUBLIC third_party/monocypher)
 set(ASHDESK_BUILTIN_ACCOUNT_URL "" CACHE STRING "Optional built-in AshDesk account service base URL (https://...)")
 
 add_library(ashdesk_widgets STATIC ui/account_client.cpp ui/account_page.cpp ui/account_session_store.cpp ui/audio_devices.cpp ui/config_import_dialog.cpp ui/connection_history.cpp ui/desktop_options.cpp ui/core_process.cpp
-  ui/device_book.cpp ui/device_collection_view.cpp ui/device_dialogs.cpp ui/e2ee_crypto.cpp ui/lan_discovery_controller.cpp
+  ui/device_book.cpp ui/device_collection_view.cpp ui/device_dialogs.cpp ui/device_sync.cpp ui/e2ee_crypto.cpp ui/lan_discovery_controller.cpp
   ui/manage_groups_dialog.cpp ui/liquid_glass.cpp ui/controls.cpp ui/pairing_dialog.cpp ui/security_dialogs.cpp
   ui/probe_controller.cpp ui/single_instance.cpp ui/update_controller.cpp ui/wake_controller.cpp ui/main_window.cpp ui/diagnostics.cpp ui/firewall.cpp ui/driver_install.cpp)
 set_target_properties(ashdesk_widgets PROPERTIES AUTOMOC ON)

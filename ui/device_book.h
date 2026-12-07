@@ -58,8 +58,39 @@ struct DeviceRecord {
     QString broadcastAddr;
     bool peerWakeAllowed = false;
 
+    // D1-02 cloud sync tracking metadata
+    enum DirtyBit : uint8_t {
+        kDirtyName = 1u << 0,
+        kDirtyGroup = 1u << 1,
+        kDirtyFavorite = 1u << 2,
+        kDirtyWake = 1u << 3,
+        kDirtyPresence = 1u << 4,
+    };
+    struct SyncBaseSnapshot {
+        QString customName;
+        QString group;
+        bool favorite = false;
+        QString macAddress;
+        QString broadcastAddr;
+        bool peerWakeAllowed = false;
+    };
+    qint64 updatedAt = 0;
+    quint64 syncVersion = 0;
+    quint32 syncKeyEpoch = 0;
+    uint8_t dirtyMask = 0;
+    QString pendingMutationId;
+    bool readOnlyHigherSchema = false;
+    QByteArray rawRemoteJson;
+    SyncBaseSnapshot syncBase;
+
     // Runtime overlay from engine devices.dpapi (never written to QSettings)
     std::optional<PairedState> paired;
+
+    void markDirty(uint8_t bits, qint64 nowMs = QDateTime::currentMSecsSinceEpoch());
+    void clearSyncDirty();
+    SyncBaseSnapshot currentSyncFields() const {
+        return {customName, group, favorite, macAddress, broadcastAddr, peerWakeAllowed};
+    }
 
     bool isInboundOnly() const { return connectTarget.isEmpty() && key.startsWith(QLatin1String("dev:")); }
     bool isPaired() const { return paired.has_value(); }
@@ -172,6 +203,37 @@ public:
     // Engine devices.dpapi overlay
     void applyEnginePaired(const QList<PairedState> &engineList);
 
+    // D1-02 cloud sync ledger & record helpers
+    struct PendingTombstone {
+        QString key;
+        quint64 syncVersion = 0;
+        quint32 syncKeyEpoch = 0;
+        qint64 updatedAt = 0;
+        QString pendingMutationId;
+    };
+
+    const QString &syncedAccountId() const { return syncedAccountId_; }
+    quint64 localDeviceSyncSeq() const { return localDeviceSyncSeq_; }
+    quint32 localAccountCfgEpoch() const { return localAccountCfgEpoch_; }
+    quint64 groupsSyncVersion() const { return groupsSyncVersion_; }
+    quint32 groupsKeyEpoch() const { return groupsKeyEpoch_; }
+    bool groupsDirty() const { return groupsDirty_; }
+    const QString &groupsMutationId() const { return groupsMutationId_; }
+    qint64 groupsUpdatedAt() const { return groupsUpdatedAt_; }
+    const QStringList &baseGroups() const { return baseGroups_; }
+    const QList<PendingTombstone> &pendingTombstones() const { return pendingTombstones_; }
+
+    void setSyncCursor(quint64 seq, quint32 epoch);
+    bool bindSyncedAccount(const QString &accountId);
+    void resetSyncVersionOnly();
+    void markGroupsSynced(const QStringList &syncedGroups, quint64 version, quint32 epoch);
+    void applySyncedGroups(const QStringList &remoteGroups, quint64 version, quint32 epoch);
+    void setGroupsDirtyWithNewMutation(qint64 nowMs = QDateTime::currentMSecsSinceEpoch());
+    void upsertSyncedRecord(const DeviceRecord &record);
+    bool removeSyncedRecord(const QString &key);
+    void removePendingTombstone(const QString &key);
+    void addOrUpdatePendingTombstone(const PendingTombstone &tombstone);
+
     // Group validation and CRUD (locates by exact name rather than mutable index)
     GroupValidation validateGroupName(const QString &draft, const QString &editingOrig = {}) const;
     bool addGroup(const QString &name, QString *errorOut = nullptr);
@@ -192,15 +254,26 @@ signals:
     void groupsChanged();
     void groupRenamed(const QString &oldName, const QString &newName);
     void groupDeleted(const QString &deletedName);
+    void syncMutationOccurred();
 
 private:
     static bool isReservedUngroupedName(const QString &trimmed);
     static QString normalizePairedHex(const QString &pairedId);
     void trimTransientRecent();
-    void ensureGroupRegistered(const QString &groupName);
+    bool ensureGroupRegistered(const QString &groupName);
 
     QList<DeviceRecord> records_;
     QStringList groups_;
+    QString syncedAccountId_;
+    quint64 localDeviceSyncSeq_ = 0;
+    quint32 localAccountCfgEpoch_ = 0;
+    quint64 groupsSyncVersion_ = 0;
+    quint32 groupsKeyEpoch_ = 0;
+    bool groupsDirty_ = false;
+    QString groupsMutationId_;
+    qint64 groupsUpdatedAt_ = 0;
+    QStringList baseGroups_;
+    QList<PendingTombstone> pendingTombstones_;
 };
 
 // Fail-closed async revoke transaction coordinator (UI-D2/D4 & D1-01):

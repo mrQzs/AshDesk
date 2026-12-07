@@ -12,6 +12,7 @@
 #include <QString>
 #include <cstdint>
 #include <functional>
+#include <optional>
 
 namespace ashdesk {
 
@@ -100,6 +101,44 @@ struct AccountDevicesResult {
     QList<AccountDeviceInfo> devices;
 };
 
+struct SyncDeviceItem {
+    QByteArray recordIdRaw;
+    QString recordIdHex;
+    uint32_t keyEpoch = 0;
+    uint64_t version = 0;
+    uint64_t syncSeq = 0;
+    bool deleted = false;
+    qint64 updatedAtMs = 0;
+    QString updatedByDevice;
+    QByteArray ciphertext;
+};
+
+struct SyncDevicesPullResult {
+    AccountApiStatus status;
+    uint32_t cfgKeyEpoch = 0;
+    uint64_t serverSeq = 0;
+    uint64_t minRetainedSeq = 0;
+    bool hasMore = false;
+    QList<SyncDeviceItem> items;
+};
+
+struct SyncDevicePutRequest {
+    QString recordIdHex;
+    uint64_t baseVersion = 0;
+    QString clientMutationId;
+    uint32_t keyEpoch = 0;
+    bool deleted = false;
+    QByteArray ciphertext;
+};
+
+struct SyncDevicePutResult {
+    AccountApiStatus status;
+    uint64_t version = 0;
+    uint64_t syncSeq = 0;
+    uint32_t currentCfgEpoch = 0;
+    std::optional<SyncDeviceItem> serverRecord;
+};
+
 class AccountClient final : public QObject {
     Q_OBJECT
 public:
@@ -140,6 +179,10 @@ public:
                         std::function<void(const AccountChangePasswordResult &)> done);
     void listDevices(std::function<void(const AccountDevicesResult &)> done);
     void removeDevice(const QString &deviceId, std::function<void(const AccountApiStatus &)> done);
+
+    // D1-02 device sync transport
+    void pullSyncDevices(uint64_t sinceSeq, int limit, std::function<void(const SyncDevicesPullResult &)> done);
+    void putSyncDevice(const SyncDevicePutRequest &req, std::function<void(const SyncDevicePutResult &)> done);
 
     // Generic authenticated JSON transport shared with D1-02 / D1-03 / X-03 sync engines.
     using JsonCallback = std::function<void(const AccountApiStatus &, const QJsonObject &)>;
