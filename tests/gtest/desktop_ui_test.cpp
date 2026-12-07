@@ -4304,6 +4304,146 @@ TEST(DesktopTotp, SetupModalProtectsExistingKeyAndKeepsDialogOpenWhenSaveFails) 
         ASSERT_TRUE(f.open(QIODevice::ReadOnly));
         EXPECT_EQ(f.readAll(), QByteArray("original-key-bytes"));
     }
+    if (auto *host = window.findChild<ashdesk::CoreProcess *>("hostCore"); host && host->busy()) {
+        control<QPushButton>(window, "stopHost")->click();
+        ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    }
+    window.close();
+}
+
+TEST(DesktopTotp, FirstKeyGenerationBringsHostOnlineWithTotpSessionAndOfflineResetFallback) {
+    // 1. 无 totp.dpapi 时先把二次验证设为“配对和每次会话”：尝试启动主机被拦，生成并点「完成」后自动拉起带 --totp session 的主机
+    {
+        const FakeCores cores;
+        QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+        const QString dataDir = cores.directory.filePath("data");
+        ashdesk::MainWindow window(settings, cores.directory.path(), dataDir);
+        window.show();
+        control<QPushButton>(window, "nav3")->click();
+        control<QPushButton>(window, "advNav3")->click();
+        control<QComboBox>(window, "totp")->setCurrentIndex(2);
+        control<QPushButton>(window, "startHost")->click();
+        EXPECT_TRUE(cores.calls().isEmpty());
+        EXPECT_EQ(control<QLabel>(window, "message")->text(), QStringLiteral("请先在高级设置 → 安全中生成二次验证密钥。"));
+
+        control<QPushButton>(window, "totpSetup")->click();
+        auto *totpDlg = control<QWidget>(window, "totpDialog");
+        ASSERT_TRUE(waitUntil([&] { return !totpDlg->isHidden(); }));
+        control<QPushButton>(*totpDlg, "finishTotpKey")->click();
+        EXPECT_TRUE(totpDlg->isHidden());
+        EXPECT_TRUE(QFileInfo::exists(QDir(dataDir).filePath("totp.dpapi")));
+        auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+        ASSERT_TRUE(waitUntil([&] { return host->busy() && cores.calls().size() >= 2; }));
+        EXPECT_TRUE(cores.calls().constLast().contains("--totp session"));
+        ASSERT_TRUE(waitUntil([&] {
+            return ashdesk::MainWindowTestAccess::hostLogText(window).contains("command totp-reset");
+        }));
+
+        control<QPushButton>(window, "stopHost")->click();
+        ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+        window.close();
+    }
+
+    // 2. 关掉设备代码连接（goOnline 不拉起后台主机）：点「完成」走离线 --totp-reset，ok=0 时按设计提示错误与英文译文
+    {
+        const FakeCores cores;
+        cores.write("totp-reset.txt", "@ui totp-reset ok=0\n");
+        QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+        const QString dataDir = cores.directory.filePath("data");
+        ashdesk::MainWindow window(settings, cores.directory.path(), dataDir);
+        window.show();
+        control<QPushButton>(window, "nav3")->click();
+        control<QPushButton>(window, "advNav3")->click();
+        control<QCheckBox>(window, "numberHost")->setChecked(false);
+        control<QPushButton>(window, "totpSetup")->click();
+        auto *totpDlg = control<QWidget>(window, "totpDialog");
+        ASSERT_TRUE(waitUntil([&] { return !totpDlg->isHidden(); }));
+        control<QPushButton>(*totpDlg, "finishTotpKey")->click();
+        EXPECT_FALSE(control<ashdesk::CoreProcess>(window, "hostCore")->busy());
+        ASSERT_TRUE(waitUntil([&] {
+            const QStringList calls = cores.calls();
+            return std::any_of(calls.cbegin(), calls.cend(), [](const QString &call) {
+                return call.contains("--totp-reset");
+            });
+        }));
+        ASSERT_TRUE(waitUntil([&] {
+            return control<QLabel>(window, "message")->text() ==
+                   QStringLiteral("已换用新密钥，但旧设备的免二次验证标记没能写盘");
+        }));
+        struct ChineseRestore {
+            ~ChineseRestore() { ashdesk::useLanguage(1); }
+        } restore;
+        ashdesk::useLanguage(2);
+        EXPECT_EQ(QCoreApplication::translate("ashdesk::MainWindow", "已换用新密钥，但旧设备的免二次验证标记没能写盘"),
+                  QStringLiteral("Switched to the new key, but the skip-two-step setting for old devices could not be saved"));
+        window.close();
+    }
+}
+
+TEST(DesktopTotp, KeyRotationCancelsWithoutResetAndConfirmsWithResetAndParsesSkipTotp) {
+    const FakeCores cores;
+    const QString dataDir = cores.directory.filePath("data");
+    ASSERT_TRUE(QDir().mkpath(dataDir));
+    const QString livePath = QDir(dataDir).filePath("totp.dpapi");
+    {
+        QFile f(livePath);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        f.write("initial-totp-key");
+    }
+
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    settings.setValue("security/totp", 2);
+    ashdesk::MainWindow window(settings, cores.directory.path(), dataDir);
+    window.show();
+    control<QPushButton>(window, "startHost")->click();
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    ASSERT_TRUE(waitUntil([&] { return host->busy() && !cores.calls().isEmpty(); }));
+    EXPECT_TRUE(cores.calls().constFirst().contains("--totp session"));
+
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav3")->click();
+    auto *setupBtn = control<QPushButton>(window, "totpSetup");
+    auto *replaceDlg = control<QWidget>(window, "totpReplaceConfirm");
+    auto *totpDlg = control<QWidget>(window, "totpDialog");
+    EXPECT_EQ(setupBtn->text(), QStringLiteral("换新密钥…"));
+
+    // 1. 换新密钥点「取消」：仅删 .pending，绝不发 totp-reset，也不重启主机
+    setupBtn->click();
+    ASSERT_FALSE(replaceDlg->isHidden());
+    control<QPushButton>(*replaceDlg, "confirmTotpReplace")->click();
+    ASSERT_TRUE(waitUntil([&] { return !totpDlg->isHidden(); }));
+    control<QPushButton>(*totpDlg, "cancelTotpKey")->click();
+    EXPECT_TRUE(totpDlg->isHidden());
+    QTest::qWait(50);
+    EXPECT_FALSE(ashdesk::MainWindowTestAccess::hostLogText(window).contains("command totp-reset"));
+    EXPECT_EQ(cores.calls().count(cores.calls().constFirst()), 1);
+
+    // 2. 再次换新密钥点「完成」：向运行中主机发送 totp-reset
+    setupBtn->click();
+    ASSERT_FALSE(replaceDlg->isHidden());
+    control<QPushButton>(*replaceDlg, "confirmTotpReplace")->click();
+    ASSERT_TRUE(waitUntil([&] { return !totpDlg->isHidden(); }));
+    control<QPushButton>(*totpDlg, "finishTotpKey")->click();
+    EXPECT_TRUE(totpDlg->isHidden());
+    ASSERT_TRUE(waitUntil([&] {
+        return ashdesk::MainWindowTestAccess::hostLogText(window).contains("command totp-reset");
+    }));
+
+    // 3. 解析 @ui device skip_totp=0|1，并在收到 @ui totp-reset ok=1 且设备页可见时刷新列表
+    control<QPushButton>(window, "nav1")->click();
+    host->consume("@ui device id=00112233445566778899aabbccddeeff name=Laptop perms=control,files paired=1762000000 temp=0 skip_totp=1\n"
+                  "@ui devices n=1\n");
+    ASSERT_TRUE(waitUntil([&] { return window.findChild<QFrame *>("pairedRow") != nullptr; }));
+    EXPECT_TRUE(window.findChild<QFrame *>("pairedRow")->property("skipTotp").toBool());
+    cores.write("devices.txt", "@ui device id=00112233445566778899aabbccddeeff name=Laptop perms=control,files paired=1762000000 temp=0 skip_totp=0\n");
+    host->consume("@ui totp-reset ok=1\n");
+    ASSERT_TRUE(waitUntil([&] {
+        auto *row = window.findChild<QFrame *>("pairedRow");
+        return row != nullptr && !row->property("skipTotp").toBool();
+    }));
+
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
     window.close();
 }
 

@@ -186,6 +186,8 @@ int serve(Passwords passwords = {false, true, false}) {
             reply("revoked.txt", "@ui revoked ok=1 id=" + command.substr(revoke.size(), kShortId));
         } else if (startsWith(command, "device-perm ")) {
             reply("device-perm.txt", "@ui device-perm ok=1");
+        } else if (command == "totp-reset") {
+            reply("totp-reset.txt", "@ui totp-reset ok=1");
         } else if (command == "lock-on-end on") {
             line("@ui lock_on_end on=1");
         } else if (command == "lock-on-end off") {
@@ -265,6 +267,10 @@ int run(int argc, char **argv) {
     recordCall(argc, argv);
     if (has(argc, argv, "--devices")) return print("devices.txt");
     if (has(argc, argv, "--netdiag")) return print("netdiag.txt");
+    if (has(argc, argv, "--totp-reset")) {
+        reply("totp-reset.txt", "@ui totp-reset ok=1");
+        return std::ifstream("totp-reset-fail.txt").good() ? 1 : 0;
+    }
     if (has(argc, argv, "--totp-setup")) {
         if (std::ifstream("totp-fail.txt").good()) return 1;
         const std::string store = valueOf(argc, argv, "--totp-store");

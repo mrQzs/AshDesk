@@ -1731,6 +1731,10 @@
         <translation>Two-step verification key updated</translation>
     </message>
     <message>
+        <source>已换用新密钥，但旧设备的免二次验证标记没能写盘</source>
+        <translation>Switched to the new key, but the skip-two-step setting for old devices could not be saved</translation>
+    </message>
+    <message>
         <source>退出 AshDesk</source>
         <translation>Quit AshDesk</translation>
     </message>

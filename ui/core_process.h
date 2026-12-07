@@ -49,6 +49,7 @@ public:
     // 处理读到的一段核心输出：成行的 "@ui " 状态发 message，其余发 output；不成行的尾巴留到下一段
     void consume(const QByteArray &bytes);
     bool busy() const;
+    bool ready() const;
     QString status() const;
     // Windows：准许核心把它的窗口提到前台（AllowSetForegroundWindow）。用户一按键、点鼠标，这项准许就可能作废，要的话得再给；
     // 别的平台什么都不做
