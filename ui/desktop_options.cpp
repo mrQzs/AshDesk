@@ -1961,13 +1961,8 @@ QList<ConfigChangeItem> computeConfigChanges(const DesktopOptions &current, cons
     }
     if (patch.serverKey.has_value()) {
         const QString next = patch.serverKey->trimmed();
-        const QString prev = isBuiltInServer(current.rendezvous) && !next.isEmpty()
-                                 ? QString()
-                                 : current.serverKey.trimmed();
-        const QString comparePrev = isBuiltInServer(current.rendezvous) && next.isEmpty()
-                                        ? effectiveServerKey(current)
-                                        : current.serverKey.trimmed();
-        if (next != comparePrev) {
+        const QString prev = effectiveServerKey(current);
+        if (next != prev) {
             items.append({QCoreApplication::translate("ashdesk", "服务器密钥"), fmtKey(prev), fmtKey(next)});
         }
     }
@@ -1996,30 +1991,21 @@ bool discoverLaunchConfigPatch(const QString &applicationFilePath, const QString
     fromServicePreset = false;
     QString normalized = applicationFilePath;
     normalized.replace(u'\\', u'/');
-    const qsizetype slash = normalized.lastIndexOf(u'/');
-    const QString fileName = slash >= 0 ? normalized.mid(slash + 1) : normalized;
-    const QString parentPath = slash > 0 ? normalized.left(slash) : QString();
-    if (extractConfigFromName(fileName, patch)) {
+    const QStringList segs = normalized.split(u'/', Qt::SkipEmptyParts);
+    if (!segs.isEmpty() && extractConfigFromName(segs.last(), patch)) {
         return true;
     }
-
-    const QFileInfo parentInfo(parentPath);
-    if (!parentPath.isEmpty()) {
-        const QString parentName = parentInfo.fileName().isEmpty() ? QDir(parentPath).dirName() : parentInfo.fileName();
-        if (extractConfigFromName(parentName, patch)) {
+    if (segs.size() >= 2 && extractConfigFromName(segs.at(segs.size() - 2), patch)) {
+        return true;
+    }
+    // macOS .app bundle: .../[<Parent>/]<BundleName>.app/Contents/MacOS/<Binary>
+    if (segs.size() >= 4 && segs.at(segs.size() - 2) == QLatin1String("MacOS") &&
+        segs.at(segs.size() - 3) == QLatin1String("Contents")) {
+        if (extractConfigFromName(segs.at(segs.size() - 4), patch)) {
             return true;
         }
-        // macOS .app bundle: .../<BundleName>.app/Contents/MacOS/<Binary>
-        QDir macDir(parentPath);
-        if (macDir.dirName() == QLatin1String("MacOS") && macDir.cdUp() && macDir.dirName() == QLatin1String("Contents") &&
-            macDir.cdUp()) {
-            const QString appBundleName = macDir.dirName();
-            if (extractConfigFromName(appBundleName, patch)) {
-                return true;
-            }
-            if (macDir.cdUp() && extractConfigFromName(macDir.dirName(), patch)) {
-                return true;
-            }
+        if (segs.size() >= 5 && extractConfigFromName(segs.at(segs.size() - 5), patch)) {
+            return true;
         }
     }
 

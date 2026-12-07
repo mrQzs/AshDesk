@@ -1153,6 +1153,10 @@
         <source>继续连接</source>
         <translation>Continue</translation>
     </message>
+    <message>
+        <source>地址写法不对</source>
+        <translation>Invalid address format</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::CodeInput</name>

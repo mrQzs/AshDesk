@@ -14131,7 +14131,7 @@ TEST(DesktopConfigImport, ImportDialogPreviewsDiffPreservesUnmentionedSettingsAn
     auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
     control<QPushButton>(window, "nav3")->click();
     control<QPushButton>(window, "startHost")->click();
-    ASSERT_TRUE(waitUntil([&] { return host->busy(); }));
+    ASSERT_TRUE(waitUntil([&] { return host->busy() && !cores.calls().isEmpty(); }));
     const qsizetype callsBefore = cores.calls().size();
 
     control<QPushButton>(window, "importConfig")->click();
