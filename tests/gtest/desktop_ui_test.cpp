@@ -10033,6 +10033,122 @@ TEST(DesktopNarrowLayout, ModalSheetClampsWithin640x480Viewport) {
     window.close();
 }
 
+TEST(DesktopNarrowLayout, HomeStacksCardsBelow960AndScrollsWholePageAt640x480) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    QList<ashdesk::RecentConnection> entries;
+    for (int i = 0; i < 6; ++i) {
+        entries.append({QStringLiteral("192.0.2.%1:44100").arg(i + 10), QStringLiteral("Dev-%1").arg(i), QStringLiteral("Office")});
+    }
+    ashdesk::saveRecent(settings, entries);
+
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.resize(1120, 740);
+    window.show();
+    ASSERT_TRUE(waitUntil([&] { return window.isVisible() && !window.isNarrowWindow(); }));
+
+    auto *me = control<QWidget>(window, "thisDevice");
+    auto *peer = control<QWidget>(window, "remoteControl");
+    auto *connectBtn = control<QPushButton>(window, "connect");
+    const int wideFontPx = connectBtn->fontInfo().pixelSize();
+    EXPECT_LT(me->geometry().x(), peer->geometry().x());
+
+    // < 960 px：由左右并排切换为上下单列叠放
+    window.resize(959, 600);
+    ASSERT_TRUE(waitUntil([&] { return window.isNarrowWindow() && me->geometry().bottom() <= peer->geometry().top() + 2; }));
+
+    // 640×480：字号不缩、无横向滚动、最近列表交由外层 pageScroll 整页纵向滚动
+    window.resize(640, 480);
+    ASSERT_TRUE(waitUntil([&] { return window.width() == 640 && window.height() == 480; }));
+    QTest::qWait(15);
+    EXPECT_EQ(connectBtn->fontInfo().pixelSize(), wideFontPx);
+
+    auto *pages = control<QStackedWidget>(window, "pages");
+    auto *scroll = qobject_cast<QScrollArea *>(pages->widget(0));
+    ASSERT_NE(scroll, nullptr);
+    EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0);
+    EXPECT_GT(scroll->verticalScrollBar()->maximum(), 0);
+
+    auto *recent = control<QListWidget>(window, "recent");
+    EXPECT_EQ(recent->verticalScrollBarPolicy(), Qt::ScrollBarAlwaysOff);
+    EXPECT_GE(recent->height(), 200);
+
+    scroll->ensureWidgetVisible(recent);
+    scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum());
+    QCoreApplication::processEvents();
+    EXPECT_GT(scroll->verticalScrollBar()->value(), 0);
+    window.close();
+}
+
+TEST(DesktopNarrowLayout, AllPagesAndTwelveSettingsSubsectionsHaveZeroHorizontalOverflowInChineseAndEnglish) {
+    struct LanguageGuard {
+        explicit LanguageGuard(int lang) { ashdesk::useLanguage(lang); }
+        ~LanguageGuard() { ashdesk::useLanguage(1); }
+    };
+
+    for (const int lang : {1, 2}) {
+        const LanguageGuard guard(lang);
+        const FakeCores cores;
+        cores.write("devices.txt",
+                    "@ui device id=00112233445566778899aabbccddeeff name=LongOfficeWorkstation perms=all "
+                    "paired=1762000000 temp=0 expires=0 skip_totp=0\n");
+        cores.write("history.txt",
+                    "@ui history seq=1 ts=1765000000 dur=45 name=StudioMac id=00112233445566778899aabbccddeeff "
+                    "auth=trusted-device mfa=none result=accepted why=\n");
+
+        QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+        settings.setValue(QStringLiteral("appearance/language"), lang);
+        settings.setValue(QStringLiteral("security/whitelistOn"), true);
+        settings.setValue(QStringLiteral("security/whitelist"), QStringList{QStringLiteral("192.168.1.0/24")});
+
+        ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+        window.resize(640, 480);
+        window.show();
+        ASSERT_TRUE(waitUntil([&] { return window.isVisible() && window.isNarrowWindow(); }));
+
+        auto *pages = control<QStackedWidget>(window, "pages");
+        for (int p = 0; p < 5; ++p) {
+            control<QPushButton>(window, qPrintable(QStringLiteral("nav%1").arg(p)))->click();
+            QCoreApplication::processEvents();
+            auto *scroll = qobject_cast<QScrollArea *>(pages->currentWidget());
+            ASSERT_NE(scroll, nullptr);
+            EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0) << "lang=" << lang << " page=" << p;
+        }
+
+        // 基础设置 5 个子栏
+        control<QPushButton>(window, "nav2")->click();
+        QTest::qWait(15);
+        auto *basicScroll = qobject_cast<QScrollArea *>(pages->currentWidget());
+        auto *basicSubnav = control<QWidget>(window, "basicSubnav");
+        auto *basicContent = control<QWidget>(window, "basicContent");
+        EXPECT_LT(basicSubnav->height(), 100) << "lang=" << lang;
+        EXPECT_GE(basicContent->width(), 460) << "lang=" << lang;
+        for (int s = 0; s < 5; ++s) {
+            control<QPushButton>(window, qPrintable(QStringLiteral("basicNav%1").arg(s)))->click();
+            QTest::qWait(10);
+            EXPECT_EQ(basicScroll->horizontalScrollBar()->maximum(), 0) << "lang=" << lang << " basic=" << s;
+            EXPECT_GE(basicContent->width(), 460) << "lang=" << lang << " basic=" << s;
+        }
+
+        // 高级设置 7 个子栏
+        control<QPushButton>(window, "nav3")->click();
+        QTest::qWait(15);
+        auto *advScroll = qobject_cast<QScrollArea *>(pages->currentWidget());
+        auto *advSubnav = control<QWidget>(window, "advSubnav");
+        auto *advContent = control<QWidget>(window, "advContent");
+        EXPECT_LT(advSubnav->height(), 100) << "lang=" << lang;
+        EXPECT_GE(advContent->width(), 460) << "lang=" << lang;
+        for (int s = 0; s < 7; ++s) {
+            control<QPushButton>(window, qPrintable(QStringLiteral("advNav%1").arg(s)))->click();
+            QTest::qWait(10);
+            EXPECT_EQ(advScroll->horizontalScrollBar()->maximum(), 0) << "lang=" << lang << " adv=" << s;
+            EXPECT_GE(advContent->width(), 460) << "lang=" << lang << " adv=" << s;
+        }
+
+        window.close();
+    }
+}
+
 TEST(DesktopQuality, FrameRatePresetsAndCustomValidationGuardHostRestart) {
     const FakeCores cores;
     const QString ini = cores.directory.filePath("desktop.ini");

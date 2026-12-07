@@ -99,9 +99,13 @@ constexpr int kRailTextHeight = 16;
 constexpr int kRailTextPixels = 12;
 constexpr qreal kRailRadius = 14;
 constexpr int kSectionHeight = 38;
+constexpr int kSectionCompactHeight = 28;
 constexpr int kSectionPadding = 12;
+constexpr int kSectionCompactPadding = 7;
 constexpr int kSectionIcon = 20;
+constexpr int kSectionCompactIcon = 16;
 constexpr int kSectionGap = 10;
+constexpr int kSectionCompactGap = 5;
 constexpr int kSectionTextPixels = 14;
 constexpr qreal kSectionRadius = 12;
 
@@ -200,6 +204,12 @@ FlowLayout::FlowLayout(int spacing) {
 
 FlowLayout::~FlowLayout() { qDeleteAll(items_); }
 
+void FlowLayout::setSingleColumn(bool single) {
+    if (singleColumn_ == single) return;
+    singleColumn_ = single;
+    invalidate();
+}
+
 void FlowLayout::addItem(QLayoutItem *item) { items_.append(item); }
 int FlowLayout::count() const { return int(items_.size()); }
 QLayoutItem *FlowLayout::itemAt(int index) const { return items_.value(index); }
@@ -211,7 +221,8 @@ QSize FlowLayout::sizeHint() const { return minimumSize(); }
 QSize FlowLayout::minimumSize() const {
     QSize size;
     for (const QLayoutItem *item : items_) size = size.expandedTo(item->minimumSize());
-    return size;
+    const QMargins m = contentsMargins();
+    return size + QSize(m.left() + m.right(), m.top() + m.bottom());
 }
 
 void FlowLayout::setGeometry(const QRect &rect) {
@@ -220,13 +231,22 @@ void FlowLayout::setGeometry(const QRect &rect) {
 }
 
 int FlowLayout::arrange(const QRect &rect, bool apply) const {
-    int x = rect.x();
-    int y = rect.y();
+    const QMargins m = contentsMargins();
+    const QRect area = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom());
+    int x = area.x();
+    int y = area.y();
     int rowHeight = 0;
     for (QLayoutItem *item : items_) {
+        if (item->isEmpty()) continue;
         const QSize size = item->sizeHint();
-        if (x > rect.x() && x + size.width() > rect.x() + rect.width()) {
-            x = rect.x();
+        if (singleColumn_) {
+            const QSize rowSize(std::max(0, area.width()), size.height());
+            if (apply) item->setGeometry(QRect(QPoint(area.x(), y), rowSize));
+            y += size.height() + spacing();
+            continue;
+        }
+        if (x > area.x() && x + size.width() > area.x() + area.width()) {
+            x = area.x();
             y += rowHeight + spacing();
             rowHeight = 0;
         }
@@ -234,7 +254,10 @@ int FlowLayout::arrange(const QRect &rect, bool apply) const {
         x += size.width() + spacing();
         rowHeight = std::max(rowHeight, size.height());
     }
-    return y + rowHeight - rect.y();
+    if (singleColumn_) {
+        return y > area.y() ? (y - spacing() - rect.y() + m.bottom()) : (m.top() + m.bottom());
+    }
+    return y + rowHeight - rect.y() + m.bottom();
 }
 
 void setReduceMotion(bool reduce) {
@@ -345,6 +368,16 @@ void NavButton::setColors(const Colors &colors) {
     update();
 }
 
+void NavButton::setCompact(bool compact) {
+    if (compact_ == compact) return;
+    compact_ = compact;
+    if (shape_ == Shape::Section) {
+        setFixedHeight(compact_ ? kSectionCompactHeight : kSectionHeight);
+        updateGeometry();
+        update();
+    }
+}
+
 // 样式表给所有控件定了字号，setFont 会被它盖掉：画字时自己定
 QFont NavButton::labelFont() const {
     QFont label = font();
@@ -357,8 +390,12 @@ QSize NavButton::sizeHint() const {
     if (shape_ == Shape::Rail) {
         return kRailButton;
     }
+    const int pad = compact_ ? kSectionCompactPadding : kSectionPadding;
+    const int iconExt = compact_ ? kSectionCompactIcon : kSectionIcon;
+    const int gap = compact_ ? kSectionCompactGap : kSectionGap;
+    const int height = compact_ ? kSectionCompactHeight : kSectionHeight;
     const int label = QFontMetrics(labelFont()).horizontalAdvance(text());
-    return {kSectionPadding + kSectionIcon + kSectionGap + label + kSectionPadding, kSectionHeight};
+    return {pad + iconExt + gap + label + pad, height};
 }
 
 QSize NavButton::minimumSizeHint() const { return sizeHint(); }
@@ -375,12 +412,15 @@ void NavButton::paintEvent(QPaintEvent *) {
         painter.setBrush(colors_.selectedFill);
         painter.drawRoundedRect(QRectF(rect()).adjusted(.5, .5, -.5, -.5), radius, radius);
     }
+    const int pad = compact_ ? kSectionCompactPadding : kSectionPadding;
+    const int iconExt = compact_ ? kSectionCompactIcon : kSectionIcon;
+    const int gap = compact_ ? kSectionCompactGap : kSectionGap;
     const QRect glyph = rail ? QRect((width() - kRailIcon) / 2, kRailIconTop, kRailIcon, kRailIcon)
-                             : QRect(kSectionPadding, (height() - kSectionIcon) / 2, kSectionIcon, kSectionIcon);
+                             : QRect(pad, (height() - iconExt) / 2, iconExt, iconExt);
     (hovered ? hoverIcon_ : icon_).paint(&painter, glyph, Qt::AlignCenter, QIcon::Normal, selected ? QIcon::On : QIcon::Off);
-    const int textLeft = glyph.right() + 1 + kSectionGap;
+    const int textLeft = glyph.right() + 1 + gap;
     const QRect area = rail ? QRect(2, kRailTextTop, width() - 4, kRailTextHeight)
-                            : QRect(textLeft, 0, width() - textLeft - kSectionPadding, height());
+                            : QRect(textLeft, 0, width() - textLeft - pad, height());
     painter.setFont(labelFont());
     painter.setPen(selected ? colors_.selectedText : hovered ? colors_.hoverText : colors_.text);
     painter.drawText(area, int((rail ? Qt::AlignHCenter : Qt::AlignLeft) | Qt::AlignVCenter),

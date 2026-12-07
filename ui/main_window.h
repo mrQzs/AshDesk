@@ -321,6 +321,7 @@ private:
     void applyResponsiveLayout();
     void setNarrowMode(bool narrow);
     void clampModalSheets();
+    void updateRecentHeight();
     void updatePairedNarrowLayout();
     void openDevicePermissionsDialog(const QString &id, const QString &name, const QString &permsSpec);
     void openSessionPermissionsDialog();
@@ -497,7 +498,14 @@ private:
     bool narrowWindow_ = false;
     bool compactSettings_ = false;
     QBoxLayout *homeTop_ = nullptr;
-    QList<QPair<QBoxLayout *, QWidget *>> settingsWraps_;
+    struct SettingsSubnavEntry {
+        QBoxLayout *wrap = nullptr;
+        GlassPanel *subnav = nullptr;
+        QWidget *body = nullptr;
+        FlowLayout *flow = nullptr;
+        QList<NavButton *> buttons;
+    };
+    QList<SettingsSubnavEntry> settingsWraps_;
     QLineEdit *address_ = nullptr;
     QLineEdit *keyFile_ = nullptr;
     QLineEdit *rendezvous_ = nullptr;

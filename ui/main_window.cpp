@@ -212,7 +212,9 @@ QSpinBox *spinBox(const QString &name, int min, int max, int value, const QStrin
     control->setRange(min, max);
     control->setValue(value);
     control->setSuffix(suffix);
-    control->setMinimumWidth(200);
+    control->setMinimumWidth(140);
+    control->setMaximumWidth(280);
+    control->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     return control;
 }
 
@@ -221,7 +223,9 @@ QComboBox *choiceBox(const QString &name, const QStringList &items, int index) {
     control->setObjectName(name);
     control->addItems(items);
     control->setCurrentIndex(index);
-    control->setMinimumWidth(200);
+    control->setMinimumWidth(140);
+    control->setMaximumWidth(280);
+    control->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     return control;
 }
 
@@ -229,7 +233,9 @@ QLineEdit *textField(const QString &name, const QString &text, const QString &pl
     auto *control = new QLineEdit(text);
     control->setObjectName(name);
     control->setPlaceholderText(placeholder);
-    control->setMinimumWidth(200);
+    control->setMinimumWidth(140);
+    control->setMaximumWidth(280);
+    control->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     return control;
 }
 
@@ -1206,6 +1212,7 @@ QWidget *MainWindow::buildHome() {
     recent_->setObjectName("recent");
     recent_->setAccessibleName(tr("最近发起的连接"));
     recent_->setMinimumHeight(120);
+    recent_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     recent_->setIconSize(QSize(20, 20));
     seeThrough(recent_);
     recentBox->addWidget(recent_);
@@ -1311,16 +1318,32 @@ QList<QVBoxLayout *> MainWindow::buildSettingsPage(QWidget *page, const QString 
     auto *subnav = new GlassPanel(GlassRole::Action, 18);
     subnav->setObjectName(prefix + "Subnav");
     subnav->setAccessibleName(navigationName);
+    {
+        QSizePolicy sp = subnav->sizePolicy();
+        sp.setHeightForWidth(true);
+        subnav->setSizePolicy(sp);
+    }
     subnav->setFixedWidth(kSubnavWidth + subnav->contentsMargins().left() + subnav->contentsMargins().right());
-    auto *buttons = new QVBoxLayout(subnav);
-    buttons->setContentsMargins(6, 6, 6, 6);
-    buttons->setSpacing(2);
+    auto *subnavOuter = new QVBoxLayout(subnav);
+    subnavOuter->setContentsMargins(4, 4, 4, 4);
+    subnavOuter->setSpacing(0);
+    auto *subnavBody = new QWidget;
+    subnavBody->setObjectName(prefix + "SubnavBody");
+    {
+        QSizePolicy bsp = subnavBody->sizePolicy();
+        bsp.setHeightForWidth(true);
+        subnavBody->setSizePolicy(bsp);
+    }
+    auto *flow = new FlowLayout(4);
+    flow->setSingleColumn(true);
+    subnavBody->setLayout(flow);
+    subnavOuter->addWidget(subnavBody);
     wrap->addWidget(subnav, 0, Qt::AlignTop);
-    settingsWraps_.append({wrap, subnav});
     auto *column = new QVBoxLayout;
     column->setSpacing(8);
     wrap->addLayout(column, 1);
     auto *content = new QFrame;
+    content->setObjectName(prefix + "Content");
     content->setProperty("role", "content");
     auto *contentLayout = new QVBoxLayout(content);
     contentLayout->setContentsMargins(20, 12, 20, 14);
@@ -1332,11 +1355,13 @@ QList<QVBoxLayout *> MainWindow::buildSettingsPage(QWidget *page, const QString 
     column->addStretch();
     auto *group = new QButtonGroup(this);
     QList<QVBoxLayout *> rows;
+    QList<NavButton *> navButtons;
     for (int i = 0; i < sections.size(); ++i) {
         auto *item = new NavButton(sections[i].first, sections[i].second, NavButton::Shape::Section);
         item->setObjectName(QStringLiteral("%1Nav%2").arg(prefix).arg(i));
         group->addButton(item, i);
-        buttons->addWidget(item);
+        flow->addWidget(item);
+        navButtons.append(item);
         auto *section = new QWidget;
         section->setAccessibleName(sections[i].first);
         auto *sectionLayout = new QVBoxLayout(section);
@@ -1345,6 +1370,7 @@ QList<QVBoxLayout *> MainWindow::buildSettingsPage(QWidget *page, const QString 
         stack->addWidget(section);
         rows << sectionLayout;
     }
+    settingsWraps_.append({wrap, subnav, subnavBody, flow, navButtons});
     // 内容面板的高度跟着打开的这一栏走：没打开的栏不算进 QStackedWidget 的高度
     const auto fitSection = [stack](int current) {
         for (int i = 0; i < stack->count(); ++i) {
@@ -1541,7 +1567,7 @@ QWidget *MainWindow::buildAdvancedSettings() {
     totpLayout->setContentsMargins(0, 0, 0, 0);
     totpLayout->setSpacing(8);
     totp_ = choiceBox("totp", {tr("关"), tr("配对时"), tr("配对和每次会话")}, options_.totp);
-    totp_->setMinimumWidth(150);
+    totp_->setMinimumWidth(130);
     totp_->setAccessibleName(tr("主机要求二次验证的时机"));
     totpSetup_ = button(tr("生成密钥…"), "totpSetup");
     totpLayout->addWidget(totp_);
@@ -1695,7 +1721,7 @@ QWidget *MainWindow::buildAdvancedSettings() {
     tempPassword_ = toggleSwitch("tempPassword", tr("临时密码"), false);
     tempLength_ = new QComboBox;
     tempLength_->setObjectName("tempLength");
-    tempLength_->setMinimumWidth(150);
+    tempLength_->setMinimumWidth(130);
     tempLength_->setAccessibleName(tr("临时密码长度"));
     tempLength_->addItem(tr("6 位"), 6);
     tempLength_->addItem(tr("8 位"), 8);
@@ -1745,7 +1771,7 @@ QWidget *MainWindow::buildAdvancedSettings() {
     keyFile_->setObjectName("keyFile");
     keyFile_->setPlaceholderText(tr("十六进制密钥文件路径"));
     keyFile_->setAccessibleName(tr("十六进制密钥文件路径"));
-    keyFile_->setMinimumWidth(180);
+    keyFile_->setMinimumWidth(120);
     browseKey_ = iconButton(tr("选择…"), "browseKey", "", "folder");
     keyLayout->addWidget(keyFile_, 1);
     keyLayout->addWidget(browseKey_);
@@ -1953,7 +1979,9 @@ QWidget *MainWindow::buildAdvancedSettings() {
 
     auto *corePath = new QLineEdit(QDir::toNativeSeparators(coreDirectory_));
     corePath->setReadOnly(true);
-    corePath->setMinimumWidth(200);
+    corePath->setMinimumWidth(140);
+    corePath->setMaximumWidth(280);
+    corePath->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     corePath->setCursorPosition(0);
     settingsRow(support, tr("核心目录"), corePath);
     connect(netdiag_, &QPushButton::clicked, this, &MainWindow::runNetdiag);
@@ -3199,14 +3227,30 @@ void MainWindow::applyResponsiveLayout() {
     modalOverlay_->setGeometry(surface_->rect());
     setNarrowMode(width() < kHomeNarrowWidth);
     compactSettings_ = width() < kSettingsNarrowWidth;
-    for (const auto &[wrap, subnav] : std::as_const(settingsWraps_)) {
-        wrap->setDirection(compactSettings_ ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-        if (compactSettings_) {
-            subnav->setMinimumWidth(0);
-            subnav->setMaximumWidth(QWIDGETSIZE_MAX);
-        } else {
-            subnav->setFixedWidth(kSubnavWidth + subnav->contentsMargins().left() + subnav->contentsMargins().right());
+    for (const SettingsSubnavEntry &entry : std::as_const(settingsWraps_)) {
+        entry.wrap->setDirection(compactSettings_ ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+        entry.wrap->setAlignment(entry.subnav, compactSettings_ ? Qt::Alignment() : Qt::AlignTop);
+        entry.flow->setSingleColumn(!compactSettings_);
+        for (NavButton *btn : entry.buttons) {
+            btn->setCompact(compactSettings_);
         }
+        if (compactSettings_) {
+            entry.subnav->setMinimumWidth(0);
+            entry.subnav->setMaximumWidth(QWIDGETSIZE_MAX);
+            QSizePolicy sp = entry.subnav->sizePolicy();
+            sp.setHorizontalPolicy(QSizePolicy::Expanding);
+            sp.setHeightForWidth(true);
+            entry.subnav->setSizePolicy(sp);
+        } else {
+            QSizePolicy sp = entry.subnav->sizePolicy();
+            sp.setHorizontalPolicy(QSizePolicy::Fixed);
+            sp.setHeightForWidth(true);
+            entry.subnav->setSizePolicy(sp);
+            entry.subnav->setFixedWidth(kSubnavWidth + entry.subnav->contentsMargins().left() +
+                                        entry.subnav->contentsMargins().right());
+        }
+        entry.body->updateGeometry();
+        entry.subnav->updateGeometry();
     }
     clampModalSheets();
     repositionFloatingUpdateWidgets();
@@ -3215,7 +3259,28 @@ void MainWindow::applyResponsiveLayout() {
 void MainWindow::setNarrowMode(bool narrow) {
     narrowWindow_ = narrow;
     homeTop_->setDirection(narrow ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    updateRecentHeight();
     updatePairedNarrowLayout();
+}
+
+void MainWindow::updateRecentHeight() {
+    if (!recent_) return;
+    if (narrowWindow_) {
+        recent_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        int contentH = 12;
+        for (int i = 0; i < recent_->count(); ++i) {
+            const int rh = recent_->sizeHintForRow(i);
+            contentH += rh > 0 ? rh : 28;
+        }
+        const int targetH = qMax(200, contentH);
+        recent_->setMinimumHeight(targetH);
+        recent_->setMaximumHeight(targetH);
+    } else {
+        recent_->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+        recent_->setMinimumHeight(120);
+        recent_->setMaximumHeight(QWIDGETSIZE_MAX);
+    }
+    recent_->updateGeometry();
 }
 
 void MainWindow::clampModalSheets() {
@@ -7510,6 +7575,7 @@ void MainWindow::refreshRecent() {
         item->setFlags(Qt::NoItemFlags);
     }
     historyButton_->setEnabled(!entries.isEmpty());
+    updateRecentHeight();
     probeRecent();
 }
 

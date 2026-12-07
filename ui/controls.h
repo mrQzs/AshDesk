@@ -22,6 +22,8 @@ class FlowLayout final : public QLayout {
 public:
     explicit FlowLayout(int spacing);
     ~FlowLayout() override;
+    void setSingleColumn(bool single);
+    bool singleColumn() const { return singleColumn_; }
     void addItem(QLayoutItem *item) override;
     int count() const override;
     QLayoutItem *itemAt(int index) const override;
@@ -36,6 +38,7 @@ private:
     // 按 rect 的宽度排一遍，返回用掉的高度；apply 为 false 时只算不摆
     int arrange(const QRect &rect, bool apply) const;
 
+    bool singleColumn_ = false;
     QList<QLayoutItem *> items_;
 };
 
@@ -81,6 +84,8 @@ public:
     };
     NavButton(const QString &text, const QString &symbol, Shape shape, QWidget *parent = nullptr);
     void setColors(const Colors &colors);
+    void setCompact(bool compact);
+    bool isCompact() const { return compact_; }
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
 
@@ -92,6 +97,7 @@ private:
 
     QString symbol_;
     Shape shape_;
+    bool compact_ = false;
     Colors colors_;
     QIcon icon_, hoverIcon_;
 };
