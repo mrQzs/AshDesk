@@ -80,6 +80,9 @@ struct MainWindowTestAccess {
     static QString exportDiagnostics(MainWindow &window, const QString &target) {
         return window.exportDiagnosticsTo(target);
     }
+    static QStringList appliedHostArgs(const MainWindow &window) {
+        return window.appliedHostArgs_;
+    }
     static void setServiceTestHooks(
         MainWindow &window, const QString &installDir,
         std::function<ServiceInspection(const QString &)> inspector,
@@ -91,6 +94,9 @@ struct MainWindowTestAccess {
     }
     static void setHostStreamingPhase(MainWindow &window, const QString &phase) {
         window.hostPhase_ = phase;
+    }
+    static QString hostLogText(const MainWindow &window) {
+        return window.hostLogLines_.join(u'\n');
     }
 };
 } // namespace ashdesk
@@ -7875,6 +7881,128 @@ TEST(DesktopCore, HostPerformsNormalCleanupForSplitStopAndClosedParentPipe) {
         EXPECT_EQ(host.exitCode(), 0) << output.toStdString();
         EXPECT_TRUE(output.contains(QStringLiteral("主机退出"))) << output.toStdString();
     }
+}
+#endif
+
+TEST(DesktopLockAfterSession, OptionDefaultsOffPersistsAndPassesLockOnEndToHost) {
+    ashdesk::DesktopOptions options;
+    EXPECT_FALSE(options.lockAfterSession);
+    EXPECT_FALSE(ashdesk::hostArguments(options).contains("--lock-on-end"));
+    EXPECT_FALSE(ashdesk::serviceHostArguments(options, QDir::tempPath()).value_or(QStringList{}).contains("--lock-on-end"));
+
+    options.lockAfterSession = true;
+    EXPECT_TRUE(ashdesk::hostArguments(options).contains("--lock-on-end"));
+    EXPECT_TRUE(ashdesk::serviceHostArguments(options, QDir::tempPath()).value_or(QStringList{}).contains("--lock-on-end"));
+
+    QTemporaryDir temp;
+    ASSERT_TRUE(temp.isValid());
+    {
+        QSettings settings(temp.filePath("desktop.ini"), QSettings::IniFormat);
+        ashdesk::MainWindow window(settings, temp.path(), temp.filePath("data"));
+        auto *toggle = control<QCheckBox>(window, "lockAfterSession");
+        EXPECT_FALSE(toggle->isChecked());
+        toggle->click();
+        EXPECT_TRUE(toggle->isChecked());
+        EXPECT_TRUE(settings.value("host/lockAfterSession", false).toBool());
+        EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).lockAfterSession);
+    }
+    {
+        QSettings reopened(temp.filePath("desktop.ini"), QSettings::IniFormat);
+        ashdesk::MainWindow window(reopened, temp.path(), temp.filePath("data"));
+        EXPECT_TRUE(control<QCheckBox>(window, "lockAfterSession")->isChecked());
+    }
+
+    struct ChineseRestore {
+        ~ChineseRestore() { ashdesk::useLanguage(1); }
+    } restore;
+    ashdesk::useLanguage(2);
+    QSettings enSettings(temp.filePath("desktop_en.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow enWindow(enSettings, temp.path(), temp.filePath("data_en"));
+    EXPECT_EQ(control<QCheckBox>(enWindow, "lockAfterSession")->text(), "Lock this computer after a session ends");
+}
+
+TEST(DesktopLockAfterSession, ToggleUpdatesAppliedArgsAndHostLiveWithoutRestart) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return cores.calls().size() == 1; }));
+    EXPECT_FALSE(cores.calls().constFirst().contains("--lock-on-end"));
+    EXPECT_FALSE(ashdesk::MainWindowTestAccess::appliedHostArgs(window).contains("--lock-on-end"));
+
+    // 模拟推流中切换开关：实时下发 lock-on-end on、更新 appliedHostArgs_、不弹重启确认框也不重启主机
+    ashdesk::MainWindowTestAccess::setHostStreamingPhase(window, "stream");
+    auto *toggle = control<QCheckBox>(window, "lockAfterSession");
+    toggle->click();
+    EXPECT_EQ(QApplication::activeModalWidget(), nullptr);
+    EXPECT_EQ(cores.calls().size(), 1);
+    EXPECT_TRUE(ashdesk::MainWindowTestAccess::appliedHostArgs(window).contains("--lock-on-end"));
+    ASSERT_TRUE(waitUntil([&] {
+        return ashdesk::MainWindowTestAccess::hostLogText(window).contains("command lock-on-end on");
+    }));
+
+    // 之后在未改主机参数的控件上触发 syncHostSettings()：因为 appliedHostArgs_ 已原地同步，不得误触发重启
+    auto *port = control<QSpinBox>(window, "port");
+    ASSERT_TRUE(QMetaObject::invokeMethod(port, "editingFinished"));
+    QTest::qWait(50);
+    EXPECT_EQ(cores.calls().size(), 1);
+    EXPECT_EQ(QApplication::activeModalWidget(), nullptr);
+
+    // 推流中关掉开关：同样免重启即时发 lock-on-end off，并移除 appliedHostArgs_ 中的 --lock-on-end
+    toggle->click();
+    EXPECT_EQ(cores.calls().size(), 1);
+    EXPECT_FALSE(ashdesk::MainWindowTestAccess::appliedHostArgs(window).contains("--lock-on-end"));
+    ASSERT_TRUE(waitUntil([&] {
+        return ashdesk::MainWindowTestAccess::hostLogText(window).contains("command lock-on-end off");
+    }));
+
+    // 核心上报 @ui lock_on_end on=1 / on=0 时阻塞信号刷新开关，不回发重复命令
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    const qsizetype logLenBefore = ashdesk::MainWindowTestAccess::hostLogText(window).size();
+    host->consume("@ui lock_on_end on=1\n");
+    EXPECT_TRUE(toggle->isChecked());
+    host->consume("@ui lock_on_end on=0\n");
+    EXPECT_FALSE(toggle->isChecked());
+    QTest::qWait(50);
+    EXPECT_EQ(ashdesk::MainWindowTestAccess::hostLogText(window).mid(logLenBefore).trimmed(), QString());
+
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
+#ifdef Q_OS_WIN
+TEST(DesktopLockAfterSession, ServicePipeSendsLockOnEndAndShowsNonBlockingNotice) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    const QString service = QStringLiteral("AshDeskLockSvcTest%1").arg(QCoreApplication::applicationPid());
+    settings.setValue("serviceName", service);
+    QLocalServer server;
+    ASSERT_TRUE(server.listen(service + ".ui"));
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    ASSERT_TRUE(waitUntil([&] { return server.hasPendingConnections(); }));
+    QLocalSocket *pipe = server.nextPendingConnection();
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    ASSERT_TRUE(waitUntil([&] { return host->attached(); }));
+    const auto received = [&](const QByteArray &line) {
+        return waitUntil([&] { return pipe->canReadLine(); }) && pipe->readLine() == line + '\n';
+    };
+
+    auto *toggle = control<QCheckBox>(window, "lockAfterSession");
+    toggle->click();
+    EXPECT_TRUE(received("lock-on-end on"));
+    EXPECT_TRUE(ashdesk::MainWindowTestAccess::appliedHostArgs(window).contains("--lock-on-end"));
+    EXPECT_EQ(control<QLabel>(window, "message")->text(),
+              QStringLiteral("当前已生效；跨系统重启保留需在安全设置中重装系统服务"));
+    EXPECT_TRUE(cores.calls().isEmpty());
+
+    // 服务上报状态切换（QSignalBlocker 防回环，不得再往管道发 lock-on-end off）
+    pipe->write("@ui lock_on_end on=0\n");
+    ASSERT_TRUE(waitUntil([&] { return !toggle->isChecked(); }));
+    QTest::qWait(50);
+    EXPECT_FALSE(pipe->canReadLine());
 }
 #endif
 
