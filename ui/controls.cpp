@@ -381,6 +381,13 @@ void NavButton::setCompact(bool compact) {
     }
 }
 
+void NavButton::setAvatarInitial(const QString &initial) {
+    const QString clean = initial.trimmed().left(1).toUpper();
+    if (avatarInitial_ == clean) return;
+    avatarInitial_ = clean;
+    update();
+}
+
 // 样式表给所有控件定了字号，setFont 会被它盖掉：画字时自己定
 QFont NavButton::labelFont() const {
     QFont label = font();
@@ -420,7 +427,23 @@ void NavButton::paintEvent(QPaintEvent *) {
     const int gap = compact_ ? kSectionCompactGap : kSectionGap;
     const QRect glyph = rail ? QRect((width() - kRailIcon) / 2, kRailIconTop, kRailIcon, kRailIcon)
                              : QRect(pad, (height() - iconExt) / 2, iconExt, iconExt);
-    (hovered ? hoverIcon_ : icon_).paint(&painter, glyph, Qt::AlignCenter, QIcon::Normal, selected ? QIcon::On : QIcon::Off);
+    if (rail && !avatarInitial_.isEmpty()) {
+        constexpr int kAvatarSize = 24;
+        const QRect avatarRect((width() - kAvatarSize) / 2, kRailIconTop + (kRailIcon - kAvatarSize) / 2,
+                               kAvatarSize, kAvatarSize);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(QStringLiteral("#0A74DA")));
+        painter.drawEllipse(avatarRect);
+        QFont avFont = font();
+        avFont.setPixelSize(12);
+        avFont.setWeight(QFont::DemiBold);
+        painter.setFont(avFont);
+        painter.setPen(Qt::white);
+        painter.drawText(avatarRect, Qt::AlignCenter, avatarInitial_);
+    } else {
+        (hovered ? hoverIcon_ : icon_)
+            .paint(&painter, glyph, Qt::AlignCenter, QIcon::Normal, selected ? QIcon::On : QIcon::Off);
+    }
     const int textLeft = glyph.right() + 1 + gap;
     const QRect area = rail ? QRect(2, kRailTextTop, width() - 4, kRailTextHeight)
                             : QRect(textLeft, 0, width() - textLeft - pad, height());

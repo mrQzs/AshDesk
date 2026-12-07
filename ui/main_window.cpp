@@ -388,7 +388,7 @@ constexpr int kButtonIcon = 18;               // 图标按钮里图标的边长
 constexpr int kForwardPortWidth = 96;         // 端口转发本机端口与 SOCKS5 输入框宽度（glass.css .field.port）
 constexpr int kRailWidth = 80;
 constexpr int kSubnavWidth = 172;             // 设置页左边的子导航
-constexpr int kAccountCardWidth = 400;
+constexpr int kAccountNarrowWidth = 820;      // 窗口窄于它时账号已登录页改为单栏上下排（DS-UI53-02）
 constexpr int kHomeNarrowWidth = 960;         // 窗口窄于它时主页的两张卡片上下排（设计稿的注释）
 constexpr int kSettingsNarrowWidth = 760;     // 窗口窄于它时设置页子导航折叠、设备列表隐藏缩略图与权限列
 constexpr int kHistoryLimit = 5;              // 地址栏的历史列最近几台（设计稿注释 n-input）；“最近”列表照旧
@@ -770,6 +770,18 @@ QLabel[role=goodNote] { color: @goodText; font-size: 13px; font-weight: 600; }
 QFrame#crossServerConfirmBanner { background: @warnNote; border: 1px solid @warnLine; border-radius: 10px; }
 QLabel#crossServerConfirmWarningText { color: @warnText; font-size: 13px; font-weight: 500; }
 QLineEdit#homeSearch, QLineEdit#devSearch { min-height: 32px; max-height: 32px; border-radius: 10px; min-width: 120px; }
+QFrame#accountAuthErrorBanner[tone=err], QFrame#accountForgotErrorBanner[tone=err] { background: @dangerSoft; border: 1px solid @dangerLine; border-radius: 10px; }
+QLabel#accountAuthErrorLabel[tone=err], QLabel#accountForgotErrorLabel[tone=err] { color: @dangerText; font-size: 13px; font-weight: 500; }
+QFrame#accountResetWarnBanner { background: @warnNote; border: 1px solid @warnLine; border-radius: 10px; }
+QLabel#accountResetWarnBannerText { color: @warnText; font-size: 13px; font-weight: 500; }
+QFrame#accountE2eeNote { background: @accentSoft; border: 1px solid @infoLine; border-radius: 10px; }
+QLabel#accountE2eeNoteText { color: @accentText; font-size: 13px; font-weight: 500; }
+QLabel#accountAvatarBadge { background: @accent; color: #FFFFFF; border-radius: 22px; font-size: 18px; font-weight: 600; }
+QLabel#accountCurrentDeviceChip { background: @accentSoft; color: @accentText; border-radius: 7px; padding: 2px 7px; font-size: 12px; font-weight: 600; }
+QFrame#accountDeviceRow { border: 0; border-bottom: 1px solid @line; }
+QFrame#accountDeviceRow[last=true] { border-bottom: 0; }
+QFrame#accountForgotStepBar0, QFrame#accountForgotStepBar1, QFrame#accountForgotStepBar2 { background: @strong; border-radius: 2px; }
+QFrame#accountForgotStepBar0[active=true], QFrame#accountForgotStepBar1[active=true], QFrame#accountForgotStepBar2[active=true] { background: @accent; }
 QToolTip { background: @field; color: @text; border: 1px solid @strong; padding: 4px 6px; }
 QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
 QScrollBar:horizontal { background: transparent; height: 10px; margin: 2px; }
@@ -803,8 +815,19 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     : QMainWindow(parent), settings_(settings), options_(DesktopOptions::load(settings)),
       coreDirectory_(coreDirectory.isEmpty() ? defaultCoreDirectory() : coreDirectory),
       dataDirectory_(dataDirectory.isEmpty() ? defaultDataDirectory() : dataDirectory),
+      committedAccountServer_(options_.accountServer),
+      accountSessionStore_(std::make_unique<AccountSessionStore>(
+          dataDirectory_,
+#ifdef ASHDESK_BUILD_TESTS
+          testKeystoreFactory_ ? testKeystoreFactory_() : createPlatformSessionKeystore()
+#else
+          createPlatformSessionKeystore()
+#endif
+              )),
+      accountClient_(this),
       sessionViewOnly_(options_.viewOnly), client_(this), host_(this),
       lastSyncedBitrate_(options_.bitrate) {
+    accountClient_.applyNetworkOptions(options_);
     setWindowTitle(tr("AshDesk · 极帧"));
     setObjectName("desktopWindow");
     client_.setObjectName("clientCore");
@@ -888,6 +911,7 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     buildPasswordSheet();
     buildFailureSheet();
     buildSecuritySheets();
+    buildAccountSheets();
     totpCopyTimer_.setSingleShot(true);
     totpCopyTimer_.setInterval(2000);
     connect(&totpCopyTimer_, &QTimer::timeout, this, [this] { copyTotp_->setText(tr("复制密钥")); });
@@ -1207,6 +1231,7 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     refreshDeviceViews();
     syncProbeTargets(false);
     updateProcesses();
+    restoreAccountSession();
     showPage(kHomePage);
     updatePresencePolling();
     restoreGeometry(settings_.value("window/geometry").toByteArray());
@@ -2787,27 +2812,37 @@ QWidget *MainWindow::buildAdvancedSettings() {
     return page;
 }
 
-// 账号与同步还没有（批次 15）：只说它以后做什么，不摆填了也交不出去的输入框
 QWidget *MainWindow::buildAccount() {
     auto *page = new QWidget;
-    auto *layout = pageLayout(page, tr("账号"));
-    auto *row = new QHBoxLayout;
-    row->addStretch();
-    auto *card = new GlassPanel(GlassRole::Action, 22);
-    card->setObjectName("accountCard");
-    card->setMaximumWidth(kAccountCardWidth + card->contentsMargins().left() + card->contentsMargins().right());
-    auto *text = new QVBoxLayout(card);
-    text->setContentsMargins(24, 20, 24, 22);
-    text->setSpacing(14);
-    for (QLabel *line : {label(tr("登录后在多台设备间同步设备列表和设置")), label(tr("账号与同步服务尚未开放。"), "muted")}) {
-        line->setAlignment(Qt::AlignCenter);
-        text->addWidget(line);
-    }
-    row->addWidget(card, 1);
-    row->addStretch();
-    layout->addStretch();
-    layout->addLayout(row);
-    layout->addStretch();
+    auto *layout = pageLayout(page, {});
+    accountPage_ = new AccountPage(accountClient_, *accountSessionStore_, page);
+    accountPage_->setOptions(options_);
+    accountPage_->setCurrentDeviceCode(hostNumber_);
+    accountPage_->setNarrowMode(width() < kAccountNarrowWidth);
+    layout->addWidget(accountPage_, 1);
+
+    connect(accountPage_, &AccountPage::sessionEstablished, this, &MainWindow::onAccountSessionEstablished);
+    connect(accountPage_, &AccountPage::sessionCleared, this, &MainWindow::onAccountSessionCleared);
+    connect(accountPage_, &AccountPage::openAccountServerSettingsRequested, this, &MainWindow::openAccountServerSettings);
+    connect(accountPage_, &AccountPage::openExternalLinkRequested, this, &MainWindow::openExternalUrl);
+    connect(accountPage_, &AccountPage::changePasswordRequested, this, &MainWindow::openAccountChangePassword);
+    connect(accountPage_, &AccountPage::logoutRequested, this, &MainWindow::openAccountLogout);
+    connect(accountPage_, &AccountPage::syncOptionChanged, this, &MainWindow::onAccountSyncOptionChanged);
+    connect(accountPage_, &AccountPage::statusMessageRequested, this, &MainWindow::message);
+
+    connect(&accountClient_, &AccountClient::tokensUpdated, this, [this](const QString &, const QString &refreshToken) {
+        if (accountSessionStore_) accountSessionStore_->updateRefreshToken(refreshToken);
+    });
+    connect(&accountClient_, &AccountClient::sessionInvalidated, this, [this](const QString &reasonCode) {
+        onAccountSessionCleared();
+        if (reasonCode == QLatin1String("password_changed")) {
+            message(tr("密码已更改，请重新登录"));
+        } else if (reasonCode == QLatin1String("device_revoked")) {
+            message(tr("这台设备的登录已被移除，请重新登录"));
+        } else {
+            message(tr("登录已过期，请重新登录"));
+        }
+    });
     return page;
 }
 
@@ -3021,7 +3056,20 @@ void MainWindow::bindSettings() {
         });
     }
     if (accountServer_) {
-        connect(accountServer_, &QLineEdit::textChanged, this, [this] { saveOptions(); });
+        connect(accountServer_, &QLineEdit::textChanged, this, [this] {
+            if (!accountPage_ || !accountPage_->isSignedIn()) {
+                committedAccountServer_ = accountServer_->text().trimmed();
+                saveOptions();
+            }
+        });
+        connect(accountServer_, &QLineEdit::editingFinished, this, [this] {
+            if (!accountPage_ || !accountPage_->isSignedIn()) return;
+            const QString candidate = accountServer_->text().trimmed();
+            if (candidate == committedAccountServer_) return;
+            pendingAccountServer_ = candidate;
+            showSheet(accountServerChangeSheet_);
+            if (accountServerChangeCancel_) accountServerChangeCancel_->setFocus(Qt::OtherFocusReason);
+        });
     }
     if (proxyTypeGroup_) {
         connect(proxyTypeGroup_, &QButtonGroup::idClicked, this, [this](int id) {
@@ -3937,7 +3985,10 @@ void MainWindow::saveOptions() {
     if (serverKey_ && serverKey_->isEnabled() && !isBuiltInServer(options_.rendezvous)) {
         options_.serverKey = serverKey_->text().trimmed();
     }
-    if (accountServer_) options_.accountServer = accountServer_->text().trimmed();
+    if (accountServer_) {
+        options_.accountServer =
+            (accountPage_ && accountPage_->isSignedIn()) ? committedAccountServer_ : accountServer_->text().trimmed();
+    }
     if (proxyTypeGroup_ && proxyTypeGroup_->checkedId() >= 0) {
         options_.proxyType = std::clamp(proxyTypeGroup_->checkedId(), 0, 3);
     }
@@ -3953,6 +4004,8 @@ void MainWindow::saveOptions() {
     if (autoCheckUpdateToggle_) options_.autoCheckUpdate = autoCheckUpdateToggle_->isChecked();
     if (autoAfterSessionToggle_) options_.autoUpdateAfterSession = autoAfterSessionToggle_->isChecked();
     options_.save(settings_);
+    accountClient_.applyNetworkOptions(options_);
+    if (accountPage_) accountPage_->setOptions(options_);
     updateTransportNotes();
     updateRouteLockState();
     updateLanDiscoveryState();
@@ -4275,6 +4328,8 @@ void MainWindow::applyTheme() {
     if (addDeviceDialog_) addDeviceDialog_->setColors(dangerText, warnText);
     if (importConfigDialog_) importConfigDialog_->setColors(dangerText, goodText, muted);
     if (crossServerConfirmDialog_) crossServerConfirmDialog_->setColors(warnText);
+    if (accountPage_) accountPage_->applyTheme(text, muted, accentText, dangerText, warnText, goodText, line);
+    if (accountChangePasswordDialog_) accountChangePasswordDialog_->applyTheme(dangerText, muted);
     setProperty("darkTheme", dark);
 }
 
@@ -4411,6 +4466,7 @@ void MainWindow::setNarrowMode(bool narrow) {
     const bool deviceNarrow = width() < kDeviceNarrowBreakpointPx;
     if (homeDevicesView_) homeDevicesView_->setNarrowMode(deviceNarrow);
     if (devicesView_) devicesView_->setNarrowMode(deviceNarrow);
+    if (accountPage_) accountPage_->setNarrowMode(width() < kAccountNarrowWidth);
 }
 
 void MainWindow::clampModalSheets() {
@@ -4510,6 +4566,12 @@ void MainWindow::keyPressEvent(QKeyEvent *event) {
         } else if (updateVerifySheet_ && !updateVerifySheet_->isHidden()) {
             closeOverlay();
             updateController_.resetAfterVerifyDismiss();
+        } else if (accountServerChangeSheet_ && !accountServerChangeSheet_->isHidden()) {
+            if (accountServer_) {
+                const QSignalBlocker blocker(accountServer_);
+                accountServer_->setText(committedAccountServer_);
+            }
+            closeOverlay();
         } else {
             closeOverlay();
         }
@@ -7669,6 +7731,7 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         }
     } else if (message.topic == "number") {
         hostNumber_ = message.value("id");
+        if (accountPage_) accountPage_->setCurrentDeviceCode(hostNumber_);
         lanDiscovery_.setLocalIdentity(hostNumber_, options_.port);
         if (!hostAcceptSupported_ && !hostAcceptCapabilityTimedOut_ && !acceptProbeTimer_.isActive() &&
             !(host_.attached() && serviceAgent_ == QLatin1String("0"))) {
@@ -7692,6 +7755,7 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         clearHostSession();
         resetAcceptCapability();
         hostNumber_.clear();
+        if (accountPage_) accountPage_->setCurrentDeviceCode(hostNumber_);
         lanDiscovery_.setLocalIdentity(hostNumber_, options_.port);
         hostPassword_.clear();
         hostOnline_.reset();
@@ -10445,6 +10509,12 @@ void MainWindow::applyImportedServerConfig(const ServerConfigPatch &patch, bool 
         if (serverKey_) serverKey_->setText(isBuiltInServer(options_.rendezvous) ? QString() : options_.serverKey);
         if (accountServer_) accountServer_->setText(options_.accountServer);
     }
+    if (committedAccountServer_ != options_.accountServer && accountPage_ && accountPage_->isSignedIn()) {
+        performAccountLogout(false);
+    }
+    committedAccountServer_ = options_.accountServer;
+    accountClient_.applyNetworkOptions(options_);
+    if (accountPage_) accountPage_->setOptions(options_);
     probeController_.setCustomRendezvousServer(!isBuiltInServer(options_.rendezvous));
     options_.save(settings_);
     if (!presetDigest.isEmpty()) {
@@ -10996,10 +11066,28 @@ void MainWindow::promptRemoveDevice(const QString &key) {
 }
 
 void MainWindow::exportDiagnostics() {
+    if (accountPage_ && accountPage_->isSignedIn() &&
+        hasCrashDumps({coreDirectory_, dataDirectory_, QDir(dataDirectory_).filePath(QStringLiteral("logs"))})) {
+        showSheet(diagnosticsDumpSheet_);
+        if (diagDumpCancel_) diagDumpCancel_->setFocus(Qt::OtherFocusReason);
+        return;
+    }
+    pickAndExportDiagnostics();
+}
+
+void MainWindow::pickAndExportDiagnostics() {
     const QString stamp = QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss");
     const QString suggested = QDir(QStandardPaths::writableLocation(QStandardPaths::DesktopLocation))
                                   .filePath(QStringLiteral("AshDesk-diagnostics-%1.zip").arg(stamp));
-    const QString target = QFileDialog::getSaveFileName(this, tr("打包诊断"), suggested, tr("Zip 压缩包 (*.zip)"));
+    QString target;
+#ifdef ASHDESK_BUILD_TESTS
+    if (diagnosticsFilePicker_) {
+        target = diagnosticsFilePicker_(suggested);
+    } else
+#endif
+    {
+        target = QFileDialog::getSaveFileName(this, tr("打包诊断"), suggested, tr("Zip 压缩包 (*.zip)"));
+    }
     if (target.isEmpty()) return;
     exportDiagnosticsTo(target);
 }
@@ -11251,6 +11339,227 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     if (wasHidden && qApp) {
         QMetaObject::invokeMethod(qApp, &QCoreApplication::quit, Qt::QueuedConnection);
     }
+}
+
+void MainWindow::buildAccountSheets() {
+    accountChangePasswordSheet_ = addSheet(modalOverlay_, "accountChangePasswordSheet", 420);
+    allSheets_.append(accountChangePasswordSheet_);
+    {
+        auto *layout = sheetLayout(accountChangePasswordSheet_);
+        accountChangePasswordDialog_ = new AccountChangePasswordDialog(accountClient_, *accountSessionStore_);
+        layout->addWidget(accountChangePasswordDialog_);
+        connect(accountChangePasswordDialog_, &AccountChangePasswordDialog::canceled, this, &MainWindow::closeOverlay);
+        connect(accountChangePasswordDialog_, &AccountChangePasswordDialog::passwordChanged, this,
+                [this](const QByteArray &wrapKey, const QByteArray &envelope, uint32_t epoch) {
+                    if (accountPage_ && accountPage_->currentSession().has_value()) {
+                        AccountSessionData updated = *accountPage_->currentSession();
+                        updated.cfgWrapKey = wrapKey;
+                        updated.cfgKeyEnvelope = envelope;
+                        updated.cfgKeyEpoch = epoch;
+                        accountPage_->setSignedInSession(updated, false);
+                        updated.wipe();
+                    }
+                    closeOverlay();
+                });
+        connect(accountChangePasswordDialog_, &AccountChangePasswordDialog::statusMessageRequested, this,
+                &MainWindow::message);
+    }
+
+    accountLogoutSheet_ = addSheet(modalOverlay_, "accountLogoutSheet", 420);
+    allSheets_.append(accountLogoutSheet_);
+    {
+        auto *layout = sheetLayout(accountLogoutSheet_);
+        accountLogoutDialog_ = new AccountLogoutDialog;
+        layout->addWidget(accountLogoutDialog_);
+        connect(accountLogoutDialog_, &AccountLogoutDialog::canceled, this, &MainWindow::closeOverlay);
+        connect(accountLogoutDialog_, &AccountLogoutDialog::confirmed, this, [this](bool clearSyncedSecrets) {
+            closeOverlay();
+            performAccountLogout(clearSyncedSecrets);
+        });
+    }
+
+    accountServerChangeSheet_ = addSheet(modalOverlay_, "accountServerChangeSheet", 420);
+    allSheets_.append(accountServerChangeSheet_);
+    {
+        auto *layout = sheetLayout(accountServerChangeSheet_);
+        auto *title = label(tr("更换账号服务器？"), "accountServerChangeTitle");
+        title->setProperty("role", "sheetTitle");
+        layout->addWidget(title);
+
+        accountServerChangeBody_ =
+            label(tr("当前已登录，更换账号服务器会退出当前账号并停止同步。"), "accountServerChangeBody");
+        accountServerChangeBody_->setProperty("role", "sheetBody");
+        layout->addWidget(accountServerChangeBody_);
+
+        auto *actions = new QHBoxLayout;
+        actions->setSpacing(8);
+        actions->addStretch(1);
+        accountServerChangeCancel_ = button(tr("取消"), "accountServerChangeCancel");
+        accountServerChangeConfirm_ = button(tr("退出并更换"), "accountServerChangeConfirm", "danger");
+        actions->addWidget(accountServerChangeCancel_);
+        actions->addWidget(accountServerChangeConfirm_);
+        layout->addLayout(actions);
+
+        connect(accountServerChangeCancel_, &QPushButton::clicked, this, [this] {
+            if (accountServer_) {
+                const QSignalBlocker blocker(accountServer_);
+                accountServer_->setText(committedAccountServer_);
+            }
+            closeOverlay();
+        });
+        connect(accountServerChangeConfirm_, &QPushButton::clicked, this, [this] {
+            const QString nextServer = pendingAccountServer_;
+            closeOverlay();
+            performAccountLogout(false, [this, nextServer] {
+                committedAccountServer_ = nextServer;
+                options_.accountServer = nextServer;
+                if (accountServer_) {
+                    const QSignalBlocker blocker(accountServer_);
+                    accountServer_->setText(nextServer);
+                }
+                options_.save(settings_);
+                accountClient_.applyNetworkOptions(options_);
+                if (accountPage_) accountPage_->setOptions(options_);
+            });
+        });
+    }
+
+    diagnosticsDumpSheet_ = addSheet(modalOverlay_, "diagnosticsDumpSheet", 440);
+    allSheets_.append(diagnosticsDumpSheet_);
+    {
+        auto *layout = sheetLayout(diagnosticsDumpSheet_);
+        auto *title = label(tr("诊断包包含崩溃转储"), "diagDumpTitle");
+        title->setProperty("role", "sheetTitle");
+        layout->addWidget(title);
+
+        auto *body = label(
+            tr("当前已登录账号，且存在崩溃转储（*-crash-*.dmp）。崩溃转储可能残留账号会话信息，建议先退出登录或谨慎分享。"),
+            "diagDumpBody");
+        body->setProperty("role", "sheetBody");
+        layout->addWidget(body);
+
+        auto *actions = new QHBoxLayout;
+        actions->setSpacing(8);
+        actions->addStretch(1);
+        diagDumpCancel_ = button(tr("取消"), "diagDumpCancel");
+        diagDumpLogout_ = button(tr("先退出登录并继续"), "diagDumpLogout");
+        diagDumpContinue_ = button(tr("仍然打包"), "diagDumpContinue", "primary");
+        actions->addWidget(diagDumpCancel_);
+        actions->addWidget(diagDumpLogout_);
+        actions->addWidget(diagDumpContinue_);
+        layout->addLayout(actions);
+
+        connect(diagDumpCancel_, &QPushButton::clicked, this, &MainWindow::closeOverlay);
+        connect(diagDumpLogout_, &QPushButton::clicked, this, [this] {
+            closeOverlay();
+            performAccountLogout(false, [this] { pickAndExportDiagnostics(); });
+        });
+        connect(diagDumpContinue_, &QPushButton::clicked, this, [this] {
+            closeOverlay();
+            pickAndExportDiagnostics();
+        });
+    }
+}
+
+void MainWindow::restoreAccountSession() {
+    if (!accountSessionStore_ || !accountPage_) return;
+    const std::optional<AccountSessionData> loaded = accountSessionStore_->loadSession();
+    if (!loaded.has_value()) {
+        updateAccountRailBadge();
+        return;
+    }
+    accountClient_.setTokens({}, loaded->refreshToken);
+    accountPage_->setSignedInSession(*loaded, false);
+    updateAccountRailBadge();
+
+    QPointer<MainWindow> self(this);
+    accountClient_.refreshTokens([this, self](const AccountApiStatus &st) {
+        if (!self || !self->accountPage_) return;
+        if (st.ok && self->accountPage_->isSignedIn()) {
+            self->accountPage_->refreshSignedInDevices();
+        }
+    });
+}
+
+void MainWindow::updateAccountRailBadge() {
+    if (navigation_.size() <= kAccountPage) return;
+    NavButton *btn = navigation_[kAccountPage];
+    if (accountPage_ && accountPage_->isSignedIn() && accountPage_->currentSession().has_value()) {
+        const QString email = accountPage_->currentSession()->email;
+        const QString initial = AccountPage::displayNameFromEmail(email).trimmed().left(1).toUpper();
+        btn->setAvatarInitial(initial.isEmpty() ? QStringLiteral("A") : initial);
+        btn->setAccessibleName(tr("账号：已登录 %1").arg(email));
+    } else {
+        btn->setAvatarInitial({});
+        btn->setAccessibleName(tr("账号"));
+    }
+}
+
+void MainWindow::openAccountServerSettings() {
+    openAdvancedSection(AdvancedSection::Network);
+    if (accountServer_) {
+        accountServer_->setFocus(Qt::OtherFocusReason);
+        accountServer_->selectAll();
+    }
+}
+
+void MainWindow::openAccountChangePassword() {
+    if (!accountPage_ || !accountPage_->currentSession().has_value() || !accountChangePasswordDialog_) return;
+    accountChangePasswordDialog_->reset(*accountPage_->currentSession());
+    showSheet(accountChangePasswordSheet_);
+}
+
+void MainWindow::openAccountLogout() {
+    if (!accountPage_ || !accountPage_->isSignedIn() || !accountLogoutDialog_) return;
+    const bool showClearSecrets = (accountPage_->syncCoordinator() != nullptr) || options_.syncSecrets;
+    accountLogoutDialog_->reset(showClearSecrets);
+    showSheet(accountLogoutSheet_);
+    if (accountLogoutDialog_->cancelButton()) {
+        accountLogoutDialog_->cancelButton()->setFocus(Qt::OtherFocusReason);
+    }
+}
+
+void MainWindow::performAccountLogout(bool clearSyncedSecrets, std::function<void()> onLocalCleared) {
+    if (accountPage_) {
+        accountPage_->notifyLogoutCleanup(clearSyncedSecrets);
+    }
+    if (!accountClient_.accessToken().isEmpty() || !accountClient_.refreshToken().isEmpty()) {
+        accountClient_.logout([](const AccountApiStatus &) {});
+    }
+    accountClient_.clearTokens();
+    onAccountSessionCleared();
+    message(tr("已退出登录"));
+    if (onLocalCleared) onLocalCleared();
+}
+
+void MainWindow::onAccountSessionEstablished(const AccountSessionData &session, bool) {
+    if (accountPage_ && !accountPage_->isSignedIn()) {
+        accountPage_->setSignedInSession(session, true);
+    }
+    updateAccountRailBadge();
+    message(tr("已登录 %1").arg(session.email));
+}
+
+void MainWindow::onAccountSessionCleared() {
+    if (accountSessionStore_) accountSessionStore_->clearSession();
+    accountClient_.clearTokens();
+    if (accountPage_) accountPage_->clearSignedInSession();
+    updateAccountRailBadge();
+}
+
+void MainWindow::onAccountSyncOptionChanged(const QString &category, bool enabled) {
+    if (category == QLatin1String("auto")) {
+        options_.accountAutoSync = enabled;
+    } else if (category == QLatin1String("devices")) {
+        options_.syncDevices = enabled;
+    } else if (category == QLatin1String("basic")) {
+        options_.syncBasic = enabled;
+    } else if (category == QLatin1String("advanced")) {
+        options_.syncAdvanced = enabled;
+    } else if (category == QLatin1String("secrets")) {
+        options_.syncSecrets = enabled;
+    }
+    options_.save(settings_);
 }
 
 } // namespace ashdesk

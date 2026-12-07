@@ -1,4 +1,5 @@
 #include "account_client.h"
+#include "account_page.h"
 #include "account_session_store.h"
 #include "ashdesk_version.h"
 #include "audio_devices.h"
@@ -33,6 +34,9 @@
 #include <QComboBox>
 #include <QFileDialog>
 #include <QDateTime>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QGridLayout>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -157,6 +161,16 @@ struct MainWindowTestAccess {
     }
     static void setSaveDirPicker(MainWindow &w, std::function<QString(bool isVideo)> picker) {
         w.saveDirPicker_ = std::move(picker);
+    }
+    static void setDiagnosticsFilePicker(MainWindow &w, std::function<QString(const QString &)> picker) {
+        w.diagnosticsFilePicker_ = std::move(picker);
+    }
+    static void triggerExportDiagnostics(MainWindow &w) {
+        w.exportDiagnostics();
+    }
+    static AccountPage *accountPage(const MainWindow &w) { return w.accountPage_; }
+    static void setKeystoreFactory(std::function<std::unique_ptr<ISessionKeystore>()> factory) {
+        MainWindow::testKeystoreFactory_ = std::move(factory);
     }
 };
 } // namespace ashdesk
@@ -16216,6 +16230,545 @@ TEST(DesktopAccountClient, HandlesMetaLoginTokenRefreshReplayRateLimitRevocation
         EXPECT_EQ(invalidatedReason, QStringLiteral("device_revoked"));
         EXPECT_TRUE(client.accessToken().isEmpty());
         EXPECT_TRUE(client.refreshToken().isEmpty());
+    }
+}
+
+namespace {
+
+struct MockAccountHttpServer {
+    QTcpServer server;
+    bool wrongPasswordOnLogin = false;
+    bool wrongOldPassOnChange = false;
+    bool rejectRegister = false;
+    bool allowInvalidResetCode = false;
+    int preloginCalls = 0;
+    int registerCalls = 0;
+    int loginCalls = 0;
+    int changePasswordCalls = 0;
+    int resetCommitCalls = 0;
+    int removeDeviceCalls = 0;
+    QByteArray registeredKdfSalt = QByteArray(16, '\x33');
+    QByteArray registeredEnv;
+    uint32_t cfgKeyEpoch = 1;
+    QString email = QStringLiteral("alex@example.com");
+    QString accountId = QStringLiteral("acc-ui53-0001");
+
+    MockAccountHttpServer() {
+        EXPECT_TRUE(server.listen(QHostAddress::LocalHost, 0));
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [this] {
+            while (QTcpSocket *sock = server.nextPendingConnection()) {
+                auto buf = std::make_shared<QByteArray>();
+                QObject::connect(sock, &QTcpSocket::readyRead, sock, [this, sock, buf] {
+                    buf->append(sock->readAll());
+                    const qsizetype hdrEnd = buf->indexOf("\r\n\r\n");
+                    if (hdrEnd < 0) return;
+                    const QByteArray hdr = buf->left(hdrEnd);
+                    qsizetype contentLen = 0;
+                    for (const QByteArray &line : hdr.split('\n')) {
+                        if (line.toLower().startsWith("content-length:")) {
+                            contentLen = line.mid(15).trimmed().toInt();
+                        }
+                    }
+                    if (buf->size() < hdrEnd + 4 + contentLen) return;
+                    const QList<QByteArray> parts = hdr.split('\n').first().trimmed().split(' ');
+                    const QByteArray method = parts.value(0);
+                    const QByteArray path = parts.value(1);
+                    const QByteArray bodyBytes = buf->mid(hdrEnd + 4, contentLen);
+                    const QJsonObject reqObj = QJsonDocument::fromJson(bodyBytes).object();
+
+                    int code = 200;
+                    QByteArray json;
+                    if (method == "GET" && path == "/api/v1/account/meta") {
+                        json = R"({"service":"ashdesk","api_version":1,"terms_url":"https://acc.example/terms","privacy_url":"https://acc.example/privacy"})";
+                    } else if (method == "POST" && path == "/api/v1/account/send-code") {
+                        json = R"({"ok":true,"cooldown_sec":60,"ttl_sec":600})";
+                    } else if (method == "POST" && path == "/api/v1/account/register") {
+                        ++registerCalls;
+                        if (rejectRegister) {
+                            code = 409;
+                            json = R"({"error":"email_exists"})";
+                        } else {
+                            email = reqObj.value("email").toString(email);
+                            registeredEnv = QByteArray::fromBase64(reqObj.value("cfg_key_envelope").toString().toLatin1());
+                            const QJsonObject kdf = reqObj.value("kdf").toObject();
+                            const QByteArray salt = QByteArray::fromBase64(kdf.value("salt").toString().toLatin1());
+                            if (salt.size() == 16) registeredKdfSalt = salt;
+                            QJsonObject resp;
+                            resp.insert("account_id", accountId);
+                            resp.insert("email", email);
+                            resp.insert("cfg_key_epoch", static_cast<qint64>(cfgKeyEpoch));
+                            resp.insert("cfg_key_envelope", QString::fromLatin1(registeredEnv.toBase64()));
+                            resp.insert("access_token", "acc_tok_ui53");
+                            resp.insert("refresh_token", "ref_tok_ui53");
+                            resp.insert("session_id", "sess_ui53");
+                            json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
+                        }
+                    } else if (method == "POST" && path == "/api/v1/account/prelogin") {
+                        ++preloginCalls;
+                        QJsonObject resp;
+                        resp.insert("kdf_alg", "argon2id");
+                        resp.insert("kdf_salt", QString::fromLatin1(registeredKdfSalt.toBase64()));
+                        resp.insert("m", 16384);
+                        resp.insert("t", 2);
+                        resp.insert("p", 1);
+                        json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
+                    } else if (method == "POST" && path == "/api/v1/account/login") {
+                        ++loginCalls;
+                        if (wrongPasswordOnLogin) {
+                            code = 401;
+                            json = R"({"error":"invalid_credentials","remaining_attempts":4})";
+                        } else {
+                            QJsonObject resp;
+                            resp.insert("account_id", accountId);
+                            resp.insert("email", email);
+                            resp.insert("cfg_key_epoch", static_cast<qint64>(cfgKeyEpoch));
+                            resp.insert("cfg_key_envelope", QString::fromLatin1(registeredEnv.toBase64()));
+                            resp.insert("access_token", "acc_tok_login");
+                            resp.insert("refresh_token", "ref_tok_login");
+                            resp.insert("session_id", "sess_login");
+                            json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
+                        }
+                    } else if (method == "POST" && path == "/api/v1/account/token/refresh") {
+                        json = R"({"access_token":"acc_tok_refreshed","refresh_token":"ref_tok_refreshed"})";
+                    } else if (method == "POST" && path == "/api/v1/account/logout") {
+                        json = R"({"ok":true})";
+                    } else if (method == "POST" && path == "/api/v1/account/reset-password/verify") {
+                        if (allowInvalidResetCode && reqObj.value("code").toString() != "654321") {
+                            code = 401;
+                            json = R"({"error":"invalid_code","remaining_attempts":3})";
+                        } else {
+                            json = R"({"reset_ticket":"reset-ticket-1"})";
+                        }
+                    } else if (method == "POST" && path == "/api/v1/account/reset-password/commit") {
+                        ++resetCommitCalls;
+                        ++cfgKeyEpoch;
+                        registeredEnv = QByteArray::fromBase64(reqObj.value("cfg_key_envelope").toString().toLatin1());
+                        QJsonObject resp;
+                        resp.insert("account_id", accountId);
+                        resp.insert("email", email);
+                        resp.insert("cfg_key_epoch", static_cast<qint64>(cfgKeyEpoch));
+                        resp.insert("cfg_key_envelope", QString::fromLatin1(registeredEnv.toBase64()));
+                        resp.insert("access_token", "acc_tok_reset");
+                        resp.insert("refresh_token", "ref_tok_reset");
+                        resp.insert("session_id", "sess_reset");
+                        json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
+                    } else if (method == "POST" && path == "/api/v1/account/change-password") {
+                        ++changePasswordCalls;
+                        if (wrongOldPassOnChange) {
+                            code = 401;
+                            json = R"({"error":"current_password_wrong"})";
+                        } else {
+                            registeredEnv = QByteArray::fromBase64(reqObj.value("cfg_key_envelope_new").toString().toLatin1());
+                            QJsonObject resp;
+                            resp.insert("cfg_key_epoch", static_cast<qint64>(cfgKeyEpoch));
+                            json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
+                        }
+                    } else if (method == "GET" && path == "/api/v1/account/devices") {
+                        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+                        QJsonArray arr;
+                        arr.append(QJsonObject{
+                            {"device_id", "dev-self"},
+                            {"device_name", "ThisWorkstation"},
+                            {"device_code", "123456789"},
+                            {"platform", "windows"},
+                            {"last_seen_ms", now},
+                            {"is_current", true},
+                        });
+                        arr.append(QJsonObject{
+                            {"device_id", "dev-peer-2"},
+                            {"device_name", "OfficeMac"},
+                            {"device_code", ""},
+                            {"platform", "macos"},
+                            {"last_seen_ms", now - 26LL * 3600 * 1000},
+                            {"is_current", false},
+                        });
+                        json = QJsonDocument(QJsonObject{{"devices", arr}}).toJson(QJsonDocument::Compact);
+                    } else if (method == "DELETE" && path.startsWith("/api/v1/account/devices/")) {
+                        ++removeDeviceCalls;
+                        json = R"({"ok":true})";
+                    } else {
+                        code = 404;
+                        json = R"({"error":"not_found"})";
+                    }
+
+                    const QByteArray reply = "HTTP/1.1 " + QByteArray::number(code) + " OK\r\n" +
+                                             "Content-Type: application/json\r\nContent-Length: " +
+                                             QByteArray::number(json.size()) + "\r\nConnection: close\r\n\r\n" + json;
+                    sock->write(reply);
+                    sock->flush();
+                    sock->disconnectFromHost();
+                });
+                QObject::connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+            }
+        });
+    }
+
+    QString baseUrl() const {
+        return QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+    }
+};
+
+struct SharedMemoryKeystore final : public ashdesk::ISessionKeystore {
+    struct Backing {
+        bool available = true;
+        QByteArray blob;
+    };
+    explicit SharedMemoryKeystore(std::shared_ptr<Backing> b) : backing(std::move(b)) {}
+    bool isPersistentAvailable() const override { return backing->available; }
+    bool writeBlob(const QString &, const QByteArray &blob) override {
+        if (!backing->available) return false;
+        backing->blob = blob;
+        return true;
+    }
+    std::optional<QByteArray> readBlob(const QString &) override {
+        if (!backing->available || backing->blob.isEmpty()) return std::nullopt;
+        return backing->blob;
+    }
+    bool clearBlob(const QString &) override {
+        backing->blob.clear();
+        return true;
+    }
+    std::shared_ptr<Backing> backing;
+};
+
+struct ScopedKeystoreFactory {
+    explicit ScopedKeystoreFactory(std::shared_ptr<SharedMemoryKeystore::Backing> b) {
+        ashdesk::MainWindowTestAccess::setKeystoreFactory(
+            [b = std::move(b)]() { return std::make_unique<SharedMemoryKeystore>(b); });
+    }
+    ~ScopedKeystoreFactory() { ashdesk::MainWindowTestAccess::setKeystoreFactory({}); }
+};
+
+void typeOtpDigits(ashdesk::OtpSixInput *otp, const QString &digits) {
+    ASSERT_NE(otp, nullptr);
+    auto *first = otp->findChild<QLineEdit *>(QStringLiteral("otpDigit0"));
+    ASSERT_NE(first, nullptr);
+    first->setFocus(Qt::OtherFocusReason);
+    QTest::keyClicks(first, digits);
+}
+
+} // namespace
+
+TEST(DesktopAccountUi, RegisterRequiresAgreementCountsDownCodeAndSignsInInBothLanguages) {
+    MockAccountHttpServer mock;
+    const FakeCores cores;
+    const QString ini = cores.directory.filePath("desktop.ini");
+    {
+        QSettings initSettings(ini, QSettings::IniFormat);
+        initSettings.setValue("network/accountServer", mock.baseUrl());
+        initSettings.sync();
+    }
+
+    QSettings settings(ini, QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav4")->click();
+    ASSERT_EQ(control<QStackedWidget>(window, "pages")->currentIndex(), 4);
+
+    // Register mode requires agreement checked
+    control<QPushButton>(window, "accountTabRegister")->click();
+    auto *email = control<QLineEdit>(window, "accountEmail");
+    auto *pass = control<QLineEdit>(window, "accountPassword");
+    auto *sendCode = control<QPushButton>(window, "accountSendCode");
+    auto *agree = control<QCheckBox>(window, "accountAgreeTerms");
+    auto *submit = control<QPushButton>(window, "accountSubmit");
+    auto *regOtp = control<ashdesk::OtpSixInput>(window, "accountRegisterOtp");
+
+    email->setText(QStringLiteral("alex@example.com"));
+    pass->setText(QStringLiteral("StrongPass1!"));
+    typeOtpDigits(regOtp, QStringLiteral("123456"));
+    EXPECT_FALSE(submit->isEnabled());
+
+    sendCode->click();
+    ASSERT_TRUE(waitUntil([&] { return !sendCode->isEnabled() && sendCode->text().contains(QStringLiteral("60")); }));
+
+    agree->setChecked(true);
+    EXPECT_TRUE(submit->isEnabled());
+    submit->click();
+
+    auto *rootStack = control<QStackedWidget>(window, "accountRootStack");
+    ASSERT_TRUE(waitUntil([&] { return rootStack->currentIndex() == 1; }));
+    EXPECT_EQ(mock.registerCalls, 1);
+
+    auto *nav4 = control<ashdesk::NavButton>(window, "nav4");
+    EXPECT_EQ(nav4->avatarInitial(), QStringLiteral("A"));
+    EXPECT_TRUE(control<QCheckBox>(window, "accountSyncDevices")->isChecked());
+    EXPECT_TRUE(control<QCheckBox>(window, "accountSyncBasic")->isChecked());
+    EXPECT_TRUE(control<QCheckBox>(window, "accountSyncAdvanced")->isChecked());
+    EXPECT_FALSE(control<QCheckBox>(window, "accountSyncSecrets")->isChecked());
+
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "accountDevicesCount")->text().contains(u'2'); }));
+
+    // Narrow < 820px and 640x480 horizontal scroll check
+    window.resize(640, 480);
+    QTest::qWait(30);
+    auto *scroll = qobject_cast<QScrollArea *>(control<QStackedWidget>(window, "pages")->currentWidget());
+    ASSERT_NE(scroll, nullptr);
+    EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0);
+    window.close();
+
+    // English language check across logged-out (login, register, forgot) & logged-in & dialogs
+    const struct EnglishGuard {
+        EnglishGuard() { ashdesk::useLanguage(2); }
+        ~EnglishGuard() { ashdesk::useLanguage(1); }
+    } english;
+    QSettings enSettings(ini, QSettings::IniFormat);
+    ashdesk::MainWindow enWin(enSettings, cores.directory.path(), cores.directory.filePath("data_en"));
+    enWin.show();
+    control<QPushButton>(enWin, "nav4")->click();
+    expectNoChinese(screenTexts(enWin));
+    control<QPushButton>(enWin, "accountTabRegister")->click();
+    expectNoChinese(screenTexts(enWin));
+    control<QPushButton>(enWin, "accountForgotLink")->click();
+    expectNoChinese(screenTexts(enWin));
+    control<QPushButton>(enWin, "accountForgotBack")->click();
+
+    control<QLineEdit>(enWin, "accountEmail")->setText(QStringLiteral("alex@example.com"));
+    control<QLineEdit>(enWin, "accountPassword")->setText(QStringLiteral("StrongPass1!"));
+    typeOtpDigits(control<ashdesk::OtpSixInput>(enWin, "accountRegisterOtp"), QStringLiteral("123456"));
+    control<QCheckBox>(enWin, "accountAgreeTerms")->setChecked(true);
+    control<QPushButton>(enWin, "accountSubmit")->click();
+    auto *enRoot = control<QStackedWidget>(enWin, "accountRootStack");
+    ASSERT_TRUE(waitUntil([&] { return enRoot->currentIndex() == 1; }));
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(enWin, "accountDevicesCount")->text().contains(u'2'); }));
+    expectNoChinese(screenTexts(enWin));
+
+    control<QPushButton>(enWin, "accountChangePasswordBtn")->click();
+    QTest::qWait(20);
+    expectNoChinese(screenTexts(*control<QWidget>(enWin, "accountChangePasswordSheet")));
+    control<QPushButton>(enWin, "changePassCancel")->click();
+
+    control<QPushButton>(enWin, "accountLogoutBtn")->click();
+    QTest::qWait(20);
+    expectNoChinese(screenTexts(*control<QWidget>(enWin, "accountLogoutSheet")));
+    control<QPushButton>(enWin, "logoutCancel")->click();
+    enWin.close();
+}
+
+TEST(DesktopAccountUi, LoginErrorNetworkJumpForgotThreeStepsAndChangePasswordOldProof) {
+    MockAccountHttpServer mock;
+    // Pre-seed valid envelope on mock server using same kdf params prelogin returns (m=16384, t=2, p=1)
+    ashdesk::PreloginKdfParams seedKdf;
+    seedKdf.alg = ashdesk::KdfAlgorithm::Argon2id;
+    seedKdf.salt = mock.registeredKdfSalt;
+    seedKdf.memoryKib = 16384;
+    seedKdf.iterations = 2;
+    seedKdf.parallelism = 1;
+    const ashdesk::DerivedAccountKeys seedKeys = ashdesk::deriveAccountKeys("OldPass123", seedKdf);
+    ASSERT_TRUE(seedKeys.valid);
+    const QByteArray wrapKey(reinterpret_cast<const char *>(seedKeys.cfgWrapKey.data()),
+                             static_cast<qsizetype>(seedKeys.cfgWrapKey.size()));
+    const QByteArray kCfg = ashdesk::randomBytes(32);
+    mock.registeredEnv = ashdesk::aeadSeal(wrapKey, kCfg, ashdesk::buildCfgKeyAad(mock.accountId, 1), seedKdf);
+
+    const FakeCores cores;
+    const QString ini = cores.directory.filePath("desktop.ini");
+    {
+        QSettings initSettings(ini, QSettings::IniFormat);
+        initSettings.setValue("network/accountServer", mock.baseUrl());
+        initSettings.sync();
+    }
+
+    QSettings settings(ini, QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav4")->click();
+
+    // 1. Wrong password shows error & marks password field invalid (Login does not show/require registration agreement)
+    EXPECT_TRUE(control<QWidget>(window, "accountAgreeRow")->isHidden());
+    mock.wrongPasswordOnLogin = true;
+    control<QLineEdit>(window, "accountEmail")->setText(QStringLiteral("alex@example.com"));
+    control<QLineEdit>(window, "accountPassword")->setText(QStringLiteral("WrongPass1"));
+    control<QPushButton>(window, "accountSubmit")->click();
+    auto *errBanner = control<QFrame>(window, "accountAuthErrorBanner");
+    ASSERT_TRUE(waitUntil([&] { return !errBanner->isHidden(); }));
+    EXPECT_TRUE(control<QLabel>(window, "accountAuthErrorLabel")->text().contains(QStringLiteral("邮箱或密码不对")));
+    EXPECT_TRUE(control<QLineEdit>(window, "accountPassword")->property("invalid").toBool());
+
+    // 2. Unreachable port shows "去设置" jump targeting accountServer
+    mock.wrongPasswordOnLogin = false;
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav0")->click();
+    control<QLineEdit>(window, "accountServer")->setText(QStringLiteral("http://127.0.0.1:1"));
+    control<QPushButton>(window, "nav4")->click();
+    control<QPushButton>(window, "accountSubmit")->click();
+    auto *goSettings = control<QPushButton>(window, "accountErrorSettingsBtn");
+    ASSERT_TRUE(waitUntil([&] { return !errBanner->isHidden() && !goSettings->isHidden(); }));
+    goSettings->click();
+    QTest::qWait(20);
+    EXPECT_EQ(control<QStackedWidget>(window, "pages")->currentIndex(), 3);
+    EXPECT_EQ(window.focusWidget(), control<QLineEdit>(window, "accountServer"));
+
+    // Restore working server and complete 3-step forgot-password wizard
+    control<QLineEdit>(window, "accountServer")->setText(mock.baseUrl());
+    control<QPushButton>(window, "nav4")->click();
+    control<QPushButton>(window, "accountForgotLink")->click();
+    control<QLineEdit>(window, "accountForgotEmail")->setText(QStringLiteral("alex@example.com"));
+    control<QPushButton>(window, "accountForgotSendCode")->click();
+    auto *fSteps = control<QStackedWidget>(window, "accountForgotStepStack");
+    ASSERT_TRUE(waitUntil([&] { return fSteps->currentIndex() == 1; }));
+    typeOtpDigits(control<ashdesk::OtpSixInput>(window, "accountForgotOtp"), QStringLiteral("654321"));
+    control<QPushButton>(window, "accountForgotVerify")->click();
+    ASSERT_TRUE(waitUntil([&] { return fSteps->currentIndex() == 2; }));
+    EXPECT_FALSE(control<QFrame>(window, "accountResetWarnBanner")->isHidden());
+
+    control<QLineEdit>(window, "accountForgotNewPassword")->setText(QStringLiteral("NewResetPass1"));
+    control<QLineEdit>(window, "accountForgotConfirmPassword")->setText(QStringLiteral("NewResetPass1"));
+    control<QPushButton>(window, "accountForgotCommit")->click();
+    auto *rootStack = control<QStackedWidget>(window, "accountRootStack");
+    ASSERT_TRUE(waitUntil([&] { return rootStack->currentIndex() == 1; }));
+    EXPECT_EQ(mock.resetCommitCalls, 1);
+
+    // 3. Change password: confirm mismatch -> server 401 current_password_wrong -> valid change
+    control<QPushButton>(window, "accountChangePasswordBtn")->click();
+    QTest::qWait(20);
+    auto *cpSheet = control<QWidget>(window, "accountChangePasswordSheet");
+    ASSERT_FALSE(cpSheet->isHidden());
+    auto *cpCur = control<QLineEdit>(window, "changePassCurrent");
+    auto *cpNew = control<QLineEdit>(window, "changePassNew");
+    auto *cpConf = control<QLineEdit>(window, "changePassConfirm");
+    auto *cpErr = control<QLabel>(window, "changePassError");
+    auto *cpSubmit = control<QPushButton>(window, "changePassSubmit");
+
+    cpCur->setText(QStringLiteral("NewResetPass1"));
+    cpNew->setText(QStringLiteral("FinalPass1"));
+    cpConf->setText(QStringLiteral("Mismatch1"));
+    cpSubmit->click();
+    EXPECT_EQ(cpErr->text(), QStringLiteral("两次输入的新密码不一致"));
+
+    mock.wrongOldPassOnChange = true;
+    cpConf->setText(QStringLiteral("FinalPass1"));
+    cpSubmit->click();
+    ASSERT_TRUE(waitUntil([&] { return !cpErr->isHidden() && cpErr->text() == QStringLiteral("当前密码不对"); }));
+
+    mock.wrongOldPassOnChange = false;
+    cpSubmit->click();
+    ASSERT_TRUE(waitUntil([&] { return cpSheet->isHidden(); }));
+    EXPECT_GE(mock.changePasswordCalls, 2);
+    window.close();
+}
+
+TEST(DesktopAccountUi, KeepSignedInPersistsCfgWrapKeyAndDisablesWhenKeystoreUnavailable) {
+    MockAccountHttpServer mock;
+    const FakeCores cores;
+    const QString ini = cores.directory.filePath("desktop.ini");
+    {
+        QSettings initSettings(ini, QSettings::IniFormat);
+        initSettings.setValue("network/accountServer", mock.baseUrl());
+        initSettings.sync();
+    }
+
+    auto backing = std::make_shared<SharedMemoryKeystore::Backing>();
+    backing->available = true;
+    const ScopedKeystoreFactory ksGuard(backing);
+
+    QByteArray savedWrapKey;
+    QByteArray savedEnvelope;
+    {
+        QSettings s1(ini, QSettings::IniFormat);
+        ashdesk::MainWindow w1(s1, cores.directory.path(), cores.directory.filePath("data"));
+        w1.show();
+        control<QPushButton>(w1, "nav4")->click();
+        control<QPushButton>(w1, "accountTabRegister")->click();
+        control<QLineEdit>(w1, "accountEmail")->setText(QStringLiteral("alex@example.com"));
+        control<QLineEdit>(w1, "accountPassword")->setText(QStringLiteral("KeepSign1!"));
+        typeOtpDigits(control<ashdesk::OtpSixInput>(w1, "accountRegisterOtp"), QStringLiteral("123456"));
+        auto *keep = control<QCheckBox>(w1, "accountKeepSignedIn");
+        EXPECT_TRUE(keep->isEnabled());
+        keep->setChecked(true);
+        control<QCheckBox>(w1, "accountAgreeTerms")->setChecked(true);
+        control<QPushButton>(w1, "accountSubmit")->click();
+
+        auto *rootStack = control<QStackedWidget>(w1, "accountRootStack");
+        ASSERT_TRUE(waitUntil([&] { return rootStack->currentIndex() == 1; }));
+        auto *ap = ashdesk::MainWindowTestAccess::accountPage(w1);
+        ASSERT_NE(ap, nullptr);
+        ASSERT_TRUE(ap->currentSession().has_value());
+        savedWrapKey = ap->currentSession()->cfgWrapKey;
+        savedEnvelope = ap->currentSession()->cfgKeyEnvelope;
+        EXPECT_EQ(savedWrapKey.size(), 32);
+        EXPECT_FALSE(backing->blob.isEmpty());
+        w1.close();
+    }
+
+    // Reopen MainWindow -> restores signed-in session + cfgWrapKey/cfgKeyEnvelope automatically
+    {
+        QSettings s2(ini, QSettings::IniFormat);
+        ashdesk::MainWindow w2(s2, cores.directory.path(), cores.directory.filePath("data"));
+        w2.show();
+        auto *rootStack = control<QStackedWidget>(w2, "accountRootStack");
+        EXPECT_EQ(rootStack->currentIndex(), 1);
+        auto *ap = ashdesk::MainWindowTestAccess::accountPage(w2);
+        ASSERT_NE(ap, nullptr);
+        ASSERT_TRUE(ap->currentSession().has_value());
+        EXPECT_EQ(ap->currentSession()->cfgWrapKey, savedWrapKey);
+        EXPECT_EQ(ap->currentSession()->cfgKeyEnvelope, savedEnvelope);
+
+        // P-UI53-4=A crash dump prompt on exportDiagnostics while signed in
+        const QDir dataDir(cores.directory.filePath("data"));
+        ASSERT_TRUE(dataDir.mkpath(QStringLiteral(".")));
+        {
+            QFile dmp(dataDir.filePath(QStringLiteral("ashdesk-crash-20261208.dmp")));
+            ASSERT_TRUE(dmp.open(QIODevice::WriteOnly));
+            dmp.write("MINIDUMP");
+        }
+        const QString zipOut = cores.directory.filePath(QStringLiteral("diag-ui53.zip"));
+        ashdesk::MainWindowTestAccess::setDiagnosticsFilePicker(w2, [zipOut](const QString &) { return zipOut; });
+        ashdesk::MainWindowTestAccess::triggerExportDiagnostics(w2);
+        auto *dumpSheet = control<QWidget>(w2, "diagnosticsDumpSheet");
+        EXPECT_FALSE(dumpSheet->isHidden());
+        control<QPushButton>(w2, "diagDumpContinue")->click();
+        EXPECT_TRUE(dumpSheet->isHidden());
+        ASSERT_TRUE(QFileInfo::exists(zipOut));
+        QProcess unzip;
+        unzip.start(ashdesk::zipTool(), {QStringLiteral("-tf"), zipOut});
+        ASSERT_TRUE(unzip.waitForFinished(10000));
+        ASSERT_EQ(unzip.exitStatus(), QProcess::NormalExit);
+        ASSERT_EQ(unzip.exitCode(), 0);
+        const QString listing = QString::fromUtf8(unzip.readAllStandardOutput());
+        EXPECT_FALSE(listing.contains(QStringLiteral("account_session.dpapi")));
+        EXPECT_FALSE(listing.contains(QStringLiteral("account_device_id")));
+
+        // Sign out invokes ISyncCoordinator::onLogoutCleanup and wipes persisted session blob
+        struct SpySyncCoordinator final : public ashdesk::ISyncCoordinator {
+            void onSyncNowRequested() override {}
+            void onSyncToggleChanged(const QString &, bool) override {}
+            void onRemoteDeviceRemoved(const QString &) override {}
+            void onLogoutCleanup(bool clearSyncedSecrets) override {
+                cleanupCalled = true;
+                clearedSecrets = clearSyncedSecrets;
+            }
+            bool cleanupCalled = false;
+            bool clearedSecrets = false;
+        } spyCoordinator;
+        ap->setSyncCoordinator(&spyCoordinator);
+        control<QPushButton>(w2, "nav4")->click();
+        control<QPushButton>(w2, "accountLogoutBtn")->click();
+        QTest::qWait(20);
+        auto *clearSecrets = control<QCheckBox>(w2, "logoutClearSecrets");
+        EXPECT_FALSE(clearSecrets->isHidden());
+        clearSecrets->setChecked(true);
+        control<QPushButton>(w2, "logoutConfirm")->click();
+        ASSERT_TRUE(waitUntil([&] { return rootStack->currentIndex() == 0; }));
+        EXPECT_TRUE(spyCoordinator.cleanupCalled);
+        EXPECT_TRUE(spyCoordinator.clearedSecrets);
+        EXPECT_TRUE(backing->blob.isEmpty());
+        ap->setSyncCoordinator(nullptr);
+        w2.close();
+    }
+
+    // Unavailable keystore disables KeepSignedIn checkbox + shows notice
+    backing->available = false;
+    {
+        QSettings s3(ini, QSettings::IniFormat);
+        ashdesk::MainWindow w3(s3, cores.directory.path(), cores.directory.filePath("data"));
+        w3.show();
+        control<QPushButton>(w3, "nav4")->click();
+        auto *keep = control<QCheckBox>(w3, "accountKeepSignedIn");
+        EXPECT_FALSE(keep->isEnabled());
+        EXPECT_FALSE(keep->isChecked());
+        EXPECT_FALSE(control<QLabel>(w3, "accountKeystoreNotice")->isHidden());
+        w3.close();
     }
 }
 

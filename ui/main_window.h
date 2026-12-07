@@ -1,5 +1,8 @@
 #pragma once
 
+#include "account_client.h"
+#include "account_page.h"
+#include "account_session_store.h"
 #include "audio_devices.h"
 #include "config_import_dialog.h"
 #include "connection_history.h"
@@ -25,6 +28,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <functional>
+#include <memory>
 #include <optional>
 
 class QAbstractButton;
@@ -467,11 +471,43 @@ private:
     void updateRouteLockState();
     void refreshProxySecretStatus();
     void commitProxyPassword(const QString &secret);
+    void buildAccountSheets();
+    void restoreAccountSession();
+    void updateAccountRailBadge();
+    void openAccountServerSettings();
+    void openAccountChangePassword();
+    void openAccountLogout();
+    void performAccountLogout(bool clearSyncedSecrets, std::function<void()> onLocalCleared = {});
+    void onAccountSessionEstablished(const AccountSessionData &session, bool keepSignedIn);
+    void onAccountSessionCleared();
+    void onAccountSyncOptionChanged(const QString &category, bool enabled);
+    void pickAndExportDiagnostics();
 
     QSettings &settings_;
     DesktopOptions options_;
     QString coreDirectory_;
     QString dataDirectory_;
+    QString committedAccountServer_;
+    std::unique_ptr<AccountSessionStore> accountSessionStore_;
+    AccountClient accountClient_;
+    AccountPage *accountPage_ = nullptr;
+    GlassPanel *accountChangePasswordSheet_ = nullptr;
+    AccountChangePasswordDialog *accountChangePasswordDialog_ = nullptr;
+    GlassPanel *accountLogoutSheet_ = nullptr;
+    AccountLogoutDialog *accountLogoutDialog_ = nullptr;
+    GlassPanel *accountServerChangeSheet_ = nullptr;
+    QLabel *accountServerChangeBody_ = nullptr;
+    QPushButton *accountServerChangeCancel_ = nullptr;
+    QPushButton *accountServerChangeConfirm_ = nullptr;
+    QString pendingAccountServer_;
+    GlassPanel *diagnosticsDumpSheet_ = nullptr;
+    QPushButton *diagDumpCancel_ = nullptr;
+    QPushButton *diagDumpLogout_ = nullptr;
+    QPushButton *diagDumpContinue_ = nullptr;
+    std::function<QString(const QString &suggestedName)> diagnosticsFilePicker_;
+#ifdef ASHDESK_BUILD_TESTS
+    inline static std::function<std::unique_ptr<ISessionKeystore>()> testKeystoreFactory_{};
+#endif
     QString pendingAddress_;
     // 这次是按号码连的：号码（9 位数字）；按地址连时为空
     QString pendingNumber_;

@@ -88,6 +88,8 @@ public:
     void setColors(const Colors &colors);
     void setCompact(bool compact);
     bool isCompact() const { return compact_; }
+    void setAvatarInitial(const QString &initial);
+    QString avatarInitial() const { return avatarInitial_; }
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
 
@@ -98,6 +100,7 @@ private:
     QFont labelFont() const;
 
     QString symbol_;
+    QString avatarInitial_;
     Shape shape_;
     bool compact_ = false;
     Colors colors_;
