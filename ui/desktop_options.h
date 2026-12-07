@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QDate>
 #include <QList>
 #include <QSet>
 #include <QSettings>
@@ -115,6 +116,21 @@ constexpr qsizetype kMaxWhitelistRuleLength = 47;
 QString normalizeWhitelistRule(const QString &text);
 // 校验一条访问白名单规则（IPv4/IPv6 单地址或 CIDR、含 * 的 9 位设备代码）；合规返回空串，否则返回设计稿定稿的三句错误提示之一
 QString whitelistSourceError(const QString &text);
+
+// 信任设备期限与展示（D7-01：默认 90 天，剩余 <= 7 天警告，上限 64 台长期设备）
+constexpr int kMaxTrustedDevices = 64;
+constexpr int kDefaultTrustDays = 90;
+constexpr int kTrustExpiringSoonDays = 7;
+
+struct TrustDisplay {
+    QString text;
+    QString level; // "", "warn", "err"
+    bool operator==(const TrustDisplay &other) const { return text == other.text && level == other.level; }
+    bool operator!=(const TrustDisplay &other) const { return !(*this == other); }
+};
+
+TrustDisplay formatTrustState(bool temp, qint64 expiresUnix, qint64 nowUnix);
+QString formatTrustPreview(int days, const QDate &today = QDate::currentDate());
 
 // 主机启动参数还要知道的两件事：数据目录里有没有存过共享密钥、号码存在哪个文件
 struct HostStore {

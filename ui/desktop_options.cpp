@@ -1,6 +1,7 @@
 #include "desktop_options.h"
 
 #include <QCoreApplication>
+#include <QDate>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -615,6 +616,33 @@ QString whitelistSourceError(const QString &text) {
         if (digits >= kNumberDigits || firstNonSpace == u'0') return errSyntax;
     }
     return {};
+}
+
+TrustDisplay formatTrustState(bool temp, qint64 expiresUnix, qint64 nowUnix) {
+    if (temp) {
+        return {QCoreApplication::translate("ashdesk", "只配这一次 · 连一次或 10 分钟内没连就失效"), {}};
+    }
+    if (expiresUnix <= 0) {
+        return {QCoreApplication::translate("ashdesk", "永不过期"), {}};
+    }
+    const qint64 remaining = expiresUnix - nowUnix;
+    if (remaining <= 0) {
+        return {QCoreApplication::translate("ashdesk", "信任已到期，再连要输密码"), QStringLiteral("err")};
+    }
+    constexpr qint64 kSecondsPerDay = 86400;
+    const qint64 daysLeft = (remaining + kSecondsPerDay - 1) / kSecondsPerDay;
+    if (daysLeft <= kTrustExpiringSoonDays) {
+        return {QCoreApplication::translate("ashdesk", "%n 天后到期", nullptr, int(daysLeft)), QStringLiteral("warn")};
+    }
+    const QString date = QDateTime::fromSecsSinceEpoch(expiresUnix).date().toString(Qt::ISODate);
+    return {QCoreApplication::translate("ashdesk", "信任到 %1").arg(date), {}};
+}
+
+QString formatTrustPreview(int days, const QDate &today) {
+    if (days <= 0) {
+        return QCoreApplication::translate("ashdesk", "一直信任，直到你撤销配对");
+    }
+    return QCoreApplication::translate("ashdesk", "从今天算起，到 %1").arg(today.addDays(days).toString(Qt::ISODate));
 }
 
 QStringList hostArguments(const DesktopOptions &options, Pairing pairing, const HostStore &store) {

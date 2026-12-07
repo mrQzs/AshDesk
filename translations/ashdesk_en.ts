@@ -307,6 +307,37 @@
         <source>写成 IP、网段（如 192.168.1.0/24）或设备代码（可以用 *）</source>
         <translation>Enter an IP, CIDR (like 192.168.1.0/24), or device code (* allowed)</translation>
     </message>
+    <message>
+        <source>只配这一次 · 连一次或 10 分钟内没连就失效</source>
+        <translation>One time only · expires after 1 session or 10 min unused</translation>
+    </message>
+    <message>
+        <source>永不过期</source>
+        <translation>Never expires</translation>
+    </message>
+    <message>
+        <source>信任已到期，再连要输密码</source>
+        <translation>Trust expired · password required next time</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n 天后到期</source>
+        <translation>
+            <numerusform>Expires in %n day</numerusform>
+            <numerusform>Expires in %n days</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>信任到 %1</source>
+        <translation>Trusted until %1</translation>
+    </message>
+    <message>
+        <source>一直信任，直到你撤销配对</source>
+        <translation>Trusted until you revoke pairing</translation>
+    </message>
+    <message>
+        <source>从今天算起，到 %1</source>
+        <translation>From today until %1</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::CodeInput</name>
@@ -1880,6 +1911,70 @@
     <message>
         <source>访问白名单没能保存</source>
         <translation>Couldn&apos;t save the access whitelist</translation>
+    </message>
+    <message>
+        <source>信任期限…</source>
+        <translation>Trust period…</translation>
+    </message>
+    <message>
+        <source>修改 %1 的信任期限</source>
+        <translation>Change trust period for %1</translation>
+    </message>
+    <message>
+        <source>「%1」的信任期限</source>
+        <translation>Trust period for &quot;%1&quot;</translation>
+    </message>
+    <message>
+        <source>现在：%1</source>
+        <translation>Now: %1</translation>
+    </message>
+    <message>
+        <source>信任多久</source>
+        <translation>Trust duration</translation>
+    </message>
+    <message>
+        <source>30 天</source>
+        <translation>30 days</translation>
+    </message>
+    <message>
+        <source>90 天</source>
+        <translation>90 days</translation>
+    </message>
+    <message>
+        <source>1 年</source>
+        <translation>1 year</translation>
+    </message>
+    <message>
+        <source>永不过期</source>
+        <translation>Never expires</translation>
+    </message>
+    <message>
+        <source>跳过二次验证</source>
+        <translation>Skip two-step verification</translation>
+    </message>
+    <message>
+        <source>这台设备连进来不用输动态码</source>
+        <translation>This device won&apos;t need a verification code</translation>
+    </message>
+    <message>
+        <source>已更新 %1 的信任设置</source>
+        <translation>Updated trust settings for %1</translation>
+    </message>
+    <message>
+        <source>信任设置保存失败</source>
+        <translation>Couldn&apos;t save trust settings</translation>
+    </message>
+    <message>
+        <source>已信任的设备满了</source>
+        <translation>Trusted devices limit reached</translation>
+    </message>
+    <message>
+        <source>最多 %1 台。先在「已配对」里撤销不用的设备，再来配对。</source>
+        <translation>Up to %1 devices. Revoke an unused device under Paired first, then pair again.</translation>
+    </message>
+    <message>
+        <source>去已配对</source>
+        <translation>Go to Paired</translation>
     </message>
 </context>
 <context>

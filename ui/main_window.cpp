@@ -471,6 +471,9 @@ QLabel#emptyState { padding: 48px 0; }
 QLabel#hostName { font-size: 18px; font-weight: 600; }
 QLabel#tag, QLabel#pairingTitle { font-size: 12px; color: @muted; background: @hover; border-radius: 6px; padding: 2px 8px; }
 QLabel#hostStatus, QLabel#pairedName, QLabel#netdiagVerdict { font-weight: 600; }
+QLabel[role=trustState] { font-size: 12px; color: @muted; }
+QLabel[role=trustState][level=warn] { color: @warnText; font-weight: 500; }
+QLabel[role=trustState][level=err] { color: @dangerText; font-weight: 500; }
 QLabel#pairingCode { font-size: 30px; font-weight: 600; }
 QFrame#pairedRow { border: 0; border-bottom: 1px solid @line; }
 QFrame[role=content] { background: @content; border: 1px solid @line; border-radius: 16px; }
@@ -722,6 +725,10 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     connect(&host_, &CoreProcess::finished, this, &MainWindow::hostFinished);
     pairingTimer_.setInterval(1000);
     connect(&pairingTimer_, &QTimer::timeout, this, &MainWindow::showPairingTime);
+    constexpr int kTrustRefreshMs = 3600 * 1000;
+    pairedTrustTimer_.setInterval(kTrustRefreshMs);
+    connect(&pairedTrustTimer_, &QTimer::timeout, this, &MainWindow::refreshPairedTrustStates);
+    pairedTrustTimer_.start();
     // 没装服务时每次只是一次打开失败
     constexpr int kServiceRetryMs = 2000;
     // 设置里没写服务名时看环境变量 ASHDESK_SERVICE_NAME：界面测试靠它把所有窗口指到一个不存在的服务上。
@@ -2565,6 +2572,7 @@ void MainWindow::applyTheme() {
     passwordNoteIcon_->setIcon(warnIcon_);
     importWarnIcon_->setIcon(warnIcon_);
     whitelistEmptyIcon_->setIcon(warnIcon_);
+    trustedFullIcon_->setIcon(warnIcon_);
     serviceInstallInfoIcon_->setIcon(infoIcon_);
     serviceNoteIcon_->setIcon(serviceNote_->property("tone").toString() == QLatin1String("err") ? alertIcon_ : infoIcon_);
     failureIcon_->setIcon(failureBadge_->property("tone").toString() == QLatin1String("warn") ? warnIcon_ : errorIcon_);
@@ -2598,7 +2606,10 @@ void MainWindow::showPage(int index) {
     if (index == kHomePage) {
         probeRecent();
     }
-    if (index == kDevicesPage && !pairedSection_->isHidden()) refreshPaired();
+    if (index == kDevicesPage && !pairedSection_->isHidden()) {
+        refreshPairedTrustStates();
+        refreshPaired();
+    }
     if (index == kAdvancedSettingsPage && isSecuritySectionVisible()) {
         queryHostWhitelist();
     }
@@ -3568,6 +3579,91 @@ void MainWindow::buildSecuritySheets() {
         connect(cancelServiceSwitch_, &QPushButton::clicked, this, &MainWindow::closeOverlay);
         connect(confirmBtn, &QPushButton::clicked, this, &MainWindow::performServiceInstall);
     }
+
+    // 10. 信任期限管理弹窗（DS-14）
+    trustPeriodSheet_ = addSheet(modalOverlay_, "trustPeriodDialog");
+    allSheets_.append(trustPeriodSheet_);
+    {
+        auto *layout = static_cast<QVBoxLayout *>(trustPeriodSheet_->layout());
+        trustPeriodTitle_ = label({}, "sheetTitle");
+        layout->addWidget(trustPeriodTitle_);
+        trustPeriodCurrent_ = label({}, "trustPeriodCurrent");
+        trustPeriodCurrent_->setProperty("role", "subtitle");
+        layout->addWidget(trustPeriodCurrent_);
+
+        trustPeriodCombo_ = new QComboBox;
+        trustPeriodCombo_->setObjectName("trustPeriodCombo");
+        trustPeriodCombo_->addItem(tr("30 天"), 30);
+        trustPeriodCombo_->addItem(tr("90 天"), 90);
+        trustPeriodCombo_->addItem(tr("1 年"), 365);
+        trustPeriodCombo_->addItem(tr("永不过期"), 0);
+        trustPeriodPreview_ = label({}, "trustPeriodPreview");
+        trustPeriodPreview_->setProperty("role", "subtitle");
+        settingsSubRow(layout, tr("信任多久"), trustPeriodPreview_, trustPeriodCombo_);
+
+        auto *skipSub = label(tr("这台设备连进来不用输动态码"));
+        skipSub->setProperty("role", "subtitle");
+        skipTotpSwitch_ = toggleSwitch("skipTotpSwitch", {}, false);
+        skipTotpSwitch_->setAccessibleName(tr("跳过二次验证"));
+        skipTotpSwitch_->setAccessibleDescription(skipSub->text());
+        settingsSubRow(layout, tr("跳过二次验证"), skipSub, skipTotpSwitch_);
+
+        auto *actions = new QHBoxLayout;
+        actions->setSpacing(8);
+        actions->addStretch();
+        cancelTrustPeriod_ = button(tr("取消"), "cancelTrustPeriod");
+        saveTrustPeriod_ = button(tr("保存"), "saveTrustPeriod", "primary");
+        actions->addWidget(cancelTrustPeriod_);
+        actions->addWidget(saveTrustPeriod_);
+        layout->addLayout(actions);
+
+        connect(trustPeriodCombo_, &QComboBox::currentIndexChanged, this, [this] {
+            trustPeriodPreview_->setText(formatTrustPreview(trustPeriodCombo_->currentData().toInt()));
+        });
+        connect(cancelTrustPeriod_, &QPushButton::clicked, this, &MainWindow::closeOverlay);
+        connect(saveTrustPeriod_, &QPushButton::clicked, this, [this] {
+            const int days = trustPeriodCombo_->currentData().toInt();
+            const QString period = days <= 0 ? QStringLiteral("never") : QString::number(days);
+            const QString skip = skipTotpSwitch_->isChecked() ? QStringLiteral("1") : QStringLiteral("0");
+            const QString id = trustDialogDeviceId_;
+            const QString name = trustDialogDeviceName_;
+            closeOverlay();
+            changePaired({QStringLiteral("device-trust"), id, period, skip},
+                         tr("已更新 %1 的信任设置").arg(name), tr("信任设置保存失败"));
+        });
+    }
+
+    // 11. 长期信任设备已满 64 台提示（PairingStates.dc.html）
+    trustedFullSheet_ = addSheet(modalOverlay_, "trustedFullDialog");
+    allSheets_.append(trustedFullSheet_);
+    {
+        auto *layout = static_cast<QVBoxLayout *>(trustedFullSheet_->layout());
+        const SheetHead head = addSheetHead(trustedFullSheet_);
+        head.badge->setProperty("tone", "warn");
+        trustedFullIcon_ = head.icon;
+        head.title->setText(tr("已信任的设备满了"));
+        head.detail->hide();
+        auto *body = label(tr("最多 %1 台。先在「已配对」里撤销不用的设备，再来配对。").arg(kMaxTrustedDevices), "sheetBody");
+        layout->addWidget(body);
+        auto *actions = new QHBoxLayout;
+        actions->setSpacing(8);
+        actions->addStretch();
+        cancelTrustedFull_ = button(tr("取消"), "cancelTrustedFull");
+        goToPairedFromFull_ = button(tr("去已配对"), "goToPairedFromFull", "primary");
+        actions->addWidget(cancelTrustedFull_);
+        actions->addWidget(goToPairedFromFull_);
+        layout->addLayout(actions);
+        trustedFullSheet_->setAccessibleName(head.title->text());
+        trustedFullSheet_->setAccessibleDescription(body->text());
+        connect(cancelTrustedFull_, &QPushButton::clicked, this, &MainWindow::closeOverlay);
+        connect(goToPairedFromFull_, &QPushButton::clicked, this, [this] {
+            closeOverlay();
+            showPage(kDevicesPage);
+            if (auto *scroll = qobject_cast<QScrollArea *>(pages_->currentWidget())) {
+                scroll->ensureWidgetVisible(pairedSection_);
+            }
+        });
+    }
 }
 
 void MainWindow::openFixedPasswordSheet() {
@@ -3707,6 +3803,10 @@ void MainWindow::showLocal() {
 
 void MainWindow::startHost(Pairing pairing) {
     if (!authenticationReady() || !totpReady()) return;
+    if (pairing == Pairing::Device && permanentPairedCount_ >= kMaxTrustedDevices) {
+        openTrustedFullDialog();
+        return;
+    }
     if (host_.busy()) {
         // 配对窗口是主机的启动参数：先停，hostFinished 里再带着它启动
         if (hostPhase_ == "stream" &&
@@ -3866,7 +3966,7 @@ void MainWindow::hostMessage(const CoreMessage &message) {
     } else if (message.topic == "devices") {
         paired_->parentWidget()->setEnabled(true);
         showPaired(std::exchange(pairedListing_, {}));
-    } else if (message.topic == "revoked" || message.topic == "device-perm") {
+    } else if (message.topic == "revoked" || message.topic == "device-perm" || message.topic == "device-trust") {
         pairedChanged(message);
     } else if (message.topic == "totp-reset") {
         if (message.value("ok") == "0") {
@@ -4213,8 +4313,14 @@ bool MainWindow::runServiceElevated(const ElevatedCommand &command, bool install
     return runElevated(command, this, [this, installing](int code) { serviceChanged(installing, code); });
 }
 
-// "pair code=… ttl=… temp=…" 把码亮出来并开始倒计时；"pair done" / "pair closed" 没有 code，收起
+// "pair code=… ttl=… temp=…" 把码亮出来并开始倒计时；"pair full=1 max=64" 满额提醒；"pair done" / "pair closed" 没有 code，收起
 void MainWindow::showPairing(const CoreMessage &pairing) {
+    if (pairing.value("full") == "1") {
+        pairing_->hide();
+        pairingTimer_.stop();
+        openTrustedFullDialog();
+        return;
+    }
     QString code = pairing.value("code");
     pairing_->setVisible(!code.isEmpty());
     if (code.isEmpty()) {
@@ -4773,34 +4879,94 @@ void MainWindow::showPaired(const QList<CoreMessage> &devices) {
         delete item->widget();
         delete item;
     }
-    for (const CoreMessage &device : devices) paired_->addWidget(pairedRow(device));
+    int permanentCount = 0;
+    for (const CoreMessage &device : devices) {
+        if (device.value("temp") != "1") ++permanentCount;
+        paired_->addWidget(pairedRow(device));
+    }
+    permanentPairedCount_ = permanentCount;
     if (devices.isEmpty()) paired_->addWidget(label(tr("尚无已配对设备"), "muted"));
 }
 
-// 一台已配对设备：名称、配对日期、吊销，下面一排七项权限的勾选；勾选一动就按整排的状态改设备表
+void MainWindow::refreshPairedTrustStates() {
+    if (!paired_ || !pairedSection_ || !pairedSection_->isVisible()) return;
+    const qint64 nowUnix = QDateTime::currentSecsSinceEpoch();
+    for (int i = 0; i < paired_->count(); ++i) {
+        QWidget *widget = paired_->itemAt(i)->widget();
+        if (!widget || widget->objectName() != QLatin1String("pairedRow")) continue;
+        const QString id = widget->property("deviceId").toString();
+        const bool isTemp = widget->property("tempDevice").toBool();
+        const qint64 expiresUnix = widget->property("expiresUnix").toLongLong();
+        if (auto *trustLabel = widget->findChild<QLabel *>(QStringLiteral("trustState-") + id.left(8))) {
+            const TrustDisplay trust = formatTrustState(isTemp, expiresUnix, nowUnix);
+            trustLabel->setText(trust.text);
+            setStyleProperty(trustLabel, "level", trust.level);
+        }
+    }
+}
+
+void MainWindow::openTrustPeriodDialog(const QString &id, const QString &name, qint64 expiresUnix, bool skipTotp) {
+    trustDialogDeviceId_ = id;
+    trustDialogDeviceName_ = name;
+    trustPeriodTitle_->setText(tr("「%1」的信任期限").arg(name));
+    const TrustDisplay cur = formatTrustState(false, expiresUnix, QDateTime::currentSecsSinceEpoch());
+    trustPeriodCurrent_->setText(tr("现在：%1").arg(cur.text));
+    const int idx = trustPeriodCombo_->findData(expiresUnix <= 0 ? 0 : kDefaultTrustDays);
+    trustPeriodCombo_->setCurrentIndex(idx >= 0 ? idx : 1);
+    trustPeriodPreview_->setText(formatTrustPreview(trustPeriodCombo_->currentData().toInt()));
+    skipTotpSwitch_->setChecked(skipTotp);
+    trustPeriodSheet_->setAccessibleName(trustPeriodTitle_->text());
+    showSheet(trustPeriodSheet_);
+    trustPeriodCombo_->setFocus(Qt::OtherFocusReason);
+}
+
+void MainWindow::openTrustedFullDialog() {
+    showSheet(trustedFullSheet_);
+    goToPairedFromFull_->setFocus(Qt::OtherFocusReason);
+}
+
+// 一台已配对设备：名称、配对日期、信任期限与吊销、状态行，下面一排权限勾选；勾选一动就按整排的状态改设备表
 QWidget *MainWindow::pairedRow(const CoreMessage &device) {
     const QString id = device.value("id");
     const QString name = device.value("name");
+    const bool isTemp = device.value("temp") == "1";
+    const qint64 expiresUnix = device.value("expires").toLongLong();
+    const bool skipTotp = device.value("skip_totp") == "1";
     auto *row = new QFrame;
     row->setObjectName("pairedRow");
     row->setProperty("deviceId", id);
-    row->setProperty("skipTotp", device.value("skip_totp") == "1");
+    row->setProperty("tempDevice", isTemp);
+    row->setProperty("expiresUnix", expiresUnix);
+    row->setProperty("skipTotp", skipTotp);
     auto *layout = new QVBoxLayout(row);
     layout->setContentsMargins(6, 8, 6, 10);
     layout->setSpacing(6);
     auto *head = new QHBoxLayout;
     head->setSpacing(10);
     head->addWidget(label(name, "pairedName"), 1);
-    if (device.value("temp") == "1") head->addWidget(label(tr("临时"), "tag"));
+    if (isTemp) head->addWidget(label(tr("临时"), "tag"));
     const QDate paired = QDateTime::fromSecsSinceEpoch(device.value("paired").toLongLong()).date();
     auto *date = label(QLocale().toString(paired, QLocale::ShortFormat), "muted");
     date->setToolTip(tr("配对日期"));
     date->setWordWrap(false);
     head->addWidget(date);
+    if (!isTemp) {
+        auto *trustBtn = button(tr("信任期限…"), QStringLiteral("trustPeriod-") + id.left(8));
+        trustBtn->setAccessibleName(tr("修改 %1 的信任期限").arg(name));
+        head->addWidget(trustBtn);
+        connect(trustBtn, &QPushButton::clicked, this, [this, id, name, expiresUnix, skipTotp] {
+            openTrustPeriodDialog(id, name, expiresUnix, skipTotp);
+        });
+    }
     auto *revoke = button(tr("吊销"), QStringLiteral("revoke-") + id.left(8));
     revoke->setAccessibleName(tr("吊销 %1").arg(name));
     head->addWidget(revoke);
     layout->addLayout(head);
+    const TrustDisplay trust = formatTrustState(isTemp, expiresUnix, QDateTime::currentSecsSinceEpoch());
+    auto *trustLabel = label(trust.text, QStringLiteral("trustState-") + id.left(8));
+    trustLabel->setProperty("role", "trustState");
+    setStyleProperty(trustLabel, "level", trust.level);
+    layout->addWidget(trustLabel);
     auto *choices = new FlowLayout(14);
     layout->addLayout(choices);
     const QStringList granted = permissions(device.value("perms"));
@@ -4852,10 +5018,10 @@ void MainWindow::changePaired(const QStringList &command, const QString &succeed
 void MainWindow::pairedChanged(const CoreMessage &result) {
     const QString error = result.value("error");
     // 吊销时设备表存不下来：主机已经把它从内存里的表删了、正连着也断开了，只是重启后会读回旧表
-    message(result.value("ok") == "1" ? pairedSucceeded_
-            : error == "store"        ? tr("已吊销，但设备表没能保存，主机重启后这台设备会回来")
-            : error == "none"         ? tr("设备表里已经没有这台设备")
-                                      : pairedFailed_);
+    message(result.value("ok") == "1"                         ? pairedSucceeded_
+            : error == "store" && result.topic == "revoked"   ? tr("已吊销，但设备表没能保存，主机重启后这台设备会回来")
+            : error == "none"                                 ? tr("设备表里已经没有这台设备")
+                                                              : pairedFailed_);
     refreshPaired();
 }
 
