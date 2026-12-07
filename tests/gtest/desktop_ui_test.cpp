@@ -764,6 +764,10 @@ TEST(DesktopArguments, KeyboardModeDefaultAndPrefSync) {
     EXPECT_EQ(charOptions.kbdMode, 1);
     EXPECT_TRUE(hasKbdMode(ashdesk::clientArguments(endpoint, charOptions), QStringLiteral("unicode")));
 
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
     window.close();
 }
 
