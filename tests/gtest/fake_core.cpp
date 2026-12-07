@@ -246,6 +246,39 @@ int serve(Passwords passwords = {false, true, false}, bool isHost = true) {
                 }
                 line(std::string("@ui whitelist on=") + (wlOn ? "1" : "0") + " n=" + std::to_string(wlCur.size()) + " ok=1");
             }
+        } else if (command == "history" || startsWith(command, "history ")) {
+            std::size_t offset = 0;
+            std::size_t limit = 200;
+            if (startsWith(command, "history ")) {
+                const std::string rest = command.substr(8);
+                const std::size_t space = rest.find(' ');
+                try {
+                    offset = static_cast<std::size_t>(std::stoul(rest.substr(0, space)));
+                    if (space != std::string::npos) {
+                        limit = static_cast<std::size_t>(std::stoul(rest.substr(space + 1)));
+                    }
+                } catch (...) {
+                    offset = 0;
+                    limit = 200;
+                }
+                if (limit > 200) limit = 200;
+            }
+            std::ifstream input("history.txt");
+            std::vector<std::string> rows;
+            std::string entry;
+            while (std::getline(input, entry)) {
+                if (startsWith(entry, "@ui history ")) rows.push_back(entry);
+            }
+            const std::size_t begin = std::min(offset, rows.size());
+            const std::size_t end = std::min(begin + limit, rows.size());
+            for (std::size_t i = begin; i < end; ++i) {
+                line(rows[i]);
+            }
+            line("@ui history-end n=" + std::to_string(end - begin) + " total=" + std::to_string(rows.size()));
+        } else if (command == "history-clear") {
+            std::error_code ignored;
+            std::filesystem::remove("history.txt", ignored);
+            line("@ui history-cleared ok=1");
         }
     }
     if (std::ifstream("nostop.txt").good()) {

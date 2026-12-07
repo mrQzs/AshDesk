@@ -554,6 +554,135 @@
         <source>按下新的快捷键</source>
         <translation>Press new shortcut</translation>
     </message>
+    <message>
+        <source>今天 %1</source>
+        <translation>Today %1</translation>
+    </message>
+    <message>
+        <source>昨天 %1</source>
+        <translation>Yesterday %1</translation>
+    </message>
+    <message>
+        <source>历史日期格式</source>
+        <translation>MMM d</translation>
+    </message>
+    <message>
+        <source>进行中</source>
+        <translation>Active</translation>
+    </message>
+    <message>
+        <source>%1 秒</source>
+        <translation>%1 s</translation>
+    </message>
+    <message>
+        <source>%1 分</source>
+        <translation>%1 min</translation>
+    </message>
+    <message>
+        <source>%1 小时</source>
+        <translation>%1 hr</translation>
+    </message>
+    <message>
+        <source>%1 小时 %2 分</source>
+        <translation>%1 hr %2 min</translation>
+    </message>
+    <message>
+        <source>来访</source>
+        <comment>history</comment>
+        <translation>Incoming</translation>
+    </message>
+    <message>
+        <source>发起</source>
+        <comment>history</comment>
+        <translation>Outgoing</translation>
+    </message>
+    <message>
+        <source>已接受</source>
+        <translation>Accepted</translation>
+    </message>
+    <message>
+        <source>已连接</source>
+        <comment>history</comment>
+        <translation>Connected</translation>
+    </message>
+    <message>
+        <source>正常结束</source>
+        <translation>Ended normally</translation>
+    </message>
+    <message>
+        <source>已拒绝</source>
+        <translation>Declined</translation>
+    </message>
+    <message>
+        <source>密码错误</source>
+        <translation>Wrong password</translation>
+    </message>
+    <message>
+        <source>网络中断</source>
+        <translation>Connection lost</translation>
+    </message>
+    <message>
+        <source>已阻止</source>
+        <translation>Blocked</translation>
+    </message>
+    <message>
+        <source>输错密码太多次</source>
+        <translation>Too many wrong passwords</translation>
+    </message>
+    <message>
+        <source>不在允许的来源里</source>
+        <translation>Not an allowed source</translation>
+    </message>
+    <message>
+        <source>对方正在和别人连接</source>
+        <translation>Host is busy</translation>
+    </message>
+    <message>
+        <source>未知设备</source>
+        <translation>Unknown device</translation>
+    </message>
+    <message>
+        <source>本地时间</source>
+        <translation>Local time</translation>
+    </message>
+    <message>
+        <source>UTC 时间</source>
+        <translation>UTC time</translation>
+    </message>
+    <message>
+        <source>方向</source>
+        <comment>history</comment>
+        <translation>Direction</translation>
+    </message>
+    <message>
+        <source>设备名称</source>
+        <translation>Device name</translation>
+    </message>
+    <message>
+        <source>设备代码或地址</source>
+        <translation>Device code or address</translation>
+    </message>
+    <message>
+        <source>主认证方式</source>
+        <translation>Primary auth</translation>
+    </message>
+    <message>
+        <source>二次验证方式</source>
+        <translation>Two-factor auth</translation>
+    </message>
+    <message>
+        <source>时长（秒）</source>
+        <translation>Duration (s)</translation>
+    </message>
+    <message>
+        <source>结果</source>
+        <comment>history</comment>
+        <translation>Result</translation>
+    </message>
+    <message>
+        <source>说明</source>
+        <translation>Note</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::CodeInput</name>
@@ -2364,6 +2493,94 @@
     <message>
         <source>%1（未连接）</source>
         <translation>%1 (disconnected)</translation>
+    </message>
+    <message>
+        <source>记录类型</source>
+        <translation>Entry type</translation>
+    </message>
+    <message>
+        <source>全部</source>
+        <comment>history</comment>
+        <translation>All</translation>
+    </message>
+    <message>
+        <source>来访</source>
+        <comment>history</comment>
+        <translation>Incoming</translation>
+    </message>
+    <message>
+        <source>发起</source>
+        <comment>history</comment>
+        <translation>Outgoing</translation>
+    </message>
+    <message>
+        <source>导出 CSV…</source>
+        <translation>Export CSV…</translation>
+    </message>
+    <message>
+        <source>清空…</source>
+        <translation>Clear…</translation>
+    </message>
+    <message>
+        <source>时间</source>
+        <comment>history</comment>
+        <translation>Time</translation>
+    </message>
+    <message>
+        <source>方向</source>
+        <comment>history</comment>
+        <translation>Direction</translation>
+    </message>
+    <message>
+        <source>设备</source>
+        <comment>history</comment>
+        <translation>Device</translation>
+    </message>
+    <message>
+        <source>时长</source>
+        <comment>history</comment>
+        <translation>Duration</translation>
+    </message>
+    <message>
+        <source>结果</source>
+        <comment>history</comment>
+        <translation>Result</translation>
+    </message>
+    <message>
+        <source>加载更早的记录</source>
+        <translation>Load earlier entries</translation>
+    </message>
+    <message>
+        <source>导出连接记录</source>
+        <translation>Export connection history</translation>
+    </message>
+    <message>
+        <source>CSV 文件 (*.csv)</source>
+        <translation>CSV files (*.csv)</translation>
+    </message>
+    <message>
+        <source>已导出 %1 条记录</source>
+        <translation>Exported %1 entries</translation>
+    </message>
+    <message>
+        <source>导出连接记录失败：%1</source>
+        <translation>Failed to export connection history: %1</translation>
+    </message>
+    <message>
+        <source>清空连接记录？</source>
+        <translation>Clear connection history?</translation>
+    </message>
+    <message>
+        <source>清空以后找不回来。要留底，先导出 CSV。</source>
+        <translation>This can&apos;t be undone. To keep a copy, export a CSV first.</translation>
+    </message>
+    <message>
+        <source>连接记录没有清空</source>
+        <translation>Failed to clear connection history</translation>
+    </message>
+    <message>
+        <source>未知设备</source>
+        <translation>Unknown device</translation>
     </message>
 </context>
 <context>

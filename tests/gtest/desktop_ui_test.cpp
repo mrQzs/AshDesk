@@ -1,4 +1,5 @@
 #include "audio_devices.h"
+#include "connection_history.h"
 #include "controls.h"
 #include "core_process.h"
 #include "desktop_options.h"
@@ -50,6 +51,7 @@
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimeZone>
 #include <QTimer>
 #include <QToolTip>
 #include <QUdpSocket>
@@ -81,6 +83,9 @@ namespace ashdesk {
 struct MainWindowTestAccess {
     static void setIdentityFilePicker(MainWindow &window, std::function<QString(bool out)> picker) {
         window.identityFilePicker_ = std::move(picker);
+    }
+    static void setHistoryCsvPathPicker(MainWindow &window, std::function<QString(const QString &suggestedName)> picker) {
+        window.historyCsvPathPicker_ = std::move(picker);
     }
     static QString exportDiagnostics(MainWindow &window, const QString &target) {
         return window.exportDiagnosticsTo(target);
@@ -10324,6 +10329,287 @@ TEST(DesktopAudio, HostAudioSwitchStillRestartsRunningHost) {
     EXPECT_TRUE(cores.calls().constLast().contains("--audio off"));
     control<ashdesk::CoreProcess>(window, "hostCore")->stop();
     ASSERT_TRUE(waitUntil([&] { return !control<ashdesk::CoreProcess>(window, "hostCore")->busy(); }));
+    window.close();
+}
+
+TEST(DesktopHistory, FiltersIncomingAndOutgoingAndConvertsUtcToLocalTime) {
+    const FakeCores cores;
+    const QDateTime nowLocal = QDateTime::currentDateTime();
+    const qint64 todayTs = nowLocal.addSecs(-120).toSecsSinceEpoch();
+    const qint64 yesterdayTs = nowLocal.addDays(-1).toSecsSinceEpoch();
+    // 确认本机时区格式化：今天 / 昨天 / 本年 / 跨年
+    EXPECT_EQ(ashdesk::formatHistoryTime(todayTs, nowLocal),
+              QStringLiteral("今天 %1").arg(QDateTime::fromSecsSinceEpoch(todayTs, QTimeZone::LocalTime).toString("HH:mm")));
+    EXPECT_EQ(ashdesk::formatHistoryTime(yesterdayTs, nowLocal),
+              QStringLiteral("昨天 %1").arg(QDateTime::fromSecsSinceEpoch(yesterdayTs, QTimeZone::LocalTime).toString("HH:mm")));
+    const QDateTime fakeToday(QDate(2026, 11, 28), QTime(14, 0), QTimeZone::LocalTime);
+    const qint64 sameYearEarlier = QDateTime(QDate(2026, 10, 5), QTime(9, 30), QTimeZone::LocalTime).toSecsSinceEpoch();
+    const qint64 prevYearTs = QDateTime(QDate(2025, 12, 1), QTime(9, 30), QTimeZone::LocalTime).toSecsSinceEpoch();
+    EXPECT_EQ(ashdesk::formatHistoryTime(sameYearEarlier, fakeToday), QStringLiteral("10 月 5 日"));
+    EXPECT_EQ(ashdesk::formatHistoryTime(prevYearTs, fakeToday), QStringLiteral("2025-12-01"));
+
+    // 注入来访（history.txt：正常结束 + 已阻止/输错密码太多次）与发起（outgoing.tsv：已拒绝/主机正忙）
+    cores.write("history.txt",
+                QStringLiteral("@ui history seq=1 ts=%1 dur=75 name=Alice\\sMac id=305662019 auth=temp-password mfa=none result=normal why=-\n"
+                               "@ui history seq=2 ts=%2 dur=-2 name=BadActor id=192.0.2.5 auth=temp-password mfa=none result=blocked why=rate_limit\n")
+                    .arg(todayTs)
+                    .arg(yesterdayTs)
+                    .toUtf8());
+    const QString dataDir = cores.directory.filePath("data");
+    ashdesk::ConnectionRecord outRec;
+    outRec.direction = ashdesk::HistoryDirection::Out;
+    outRec.seq = 1;
+    outRec.startUtc = todayTs - 30;
+    outRec.durationSec = -2;
+    outRec.deviceName = QStringLiteral("Workstation");
+    outRec.deviceId = QStringLiteral("111 222 333");
+    outRec.auth = QStringLiteral("password");
+    outRec.mfa = QStringLiteral("none");
+    outRec.result = ashdesk::HistoryResult::Rejected;
+    outRec.why = QStringLiteral("busy");
+    ASSERT_TRUE(ashdesk::saveHistoryTsv(QDir(dataDir).filePath("outgoing.tsv"), {outRec}));
+
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), dataDir);
+    window.show();
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav5")->click();
+    auto *list = control<QWidget>(window, "historyList");
+    ASSERT_TRUE(waitUntil([&] { return list->findChildren<QFrame *>("historyRow", Qt::FindDirectChildrenOnly).size() == 3; }));
+
+    const QList<QFrame *> allRows = list->findChildren<QFrame *>("historyRow", Qt::FindDirectChildrenOnly);
+    EXPECT_EQ(allRows[0]->findChild<QLabel *>("historyTime")->text(),
+              QStringLiteral("今天 %1").arg(QDateTime::fromSecsSinceEpoch(todayTs, QTimeZone::LocalTime).toString("HH:mm")));
+    EXPECT_TRUE(allRows[0]->findChild<QLabel *>("historyDevice")->text().contains(QStringLiteral("Alice Mac")));
+    EXPECT_EQ(allRows[1]->findChild<QLabel *>("historyResult")->text(), QStringLiteral("已拒绝"));
+    EXPECT_EQ(allRows[1]->findChild<QLabel *>("historyWhy")->text(), QStringLiteral("对方正在和别人连接"));
+    auto *chip = allRows[2]->findChild<QLabel *>("historyChip");
+    ASSERT_NE(chip, nullptr);
+    EXPECT_EQ(chip->text(), QStringLiteral("已阻止"));
+    EXPECT_EQ(allRows[2]->findChild<QLabel *>("historyDevice")->text(), QStringLiteral("未知设备 · 192.0.2.5"));
+    EXPECT_EQ(allRows[2]->findChild<QLabel *>("historyWhy")->text(), QStringLiteral("输错密码太多次"));
+
+    // 切来访：仅 2 条；切发起：仅 1 条；切全部：3 条
+    control<QPushButton>(window, "historyTabIn")->click();
+    EXPECT_EQ(list->findChildren<QFrame *>("historyRow", Qt::FindDirectChildrenOnly).size(), 2);
+    control<QPushButton>(window, "historyTabOut")->click();
+    EXPECT_EQ(list->findChildren<QFrame *>("historyRow", Qt::FindDirectChildrenOnly).size(), 1);
+    control<QPushButton>(window, "historyTabAll")->click();
+    EXPECT_EQ(list->findChildren<QFrame *>("historyRow", Qt::FindDirectChildrenOnly).size(), 3);
+    control<ashdesk::CoreProcess>(window, "hostCore")->stop();
+    ASSERT_TRUE(waitUntil([&] { return !control<ashdesk::CoreProcess>(window, "hostCore")->busy(); }));
+    window.close();
+}
+
+TEST(DesktopHistory, PaginatesFiftyEntriesOnScrollAndButton) {
+    const FakeCores cores;
+    const QString dataDir = cores.directory.filePath("data");
+    const qint64 baseTs = QDateTime::currentSecsSinceEpoch() - 1000;
+    QList<ashdesk::ConnectionRecord> records;
+    for (int i = 0; i < 120; ++i) {
+        ashdesk::ConnectionRecord rec;
+        rec.direction = ashdesk::HistoryDirection::Out;
+        rec.seq = quint64(i + 1);
+        rec.startUtc = baseTs + i;
+        rec.durationSec = 10 + i;
+        rec.deviceName = QStringLiteral("Peer-%1").arg(i);
+        rec.deviceId = QStringLiteral("10.0.0.%1:44100").arg(i % 250);
+        rec.auth = QStringLiteral("password");
+        rec.mfa = QStringLiteral("none");
+        rec.result = ashdesk::HistoryResult::Normal;
+        records.append(rec);
+    }
+    ASSERT_TRUE(ashdesk::saveHistoryTsv(QDir(dataDir).filePath("outgoing.tsv"), records));
+
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), dataDir);
+    window.show();
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav5")->click();
+
+    auto *list = control<QWidget>(window, "historyList");
+    auto *scroll = control<QScrollArea>(window, "historyScroll");
+    auto *loadMore = control<QPushButton>(window, "loadMoreHistory");
+    ASSERT_TRUE(waitUntil([&] { return list->findChildren<QFrame *>("historyRow", Qt::FindDirectChildrenOnly).size() == 50; }));
+    EXPECT_TRUE(loadMore->isVisible());
+
+    ASSERT_TRUE(waitUntil([&] { return scroll->verticalScrollBar()->maximum() > 0; }));
+    scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum());
+    ASSERT_TRUE(waitUntil([&] { return list->findChildren<QFrame *>("historyRow", Qt::FindDirectChildrenOnly).size() == 100; }));
+    EXPECT_TRUE(loadMore->isVisible());
+
+    loadMore->click();
+    ASSERT_TRUE(waitUntil([&] { return list->findChildren<QFrame *>("historyRow", Qt::FindDirectChildrenOnly).size() == 120; }));
+    EXPECT_TRUE(loadMore->isHidden());
+    window.close();
+}
+
+TEST(DesktopHistory, ExportsAllFilteredRecordsToCsvWithFormulaNeutralization) {
+    const FakeCores cores;
+    const QString dataDir = cores.directory.filePath("data");
+    const qint64 baseTs = QDateTime::currentSecsSinceEpoch() - 500;
+    QList<ashdesk::ConnectionRecord> inRecords;
+    for (int i = 0; i < 60; ++i) {
+        ashdesk::ConnectionRecord rec;
+        rec.direction = ashdesk::HistoryDirection::In;
+        rec.seq = quint64(i + 1);
+        rec.startUtc = baseTs + i;
+        rec.durationSec = 30;
+        rec.deviceName = i == 59 ? QStringLiteral("=cmd|' /C calc'!A0")
+                         : i == 58 ? QStringLiteral("Office, \"Main\"")
+                                   : QStringLiteral("Host-%1").arg(i);
+        rec.deviceId = QStringLiteral("305662019");
+        rec.auth = QStringLiteral("temp-password");
+        rec.mfa = QStringLiteral("none");
+        rec.result = ashdesk::HistoryResult::Normal;
+        inRecords.append(rec);
+    }
+    ASSERT_TRUE(ashdesk::saveHistoryTsv(QDir(dataDir).filePath("connections.tsv"), inRecords));
+    ashdesk::ConnectionRecord outOnly;
+    outOnly.direction = ashdesk::HistoryDirection::Out;
+    outOnly.seq = 1;
+    outOnly.startUtc = baseTs + 100;
+    outOnly.durationSec = 15;
+    outOnly.deviceName = QStringLiteral("IgnoredOut");
+    outOnly.deviceId = QStringLiteral("999888777");
+    outOnly.result = ashdesk::HistoryResult::Normal;
+    ASSERT_TRUE(ashdesk::saveHistoryTsv(QDir(dataDir).filePath("outgoing.tsv"), {outOnly}));
+
+    const QString csvPath = cores.directory.filePath("exported.csv");
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), dataDir);
+    ashdesk::MainWindowTestAccess::setHistoryCsvPathPicker(window, [csvPath](const QString &) { return csvPath; });
+    window.show();
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav5")->click();
+    control<QPushButton>(window, "historyTabIn")->click();
+    control<QPushButton>(window, "exportHistoryCsv")->click();
+
+    QFile exported(csvPath);
+    ASSERT_TRUE(exported.open(QIODevice::ReadOnly));
+    const QByteArray bytes = exported.readAll();
+    ASSERT_GE(bytes.size(), 3);
+    EXPECT_EQ(bytes.left(3), QByteArray("\xEF\xBB\xBF"));
+    const QString text = QString::fromUtf8(bytes.mid(3));
+    const QStringList lines = text.split(QStringLiteral("\r\n"), Qt::SkipEmptyParts);
+    EXPECT_EQ(lines.size(), 61);
+    EXPECT_TRUE(lines[1].contains(QStringLiteral("'=cmd|' /C calc'!A0")));
+    EXPECT_TRUE(lines[2].contains(QStringLiteral("\"Office, \"\"Main\"\"\"")));
+    EXPECT_FALSE(text.contains(QStringLiteral("IgnoredOut")));
+    window.close();
+}
+
+TEST(DesktopHistory, ClearsBothDirectionsAfterConfirmation) {
+    const FakeCores cores;
+    const QString dataDir = cores.directory.filePath("data");
+    const qint64 ts = QDateTime::currentSecsSinceEpoch() - 60;
+    cores.write("history.txt",
+                QStringLiteral("@ui history seq=1 ts=%1 dur=42 name=GuestMac id=305662019 auth=temp-password mfa=none result=normal why=-\n")
+                    .arg(ts)
+                    .toUtf8());
+    ashdesk::ConnectionRecord outRec;
+    outRec.direction = ashdesk::HistoryDirection::Out;
+    outRec.seq = 1;
+    outRec.startUtc = ts;
+    outRec.durationSec = 20;
+    outRec.deviceName = QStringLiteral("WorkPC");
+    outRec.deviceId = QStringLiteral("111222333");
+    outRec.result = ashdesk::HistoryResult::Normal;
+    ASSERT_TRUE(ashdesk::saveHistoryTsv(QDir(dataDir).filePath("outgoing.tsv"), {outRec}));
+
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), dataDir);
+    window.show();
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    const CoreOutput hostOutput(host);
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav5")->click();
+    auto *list = control<QWidget>(window, "historyList");
+    ASSERT_TRUE(waitUntil([&] { return list->findChildren<QFrame *>("historyRow", Qt::FindDirectChildrenOnly).size() == 2; }));
+
+    // 点清空 → 点取消：保留记录不变
+    control<QPushButton>(window, "clearHistory")->click();
+    auto *dlg = control<QWidget>(window, "clearHistoryDialog");
+    ASSERT_TRUE(dlg->isVisible());
+    dlg->findChild<QPushButton *>("historyClearCancel")->click();
+    EXPECT_FALSE(dlg->isVisible());
+    EXPECT_EQ(list->findChildren<QFrame *>("historyRow", Qt::FindDirectChildrenOnly).size(), 2);
+
+    // 再点清空 → 确认清空：清空 outgoing.tsv、向假主机发 history-clear、空态显示、按钮禁用
+    control<QPushButton>(window, "clearHistory")->click();
+    ASSERT_TRUE(dlg->isVisible());
+    dlg->findChild<QPushButton *>("historyClearConfirm")->click();
+    ASSERT_TRUE(waitUntil([&] { return hostOutput.text().contains("command history-clear"); }));
+    ASSERT_TRUE(waitUntil([&] { return list->findChildren<QFrame *>("historyRow", Qt::FindDirectChildrenOnly).isEmpty(); }));
+    EXPECT_TRUE(ashdesk::loadHistoryTsv(QDir(dataDir).filePath("outgoing.tsv"), ashdesk::HistoryDirection::Out).isEmpty());
+    EXPECT_TRUE(control<QLabel>(window, "emptyState")->isVisible());
+    EXPECT_FALSE(control<QPushButton>(window, "exportHistoryCsv")->isEnabled());
+    EXPECT_FALSE(control<QPushButton>(window, "clearHistory")->isEnabled());
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
+TEST(DesktopHistory, SkipsSilentPasswordPrecheckFromOutgoingHistory) {
+    const FakeCores cores;
+    const QString dataDir = cores.directory.filePath("data");
+    cores.write("password.txt", "secret-pass");
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), dataDir);
+    window.show();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    auto *pwdDlg = control<QWidget>(window, "passwordDialog");
+
+    // 1. 按号码免密预探返回 error=30 后在密码框点取消：outgoing.tsv 为空
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("987 654 321"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return pwdDlg->isVisible() && !client->busy(); }));
+    pwdDlg->findChild<QPushButton *>("cancelPassword")->click();
+    EXPECT_FALSE(pwdDlg->isVisible());
+    EXPECT_TRUE(ashdesk::loadHistoryTsv(QDir(dataDir).filePath("outgoing.tsv"), ashdesk::HistoryDirection::Out).isEmpty());
+
+    // 2. 带着密码直连失败（error=20）：写入一条 发起 · 密码错误
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("号码 987 654 321，密码 1111 2222"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return pwdDlg->isVisible() && !client->busy(); }));
+    pwdDlg->findChild<QPushButton *>("cancelPassword")->click();
+
+    const QList<ashdesk::ConnectionRecord> out =
+        ashdesk::loadHistoryTsv(QDir(dataDir).filePath("outgoing.tsv"), ashdesk::HistoryDirection::Out);
+    ASSERT_EQ(out.size(), 1);
+    EXPECT_EQ(out[0].direction, ashdesk::HistoryDirection::Out);
+    EXPECT_EQ(out[0].result, ashdesk::HistoryResult::WrongAuth);
+
+    // 3. 首次触发二次验证弹窗（error=5 且 lastCode_ 为空）取消不落盘；输入错误动态码后落盘为 WrongAuth + totp
+    cores.storeKey();
+    cores.write("totp.txt", "246810");
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("192.0.2.9:44100"));
+    control<QPushButton>(window, "connect")->click();
+    auto *code = control<ashdesk::CodeInput>(*pwdDlg, "otp6");
+    ASSERT_TRUE(waitUntil([&] { return pwdDlg->isVisible() && code->isVisible() && !client->busy(); }));
+    pwdDlg->findChild<QPushButton *>("cancelPassword")->click();
+    EXPECT_EQ(ashdesk::loadHistoryTsv(QDir(dataDir).filePath("outgoing.tsv"), ashdesk::HistoryDirection::Out).size(), 1);
+
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("192.0.2.9:44100"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return pwdDlg->isVisible() && code->isVisible() && !client->busy(); }));
+    pasteCode(*code, QStringLiteral("135790"));
+    control<QPushButton>(*pwdDlg, "submitPassword")->click();
+    ASSERT_TRUE(waitUntil([&] {
+        return ashdesk::loadHistoryTsv(QDir(dataDir).filePath("outgoing.tsv"), ashdesk::HistoryDirection::Out).size() == 2;
+    }));
+    pwdDlg->findChild<QPushButton *>("cancelPassword")->click();
+    const QList<ashdesk::ConnectionRecord> afterTotp =
+        ashdesk::loadHistoryTsv(QDir(dataDir).filePath("outgoing.tsv"), ashdesk::HistoryDirection::Out);
+    ASSERT_EQ(afterTotp.size(), 2);
+    EXPECT_EQ(afterTotp[0].result, ashdesk::HistoryResult::WrongAuth);
+    EXPECT_EQ(afterTotp[0].mfa, QStringLiteral("totp"));
     window.close();
 }
 

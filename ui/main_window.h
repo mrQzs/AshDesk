@@ -1,5 +1,6 @@
 #pragma once
 
+#include "connection_history.h"
 #include "controls.h"
 #include "core_process.h"
 #include "desktop_options.h"
@@ -27,6 +28,7 @@ class QListWidget;
 class QMenu;
 class QProcess;
 class QPushButton;
+class QScrollArea;
 class QSlider;
 class QSpinBox;
 class QStackedWidget;
@@ -282,6 +284,16 @@ private:
     void commitBitrateIfChanged();
     void updateQualityServiceNote();
     void refreshAudioOutputs();
+    QString outgoingHistoryPath() const;
+    QString incomingHistoryPath() const;
+    QString currentOutgoingTargetName() const;
+    QString currentOutgoingTargetId() const;
+    void requestIncomingHistory(int offset = 0);
+    void rebuildHistoryView(bool resetPage = true);
+    void renderHistoryRows(bool resetPage);
+    void exportHistoryToCsv();
+    void openClearHistoryDialog();
+    void confirmClearHistory();
     QString qualityPresetDescription(int preset) const;
     void applyResponsiveLayout();
     void setNarrowMode(bool narrow);
@@ -687,8 +699,36 @@ private:
     QLabel *resetShortcutsBody_ = nullptr;
     QPushButton *cancelResetShortcuts_ = nullptr;
     QPushButton *confirmResetShortcuts_ = nullptr;
+    GlassPanel *clearHistorySheet_ = nullptr;
+    QPushButton *cancelClearHistory_ = nullptr;
+    QPushButton *confirmClearHistory_ = nullptr;
+    QList<ConnectionRecord> incomingHistory_;
+    QList<ConnectionRecord> incomingHistoryBatch_;
+    QList<ConnectionRecord> outgoingHistory_;
+    QList<ConnectionRecord> filteredHistory_;
+    bool historyQueryPending_ = false;
+    int historyQueryOffset_ = 0;
+    bool hostHistorySynced_ = false;
+    bool outgoingAttemptActive_ = false;
+    bool outgoingTrialAttempt_ = false;
+    bool outgoingRecorded_ = false;
+    quint64 outgoingActiveSeq_ = 0;
+    quint64 nextOutgoingSeq_ = 1;
+    qint64 outgoingStartUtc_ = 0;
+    int historyFilter_ = 0;
+    int visibleHistoryCount_ = kHistoryPageSize;
+    bool historyRefreshing_ = false;
+    QButtonGroup *historyFilterGroup_ = nullptr;
+    QPushButton *exportHistoryCsv_ = nullptr;
+    QPushButton *clearHistory_ = nullptr;
+    QScrollArea *historyScroll_ = nullptr;
+    QWidget *historyListWidget_ = nullptr;
+    QVBoxLayout *historyRowsLayout_ = nullptr;
+    QLabel *historyEmpty_ = nullptr;
+    QPushButton *loadMoreHistory_ = nullptr;
     // 仅供测试注入的非阻塞文件选择器（空时走系统 QFileDialog）
     std::function<QString(bool out)> identityFilePicker_;
+    std::function<QString(const QString &suggestedName)> historyCsvPathPicker_;
     // 琥珀、红、蓝信息三种警示/状态图标，跟着主题换色
     QIcon warnIcon_, errorIcon_, infoIcon_, alertIcon_;
     // 遮罩打开前焦点在哪，关上时还回去

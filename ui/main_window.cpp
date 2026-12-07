@@ -620,6 +620,11 @@ QPushButton#historyItem { background: transparent; border: 0; border-radius: 9px
 QPushButton#historyItem:hover { background: @hover; }
 QLabel#historyName { font-weight: 600; }
 QLabel#historyDetail { color: @muted; font-size: 12px; }
+QScrollArea#historyScroll, QScrollArea#historyScroll > QWidget, QScrollArea#historyScroll > QWidget > QWidget { background: transparent; border: 0; }
+QFrame#historyHeader, QFrame#historyRow { border: 0; border-bottom: 1px solid @line; }
+QLabel#historyHeadCell { color: @muted; font-size: 12px; font-weight: 600; }
+QLabel#historyResult[tone=warn] { color: @warnText; font-weight: 600; }
+QLabel#historyChip { background: @warnSoft; color: @warnText; border-radius: 7px; padding: 2px 8px; font-size: 12px; font-weight: 600; }
 QWidget#modalOverlay { background: @scrim; }
 QWidget#dialogIcon { background: @accentSoft; border-radius: 12px; }
 QLabel#dialogTitle { font-size: 16px; font-weight: 600; }
@@ -872,6 +877,12 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     bindSettings();
     buildTray();
     refreshDevices();
+    outgoingHistory_ = loadHistoryTsv(outgoingHistoryPath(), HistoryDirection::Out, QDateTime::currentSecsSinceEpoch(), true);
+    for (const ConnectionRecord &rec : std::as_const(outgoingHistory_)) {
+        nextOutgoingSeq_ = std::max(nextOutgoingSeq_, rec.seq + 1);
+    }
+    incomingHistory_ = loadHistoryTsv(incomingHistoryPath(), HistoryDirection::In);
+    rebuildHistoryView(true);
     applyTheme();
     refreshRecent();
     updateProcesses();
@@ -1745,9 +1756,92 @@ QWidget *MainWindow::buildAdvancedSettings() {
     viewOnly_ = toggleSwitch("viewOnly", tr("默认仅查看"), options_.viewOnly);
     group("permClientGroup", tr("控制别人时"))->addWidget(viewOnly_);
 
-    auto *history = label(tr("还没有连接记录"), "emptyState");
-    history->setAlignment(Qt::AlignCenter);
-    sections[int(AdvancedSection::ConnectionHistory)]->addWidget(history);
+    QVBoxLayout *historySection = sections[int(AdvancedSection::ConnectionHistory)];
+    historySection->setSpacing(10);
+    auto *historyTop = new QHBoxLayout;
+    historyTop->setSpacing(12);
+    const SegmentedControl filterSeg = makeSegmentedControl(
+        QStringLiteral("historyFilter"), tr("记录类型"),
+        {{0, tr("全部", "history"), QStringLiteral("historyTabAll"), {}},
+         {1, tr("来访", "history"), QStringLiteral("historyTabIn"), {}},
+         {2, tr("发起", "history"), QStringLiteral("historyTabOut"), {}}},
+        0, true);
+    historyFilterGroup_ = filterSeg.group;
+    historyTop->addWidget(filterSeg.frame);
+    historyTop->addStretch();
+    exportHistoryCsv_ = button(tr("导出 CSV…"), "exportHistoryCsv");
+    clearHistory_ = button(tr("清空…"), "clearHistory");
+    exportHistoryCsv_->setEnabled(false);
+    clearHistory_->setEnabled(false);
+    historyTop->addWidget(exportHistoryCsv_);
+    historyTop->addWidget(clearHistory_);
+    historySection->addLayout(historyTop);
+
+    auto *historyHeader = new QFrame;
+    historyHeader->setObjectName("historyHeader");
+    auto *headLayout = new QHBoxLayout(historyHeader);
+    headLayout->setContentsMargins(4, 6, 4, 6);
+    headLayout->setSpacing(12);
+    const auto addHeadCol = [&](const QString &titleText, int fixedW, int stretch) {
+        auto *lbl = label(titleText, "historyHeadCell");
+        if (fixedW > 0) lbl->setFixedWidth(fixedW);
+        else lbl->setMinimumWidth(0);
+        headLayout->addWidget(lbl, stretch);
+    };
+    addHeadCol(tr("时间", "history"), 118, 0);
+    addHeadCol(tr("方向", "history"), 52, 0);
+    addHeadCol(tr("设备", "history"), 0, 1);
+    addHeadCol(tr("时长", "history"), 72, 0);
+    addHeadCol(tr("结果", "history"), 120, 0);
+    historySection->addWidget(historyHeader);
+
+    historyScroll_ = new QScrollArea;
+    historyScroll_->setObjectName("historyScroll");
+    historyScroll_->setWidgetResizable(true);
+    historyScroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    historyScroll_->setMinimumHeight(260);
+    historyScroll_->setMaximumHeight(360);
+    seeThrough(historyScroll_);
+
+    historyListWidget_ = new QWidget;
+    historyListWidget_->setObjectName("historyList");
+    historyListWidget_->setAutoFillBackground(false);
+    historyRowsLayout_ = new QVBoxLayout(historyListWidget_);
+    historyRowsLayout_->setContentsMargins(0, 0, 0, 0);
+    historyRowsLayout_->setSpacing(0);
+    historyEmpty_ = label(tr("还没有连接记录"), "emptyState");
+    historyEmpty_->setAlignment(Qt::AlignCenter);
+    historyRowsLayout_->addWidget(historyEmpty_);
+    loadMoreHistory_ = button(tr("加载更早的记录"), "loadMoreHistory");
+    loadMoreHistory_->hide();
+    historyRowsLayout_->addWidget(loadMoreHistory_, 0, Qt::AlignCenter);
+    historyRowsLayout_->addStretch();
+    historyScroll_->setWidget(historyListWidget_);
+    historySection->addWidget(historyScroll_);
+
+    connect(historyFilterGroup_, &QButtonGroup::idClicked, this, [this](int id) {
+        historyFilter_ = id;
+        rebuildHistoryView(true);
+    });
+    connect(exportHistoryCsv_, &QPushButton::clicked, this, &MainWindow::exportHistoryToCsv);
+    connect(clearHistory_, &QPushButton::clicked, this, &MainWindow::openClearHistoryDialog);
+    connect(loadMoreHistory_, &QPushButton::clicked, this, [this] {
+        visibleHistoryCount_ += kHistoryPageSize;
+        renderHistoryRows(false);
+    });
+    connect(historyScroll_->verticalScrollBar(), &QScrollBar::valueChanged, this, [this](int val) {
+        if (historyRefreshing_) return;
+        QScrollBar *bar = historyScroll_->verticalScrollBar();
+        if (bar->maximum() > 0 && bar->maximum() - val <= 24 && visibleHistoryCount_ < filteredHistory_.size()) {
+            visibleHistoryCount_ += kHistoryPageSize;
+            renderHistoryRows(false);
+        }
+    });
+    if (auto *advStack = page->findChild<QStackedWidget *>(QStringLiteral("advStack"))) {
+        connect(advStack, &QStackedWidget::currentChanged, this, [this](int idx) {
+            if (idx == int(AdvancedSection::ConnectionHistory)) requestIncomingHistory(0);
+        });
+    }
 
     QVBoxLayout *support = sections[int(AdvancedSection::Diagnostics)];
     netdiagNote_ = label(tr("检查 NAT、出站连接和端口映射"), "netdiagNote");
@@ -2985,8 +3079,13 @@ void MainWindow::showPage(int index) {
             refreshAudioOutputs();
         }
     }
-    if (index == kAdvancedSettingsPage && isSecuritySectionVisible()) {
-        queryHostWhitelist();
+    if (index == kAdvancedSettingsPage) {
+        if (isSecuritySectionVisible()) {
+            queryHostWhitelist();
+        }
+        if (advStack_ && advStack_->currentIndex() == int(AdvancedSection::ConnectionHistory)) {
+            requestIncomingHistory(0);
+        }
     }
 }
 
@@ -3392,8 +3491,15 @@ void MainWindow::launchClient(const QStringList &arguments) {
     clientErrorWait_ = 0;
     clientExit_ = 0;
     streamed_ = false;
+    outgoingAttemptActive_ = true;
+    outgoingTrialAttempt_ = numberTrial_;
+    outgoingRecorded_ = false;
+    outgoingActiveSeq_ = 0;
+    outgoingStartUtc_ = QDateTime::currentSecsSinceEpoch();
     activeClientForwardPorts_.clear();
     if (!client_.start(coreProgram(false), arguments + QStringList{"--log", coreLog("client")})) {
+        outgoingAttemptActive_ = false;
+        outgoingTrialAttempt_ = false;
         wipe(pendingPassword_);
         numberTrial_ = false;
         showStatus();
@@ -4214,6 +4320,26 @@ void MainWindow::buildSecuritySheets() {
             applyShortcutChange(clientChanged, hostChanged);
         });
     }
+
+    // 15. 清空连接记录确认弹窗（DS-20）
+    clearHistorySheet_ = addSheet(modalOverlay_, "clearHistoryDialog");
+    allSheets_.append(clearHistorySheet_);
+    {
+        auto *layout = sheetLayout(clearHistorySheet_);
+        layout->addWidget(label(tr("清空连接记录？"), "sheetTitle"));
+        layout->addWidget(label(tr("清空以后找不回来。要留底，先导出 CSV。"), "sheetBody"));
+        auto *actions = new QHBoxLayout;
+        actions->setSpacing(8);
+        actions->addStretch();
+        cancelClearHistory_ = button(tr("取消"), "historyClearCancel");
+        confirmClearHistory_ = button(tr("清空"), "historyClearConfirm", "danger");
+        actions->addWidget(cancelClearHistory_);
+        actions->addWidget(confirmClearHistory_);
+        layout->addLayout(actions);
+        clearHistorySheet_->setAccessibleName(tr("清空连接记录？"));
+        connect(cancelClearHistory_, &QPushButton::clicked, this, &MainWindow::closeOverlay);
+        connect(confirmClearHistory_, &QPushButton::clicked, this, &MainWindow::confirmClearHistory);
+    }
 }
 
 void MainWindow::buildShortcutsSection(QVBoxLayout *shortcuts) {
@@ -4660,6 +4786,7 @@ void MainWindow::startHost(Pairing pairing) {
         return;
     }
     hostPairing_ = pairing;
+    hostHistorySynced_ = false;
     offeredDrivers_.clear();
     hostLogLines_.clear();
     message({});
@@ -4685,6 +4812,9 @@ bool MainWindow::attachHost() {
     }
     syncHotkeysToHost();
     updateQualityServiceNote();
+    if (!serviceAgent_.isEmpty() && serviceAgent_ != QLatin1String("0")) {
+        requestIncomingHistory(0);
+    }
     return true;
 }
 
@@ -4723,6 +4853,25 @@ void MainWindow::clientMessage(const CoreMessage &message) {
         if (!modalOverlay_->isHidden()) showConnectingPhase();
         if (clientPhase_ == QLatin1String("stream")) {
             streamed_ = true;
+            if (outgoingAttemptActive_ && !outgoingRecorded_) {
+                outgoingRecorded_ = true;
+                outgoingActiveSeq_ = nextOutgoingSeq_++;
+                outgoingStartUtc_ = QDateTime::currentSecsSinceEpoch();
+                ConnectionRecord rec;
+                rec.direction = HistoryDirection::Out;
+                rec.seq = outgoingActiveSeq_;
+                rec.startUtc = outgoingStartUtc_;
+                rec.durationSec = -1;
+                rec.deviceName = currentOutgoingTargetName();
+                rec.deviceId = currentOutgoingTargetId();
+                rec.auth = pendingPassword_.isEmpty() && lastPassword_.isEmpty() ? QStringLiteral("trusted-device")
+                                                                                  : QStringLiteral("password");
+                rec.mfa = lastCode_.isEmpty() ? QStringLiteral("none") : QStringLiteral("totp");
+                rec.result = HistoryResult::Accepted;
+                upsertHistoryRecord(outgoingHistory_, rec);
+                saveHistoryTsv(outgoingHistoryPath(), outgoingHistory_);
+                rebuildHistoryView(false);
+            }
             forgetCredentials();
             if (isConnectionSheetVisible()) closeOverlay();
         } else {
@@ -4819,6 +4968,10 @@ void MainWindow::hostMessage(const CoreMessage &message) {
             hostWhitelistSynced_ = true;
             syncWhitelistToHost();
         }
+        if ((hostPhase_ == QLatin1String("listening") || hostPhase_ == QLatin1String("stream")) && !hostHistorySynced_) {
+            hostHistorySynced_ = true;
+            requestIncomingHistory(0);
+        }
     } else if (message.topic == "fixed") {
         fixedReported(message);
     } else if (message.topic == "temp") {
@@ -4838,6 +4991,48 @@ void MainWindow::hostMessage(const CoreMessage &message) {
             }
         } else if (message.value("ok") == "0") {
             this->message(tr("访问白名单没能保存"));
+        }
+    } else if (message.topic == "history") {
+        if (historyQueryPending_) {
+            ConnectionRecord rec;
+            if (parseHistoryRecord(message, rec)) {
+                incomingHistoryBatch_.append(rec);
+            }
+        }
+    } else if (message.topic == "history-end") {
+        if (std::exchange(historyQueryPending_, false)) {
+            const qsizetype batchSize = incomingHistoryBatch_.size();
+            const qsizetype prevSize = incomingHistory_.size();
+            if (historyQueryOffset_ == 0) {
+                incomingHistory_ = std::exchange(incomingHistoryBatch_, {});
+            } else {
+                for (const ConnectionRecord &rec : std::as_const(incomingHistoryBatch_)) {
+                    upsertHistoryRecord(incomingHistory_, rec);
+                }
+                incomingHistoryBatch_.clear();
+            }
+            const int total = message.value("total").toInt();
+            const int nextOffset = historyQueryOffset_ + int(batchSize);
+            if (batchSize > 0 && (historyQueryOffset_ == 0 || incomingHistory_.size() > prevSize) &&
+                nextOffset < total && incomingHistory_.size() < kMaxHistoryEntries) {
+                requestIncomingHistory(nextOffset);
+            } else {
+                rebuildHistoryView(true);
+            }
+        }
+    } else if (message.topic == "history-ev") {
+        ConnectionRecord rec;
+        if (parseHistoryRecord(message, rec)) {
+            upsertHistoryRecord(incomingHistory_, rec);
+            rebuildHistoryView(false);
+        }
+    } else if (message.topic == "history-cleared") {
+        if (message.value("ok") == "1") {
+            incomingHistory_.clear();
+            incomingHistoryBatch_.clear();
+            rebuildHistoryView(true);
+        } else {
+            this->message(tr("连接记录没有清空"));
         }
     } else if (message.topic == "trusted") {
         showTrusted(message);
@@ -4899,6 +5094,7 @@ void MainWindow::hostMessage(const CoreMessage &message) {
             if (isSecuritySectionVisible()) {
                 queryHostWhitelist();
             }
+            requestIncomingHistory(0);
             syncHotkeysToHost();
         }
     } else if (message.topic == "need" && message.value("admin") == "vdisplay") {
@@ -5425,6 +5621,65 @@ void MainWindow::showFixed() {
 void MainWindow::clientFinished(int code) {
     activeClientForwardPorts_.clear();
     revalidateClientForwarding(false);
+    const bool hadOutgoingAttempt = std::exchange(outgoingAttemptActive_, false);
+    const bool wasTrialAttempt = std::exchange(outgoingTrialAttempt_, false);
+    const bool wasRecorded = std::exchange(outgoingRecorded_, false);
+    const quint64 outSeq = std::exchange(outgoingActiveSeq_, 0);
+    const qint64 outStartUtc = outgoingStartUtc_;
+    const bool cancelled = userCancelled_;
+    const auto settleOutgoing = [&] {
+        if (!hadOutgoingAttempt) return;
+        if (wasRecorded && outSeq > 0) {
+            const qint64 dur = std::max<qint64>(0, QDateTime::currentSecsSinceEpoch() - outStartUtc);
+            for (ConnectionRecord &rec : outgoingHistory_) {
+                if (rec.seq == outSeq) {
+                    rec.durationSec = dur;
+                    rec.result = (code == 0 || cancelled || closing_ || clientErrorCode_ == kSessionEnded)
+                                     ? HistoryResult::Normal
+                                     : HistoryResult::NetDrop;
+                    break;
+                }
+            }
+            saveHistoryTsv(outgoingHistoryPath(), outgoingHistory_);
+            rebuildHistoryView(false);
+            return;
+        }
+        if (cancelled || closing_) return;
+        if (wasTrialAttempt && (clientErrorCode_ == 30 || clientErrorCode_ == 29)) return;
+        if (code == 3 && clientErrorCode_ == 5 && lastCode_.isEmpty()) return;
+
+        ConnectionRecord rec;
+        rec.direction = HistoryDirection::Out;
+        rec.seq = nextOutgoingSeq_++;
+        rec.startUtc = outStartUtc > 0 ? outStartUtc : QDateTime::currentSecsSinceEpoch();
+        rec.durationSec = -2;
+        rec.deviceName = currentOutgoingTargetName();
+        rec.deviceId = currentOutgoingTargetId();
+        rec.auth = lastPassword_.isEmpty() ? QStringLiteral("trusted-device") : QStringLiteral("password");
+        rec.mfa = lastCode_.isEmpty() ? QStringLiteral("none") : QStringLiteral("totp");
+        if (code == 3 && clientErrorCode_ == 3) {
+            rec.result = HistoryResult::Rejected;
+            rec.why = QStringLiteral("busy");
+        } else if (clientErrorCode_ == 20 || clientErrorCode_ == 22 || clientErrorCode_ == 31 ||
+                   (code == 3 && clientErrorCode_ == 5)) {
+            rec.result = HistoryResult::WrongAuth;
+        } else if (clientErrorCode_ == 23) {
+            rec.result = HistoryResult::Blocked;
+            rec.why = QStringLiteral("rate_limit");
+        } else if (clientErrorCode_ == 34) {
+            rec.result = HistoryResult::Blocked;
+            rec.why = QStringLiteral("whitelist");
+        } else if (code == 3 && (clientErrorCode_ == 1 || clientErrorCode_ == 2 || clientErrorCode_ == 4 ||
+                                 clientErrorCode_ == 21)) {
+            rec.result = HistoryResult::Rejected;
+        } else {
+            rec.result = HistoryResult::NetDrop;
+        }
+        upsertHistoryRecord(outgoingHistory_, rec);
+        saveHistoryTsv(outgoingHistoryPath(), outgoingHistory_);
+        rebuildHistoryView(false);
+    };
+    settleOutgoing();
     if (const std::optional<QStringList> nextLaunch = std::exchange(pendingClientLaunch_, std::nullopt);
         nextLaunch.has_value() && !closing_) {
         pendingPassword_ = pendingClientPassword_;
@@ -5436,7 +5691,7 @@ void MainWindow::clientFinished(int code) {
     }
     wipe(pendingClientPassword_);
     activePeerKey_.clear();
-    const bool cancelled = std::exchange(userCancelled_, false);
+    userCancelled_ = false;
     numberTrial_ = false;
     wipe(pendingPassword_);
     clientPhase_.clear();
@@ -5516,6 +5771,165 @@ void MainWindow::hostFinished() {
     }
     // 托盘图标随主机核心消失：窗口还收着的话就没有入口了
     if (inTray_) restoreFromTray();
+}
+
+QString MainWindow::outgoingHistoryPath() const {
+    return QDir(dataDirectory_).filePath(QStringLiteral("outgoing.tsv"));
+}
+
+QString MainWindow::incomingHistoryPath() const {
+    return QDir(dataDirectory_).filePath(QStringLiteral("connections.tsv"));
+}
+
+QString MainWindow::currentOutgoingTargetName() const {
+    const QString alias = pendingName();
+    if (!alias.isEmpty()) return alias;
+    return !pendingNumber_.isEmpty() ? groupDigits(pendingNumber_) : pendingAddress_;
+}
+
+QString MainWindow::currentOutgoingTargetId() const {
+    return !pendingNumber_.isEmpty() ? groupDigits(pendingNumber_) : pendingAddress_;
+}
+
+void MainWindow::requestIncomingHistory(int offset) {
+    if (host_.busy() && (!host_.attached() || (!serviceAgent_.isEmpty() && serviceAgent_ != QLatin1String("0")))) {
+        if (offset == 0) incomingHistoryBatch_.clear();
+        historyQueryPending_ = true;
+        historyQueryOffset_ = offset;
+        host_.send(QStringLiteral("history %1 200").arg(offset));
+        return;
+    }
+    historyQueryPending_ = false;
+    incomingHistory_ = loadHistoryTsv(incomingHistoryPath(), HistoryDirection::In);
+    rebuildHistoryView(true);
+}
+
+void MainWindow::rebuildHistoryView(bool resetPage) {
+    if (!historyRowsLayout_) return;
+    const QList<ConnectionRecord> all = mergeHistoryRecords(incomingHistory_, outgoingHistory_);
+    filteredHistory_.clear();
+    for (const ConnectionRecord &rec : all) {
+        if (historyFilter_ == 1 && rec.direction != HistoryDirection::In) continue;
+        if (historyFilter_ == 2 && rec.direction != HistoryDirection::Out) continue;
+        filteredHistory_.append(rec);
+    }
+    if (exportHistoryCsv_) exportHistoryCsv_->setEnabled(!filteredHistory_.isEmpty());
+    if (clearHistory_) clearHistory_->setEnabled(!all.isEmpty());
+    renderHistoryRows(resetPage);
+}
+
+void MainWindow::renderHistoryRows(bool resetPage) {
+    if (!historyRowsLayout_) return;
+    historyRefreshing_ = true;
+    if (resetPage) {
+        visibleHistoryCount_ = kHistoryPageSize;
+        if (historyScroll_) historyScroll_->verticalScrollBar()->setValue(0);
+    }
+    qDeleteAll(historyListWidget_->findChildren<QFrame *>(QStringLiteral("historyRow"), Qt::FindDirectChildrenOnly));
+
+    const qsizetype shown = std::min(filteredHistory_.size(), qsizetype(visibleHistoryCount_));
+    const QDateTime nowLocal = QDateTime::currentDateTime();
+    for (qsizetype i = 0; i < shown; ++i) {
+        const ConnectionRecord &rec = filteredHistory_[i];
+        auto *row = new QFrame(historyListWidget_);
+        row->setObjectName("historyRow");
+        auto *line = new QHBoxLayout(row);
+        line->setContentsMargins(4, 9, 4, 9);
+        line->setSpacing(12);
+
+        auto *timeLbl = label(formatHistoryTime(rec.startUtc, nowLocal), "historyTime");
+        timeLbl->setFixedWidth(118);
+        timeLbl->setToolTip(formatHistoryTimeTooltip(rec.startUtc, rec.auth, rec.mfa));
+        line->addWidget(timeLbl, 0, Qt::AlignVCenter);
+
+        auto *dirLbl = label(formatHistoryDirection(rec.direction), "historyDir");
+        dirLbl->setFixedWidth(52);
+        line->addWidget(dirLbl, 0, Qt::AlignVCenter);
+
+        const bool unauthenticated = (rec.result == HistoryResult::WrongAuth || rec.result == HistoryResult::Blocked);
+        QString devPrimary = (unauthenticated || rec.deviceName.isEmpty()) ? tr("未知设备") : rec.deviceName;
+        if (!rec.deviceId.isEmpty() && rec.deviceId != devPrimary) {
+            devPrimary += QStringLiteral(" · ") + rec.deviceId;
+        }
+        auto *devLbl = new QLabel(devPrimary);
+        devLbl->setTextFormat(Qt::PlainText);
+        devLbl->setObjectName("historyDevice");
+        devLbl->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        devLbl->setMinimumWidth(0);
+        devLbl->setToolTip(devPrimary);
+        line->addWidget(devLbl, 1, Qt::AlignVCenter);
+
+        auto *durLbl = label(formatHistoryDuration(rec.durationSec), "historyDur");
+        durLbl->setFixedWidth(72);
+        line->addWidget(durLbl, 0, Qt::AlignVCenter);
+
+        auto *resCol = new QWidget;
+        resCol->setFixedWidth(120);
+        auto *resLayout = new QVBoxLayout(resCol);
+        resLayout->setContentsMargins(0, 0, 0, 0);
+        resLayout->setSpacing(2);
+        const QString resText = formatHistoryResultText(rec.direction, rec.result);
+        auto *resLbl = label(resText, rec.result == HistoryResult::Blocked ? "historyChip" : "historyResult");
+        if (rec.result == HistoryResult::Rejected || rec.result == HistoryResult::WrongAuth ||
+            rec.result == HistoryResult::NetDrop) {
+            resLbl->setProperty("tone", "warn");
+            resLbl->style()->unpolish(resLbl);
+            resLbl->style()->polish(resLbl);
+        }
+        if (rec.result == HistoryResult::Blocked) {
+            resLayout->addWidget(resLbl, 0, Qt::AlignLeft);
+        } else {
+            resLayout->addWidget(resLbl);
+        }
+        const QString whyText = formatHistoryWhyText(rec.why);
+        if (!whyText.isEmpty()) {
+            auto *whyLbl = label(whyText, "historyWhy");
+            whyLbl->setProperty("role", "subtitle");
+            resLayout->addWidget(whyLbl);
+        }
+        line->addWidget(resCol, 0, Qt::AlignVCenter);
+
+        historyRowsLayout_->insertWidget(int(i), row);
+    }
+
+    historyEmpty_->setVisible(filteredHistory_.isEmpty());
+    loadMoreHistory_->setVisible(shown < filteredHistory_.size());
+    historyRefreshing_ = false;
+}
+
+void MainWindow::exportHistoryToCsv() {
+    if (filteredHistory_.isEmpty()) return;
+    const QString suggested = QStringLiteral("AshDesk-connections-%1.csv")
+                                  .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss")));
+    const QString path = historyCsvPathPicker_
+                             ? historyCsvPathPicker_(suggested)
+                             : QFileDialog::getSaveFileName(this, tr("导出连接记录"), suggested, tr("CSV 文件 (*.csv)"));
+    if (path.isEmpty()) return;
+    QString err;
+    if (!exportHistoryCsv(path, filteredHistory_, &err)) {
+        message(tr("导出连接记录失败：%1").arg(err));
+        return;
+    }
+    message(tr("已导出 %1 条记录").arg(filteredHistory_.size()));
+}
+
+void MainWindow::openClearHistoryDialog() {
+    if (!clearHistorySheet_ || !clearHistory_ || !clearHistory_->isEnabled()) return;
+    showSheet(clearHistorySheet_);
+    cancelClearHistory_->setFocus(Qt::OtherFocusReason);
+}
+
+void MainWindow::confirmClearHistory() {
+    closeOverlay();
+    outgoingHistory_.clear();
+    saveHistoryTsv(outgoingHistoryPath(), outgoingHistory_);
+    if (host_.busy() && (!host_.attached() || (!serviceAgent_.isEmpty() && serviceAgent_ != QLatin1String("0")))) {
+        host_.send(QStringLiteral("history-clear"));
+    } else {
+        QFile::remove(incomingHistoryPath());
+        incomingHistory_.clear();
+    }
+    rebuildHistoryView(true);
 }
 
 void MainWindow::clearHostSession() {
