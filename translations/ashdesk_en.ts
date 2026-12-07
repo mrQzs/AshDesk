@@ -259,6 +259,26 @@
         <source>解码或显示出错，诊断里能看到原因。</source>
         <translation>Decoding or display failed. Diagnostics shows why.</translation>
     </message>
+    <message>
+        <source>两次输入不一致</source>
+        <translation>The two entries don&apos;t match</translation>
+    </message>
+    <message>
+        <source>只能用可打印的英文字符</source>
+        <translation>Use printable ASCII characters only</translation>
+    </message>
+    <message>
+        <source>首尾不能是空格</source>
+        <translation>Can&apos;t start or end with a space</translation>
+    </message>
+    <message>
+        <source>长度要在 8～64 个字符之间</source>
+        <translation>Use 8–64 characters</translation>
+    </message>
+    <message>
+        <source>不能只有数字、空格和连字符</source>
+        <translation>Can&apos;t be only digits, spaces and hyphens</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::CodeInput</name>
@@ -401,10 +421,6 @@
         <translation>Allow connecting by device code</translation>
     </message>
     <message>
-        <source>仅接受加密连接。接管确认由现有核心弹窗处理，超时拒绝。</source>
-        <translation>Only encrypted connections are accepted. The core asks for approval in its own dialog and rejects on timeout.</translation>
-    </message>
-    <message>
         <source>启动主机</source>
         <translation>Start host</translation>
     </message>
@@ -545,16 +561,8 @@
         <translation>Key file</translation>
     </message>
     <message>
-        <source>连接凭据</source>
-        <translation>Credentials</translation>
-    </message>
-    <message>
         <source>十六进制密钥文件路径</source>
         <translation>Path to hex key file</translation>
-    </message>
-    <message>
-        <source>选择</source>
-        <translation>Browse</translation>
     </message>
     <message>
         <source>选择密钥文件</source>
@@ -593,25 +601,8 @@
         <translation>When the host asks for two-factor verification</translation>
     </message>
     <message>
-        <source>生成密钥</source>
-        <translation>Generate key</translation>
-    </message>
-    <message>
-        <source>二次验证 (TOTP)</source>
-        <translation>Two-factor (TOTP)</translation>
-    </message>
-    <message>
         <source>新的固定密码</source>
         <translation>New fixed password</translation>
-    </message>
-    <message>
-        <source>显示固定密码</source>
-        <translation>Show the fixed password</translation>
-    </message>
-    <message>
-        <source>设置</source>
-        <comment>固定密码</comment>
-        <translation>Save</translation>
     </message>
     <message>
         <source>设置固定密码</source>
@@ -860,6 +851,10 @@
         <translation>Account</translation>
     </message>
     <message>
+        <source>复制密钥</source>
+        <translation>Copy key</translation>
+    </message>
+    <message>
         <source>本设备</source>
         <translation>This device</translation>
     </message>
@@ -932,6 +927,50 @@
         <translation>Connection history</translation>
     </message>
     <message>
+        <source>确认方式</source>
+        <translation>Confirmation</translation>
+    </message>
+    <message>
+        <source>生成密钥…</source>
+        <translation>Generate key…</translation>
+    </message>
+    <message>
+        <source>用验证器 App 的 6 位动态码</source>
+        <translation>6-digit code from an authenticator app</translation>
+    </message>
+    <message>
+        <source>设置…</source>
+        <translation>Set…</translation>
+    </message>
+    <message>
+        <source>清除…</source>
+        <translation>Clear…</translation>
+    </message>
+    <message>
+        <source>共享密钥</source>
+        <translation>Shared key</translation>
+    </message>
+    <message>
+        <source>来源</source>
+        <translation>Source</translation>
+    </message>
+    <message>
+        <source>选择…</source>
+        <translation>Browse…</translation>
+    </message>
+    <message>
+        <source>身份</source>
+        <translation>Identity</translation>
+    </message>
+    <message>
+        <source>设备代码、设备表和密钥，用口令加密</source>
+        <translation>Device code, device list and keys, encrypted with a passphrase</translation>
+    </message>
+    <message>
+        <source>换电脑或重装系统时带走</source>
+        <translation>Move to another computer or reinstall</translation>
+    </message>
+    <message>
         <source>被控时（别人连我）</source>
         <translation>When being controlled</translation>
     </message>
@@ -962,6 +1001,70 @@
     <message>
         <source>显示密码</source>
         <translation>Show password</translation>
+    </message>
+    <message>
+        <source>换成新密钥？</source>
+        <translation>Replace with a new key?</translation>
+    </message>
+    <message>
+        <source>验证器里的旧条目会失效。</source>
+        <translation>The old entry in your authenticator app will stop working.</translation>
+    </message>
+    <message>
+        <source>换新密钥</source>
+        <translation>Replace key</translation>
+    </message>
+    <message>
+        <source>二次验证密钥</source>
+        <translation>Two-step verification key</translation>
+    </message>
+    <message>
+        <source>用验证器 App 扫码，或者手动输入密钥。</source>
+        <translation>Scan with your authenticator app, or enter the key manually.</translation>
+    </message>
+    <message>
+        <source>完成</source>
+        <translation>Done</translation>
+    </message>
+    <message>
+        <source>已复制</source>
+        <translation>Copied</translation>
+    </message>
+    <message>
+        <source>再输一次</source>
+        <translation>Enter again</translation>
+    </message>
+    <message>
+        <source>8～64 个可打印的英文字符，不能只有数字、空格和连字符</source>
+        <translation>8–64 printable ASCII characters, not only digits, spaces and hyphens</translation>
+    </message>
+    <message>
+        <source>清除固定密码？</source>
+        <translation>Clear the fixed password?</translation>
+    </message>
+    <message>
+        <source>设备代码、设备表和密钥会用口令加密，存成一个文件。</source>
+        <translation>Your device code, device list and keys are encrypted with a passphrase and saved to one file.</translation>
+    </message>
+    <message>
+        <source>口令</source>
+        <translation>Passphrase</translation>
+    </message>
+    <message>
+        <source>导入以后，这台电脑用导进来的设备代码、设备和密钥，原来的改名留底。两台电脑别同时用这份身份。</source>
+        <translation>After importing, this computer uses the imported device code, devices and keys; the old ones are renamed and kept. Never use one identity on two computers at once.</translation>
+    </message>
+    <message>
+        <source>修改固定密码</source>
+        <translation>Change fixed password</translation>
+    </message>
+    <message>
+        <source>清除以后，别人要用临时密码，或者从已信任的设备连进来。</source>
+        <translation>After clearing, others need the one-time password or a trusted device to connect.</translation>
+    </message>
+    <message>
+        <source>清除以后，只有已信任的设备能连进来。</source>
+        <translation>After clearing, only trusted devices can connect.</translation>
     </message>
     <message>
         <source>复制设备代码和密码</source>
@@ -1176,22 +1279,6 @@
         <translation>Not set</translation>
     </message>
     <message>
-        <source>给导出文件设一个口令（至少 8 个字符）</source>
-        <translation>Set a passphrase for the exported file (at least 8 characters)</translation>
-    </message>
-    <message>
-        <source>导出时设的口令</source>
-        <translation>Passphrase set when exporting</translation>
-    </message>
-    <message>
-        <source>再输一遍口令</source>
-        <translation>Enter the passphrase again</translation>
-    </message>
-    <message>
-        <source>导出</source>
-        <translation>Export</translation>
-    </message>
-    <message>
         <source>导入</source>
         <translation>Import</translation>
     </message>
@@ -1232,10 +1319,6 @@
         <translation>The one-time password is off and no fixed password is set: only trusted devices can connect by device code now</translation>
     </message>
     <message>
-        <source>导入以后这台电脑用导进来的设备代码、设备和密钥，原来的改名留底。两台电脑别同时用这份身份：同一个设备代码会在信令上互相抢。继续？</source>
-        <translation>After importing, this computer uses the imported device code, devices and keys; the current files are kept as backups. Do not use the same identity on two computers at once: they would fight over the device code on the signaling server. Continue?</translation>
-    </message>
-    <message>
         <source>身份已导出（%1 个文件）。拿到这个文件和口令的人就能用这台电脑的设备代码和设备，收好</source>
         <translation>Identity exported (%1 files). Anyone with this file and the passphrase can use this computer&apos;s device code and devices: keep it safe</translation>
     </message>
@@ -1254,6 +1337,26 @@
     <message>
         <source>核心没起来</source>
         <translation>the core did not start</translation>
+    </message>
+    <message>
+        <source>修改…</source>
+        <translation>Change…</translation>
+    </message>
+    <message>
+        <source>口令至少 8 个字符</source>
+        <translation>The passphrase needs at least 8 characters</translation>
+    </message>
+    <message>
+        <source>两次输入不一致</source>
+        <translation>The two entries don&apos;t match</translation>
+    </message>
+    <message>
+        <source>先停用系统服务再导入身份</source>
+        <translation>Stop the system service before importing an identity</translation>
+    </message>
+    <message>
+        <source>AshDesk 身份 (*.ashid *.adid)</source>
+        <translation>AshDesk identity (*.ashid *.adid)</translation>
     </message>
     <message>
         <source>信令服务没有回答</source>
@@ -1420,10 +1523,6 @@
         <translation>Diagnostics saved to %1. Crash dumps are included as they are, and so are host and device names; check before sharing.</translation>
     </message>
     <message>
-        <source>换成新密钥？验证器里的旧条目会失效。</source>
-        <translation>Replace the key? The existing authenticator entry will stop working.</translation>
-    </message>
-    <message>
         <source>二次验证密钥生成失败</source>
         <translation>Could not generate the two-factor key</translation>
     </message>
@@ -1432,20 +1531,20 @@
         <translation>Key</translation>
     </message>
     <message>
-        <source>链接</source>
-        <translation>Link</translation>
-    </message>
-    <message>
-        <source>复制</source>
-        <translation>Copy</translation>
-    </message>
-    <message>
-        <source>复制链接</source>
-        <translation>Copy link</translation>
-    </message>
-    <message>
         <source>关闭</source>
         <translation>Close</translation>
+    </message>
+    <message>
+        <source>换新密钥…</source>
+        <translation>New key…</translation>
+    </message>
+    <message>
+        <source>二次验证密钥没能保存，原因见日志</source>
+        <translation>Couldn&apos;t save the two-step verification key. See logs for details.</translation>
+    </message>
+    <message>
+        <source>二次验证密钥已更新</source>
+        <translation>Two-step verification key updated</translation>
     </message>
     <message>
         <source>退出 AshDesk</source>
@@ -1537,6 +1636,13 @@
             <numerusform>Too many attempts. Try again in %n second.</numerusform>
             <numerusform>Too many attempts. Try again in %n seconds.</numerusform>
         </translation>
+    </message>
+</context>
+<context>
+    <name>ashdesk::QrCodeWidget</name>
+    <message>
+        <source>二次验证密钥的二维码</source>
+        <translation>QR code for two-step verification key</translation>
     </message>
 </context>
 <context>

@@ -38,6 +38,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -247,6 +248,39 @@ int run(int argc, char **argv) {
     recordCall(argc, argv);
     if (has(argc, argv, "--devices")) return print("devices.txt");
     if (has(argc, argv, "--netdiag")) return print("netdiag.txt");
+    if (has(argc, argv, "--totp-setup")) {
+        if (std::ifstream("totp-fail.txt").good()) return 1;
+        const std::string store = valueOf(argc, argv, "--totp-store");
+        if (!store.empty()) {
+            std::string content = "fake-totp-secret\n";
+            std::ifstream custom("totp-store-content.txt", std::ios::binary);
+            if (custom.good()) {
+                content.assign(std::istreambuf_iterator<char>(custom), std::istreambuf_iterator<char>());
+            }
+            std::ofstream out(store, std::ios::binary | std::ios::trunc);
+            if (!out.good()) return 1;
+            out.write(content.data(), static_cast<std::streamsize>(content.size()));
+            if (!out.good()) return 1;
+        }
+        line("TOTP-URI otpauth://totp/AshDesk:TestHost?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=AshDesk");
+        return 0;
+    }
+    if (has(argc, argv, "--identity-export") || has(argc, argv, "--identity-import")) {
+        std::string passphrase;
+        std::getline(std::cin, passphrase);
+        std::ofstream("stdin.txt", std::ios::app) << passphrase << '\n';
+        std::string expected;
+        std::ifstream passFile("identity-pass.txt");
+        if (passFile.good()) {
+            std::getline(passFile, expected);
+            if (passphrase != expected) {
+                reply("identity-err.txt", "@ui identity ok=0 text=口令不对，或者文件被改过");
+                return 1;
+            }
+        }
+        line("@ui identity ok=1 n=3");
+        return 0;
+    }
     if (has(argc, argv, "--probe")) {
         return probe(argc, argv);
     }
