@@ -247,18 +247,22 @@ QString permissionSummary(const QStringList &keys) {
                             : labels.join(QCoreApplication::translate("ashdesk", "、"));
 }
 
-// 核心还没报阶段，或报了界面不认识的阶段时返回空串
+// 核心还没报阶段，或报了界面不认识的阶段时返回空串。文案同设计稿文案表 DS-03
 QString clientPhaseText(const QString &phase, const QString &path) {
-    if (phase == QLatin1String("lookup")) return QCoreApplication::translate("ashdesk", "正在查找主机");
+    if (phase == QLatin1String("lookup")) return QCoreApplication::translate("ashdesk", "正在查找对方");
     if (phase == QLatin1String("handshake")) return QCoreApplication::translate("ashdesk", "正在握手");
+    if (phase == QLatin1String("accept")) return QCoreApplication::translate("ashdesk", "等待对方接受");
     if (phase == QLatin1String("negotiate")) return QCoreApplication::translate("ashdesk", "正在协商");
-    if (phase == QLatin1String("configure")) return QCoreApplication::translate("ashdesk", "等待首帧");
+    if (phase == QLatin1String("configure")) return QCoreApplication::translate("ashdesk", "等待第一帧画面");
     if (phase != QLatin1String("stream")) return {};
-    return QCoreApplication::translate("ashdesk", "已连接 · %1")
-        .arg(path == QLatin1String("relay") ? QCoreApplication::translate("ashdesk", "中转")
-             : path == QLatin1String("tcp") ? QCoreApplication::translate("ashdesk", "TCP 中转")
-                                            : QCoreApplication::translate("ashdesk", "直连"));
+    return path == QLatin1String("relay") ? QCoreApplication::translate("ashdesk", "已连接 · 中转")
+         : path == QLatin1String("tcp")   ? QCoreApplication::translate("ashdesk", "已连接 · TCP 中转")
+                                          : QCoreApplication::translate("ashdesk", "已连接 · 直连");
 }
+
+// 连接中浮层上的各步，从上往下；accept 只在核心报了它以后才出现（对方设成要人点同意）
+constexpr QLatin1String kConnectPhases[] = {QLatin1String("lookup"),    QLatin1String("handshake"), QLatin1String("accept"),
+                                            QLatin1String("negotiate"), QLatin1String("configure"), QLatin1String("stream")};
 
 // 主导航的五页，侧栏上从上到下
 enum Page { kHomePage, kDevicesPage, kBasicSettingsPage, kAdvancedSettingsPage, kAccountPage };
@@ -280,6 +284,8 @@ constexpr int kHistoryLimit = 5;              // 地址栏的历史列最近几�
 constexpr int kHistoryGap = 6;                // 历史浮层和地址栏之间（glass.css 的 .hist）
 constexpr int kHistoryEdge = 8;               // 历史浮层离窗口边上至少留这么多
 constexpr int kOptionRowHeight = 40;          // 远程控制卡片里「线路」「仅查看」这两行的最小高度（.opt-row）
+constexpr int kDialogWidth = 440;             // 浮层的宽，不算玻璃的阴影边距（glass.css 的 .dlg）
+constexpr int kStepHeight = 38;               // 连接中浮层每一步的最小高度（.step-v）
 constexpr int kExitRejected = 3;              // 客户端核心的退出码：连接被明确拒绝，要人改了再连
 constexpr int kSessionEnded = 14;             // 连上过、会话结束了（对方断开、另一台设备接管、坏数据太多）：不是“连接失败”
 // 客户端按号码连没连上的原因（proto/client/client_session.c 的 PWE_*）里，问到密码就能再连的几种
@@ -392,6 +398,13 @@ QPushButton#historyItem { background: transparent; border: 0; border-radius: 9px
 QPushButton#historyItem:hover { background: @hover; }
 QLabel#historyName { font-weight: 600; }
 QLabel#historyDetail { color: @muted; font-size: 12px; }
+QWidget#modalOverlay { background: @scrim; }
+QWidget#dialogIcon { background: @accentSoft; border-radius: 12px; }
+QLabel#dialogTitle { font-size: 16px; font-weight: 600; }
+QLabel#dialogDetail, QLabel#stepNote { color: @muted; font-size: 12px; }
+QLabel#stepText { color: @muted; }
+QLabel#stepText[step=done] { color: @text; }
+QLabel#stepText[step=active] { color: @text; font-weight: 600; }
 QComboBox QAbstractItemView { background: @field; border: 1px solid @strong; selection-background-color: @selected; selection-color: @text; }
 QListWidget#recent, QTableWidget#devices { background: transparent; border: 0; }
 QListWidget#recent::item { padding: 8px 6px; border-radius: 10px; }
@@ -515,6 +528,7 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     column->addLayout(statusRow);
     body->addLayout(column, 1);
     setCentralWidget(surface_);
+    buildConnecting();
 
     connect(group, &QButtonGroup::idClicked, this, &MainWindow::showPage);
     connect(&client_, &CoreProcess::changed, this, &MainWindow::updateProcesses);
@@ -547,6 +561,8 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
         if (!numberTrial_) {
             rememberPending();
         }
+        // 会话窗口到第一帧才出来，那时它要自己到前台
+        client_.allowForeground();
     });
     connect(qApp->styleHints(), &QStyleHints::colorSchemeChanged, this, [this] { applyTheme(); });
     connect(qApp, &QApplication::focusChanged, this, [](QWidget *previous, QWidget *current) {
@@ -816,7 +832,8 @@ QWidget *MainWindow::buildHome() {
     seeThrough(recent_);
     recentBox->addWidget(recent_);
     connect(recent_, &QListWidget::itemActivated, this, [this](QListWidgetItem *item) {
-        if (!item->data(Qt::UserRole).isValid()) return;
+        // 正连着的时候连不了别的，什么都不动：问到密码、验证码再连的那一次还要用这次会话的「仅查看」
+        if (!item->data(Qt::UserRole).isValid() || client_.busy()) return;
         address_->setText(item->data(Qt::UserRole).toString());
         sessionViewOnly_ = connectViewOnly_->isChecked();
         connectToAddress(address_->text());
@@ -1439,10 +1456,12 @@ void MainWindow::applyTheme() {
     // Longer keys first so "@accentHover" is not consumed by "@accent".
     const QList<QPair<QString, QColor>> tokens{
         {"@accentHover", QColor("#0B67C2")}, {"@accentText", accentText}, {"@buttonHover", buttonHover},
+        {"@accentSoft", dark ? rgba(107, 188, 255, .16) : rgba(10, 116, 218, .13)},
         {"@selected", selected}, {"@content", content}, {"@window", window},
         {"@button", buttonFill}, {"@accent", accent}, {"@dangerText", dangerText}, {"@danger", QColor("#D93036")},
         {"@strong", strong}, {"@muted", muted}, {"@hover", hover}, {"@field", field}, {"@text", text}, {"@line", line},
-        {"@ring", ring}, {"@solidPop", QColor(dark ? "#1B2129" : "#FFFFFF")}, {"@segment", segment}, {"@faint", faint}};
+        {"@ring", ring}, {"@solidPop", QColor(dark ? "#1B2129" : "#FFFFFF")}, {"@segment", segment}, {"@faint", faint},
+        {"@scrim", dark ? rgba(0, 0, 0, .45) : rgba(14, 18, 23, .26)}};
     QString sheet = QString::fromUtf8(kStyleSheet);
     for (const auto &[key, color] : tokens) sheet.replace(key, css(color));
     setStyleSheet(sheet);
@@ -1463,6 +1482,10 @@ void MainWindow::applyTheme() {
     logo_->setIcon(brandIcon(dark));
     historyButton_->setIcon(lineIcon("clock", muted, text));
     addressErrorIcon_->setIcon(lineIcon("alert", dangerText));
+    connectingIcon_->setIcon(lineIcon("monitor", accentText));
+    for (StepSpinner *mark : findChildren<StepSpinner *>()) {
+        mark->setLineColor(strong);
+    }
     recentIcon_ = lineIcon("monitor", muted);
     recentOnlineIcon_ = dotted(recentIcon_, recent_->iconSize(), QColor("#2EB872"), devicePixelRatioF());
     recentBusyIcon_ = dotted(recentIcon_, recent_->iconSize(), QColor("#F5A524"), devicePixelRatioF());
@@ -1497,6 +1520,7 @@ void MainWindow::openAdvancedSection(AdvancedSection section) {
 void MainWindow::resizeEvent(QResizeEvent *event) {
     QMainWindow::resizeEvent(event);
     closeHistoryPopup();
+    modalOverlay_->setGeometry(surface_->rect());
     homeTop_->setDirection(width() < kHomeNarrowWidth ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
     const bool narrow = width() < kSettingsNarrowWidth;
     for (const auto &[wrap, subnav] : std::as_const(settingsWraps_)) {
@@ -1514,6 +1538,23 @@ void MainWindow::changeEvent(QEvent *event) {
     QMainWindow::changeEvent(event);
     // 最小化、还原只告诉窗口自己。侧栏状态收到的显示事件可能赶在还原之前，那时窗口还算最小化，它的脉冲就不会再动了
     if (event->type() == QEvent::WindowStateChange) railStatus_->syncAnimation();
+}
+
+void MainWindow::keyPressEvent(QKeyEvent *event) {
+    if (event->matches(QKeySequence::Cancel) && modalOverlay_->isVisible()) {
+        cancelConnecting();
+        return;
+    }
+    QMainWindow::keyPressEvent(event);
+}
+
+bool MainWindow::focusNextPrevChild(bool next) {
+    if (!modalOverlay_->isVisible()) return QMainWindow::focusNextPrevChild(next);
+    // 浮层里能接焦点的只有「取消」。焦点多半本来就在它上面、不会动，按了 Tab 也照样亮出焦点环
+    cancelConnect_->setFocus(next ? Qt::TabFocusReason : Qt::BacktabFocusReason);
+    setAttribute(Qt::WA_KeyboardFocusChange);
+    markFocusVisible(cancelConnect_, true);
+    return true;
 }
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
@@ -1771,9 +1812,138 @@ void MainWindow::launchClient(const QStringList &arguments) {
     clientErrorCode_ = 0;
     clientExit_ = 0;
     showStatus();
-    // 没带密码的试连：对方不认得这台设备的话，核心只问一下信令服务对方在不在、收不收密码（不叫醒对方；
-    // 一般几十毫秒，信令服务不回话时一秒多）就退出，要密码就在原地弹密码框。这段时间状态栏说一声
-    message(numberTrial_ ? tr("正在查找对方…") : QString());
+    message({});
+    // Windows 上程序没能跑起来时 QProcess 在 start 里当场就报完了，clientFinished 已经走过
+    if (client_.busy()) openConnecting();
+}
+
+void MainWindow::buildConnecting() {
+    modalOverlay_ = new QWidget(surface_);
+    modalOverlay_->setObjectName("modalOverlay");
+    modalOverlay_->hide();
+    auto *center = new QVBoxLayout(modalOverlay_);
+    connectingDialog_ = new GlassPanel(GlassRole::Popup, 22);
+    connectingDialog_->setObjectName("connectingDialog");
+    const QMargins shadow = connectingDialog_->contentsMargins();
+    connectingDialog_->setFixedWidth(kDialogWidth + shadow.left() + shadow.right());
+    center->addWidget(connectingDialog_, 0, Qt::AlignCenter);
+    auto *layout = new QVBoxLayout(connectingDialog_);
+    layout->setContentsMargins(22, 20, 22, 20);
+    layout->setSpacing(16);
+    // 头上：浅蓝底的显示器图标，名字，有名字时下面一行是地址（.dlg-head）
+    auto *head = new QHBoxLayout;
+    head->setSpacing(12);
+    auto *badge = new QWidget;
+    badge->setObjectName("dialogIcon");
+    badge->setFixedSize(40, 40);
+    auto *badgeLayout = new QVBoxLayout(badge);
+    badgeLayout->setContentsMargins(0, 0, 0, 0);
+    connectingIcon_ = new IconView(20);
+    badgeLayout->addWidget(connectingIcon_, 0, Qt::AlignCenter);
+    head->addWidget(badge);
+    auto *names = new QVBoxLayout;
+    names->setSpacing(0);
+    connectingTitle_ = label({}, "dialogTitle");
+    connectingTarget_ = label({}, "dialogDetail");
+    names->addWidget(connectingTitle_);
+    names->addWidget(connectingTarget_);
+    head->addLayout(names, 1);
+    layout->addLayout(head);
+    auto *steps = new QVBoxLayout;
+    steps->setSpacing(2);
+    for (const QLatin1String phase : kConnectPhases) {
+        auto *row = new QWidget;
+        row->setObjectName(QStringLiteral("%1Step").arg(phase));
+        row->setMinimumHeight(kStepHeight);
+        auto *line = new QHBoxLayout(row);
+        line->setContentsMargins(0, 0, 0, 0);
+        line->setSpacing(12);
+        line->addWidget(new StepSpinner);
+        auto *words = new QVBoxLayout;
+        words->setSpacing(0);
+        words->addStretch();
+        // 最后一步连上以前不知道走的哪条路
+        words->addWidget(label(phase == QLatin1String("stream") ? tr("已连接") : clientPhaseText(phase, {}), "stepText"));
+        if (phase == QLatin1String("accept")) {
+            words->addWidget(label(tr("对方电脑上会弹出确认"), "stepNote"));
+        }
+        words->addStretch();
+        line->addLayout(words, 1);
+        steps->addWidget(row);
+        connectSteps_.append(row);
+    }
+    layout->addLayout(steps);
+    auto *actions = new QHBoxLayout;
+    actions->addStretch();
+    cancelConnect_ = button(tr("取消"), "cancelConnect");
+    actions->addWidget(cancelConnect_);
+    layout->addLayout(actions);
+    connect(cancelConnect_, &QPushButton::clicked, this, &MainWindow::cancelConnecting);
+}
+
+void MainWindow::openConnecting() {
+    // 标题是“最近”里起的别名、设备列表里收藏时起的名字，下面一行写地址；都没有就只写地址
+    QString name;
+    for (const RecentConnection &entry : loadRecent(settings_)) {
+        if (entry.address == pendingAddress_ && !entry.alias.isEmpty()) name = entry.alias;
+    }
+    for (int row = 0; name.isEmpty() && row < devices_->rowCount(); ++row) {
+        if (devices_->item(row, 1)->text() == pendingAddress_) name = devices_->item(row, 0)->text();
+    }
+    connectingTitle_->setText(name.isEmpty() ? pendingAddress_ : name);
+    connectingTarget_->setText(pendingAddress_);
+    connectingTarget_->setVisible(!name.isEmpty());
+    connectingDialog_->setAccessibleName(connectingTitle_->text());
+    for (qsizetype i = 0; i < connectSteps_.size(); ++i) {
+        if (kConnectPhases[i] == QLatin1String("accept")) connectSteps_[i]->hide();
+    }
+    showConnectingPhase();
+    focusBeforeModal_ = focusWidget();
+    modalOverlay_->setGeometry(surface_->rect());
+    modalOverlay_->show();
+    modalOverlay_->raise();
+    cancelConnect_->setFocus(Qt::OtherFocusReason);
+}
+
+void MainWindow::showConnectingPhase() {
+    const auto *reported = std::find(std::begin(kConnectPhases), std::end(kConnectPhases), clientPhase_);
+    if (reported == std::end(kConnectPhases) && !clientPhase_.isEmpty()) return;
+    const qsizetype at = reported == std::end(kConnectPhases) ? 0 : reported - std::begin(kConnectPhases);
+    const bool connected = kConnectPhases[at] == QLatin1String("stream");
+    for (qsizetype i = 0; i < connectSteps_.size(); ++i) {
+        QWidget *row = connectSteps_[i];
+        const bool done = i < at || (connected && i == at);
+        const bool active = i == at && !connected;
+        // 「等待对方接受」报过一次就一直留着
+        if (active) row->show();
+        row->findChild<StepSpinner *>()->setState(done ? StepSpinner::State::Done
+                                                  : active ? StepSpinner::State::Active
+                                                           : StepSpinner::State::Pending);
+        auto *text = row->findChild<QLabel *>("stepText");
+        text->setProperty("step", done ? "done" : active ? "active" : "pending");
+        text->style()->unpolish(text);
+        text->style()->polish(text);
+        if (auto *note = row->findChild<QLabel *>("stepNote")) note->setVisible(active);
+    }
+    connectSteps_.constLast()->findChild<QLabel *>("stepText")->setText(connected ? clientPhaseText(clientPhase_, clientPath_)
+                                                                                  : tr("已连接"));
+}
+
+void MainWindow::closeConnecting() {
+    if (modalOverlay_->isHidden()) return;
+    // 先把焦点还回去再收起：焦点还在浮层里时收起，Qt 会把它挪到别处
+    if (focusBeforeModal_ && focusBeforeModal_->isVisible()) focusBeforeModal_->setFocus(Qt::OtherFocusReason);
+    modalOverlay_->hide();
+}
+
+void MainWindow::cancelConnecting() {
+    closeConnecting();
+    showPage(kHomePage);
+    if (!client_.busy()) return;
+    userCancelled_ = true;
+    // 状态栏不再停在取消前的那一步：核心退出以前说“正在停止”
+    clientPhase_.clear();
+    client_.stopWithin(kCancelGrace);
 }
 
 void MainWindow::rememberPending() {
@@ -1891,7 +2061,7 @@ HostStore MainWindow::hostStore() const {
 
 bool MainWindow::totpReady() {
     if (options_.totp != 0 && !QFileInfo::exists(QDir(dataDirectory_).filePath("totp.dpapi"))) {
-        message(tr("请先在设置 → 安全中生成二次验证密钥。"));
+        message(tr("请先在高级设置 → 安全中生成二次验证密钥。"));
         return false;
     }
     return true;
@@ -1902,14 +2072,22 @@ QString MainWindow::coreLog(const QString &name) const {
 }
 
 void MainWindow::clientMessage(const CoreMessage &message) {
+    // 点了「取消」、核心还在收尾：它再报什么都不算，这时才连上的也不进“最近”
+    if (userCancelled_) return;
     if (message.topic == "phase") {
         clientPhase_ = message.value("phase");
         clientPath_ = message.value("path");
         clientError_.clear();
         if (std::exchange(numberTrial_, false)) {
-            // 没带密码的试连过了核心那一关：对方认得这台设备，这才是真的在连。“正在查找对方…”换成状态栏上的阶段
+            // 没带密码的试连过了核心那一关：对方认得这台设备，这才是真的在连
             rememberPending();
-            this->message({});
+        }
+        if (!modalOverlay_->isHidden()) showConnectingPhase();
+        if (clientPhase_ == QLatin1String("stream")) {
+            closeConnecting();
+        } else {
+            // 用户一按键、点鼠标，提到前台的准许就可能作废：第一帧以前每到一步都再给一次
+            client_.allowForeground();
         }
     } else if (message.topic == "error") {
         clientErrorCode_ = message.value("error").toInt();
@@ -2015,7 +2193,7 @@ void MainWindow::offerDriver(const QString &driver) {
         question += tr("驱动是开发版自签的，安装时会把它的签名证书加进本机信任的证书。");
     }
     offeredDrivers_ << driver;
-    if (installedDrivers_.contains(driver)) message(tr("驱动已经装过，主机仍然用不了它，原因见被控端的日志"));
+    if (installedDrivers_.contains(driver)) message(tr("驱动已经装过，主机仍然用不了它，原因写在主机日志里（高级设置 → 诊断 → 打包诊断）"));
     else if (confirm(this, tr("安装驱动"), question, tr("安装"))) installDriver(driver);
 }
 
@@ -2189,7 +2367,7 @@ void MainWindow::listSessionPermissions() {
 void MainWindow::trustPeer() {
     // 确认框转着自己的事件循环，开着的时候会话可能换了人（新的 phase 行照常进来）：先记下弹框这一刻的设备号
     const QString device = hostTrustDevice_;
-    if (confirm(this, tr("信任这台设备"), tr("信任 %1？以后它按设备代码连接本机不用输密码，可以在设备页吊销。").arg(hostPeerName_),
+    if (confirm(this, tr("信任这台设备"), tr("信任 %1？以后它按设备代码连接本机不用输密码，可以在设备列表里撤销。").arg(hostPeerName_),
                 tr("信任"))) {
         host_.send(QStringLiteral("trust ") + device);
     }
@@ -2221,7 +2399,7 @@ void MainWindow::fixedReported(const CoreMessage &fixed) {
     if (error == "weak") {
         message(tr("固定密码要 8–64 个英文字母、数字或符号，不能只有数字、空格和连字符"));
     } else if (error == "store") {
-        message(tr("固定密码没能存取，原因见被控端的日志"));
+        message(tr("固定密码没能存取，原因写在主机日志里（高级设置 → 诊断 → 打包诊断）"));
     } else if (error == "off") {
         // 这个主机根本没有连接密码：行里的 set 说明不了什么，这一行收起来，和没报过一样
         hostFixed_.reset();
@@ -2248,7 +2426,7 @@ void MainWindow::tempReported(const CoreMessage &temp) {
         hostTempOn_.reset();
         message(tr("这个主机没开密码连接，用不了临时密码"));
     } else if (error == "store") {
-        message(tr("临时密码的设置没能保存，原因见被控端的日志"));
+        message(tr("临时密码的设置没能保存，原因写在主机日志里（高级设置 → 诊断 → 打包诊断）"));
     } else if (!error.isEmpty()) {
         message(tr("临时密码的设置没有改成（%1）").arg(error));
     } else if (asked) {
@@ -2298,15 +2476,19 @@ void MainWindow::showFixed() {
 }
 
 void MainWindow::clientFinished(int code) {
-    const bool trial = std::exchange(numberTrial_, false);
+    const bool cancelled = std::exchange(userCancelled_, false);
+    numberTrial_ = false;
     pendingPassword_.clear();
     clientPhase_.clear();
-    clientExit_ = code;
-    showStatus();
-    if (trial) {
-        // “正在查找对方…”到这里为止：要密码就弹密码框，别的原因在状态栏上
-        message({});
+    closeConnecting();
+    if (cancelled) {
+        // 自己点了「取消」：核心怎么退出的都不算连接失败，状态栏空着，也不问密码、验证码
+        clientError_.clear();
+        clientErrorCode_ = 0;
     }
+    clientExit_ = cancelled ? 0 : code;
+    showStatus();
+    if (cancelled) return;
     // 对话框自己转事件循环，不能在核心的退出信号里直接开
     if (code == 3 && clientErrorCode_ == 5 && !closing_) QTimer::singleShot(0, this, &MainWindow::retryWithTotp);
     // 按号码连没连上、问到密码就能再连的几种，取消就停在失败状态：
@@ -2700,7 +2882,8 @@ void MainWindow::showDiagItem(const QString &item, bool ok, const QString &value
 void MainWindow::showStatus() {
     const QString phase = clientPhaseText(clientPhase_, clientPath_);
     const bool ended = clientErrorCode_ == kSessionEnded;
-    // 没在连、上回也是好好退出的，这一行就空着；没带密码的试连那一会儿状态栏说的是“正在查找对方…”
+    // 没在连、上回也是好好退出的，这一行就空着。没带密码的试连那一会儿也空着：对方不认得这台设备的话，
+    // 核心问一下信令服务（几十毫秒，信令服务不回话时一秒多）就退出、弹密码框，还不算在连
     const bool idle = phase.isEmpty() && clientError_.isEmpty() && !client_.busy() && clientExit_ == 0;
     clientStatus_->setText(idle || numberTrial_                            ? QString()
                            : phase.isEmpty() && clientError_.isEmpty() ? client_.status()
@@ -2751,7 +2934,7 @@ RailStatus::State MainWindow::railState() const {
 
 bool MainWindow::authenticationReady() {
     if (options_.authentication == 1 && !QFileInfo(options_.keyFile).isFile()) {
-        message(tr("请先在设置 → 安全中选择有效的密钥文件。"));
+        message(tr("请先在高级设置 → 安全中选择有效的密钥文件。"));
         return false;
     }
     return true;

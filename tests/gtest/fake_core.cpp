@@ -4,7 +4,8 @@
 //   --devices / --netdiag：原样打印工作目录的 devices.txt / netdiag.txt 后退出；--probe 地址,…：照真客户端只报问到的地址，
 //         打印 probe.txt 里 addr= 是其中之一的行（没有 addr= 的行照打）后退出，有 probe.hold 时先等它被删掉；
 //         --device-perm / --revoke：直接退出；
-//   客户端（带 --host）：有 totp.txt 而 --totp 的值和它不同时报 error=5、退出码 3，否则报 stream
+//   客户端（带 --host）：先报 handshake；有 totp.txt 而 --totp 的值和它不同时报 error=5、退出码 3；
+//         有 hold.txt 时就停在这里等命令（后面的阶段由测试自己喂）；否则报 stream
 //         （带 --socks5 / --forward 时先照 fwd.txt 报本机转发入口开没开起来）；
 //         有 ended.txt 时接着照它报（会话中途结束的那一行 @ui error=14）、退出码 3，没有就等命令；
 //   客户端（带 --connect 按号码连，或 --host … --by-number 按地址连、按号码认），顺序照真客户端（proto/client/client_session.c 的 known_or_password）：
@@ -20,7 +21,9 @@
 //         否则报 listening，带 --pair / --pair-temp 时再报配对码，带 --number / --password 时报号码 / 连接密码
 //         （带 --password 时先报固定密码设没设：工作目录里有 fixed.txt 就是设着；再报临时密码的设置：temp.txt 里有 off 就是关着、
 //         有 keep 就是用过以后不换，关着时报的密码是空的），然后等命令。
-// 等命令时把收到的每条命令回显成一行日志，收到 stop 或管道关闭就退出。会答复的命令（答复的格式照 proto/host/host_main.c）：
+// 等命令时把收到的每条命令回显成一行日志，收到 stop 或管道关闭就退出；工作目录里有 nostop.txt 时照卡住的核心，
+// 这两样都不理，等着被强行终止（没人终止的话 1 分钟后自己退出，免得测试出了错留下进程）。
+// 会答复的命令（答复的格式照 proto/host/host_main.c）：
 //   password new：另报一个新密码（临时密码关着时是空的）；password fixed 密码 / password fixed-clear：报 fixed set=1 / set=0；
 //   password temp on|off|keep|rotate：照真主机的 temp_set 报 temp on= keep=，开关变了另报一个密码。没带 --password 起的报 error=off、
 //   工作目录里有 temp-store.txt 时报 error=store，这两种时设置不变；
@@ -169,6 +172,10 @@ int serve(Passwords passwords = {false, true, false}) {
             reply("device-perm.txt", "@ui device-perm ok=1");
         }
     }
+    if (std::ifstream("nostop.txt").good()) {
+        constexpr std::chrono::minutes kStuck{1};
+        std::this_thread::sleep_for(kStuck);
+    }
     return 0;
 }
 
@@ -246,6 +253,9 @@ int run(int argc, char **argv) {
         if (!expected.empty() && valueOf(argc, argv, "--totp") != expected) {
             line("@ui error=5 text=totp\\srequired");
             return 3;
+        }
+        if (std::ifstream("hold.txt").good()) {
+            return serve();
         }
         // 真客户端收到 STREAM_START 就开本机的转发入口、报 @ui fwd，推流阶段那一行要等下一次状态上报（最多 500 ms）
         if (has(argc, argv, "--socks5") || has(argc, argv, "--forward")) printLines("fwd.txt", "@ui ");

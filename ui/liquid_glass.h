@@ -11,7 +11,8 @@
 namespace ashdesk {
 
 enum class Material { Solid, Frosted, Liquid, Dispersion };
-enum class GlassRole { Navigation, Action };
+// Popup：盖在遮罩上的浮层（设计稿的 data-role="pop"），比另两种浓、斜面窄
+enum class GlassRole { Navigation, Action, Popup };
 
 struct GlassStats {
     int backdropBuilds = 0;

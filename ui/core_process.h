@@ -5,6 +5,8 @@
 #include <QObject>
 #include <QProcess>
 #include <QStringDecoder>
+#include <QTimer>
+#include <chrono>
 
 namespace ashdesk {
 
@@ -38,12 +40,18 @@ public:
     bool attach(const QString &serviceName);
     bool attached() const;
     void stop();
+    // 同 stop，可核心 timeout 内还没退出就强行终止。只给客户端核心的「取消」用（fail-closed）：主机核心要好好收尾，
+    // 接着服务时停不了也杀不了服务的主机
+    void stopWithin(std::chrono::milliseconds timeout);
     // 往核心的 stdin（接着服务时是服务的管道）写一条命令（不带换行）；核心没在运行或正在停止时什么都不做
     void send(const QString &command);
     // 处理读到的一段核心输出：成行的 "@ui " 状态发 message，其余发 output；不成行的尾巴留到下一段
     void consume(const QByteArray &bytes);
     bool busy() const;
     QString status() const;
+    // Windows：准许核心把它的窗口提到前台（AllowSetForegroundWindow）。用户一按键、点鼠标，这项准许就可能作废，要的话得再给；
+    // 别的平台什么都不做
+    void allowForeground() const;
 
 signals:
     void changed();
@@ -63,6 +71,7 @@ private:
     QString pending_;
     QString status_;
     bool stopping_ = false;
+    QTimer killTimer_;
 };
 
 } // namespace ashdesk

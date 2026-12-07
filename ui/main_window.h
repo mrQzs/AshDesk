@@ -7,6 +7,7 @@
 #include <QHash>
 #include <QIcon>
 #include <QMainWindow>
+#include <QPointer>
 #include <QTimer>
 #include <functional>
 #include <optional>
@@ -33,6 +34,11 @@ namespace ashdesk {
 class GlassPanel;
 class GlassSurface;
 
+// 「取消」以后等客户端核心自己退出多久，过了就强行终止（fail-closed：不能界面上取消了，核心还在后台接着连）。
+// 核心在 --ui-control 下每 100 ms 看一次 stdin，看到 stop 或 stdin 关了就关窗口收尾，好好的客户端 1 s 内就退了；
+// 留 3 倍，机器忙、收尾慢一点的不至于被误杀
+constexpr std::chrono::milliseconds kCancelGrace{3000};
+
 class MainWindow final : public QMainWindow {
     Q_OBJECT
 public:
@@ -52,6 +58,10 @@ protected:
     void closeEvent(QCloseEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     void changeEvent(QEvent *event) override;
+    // 连接中浮层开着时按 Esc 等于点「取消」
+    void keyPressEvent(QKeyEvent *event) override;
+    // 连接中浮层开着时 Tab 不出浮层
+    bool focusNextPrevChild(bool next) override;
     // 主页的地址栏：离开时校验，点进空框或按 Alt+↓ 打开历史，Esc 收起
     bool eventFilter(QObject *watched, QEvent *event) override;
 
@@ -101,6 +111,14 @@ private:
     // 问对方的连接密码；点了取消返回空。again：密码框里带上核心给的原因（密码不对、对方换了密码、对方不再信任这台设备）
     QString askPassword(const QString &title, bool again);
     void launchClient(const QStringList &arguments);
+    // 连接中浮层（设计稿 MainConnecting.dc.html）：客户端核心起来就打开，报了 stream、退出了或点了「取消」就关
+    void buildConnecting();
+    void openConnecting();
+    // 照 clientPhase_ 摆各步：报到的这一步在转，它前面的都打勾（跳过的也算做完了），后面的还没到
+    void showConnectingPhase();
+    void closeConnecting();
+    // 「取消」：关浮层、回主页、停客户端核心；它退出时不问密码、验证码，也不算连接失败
+    void cancelConnecting();
     // 把这次连的地址记进“最近”
     void rememberPending();
     void retryWithTotp();
@@ -202,6 +220,8 @@ private:
     bool sessionViewOnly_;
     // 地址栏下面正报着错：报着错时每改一个字都再校验一次，改对或删空就收起
     bool addressErrorShown_ = false;
+    // 点了「取消」、客户端核心还没退出
+    bool userCancelled_ = false;
     // 主机核心报来的本机号码、当前的连接密码；主机停了就清空
     QString hostNumber_, hostPassword_;
     // 主机报的号码在信令服务器上登记上了没有（@ui number 的 online=）；刚起来、换了号码还没报 online= 时为空
@@ -316,6 +336,17 @@ private:
     QPushButton *historyButton_ = nullptr;
     QFrame *historyPopup_ = nullptr;
     QCheckBox *connectViewOnly_ = nullptr;
+    // 盖住整个窗口的遮罩，连接中浮层在它正中
+    QWidget *modalOverlay_ = nullptr;
+    GlassPanel *connectingDialog_ = nullptr;
+    IconView *connectingIcon_ = nullptr;
+    QLabel *connectingTitle_ = nullptr;
+    QLabel *connectingTarget_ = nullptr;
+    QPushButton *cancelConnect_ = nullptr;
+    // 浮层上的各步，顺序同 main_window.cpp 的 kConnectPhases
+    QList<QWidget *> connectSteps_;
+    // 浮层打开前焦点在哪，关上时还回去
+    QPointer<QWidget> focusBeforeModal_;
     QLabel *localName_ = nullptr;
     QLabel *localAddress_ = nullptr;
     QLabel *localPassword_ = nullptr;
