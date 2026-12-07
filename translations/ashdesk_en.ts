@@ -4643,6 +4643,14 @@ Log file: %3</translation>
         <source>默认</source>
         <translation>Default</translation>
     </message>
+    <message>
+        <source>处理…</source>
+        <translation>Resolve...</translation>
+    </message>
+    <message>
+        <source>有 %1 项同步冲突等你处理</source>
+        <translation>%1 sync conflicts need your choice</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::AccountChangePasswordDialog</name>
@@ -4736,6 +4744,128 @@ Log file: %3</translation>
     <message>
         <source>退出登录？</source>
         <translation>Sign out?</translation>
+    </message>
+</context>
+<context>
+    <name>ashdesk::DeviceSyncEngine</name>
+    <message>
+        <source>云端同步的设备数量已达上限（512 台）</source>
+        <translation>Reached the 512-device sync limit</translation>
+    </message>
+    <message>
+        <source>云端设备数据校验失败，未覆盖本机列表</source>
+        <translation>Couldn&apos;t verify synced device data. Kept local list.</translation>
+    </message>
+    <message>
+        <source>另一台设备</source>
+        <translation>Another device</translation>
+    </message>
+    <message>
+        <source>同步校验异常，正在重新对齐列表</source>
+        <translation>Sync check mismatch. Realigning device list...</translation>
+    </message>
+    <message>
+        <source>已合并两台电脑对「%1」的不同修改</source>
+        <translation>Merged non-overlapping changes to "%1" from both computers</translation>
+    </message>
+    <message>
+        <source>有新版本 AshDesk 同步的设备记录，升级客户端后才能编辑</source>
+        <translation>Some device records were synced by a newer AshDesk. Update to edit them.</translation>
+    </message>
+</context>
+<context>
+    <name>ashdesk::SyncConflictDialog</name>
+    <message>
+        <source>%1 · 已同步到云端</source>
+        <translation>%1 · Synced to cloud</translation>
+    </message>
+    <message>
+        <source>两台电脑上的设备列表不一样</source>
+        <translation>Device lists differ between two computers</translation>
+    </message>
+    <message>
+        <source>保留此设备</source>
+        <translation>Keep this device</translation>
+    </message>
+    <message>
+        <source>分组：%1 · %2：%3</source>
+        <translation>Group: %1 · %2: %3</translation>
+    </message>
+    <message>
+        <source>另一台设备</source>
+        <translation>Another device</translation>
+    </message>
+    <message>
+        <source>名称：%1 · %2：%3</source>
+        <translation>Name: %1 · %2: %3</translation>
+    </message>
+    <message>
+        <source>已同步到云端</source>
+        <translation>Synced to cloud</translation>
+    </message>
+    <message>
+        <source>已收藏</source>
+        <translation>Favorited</translation>
+    </message>
+    <message>
+        <source>已改名为「%1」</source>
+        <translation>Renamed to "%1"</translation>
+    </message>
+    <message>
+        <source>收藏：%1 · %2：%3</source>
+        <translation>Favorite: %1 · %2: %3</translation>
+    </message>
+    <message>
+        <source>改名为「%1」</source>
+        <translation>Renamed to "%1"</translation>
+    </message>
+    <message>
+        <source>未分组</source>
+        <translation>Ungrouped</translation>
+    </message>
+    <message>
+        <source>未收藏</source>
+        <translation>Not favorited</translation>
+    </message>
+    <message>
+        <source>本地有未同步修改</source>
+        <translation>Unsynced local changes</translation>
+    </message>
+    <message>
+        <source>没有自动覆盖，等你选</source>
+        <translation>Nothing was overwritten. Choose which to keep.</translation>
+    </message>
+    <message>
+        <source>用 %1 的</source>
+        <translation>Use %1&apos;s</translation>
+    </message>
+    <message>
+        <source>用这台的</source>
+        <translation>Use this one&apos;s</translation>
+    </message>
+    <message>
+        <source>稍后再说</source>
+        <translation>Later</translation>
+    </message>
+    <message>
+        <source>网络唤醒设置不同</source>
+        <translation>Wake-on-LAN settings differ</translation>
+    </message>
+    <message>
+        <source>设备属性存在冲突</source>
+        <translation>Device properties conflict</translation>
+    </message>
+    <message>
+        <source>这台电脑</source>
+        <translation>This computer</translation>
+    </message>
+    <message>
+        <source>这台电脑：%1 · %2：已从列表移除</source>
+        <translation>This computer: %1 · %2: Removed from list</translation>
+    </message>
+    <message>
+        <source>这台电脑：已从列表移除 · %1：%2</source>
+        <translation>This computer: Removed from list · %1: %2</translation>
     </message>
 </context>
 </TS>

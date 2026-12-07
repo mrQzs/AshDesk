@@ -35,7 +35,7 @@ bool sameAllUserFields(const DeviceRecord::SyncBaseSnapshot &a, const DeviceReco
 
 QString effectiveByDeviceName(const DecryptedDevicePayload &remote) {
     if (!remote.byDeviceName.trimmed().isEmpty()) return remote.byDeviceName.trimmed();
-    return QObject::tr("另一台设备");
+    return DeviceSyncEngine::tr("另一台设备");
 }
 
 } // namespace
@@ -248,7 +248,7 @@ void DeviceSyncEngine::finishPull(uint64_t newSeq, bool fullPull, const QSet<QSt
                 DeviceSyncConflict conflict;
                 conflict.key = rec.key;
                 conflict.displayTarget = conflictTargetLabel(&rec, nullptr, rec.key);
-                conflict.remoteDeviceName = QObject::tr("另一台设备");
+                conflict.remoteDeviceName = DeviceSyncEngine::tr("另一台设备");
                 conflict.localUpdatedAtMs = rec.updatedAt;
                 conflict.remoteDeleted = true;
                 conflict.localRecord = rec;

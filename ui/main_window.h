@@ -12,10 +12,13 @@
 #include "device_book.h"
 #include "device_collection_view.h"
 #include "device_dialogs.h"
+#include "device_sync.h"
 #include "driver_install.h"
 #include "lan_discovery_controller.h"
 #include "manage_groups_dialog.h"
 #include "probe_controller.h"
+#include "sync_conflict_dialog.h"
+#include "sync_coordinator.h"
 #include "update_controller.h"
 #include "wake_controller.h"
 #include <QDateTime>
@@ -481,6 +484,7 @@ private:
     void onAccountSessionEstablished(const AccountSessionData &session, bool keepSignedIn);
     void onAccountSessionCleared();
     void onAccountSyncOptionChanged(const QString &category, bool enabled);
+    void openDeviceSyncConflictDialog();
     void pickAndExportDiagnostics();
 
     QSettings &settings_;
@@ -504,6 +508,9 @@ private:
     QPushButton *diagDumpCancel_ = nullptr;
     QPushButton *diagDumpLogout_ = nullptr;
     QPushButton *diagDumpContinue_ = nullptr;
+    GlassPanel *syncConflictSheet_ = nullptr;
+    SyncConflictDialog *syncConflictDialog_ = nullptr;
+    bool deviceConflictsDeferred_ = false;
     std::function<QString(const QString &suggestedName)> diagnosticsFilePicker_;
 #ifdef ASHDESK_BUILD_TESTS
     inline static std::function<std::unique_ptr<ISessionKeystore>()> testKeystoreFactory_{};
@@ -584,6 +591,8 @@ private:
     QString pairedSucceeded_;
     QString pairedFailed_;
     DeviceBook deviceBook_;
+    DeviceSyncEngine deviceSync_;
+    std::unique_ptr<ISyncCoordinator> syncCoordinator_;
     PairedRevokeGuard *revokeGuard_ = nullptr;
     QSet<QString> revokingKeys_;
     ProbeController probeController_;

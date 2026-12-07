@@ -774,6 +774,9 @@ QFrame#accountAuthErrorBanner[tone=err], QFrame#accountForgotErrorBanner[tone=er
 QLabel#accountAuthErrorLabel[tone=err], QLabel#accountForgotErrorLabel[tone=err] { color: @dangerText; font-size: 13px; font-weight: 500; }
 QFrame#accountResetWarnBanner { background: @warnNote; border: 1px solid @warnLine; border-radius: 10px; }
 QLabel#accountResetWarnBannerText { color: @warnText; font-size: 13px; font-weight: 500; }
+QFrame#accountSyncConflictBanner[tone=warn] { background: @warnNote; border: 1px solid @warnLine; border-radius: 10px; }
+QLabel#accountSyncConflictLabel[tone=warn] { color: @warnText; font-size: 13px; font-weight: 500; }
+QFrame#syncConflictCmp { background: @hover; border-radius: 10px; }
 QFrame#accountE2eeNote { background: @accentSoft; border: 1px solid @infoLine; border-radius: 10px; }
 QLabel#accountE2eeNoteText { color: @accentText; font-size: 13px; font-weight: 500; }
 QLabel#accountAvatarBadge { background: @accent; color: #FFFFFF; border-radius: 22px; font-size: 18px; font-weight: 600; }
@@ -825,7 +828,9 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
 #endif
               )),
       accountClient_(this),
-      sessionViewOnly_(options_.viewOnly), client_(this), host_(this),
+      sessionViewOnly_(options_.viewOnly),
+      deviceSync_(deviceBook_, accountClient_, this),
+      client_(this), host_(this),
       lastSyncedBitrate_(options_.bitrate) {
     accountClient_.applyNetworkOptions(options_);
     setWindowTitle(tr("AshDesk · 极帧"));
@@ -2821,6 +2826,61 @@ QWidget *MainWindow::buildAccount() {
     accountPage_->setNarrowMode(width() < kAccountNarrowWidth);
     layout->addWidget(accountPage_, 1);
 
+    struct WindowSyncCoordinator final : public ISyncCoordinator {
+        MainWindow &win;
+        explicit WindowSyncCoordinator(MainWindow &w) : win(w) {}
+        void onSyncNowRequested() override {
+            win.deviceConflictsDeferred_ = false;
+            if (win.options_.syncDevices) win.deviceSync_.syncNow();
+        }
+        void onSyncToggleChanged(const QString &category, bool enabled) override {
+            if (category == QLatin1String("devices")) {
+                const auto sess = win.accountPage_ ? win.accountPage_->currentSession()
+                                                   : std::optional<AccountSessionData>{};
+                win.deviceSync_.setSessionContext(sess ? &*sess : nullptr, enabled);
+                if (enabled && sess) win.deviceSync_.syncNow();
+            }
+        }
+        void onRemoteDeviceRemoved(const QString &) override {
+            if (win.options_.syncDevices) win.deviceSync_.syncNow();
+        }
+        void onLogoutCleanup(bool) override { win.deviceSync_.clearSessionContext(); }
+    };
+    syncCoordinator_ = std::make_unique<WindowSyncCoordinator>(*this);
+    accountPage_->setSyncCoordinator(syncCoordinator_.get());
+
+    deviceSync_.setSettings(&settings_);
+    deviceSync_.setLocalDeviceMeta(accountSessionStore_->deviceId(), QHostInfo::localHostName());
+    connect(&deviceSync_, &DeviceSyncEngine::syncStarted, this, [this] {
+        if (accountPage_) accountPage_->setSyncBusy(true);
+    });
+    connect(&deviceSync_, &DeviceSyncEngine::syncFinished, this, [this](bool clean) {
+        if (accountPage_) {
+            accountPage_->setSyncBusy(false);
+            if (clean) {
+                accountPage_->setLastSyncText(QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss")));
+            }
+        }
+        refreshDeviceViews();
+        updateGroupFilterButton();
+    });
+    connect(&deviceSync_, &DeviceSyncEngine::syncError, this, [this](const QString &text) {
+        if (accountPage_) {
+            accountPage_->setSyncBusy(false);
+            accountPage_->showSyncError(text);
+        }
+        message(text);
+    });
+    connect(&deviceSync_, &DeviceSyncEngine::syncStatusNotice, this, &MainWindow::message);
+    connect(&deviceSync_, &DeviceSyncEngine::autoMergedNotice, this, &MainWindow::message);
+    connect(&deviceSync_, &DeviceSyncEngine::conflictsChanged, this, [this] {
+        const int count = static_cast<int>(deviceSync_.conflicts().size());
+        if (accountPage_) accountPage_->setPendingSyncConflicts(count);
+        if (count > 0 && !deviceConflictsDeferred_ && !closing_) {
+            openDeviceSyncConflictDialog();
+        }
+    });
+
     connect(accountPage_, &AccountPage::sessionEstablished, this, &MainWindow::onAccountSessionEstablished);
     connect(accountPage_, &AccountPage::sessionCleared, this, &MainWindow::onAccountSessionCleared);
     connect(accountPage_, &AccountPage::openAccountServerSettingsRequested, this, &MainWindow::openAccountServerSettings);
@@ -2828,6 +2888,10 @@ QWidget *MainWindow::buildAccount() {
     connect(accountPage_, &AccountPage::changePasswordRequested, this, &MainWindow::openAccountChangePassword);
     connect(accountPage_, &AccountPage::logoutRequested, this, &MainWindow::openAccountLogout);
     connect(accountPage_, &AccountPage::syncOptionChanged, this, &MainWindow::onAccountSyncOptionChanged);
+    connect(accountPage_, &AccountPage::resolveSyncConflictsRequested, this, [this] {
+        deviceConflictsDeferred_ = false;
+        openDeviceSyncConflictDialog();
+    });
     connect(accountPage_, &AccountPage::statusMessageRequested, this, &MainWindow::message);
 
     connect(&accountClient_, &AccountClient::tokensUpdated, this, [this](const QString &, const QString &refreshToken) {
@@ -4330,6 +4394,7 @@ void MainWindow::applyTheme() {
     if (crossServerConfirmDialog_) crossServerConfirmDialog_->setColors(warnText);
     if (accountPage_) accountPage_->applyTheme(text, muted, accentText, dangerText, warnText, goodText, line);
     if (accountChangePasswordDialog_) accountChangePasswordDialog_->applyTheme(dangerText, muted);
+    if (syncConflictDialog_) syncConflictDialog_->setIcon(warnIcon_);
     setProperty("darkTheme", dark);
 }
 
@@ -4571,6 +4636,10 @@ void MainWindow::keyPressEvent(QKeyEvent *event) {
                 const QSignalBlocker blocker(accountServer_);
                 accountServer_->setText(committedAccountServer_);
             }
+            closeOverlay();
+        } else if (syncConflictSheet_ && !syncConflictSheet_->isHidden()) {
+            deviceConflictsDeferred_ = true;
+            deviceSync_.deferConflicts();
             closeOverlay();
         } else {
             closeOverlay();
@@ -11459,6 +11528,33 @@ void MainWindow::buildAccountSheets() {
             pickAndExportDiagnostics();
         });
     }
+
+    syncConflictSheet_ = addSheet(modalOverlay_, "syncConflictSheet", 520);
+    allSheets_.append(syncConflictSheet_);
+    {
+        auto *layout = sheetLayout(syncConflictSheet_);
+        syncConflictDialog_ = new SyncConflictDialog;
+        layout->addWidget(syncConflictDialog_);
+        connect(syncConflictDialog_, &SyncConflictDialog::deferred, this, [this] {
+            deviceConflictsDeferred_ = true;
+            deviceSync_.deferConflicts();
+            closeOverlay();
+        });
+        connect(syncConflictDialog_, &SyncConflictDialog::useRemoteChosen, this, [this](const QStringList &keys) {
+            deviceConflictsDeferred_ = false;
+            closeOverlay();
+            deviceSync_.resolveConflictsUseRemote(keys);
+            refreshDeviceViews();
+            updateGroupFilterButton();
+        });
+        connect(syncConflictDialog_, &SyncConflictDialog::useLocalChosen, this, [this](const QStringList &keys) {
+            deviceConflictsDeferred_ = false;
+            closeOverlay();
+            deviceSync_.resolveConflictsUseLocal(keys);
+            refreshDeviceViews();
+            updateGroupFilterButton();
+        });
+    }
 }
 
 void MainWindow::restoreAccountSession() {
@@ -11470,6 +11566,7 @@ void MainWindow::restoreAccountSession() {
     }
     accountClient_.setTokens({}, loaded->refreshToken);
     accountPage_->setSignedInSession(*loaded, false);
+    deviceSync_.setSessionContext(&*loaded, options_.syncDevices);
     updateAccountRailBadge();
 
     QPointer<MainWindow> self(this);
@@ -11477,6 +11574,9 @@ void MainWindow::restoreAccountSession() {
         if (!self || !self->accountPage_) return;
         if (st.ok && self->accountPage_->isSignedIn()) {
             self->accountPage_->refreshSignedInDevices();
+            if (self->options_.accountAutoSync && self->options_.syncDevices) {
+                self->deviceSync_.syncNow();
+            }
         }
     });
 }
@@ -11536,11 +11636,15 @@ void MainWindow::onAccountSessionEstablished(const AccountSessionData &session, 
     if (accountPage_ && !accountPage_->isSignedIn()) {
         accountPage_->setSignedInSession(session, true);
     }
+    deviceConflictsDeferred_ = false;
+    deviceSync_.setSessionContext(&session, options_.syncDevices);
     updateAccountRailBadge();
     message(tr("已登录 %1").arg(session.email));
 }
 
 void MainWindow::onAccountSessionCleared() {
+    deviceSync_.clearSessionContext();
+    deviceConflictsDeferred_ = false;
     if (accountSessionStore_) accountSessionStore_->clearSession();
     accountClient_.clearTokens();
     if (accountPage_) accountPage_->clearSignedInSession();
@@ -11560,6 +11664,16 @@ void MainWindow::onAccountSyncOptionChanged(const QString &category, bool enable
         options_.syncSecrets = enabled;
     }
     options_.save(settings_);
+}
+
+void MainWindow::openDeviceSyncConflictDialog() {
+    if (deviceSync_.conflicts().isEmpty() || !syncConflictDialog_ || !syncConflictSheet_) return;
+    syncConflictDialog_->setDeviceConflicts(deviceSync_.conflicts());
+    syncConflictDialog_->setIcon(warnIcon_);
+    showSheet(syncConflictSheet_);
+    if (syncConflictDialog_->laterButton()) {
+        syncConflictDialog_->laterButton()->setFocus(Qt::OtherFocusReason);
+    }
 }
 
 } // namespace ashdesk

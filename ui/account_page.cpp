@@ -578,6 +578,24 @@ void AccountPage::buildUi() {
     syncErrorLabel_->hide();
     syncLayout->addWidget(syncErrorLabel_);
 
+    syncConflictBanner_ = new QFrame;
+    syncConflictBanner_->setObjectName(QStringLiteral("accountSyncConflictBanner"));
+    syncConflictBanner_->setProperty("tone", "warn");
+    syncConflictBanner_->hide();
+    auto *conflictRow = new QHBoxLayout(syncConflictBanner_);
+    conflictRow->setContentsMargins(12, 8, 12, 8);
+    conflictRow->setSpacing(8);
+    syncConflictLabel_ = new QLabel;
+    syncConflictLabel_->setObjectName(QStringLiteral("accountSyncConflictLabel"));
+    syncConflictLabel_->setProperty("tone", "warn");
+    syncConflictLabel_->setWordWrap(true);
+    conflictRow->addWidget(syncConflictLabel_, 1);
+    syncConflictResolveBtn_ = new QPushButton(tr("处理…"));
+    syncConflictResolveBtn_->setObjectName(QStringLiteral("accountSyncConflictResolveBtn"));
+    syncConflictResolveBtn_->setProperty("role", "link");
+    conflictRow->addWidget(syncConflictResolveBtn_, 0, Qt::AlignVCenter);
+    syncLayout->addWidget(syncConflictBanner_);
+
     syncAutoToggle_ = new ToggleSwitch(tr("自动同步"), syncCard_);
     syncAutoToggle_->setObjectName(QStringLiteral("accountSyncAuto"));
     syncAutoToggle_->setChecked(true);
@@ -751,6 +769,7 @@ void AccountPage::buildUi() {
     connect(changePasswordBtn_, &QPushButton::clicked, this, &AccountPage::changePasswordRequested);
     connect(logoutBtn_, &QPushButton::clicked, this, &AccountPage::logoutRequested);
     connect(refreshDevicesBtn_, &QPushButton::clicked, this, &AccountPage::refreshSignedInDevices);
+    connect(syncConflictResolveBtn_, &QPushButton::clicked, this, &AccountPage::resolveSyncConflictsRequested);
     connect(syncNowBtn_, &QPushButton::clicked, this, [this] {
         syncErrorLabel_->hide();
         if (syncCoordinator_) {
@@ -894,6 +913,7 @@ void AccountPage::clearSignedInSession() {
     forgotResetTicket_.clear();
     syncErrorLabel_->hide();
     devicesErrorLabel_->hide();
+    setPendingSyncConflicts(0);
     authSubStack_->setCurrentIndex(0);
     rootStack_->setCurrentIndex(0);
     refreshKeystoreAvailability();
@@ -916,6 +936,16 @@ void AccountPage::showSyncError(const QString &text) {
     } else {
         syncErrorLabel_->setText(text);
         syncErrorLabel_->show();
+    }
+}
+
+void AccountPage::setPendingSyncConflicts(int count) {
+    if (count <= 0) {
+        syncConflictBanner_->hide();
+        syncConflictLabel_->clear();
+    } else {
+        syncConflictLabel_->setText(tr("有 %1 项同步冲突等你处理").arg(count));
+        syncConflictBanner_->show();
     }
 }
 

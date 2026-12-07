@@ -57,6 +57,7 @@ public:
     void setLastSyncText(const QString &text);
     void setSyncBusy(bool busy);
     void showSyncError(const QString &text);
+    void setPendingSyncConflicts(int count);
     QVBoxLayout *syncExtensionLayout() const { return syncExtensionLayout_; }
 
     static QString formatActiveTime(qint64 lastSeenMs, qint64 nowMs = 0);
@@ -73,6 +74,7 @@ signals:
     void changePasswordRequested();
     void logoutRequested();
     void syncOptionChanged(const QString &category, bool enabled);
+    void resolveSyncConflictsRequested();
     void statusMessageRequested(const QString &text);
 
 private:
@@ -199,6 +201,9 @@ private:
     ToggleSwitch *syncAutoToggle_ = nullptr;
     QLabel *syncStatusLabel_ = nullptr;
     QLabel *syncErrorLabel_ = nullptr;
+    QFrame *syncConflictBanner_ = nullptr;
+    QLabel *syncConflictLabel_ = nullptr;
+    QPushButton *syncConflictResolveBtn_ = nullptr;
     QFrame *e2eeNoteFrame_ = nullptr;
     IconView *e2eeLockIcon_ = nullptr;
     QLabel *e2eeNoteLabel_ = nullptr;

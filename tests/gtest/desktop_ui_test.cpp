@@ -171,6 +171,8 @@ struct MainWindowTestAccess {
         w.exportDiagnostics();
     }
     static AccountPage *accountPage(const MainWindow &w) { return w.accountPage_; }
+    static AccountClient &accountClient(MainWindow &w) { return w.accountClient_; }
+    static DeviceSyncEngine &deviceSync(MainWindow &w) { return w.deviceSync_; }
     static void setKeystoreFactory(std::function<std::unique_ptr<ISessionKeystore>()> factory) {
         MainWindow::testKeystoreFactory_ = std::move(factory);
     }
@@ -16911,6 +16913,12 @@ struct MockSyncDevicesHttpServer {
                                 json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
                             }
                         }
+                    } else if (method == "GET" && fullPath == "/api/v1/account/devices") {
+                        json = R"({"devices":[]})";
+                    } else if (method == "POST" && fullPath == "/api/v1/account/token/refresh") {
+                        json = R"({"access_token":"acc_refreshed","refresh_token":"ref_refreshed"})";
+                    } else if (method == "POST" && fullPath == "/api/v1/account/logout") {
+                        json = R"({"ok":true})";
                     } else {
                         code = 404;
                         json = R"({"error":"not_found"})";
@@ -17224,6 +17232,285 @@ TEST(DesktopDeviceSync, InvalidVersionTriggersSingleRealignmentWithoutInfiniteLo
     EXPECT_TRUE(lastClean);
     EXPECT_EQ(lastNotice, QStringLiteral("同步校验异常，正在重新对齐列表"));
     EXPECT_EQ(book.findByKey(QStringLiteral("555666777"))->syncVersion, 1u);
+}
+
+TEST(DesktopDeviceSync, SameFieldConflictOpensDialogAndHonorsAllThreeChoices) {
+    MockSyncDevicesHttpServer mock;
+    const QByteArray kCfg(32, '\x71');
+    const QString accountId = QStringLiteral("dddddddd-1111-2222-3333-444444444444");
+
+    // Seed cloud v1 for 482113905 ("BaseWorkstation")
+    ashdesk::DeviceRecord remoteBase;
+    remoteBase.key = QStringLiteral("482113905");
+    remoteBase.connectTarget = QStringLiteral("482113905");
+    remoteBase.customName = QStringLiteral("BaseWorkstation");
+    remoteBase.group = QStringLiteral("Work");
+    const QByteArray idRaw = ashdesk::DeviceSyncEngine::computeRecordIdRaw(kCfg, remoteBase.key);
+    const QByteArray ctV1 = ashdesk::DeviceSyncEngine::encryptDevicePayload(
+        kCfg, accountId, idRaw, 1, 1, false,
+        ashdesk::DeviceSyncEngine::serializeRecordPlaintext(remoteBase, QStringLiteral("dev-M"),
+                                                            QStringLiteral("MacBook-Pro")));
+    mock.storedSlots.append({idRaw, QString::fromLatin1(idRaw.toHex()), 1, 1, ++mock.devSyncSeq, false, 1000, {},
+                             QStringLiteral("dev-M"), ctV1});
+
+    const FakeCores cores;
+    const QString ini = cores.directory.filePath("desktop.ini");
+    {
+        QSettings initS(ini, QSettings::IniFormat);
+        initS.setValue("network/accountServer", mock.baseUrl());
+        initS.sync();
+    }
+
+    QSettings settings(ini, QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    ashdesk::AccountSessionData sess;
+    sess.accountId = accountId;
+    sess.email = QStringLiteral("alex@example.com");
+    sess.refreshToken = QStringLiteral("ref_tok");
+    sess.cachedCfgKey = kCfg;
+    sess.cfgKeyEpoch = 1;
+    ashdesk::MainWindowTestAccess::accountClient(window).setTokens(QStringLiteral("acc_tok"), QStringLiteral("ref_tok"));
+    auto *ap = ashdesk::MainWindowTestAccess::accountPage(window);
+    ASSERT_NE(ap, nullptr);
+    ap->setSignedInSession(sess, false);
+    ashdesk::MainWindowTestAccess::deviceSync(window).setSessionContext(&sess, true);
+
+    // Sync baseline v1 cleanly
+    control<QPushButton>(window, "nav4")->click();
+    control<QPushButton>(window, "accountSyncNowBtn")->click();
+    auto &book = ashdesk::MainWindowTestAccess::deviceBook(window);
+    ASSERT_TRUE(waitUntil([&] {
+        const auto *r = book.findByKey(QStringLiteral("482113905"));
+        return r && r->syncVersion == 1u;
+    }));
+
+    // Peer MacBook-Pro updates cloud to v2 ("RenderNode") while local updates to "OfficePc"
+    ashdesk::DeviceRecord peerV2 = remoteBase;
+    peerV2.customName = QStringLiteral("RenderNode");
+    const QByteArray ctV2 = ashdesk::DeviceSyncEngine::encryptDevicePayload(
+        kCfg, accountId, idRaw, 1, 2, false,
+        ashdesk::DeviceSyncEngine::serializeRecordPlaintext(peerV2, QStringLiteral("dev-M"),
+                                                            QStringLiteral("MacBook-Pro")));
+    mock.storedSlots[0].version = 2;
+    mock.storedSlots[0].syncSeq = ++mock.devSyncSeq;
+    mock.storedSlots[0].ciphertext = ctV2;
+
+    ASSERT_TRUE(book.renameAndGroup(QStringLiteral("482113905"), QStringLiteral("OfficePc"), QStringLiteral("Work")));
+    control<QPushButton>(window, "accountSyncNowBtn")->click();
+
+    auto *conflictSheet = control<QWidget>(window, "syncConflictSheet");
+    ASSERT_TRUE(waitUntil([&] { return !conflictSheet->isHidden(); }));
+    EXPECT_EQ(control<QPushButton>(window, "syncConflictUseRemote")->text(), QStringLiteral("用 MacBook-Pro 的"));
+
+    // 1. "稍后再说" keeps deferred banner visible on AccountPage
+    control<QPushButton>(window, "syncConflictLater")->click();
+    EXPECT_TRUE(conflictSheet->isHidden());
+    auto *banner = control<QFrame>(window, "accountSyncConflictBanner");
+    EXPECT_FALSE(banner->isHidden());
+    EXPECT_TRUE(control<QLabel>(window, "accountSyncConflictLabel")->text().contains(u'1'));
+
+    // Reopen via banner "处理…" and test "用 MacBook-Pro 的"
+    control<QPushButton>(window, "accountSyncConflictResolveBtn")->click();
+    ASSERT_FALSE(conflictSheet->isHidden());
+    control<QPushButton>(window, "syncConflictUseRemote")->click();
+    EXPECT_TRUE(conflictSheet->isHidden());
+    EXPECT_TRUE(banner->isHidden());
+    EXPECT_EQ(book.findByKey(QStringLiteral("482113905"))->customName, QStringLiteral("RenderNode"));
+    EXPECT_EQ(book.findByKey(QStringLiteral("482113905"))->syncVersion, 2u);
+
+    // 2. Create another concurrent conflict (cloud v3 "StudioMac", local "LocalMaster") and choose "用这台的"
+    ashdesk::DeviceRecord peerV3 = peerV2;
+    peerV3.customName = QStringLiteral("StudioMac");
+    const QByteArray ctV3 = ashdesk::DeviceSyncEngine::encryptDevicePayload(
+        kCfg, accountId, idRaw, 1, 3, false,
+        ashdesk::DeviceSyncEngine::serializeRecordPlaintext(peerV3, QStringLiteral("dev-M"),
+                                                            QStringLiteral("MacBook-Pro")));
+    mock.storedSlots[0].version = 3;
+    mock.storedSlots[0].syncSeq = ++mock.devSyncSeq;
+    mock.storedSlots[0].ciphertext = ctV3;
+
+    ASSERT_TRUE(
+        book.renameAndGroup(QStringLiteral("482113905"), QStringLiteral("LocalMaster"), QStringLiteral("Work")));
+    control<QPushButton>(window, "accountSyncNowBtn")->click();
+    ASSERT_TRUE(waitUntil([&] { return !conflictSheet->isHidden(); }));
+
+    control<QPushButton>(window, "syncConflictUseLocal")->click();
+    ASSERT_TRUE(waitUntil([&] { return mock.storedSlots[0].version == 4u; }));
+    EXPECT_EQ(book.findByKey(QStringLiteral("482113905"))->customName, QStringLiteral("LocalMaster"));
+    EXPECT_EQ(book.findByKey(QStringLiteral("482113905"))->syncVersion, 4u);
+    EXPECT_TRUE(banner->isHidden());
+
+    // 3. Narrow 640x480 + English translation check on conflict dialog & banner
+    window.resize(640, 480);
+    QTest::qWait(20);
+    auto *scroll = qobject_cast<QScrollArea *>(control<QStackedWidget>(window, "pages")->currentWidget());
+    ASSERT_NE(scroll, nullptr);
+    EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0);
+    window.close();
+
+    const struct EnglishGuard {
+        EnglishGuard() { ashdesk::useLanguage(2); }
+        ~EnglishGuard() { ashdesk::useLanguage(1); }
+    } english;
+    QSettings enSettings(ini, QSettings::IniFormat);
+    ashdesk::MainWindow enWin(enSettings, cores.directory.path(), cores.directory.filePath("data_en"));
+    enWin.show();
+    ashdesk::DeviceSyncConflict sample;
+    sample.key = QStringLiteral("482113905");
+    sample.displayTarget = QStringLiteral("Workstation (482 113 905)");
+    sample.remoteDeviceName = QStringLiteral("MacBook-Pro");
+    sample.localRecord.key = sample.key;
+    sample.localRecord.customName = QStringLiteral("LocalMaster");
+    sample.remotePayload.key = sample.key;
+    sample.remotePayload.customName = QStringLiteral("StudioMac");
+    sample.changedFields = {QStringLiteral("name")};
+    auto *enDlg = enWin.findChild<ashdesk::SyncConflictDialog *>();
+    ASSERT_NE(enDlg, nullptr);
+    enDlg->setDeviceConflicts({sample});
+    expectNoChinese(screenTexts(*enDlg));
+    auto *enAp = ashdesk::MainWindowTestAccess::accountPage(enWin);
+    enAp->setPendingSyncConflicts(1);
+    expectNoChinese(screenTexts(*control<QFrame>(enWin, "accountSyncConflictBanner")));
+    enWin.close();
+}
+
+TEST(DesktopDeviceSync, DeleteVsEditConflictAndPairedInMemoryCoexistence) {
+    MockSyncDevicesHttpServer mock;
+    const QByteArray kCfg(32, '\x82');
+    const QString accountId = QStringLiteral("eeeeeeee-1111-2222-3333-444444444444");
+
+    // Pre-sync two records: 123123123 (will be offline-edited) and 456456456 (clean, engine-paired)
+    const FakeCores cores;
+    const QString ini = cores.directory.filePath("desktop.ini");
+    {
+        QSettings initS(ini, QSettings::IniFormat);
+        initS.setValue("network/accountServer", mock.baseUrl());
+        initS.sync();
+    }
+
+    QSettings settings(ini, QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto &book = ashdesk::MainWindowTestAccess::deviceBook(window);
+    const QString devHex = QStringLiteral("00112233445566778899aabbccddeeff");
+    book.upsertManual(QStringLiteral("123123123"), 44100, QStringLiteral("Node1"), QStringLiteral("Alpha"));
+    book.upsertManual(QStringLiteral("456456456"), 44100, QStringLiteral("PairedNode"), QStringLiteral("Beta"));
+    ASSERT_TRUE(book.bindPairedId(QStringLiteral("456456456"), devHex));
+    book.applyEnginePaired({ashdesk::PairedState{devHex, QStringLiteral("456456456"), 0x0F, 1700000000, false, 0, false}});
+
+    for (const QString &k : {QStringLiteral("123123123"), QStringLiteral("456456456")}) {
+        auto *r = book.findMutableByKey(k);
+        ASSERT_NE(r, nullptr);
+        r->syncVersion = 1;
+        r->syncKeyEpoch = 1;
+        r->clearSyncDirty();
+    }
+    book.setSyncCursor(2, 1);
+
+    // Offline edit on 123123123 while remote deleted both 123123123 and 456456456 at v2
+    ASSERT_TRUE(book.renameAndGroup(QStringLiteral("123123123"), QStringLiteral("Node1"), QStringLiteral("EditedOffline")));
+    for (const QString &k : {QStringLiteral("123123123"), QStringLiteral("456456456")}) {
+        const QByteArray idRaw = ashdesk::DeviceSyncEngine::computeRecordIdRaw(kCfg, k);
+        const QByteArray ct = ashdesk::DeviceSyncEngine::encryptDevicePayload(
+            kCfg, accountId, idRaw, 1, 2, true,
+            ashdesk::DeviceSyncEngine::serializeTombstonePlaintext(k, 5000, QStringLiteral("dev-R"),
+                                                                   QStringLiteral("RemoteMac")));
+        mock.storedSlots.append({idRaw, QString::fromLatin1(idRaw.toHex()), 1, 2, ++mock.devSyncSeq, true, 5000, {},
+                                 QStringLiteral("dev-R"), ct});
+    }
+
+    ashdesk::AccountSessionData sess;
+    sess.accountId = accountId;
+    sess.email = QStringLiteral("alex@example.com");
+    sess.refreshToken = QStringLiteral("ref_tok");
+    sess.cachedCfgKey = kCfg;
+    sess.cfgKeyEpoch = 1;
+    ashdesk::MainWindowTestAccess::accountClient(window).setTokens(QStringLiteral("acc_tok"), QStringLiteral("ref_tok"));
+    auto *ap = ashdesk::MainWindowTestAccess::accountPage(window);
+    ap->setSignedInSession(sess, false);
+    ashdesk::MainWindowTestAccess::deviceSync(window).setSessionContext(&sess, true);
+
+    control<QPushButton>(window, "nav4")->click();
+    control<QPushButton>(window, "accountSyncNowBtn")->click();
+
+    // 1. Delete-vs-Edit conflict opens dialog on 123123123
+    auto *conflictSheet = control<QWidget>(window, "syncConflictSheet");
+    ASSERT_TRUE(waitUntil([&] { return !conflictSheet->isHidden(); }));
+    const auto &conflicts = ashdesk::MainWindowTestAccess::deviceSync(window).conflicts();
+    ASSERT_EQ(conflicts.size(), 1);
+    EXPECT_EQ(conflicts[0].key, QStringLiteral("123123123"));
+    EXPECT_TRUE(conflicts[0].remoteDeleted);
+
+    // 2. Clean 456456456 was removed as persisted entry, yet inbound paired dev:<32hex> stays in memory (S3)
+    EXPECT_EQ(book.findByKey(QStringLiteral("456456456")), nullptr);
+    const auto *inbound = book.findByKey(QStringLiteral("dev:") + devHex);
+    ASSERT_NE(inbound, nullptr);
+    EXPECT_TRUE(inbound->isInboundOnly());
+    EXPECT_TRUE(inbound->isPaired());
+    EXPECT_TRUE(inbound->customName.isEmpty());
+    EXPECT_TRUE(inbound->group.isEmpty());
+
+    control<QPushButton>(window, "syncConflictLater")->click();
+    window.close();
+}
+
+TEST(DesktopDeviceSync, FirstLoginReconcilesExistingLocalCloudAndTombstones) {
+    MockSyncDevicesHttpServer mock;
+    const QByteArray kCfg(32, '\x93');
+    const QString accountId = QStringLiteral("ffffffff-1111-2222-3333-444444444444");
+
+    // Cloud has: live 222000222 (group "CloudGrp") and tombstone 333000333
+    ashdesk::DeviceRecord cloudLive;
+    cloudLive.key = QStringLiteral("222000222");
+    cloudLive.connectTarget = QStringLiteral("222000222");
+    cloudLive.customName = QStringLiteral("SharedDev");
+    cloudLive.group = QStringLiteral("CloudGrp");
+    const QByteArray id2 = ashdesk::DeviceSyncEngine::computeRecordIdRaw(kCfg, cloudLive.key);
+    const QByteArray ct2 = ashdesk::DeviceSyncEngine::encryptDevicePayload(
+        kCfg, accountId, id2, 1, 1, false,
+        ashdesk::DeviceSyncEngine::serializeRecordPlaintext(cloudLive, QStringLiteral("dev-A"), QStringLiteral("MacA")));
+    mock.storedSlots.append({id2, QString::fromLatin1(id2.toHex()), 1, 1, ++mock.devSyncSeq, false, 1000, {},
+                             QStringLiteral("dev-A"), ct2});
+
+    const QByteArray id3 = ashdesk::DeviceSyncEngine::computeRecordIdRaw(kCfg, QStringLiteral("333000333"));
+    const QByteArray ct3 = ashdesk::DeviceSyncEngine::encryptDevicePayload(
+        kCfg, accountId, id3, 1, 1, true,
+        ashdesk::DeviceSyncEngine::serializeTombstonePlaintext(QStringLiteral("333000333"), 1000,
+                                                               QStringLiteral("dev-A"), QStringLiteral("MacA")));
+    mock.storedSlots.append({id3, QString::fromLatin1(id3.toHex()), 1, 1, ++mock.devSyncSeq, true, 1000, {},
+                             QStringLiteral("dev-A"), ct3});
+
+    // Local pre-existing unsynced 3 devices
+    ashdesk::DeviceBook book;
+    book.upsertManual(QStringLiteral("111000111"), 44100, QStringLiteral("LocalOnly"), QStringLiteral("LocalGrp"));
+    book.upsertManual(QStringLiteral("222000222"), 44100, QStringLiteral("SharedDev"), QStringLiteral("DifferentLocalGrp"));
+    book.upsertManual(QStringLiteral("333000333"), 44100, QStringLiteral("DeletedOnCloud"), {});
+
+    ashdesk::AccountClient client;
+    client.setBaseUrl(mock.baseUrl());
+    client.setTokens(QStringLiteral("acc"), QStringLiteral("ref"));
+    ashdesk::AccountSessionData sess;
+    sess.accountId = accountId;
+    sess.email = QStringLiteral("alex@example.com");
+    sess.refreshToken = QStringLiteral("ref");
+    sess.cachedCfgKey = kCfg;
+    sess.cfgKeyEpoch = 1;
+
+    ashdesk::DeviceSyncEngine engine(book, client);
+    engine.setSessionContext(&sess, true);
+    bool done = false;
+    QObject::connect(&engine, &ashdesk::DeviceSyncEngine::syncFinished, &engine, [&](bool) { done = true; });
+    engine.syncNow();
+    ASSERT_TRUE(waitUntil([&] { return done; }));
+
+    // 111000111 uploaded cleanly; 222000222 & 333000333 entered conflicts without silent discard/overwrite
+    EXPECT_EQ(book.findByKey(QStringLiteral("111000111"))->syncVersion, 1u);
+    ASSERT_EQ(engine.conflicts().size(), 2);
+    EXPECT_NE(book.findByKey(QStringLiteral("222000222")), nullptr);
+    EXPECT_NE(book.findByKey(QStringLiteral("333000333")), nullptr);
 }
 
 int main(int argc, char **argv) {
