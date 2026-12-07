@@ -10,6 +10,7 @@
 #include <windows.h>
 #include <bcrypt.h>
 #include <shellapi.h>
+#include <tlhelp32.h>
 #include <winver.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -381,6 +382,40 @@ static void rm_tree_w(const wchar_t *dir) {
     RemoveDirectoryW(dir);
 }
 
+static void wait_dir_idle(const wchar_t *dir, DWORD max_ms) {
+    wchar_t full[MAX_PATH];
+    DWORD fn = GetFullPathNameW(dir, MAX_PATH, full, NULL);
+    size_t n;
+    ULONGLONG start = GetTickCount64();
+    while (fn && fn < MAX_PATH && full[fn - 1] == L'\\') full[--fn] = 0;
+    n = wcslen(full);
+    if (!n) return;
+    for (;;) {
+        int busy = 0;
+        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        PROCESSENTRY32W pe;
+        if (snap == INVALID_HANDLE_VALUE) break;
+        pe.dwSize = sizeof pe;
+        for (BOOL more = Process32FirstW(snap, &pe); more; more = Process32NextW(snap, &pe)) {
+            wchar_t image[MAX_PATH];
+            DWORD len = MAX_PATH;
+            HANDLE h;
+            if (pe.th32ProcessID == GetCurrentProcessId()) continue;
+            h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+            if (!h) continue;
+            if (QueryFullProcessImageNameW(h, 0, image, &len) && (size_t)len > n && image[n] == L'\\' &&
+                !_wcsnicmp(image, full, n)) {
+                busy = 1;
+            }
+            CloseHandle(h);
+            if (busy) break;
+        }
+        CloseHandle(snap);
+        if (!busy || GetTickCount64() - start >= (ULONGLONG)max_ms) break;
+        Sleep(25);
+    }
+}
+
 static int run_capture(const wchar_t *exe, const wchar_t *args, char *out, size_t cap, DWORD *code) {
     SECURITY_ATTRIBUTES sa = {(DWORD)sizeof sa, NULL, TRUE};
     HANDLE rpipe = NULL, wpipe = NULL, nul = NULL;
@@ -714,6 +749,7 @@ static void test_updater_processes(const wchar_t *prod_upd, const wchar_t *test_
             swprintf(old_host, MAX_PATH, L"%ls.old\\bin\\adrd_host.exe", app);
             CHECK(read_pe_ver(old_host, &v) && v.part[0] == 0 && v.part[1] == 1 && v.part[2] == 0);
         }
+        wait_dir_idle(app, 5000);
     }
 
     /* 6. rollback 换回 0.1.0，再用自检失败包测 apply 自动回滚回 0.1.0 */
@@ -730,6 +766,7 @@ static void test_updater_processes(const wchar_t *prod_upd, const wchar_t *test_
     CHECK(run_capture(test_upd, args, out, sizeof out, &code) && code == 1);
     CHECK(read_pe_ver(app_host, &v) && v.part[0] == 0 && v.part[1] == 1 && v.part[2] == 0);
 
+    wait_dir_idle(app, 5000);
     free(zip_good);
     free(zip_bad);
     rm_tree_w(work);
