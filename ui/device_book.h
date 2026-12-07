@@ -1,0 +1,232 @@
+#pragma once
+
+#include "desktop_options.h"
+
+#include <QDateTime>
+#include <QList>
+#include <QObject>
+#include <QSettings>
+#include <QString>
+#include <QStringList>
+#include <cstdint>
+#include <functional>
+#include <optional>
+
+class QTimer;
+
+namespace ashdesk {
+
+inline constexpr qsizetype kMaxGroupNameLength = 20;
+inline constexpr qsizetype kMaxDeviceGroups = 64;
+inline constexpr qsizetype kMaxRecentTransient = 12;
+inline constexpr int kRevokeTimeoutMs = 10000;
+
+struct PairedState {
+    QString id;              // 32-char hex dev_id (engine devices.dpapi)
+    QString engineName;      // self-reported machine name in engine store
+    uint8_t permsMask = 0;   // 8-bit permission mask (D3-01)
+    qint64 pairedAt = 0;
+    bool temp = false;
+    qint64 expiresUnix = 0;  // D7-01 (0 = never expires)
+    bool skipTotp = false;   // A4-02 / D7-01
+
+    bool operator==(const PairedState &other) const {
+        return id == other.id && engineName == other.engineName && permsMask == other.permsMask &&
+               pairedAt == other.pairedAt && temp == other.temp && expiresUnix == other.expiresUnix &&
+               skipTotp == other.skipTotp;
+    }
+    bool operator!=(const PairedState &other) const { return !(*this == other); }
+};
+
+struct DeviceRecord {
+    QString key;             // "482113905" | "192.168.1.23:44100" | "[2001:db8::1]:44100" | "dev:<32hex>"
+    QString connectTarget;   // 9-digit code or canonical endpoint; empty for pure inbound "dev:<32hex>"
+    QString customName;      // user alias; falls back to remoteName -> paired.engineName -> displayId()
+    QString remoteName;      // peer machine name from LAN discovery / direct probe / session
+    QString group;           // D-4 single group per device; "" = ungrouped
+    bool favorite = false;
+    bool addedManually = false;
+    qint64 lastConnectedAt = 0;
+    qint64 lastSeenOnlineAt = 0; // shared with H5-01
+
+    QString pairedId;        // bound 32-char hex dev_id (optional)
+
+    // Reserved for Batch 09 D6-01 (Wake-on-LAN); only read/written by D6-01
+    QString macAddress;
+    QString broadcastAddr;
+    bool peerWakeAllowed = false;
+
+    // Runtime overlay from engine devices.dpapi (never written to QSettings)
+    std::optional<PairedState> paired;
+
+    bool isInboundOnly() const { return connectTarget.isEmpty() && key.startsWith(QLatin1String("dev:")); }
+    bool isPaired() const { return paired.has_value(); }
+    bool hasExplicitEntry() const {
+        return addedManually || favorite || lastConnectedAt > 0 || paired.has_value();
+    }
+    bool hasPersistentIdentity() const {
+        return favorite || addedManually || !customName.isEmpty() || !group.isEmpty() || lastConnectedAt > 0 ||
+               !pairedId.isEmpty();
+    }
+    QString displayId() const;
+    QString displayName() const;
+    int gradientSlot() const;
+};
+
+struct NormalizedDeviceKey {
+    bool valid = false;
+    bool isCode = false;
+    QString key;
+    QString connectTarget;
+};
+
+// Pure key normalization implementing D-4:
+// - 9-digit device codes (including spaces/hyphens/full-width digits or "<code>@<signal>") normalize to 9 digits.
+// - Pure digit strings not forming a 9-digit code return valid=false (never forwarded to QUrl/decimal IPv4).
+// - Direct host / host:port / bare IPv6 / [IPv6]:port normalize to lowercase host:port via parseEndpoint.
+NormalizedDeviceKey normalizeDeviceKey(const QString &raw, int defaultPort = 44100);
+
+// Search predicate ignoring whitespace and hyphens, case-insensitive across display name, custom/remote/engine names,
+// canonical key, displayId, and connectTarget.
+bool matchesDeviceSearch(const DeviceRecord &record, const QString &query);
+
+struct GroupValidation {
+    bool valid = false;
+    bool empty = false;
+    QString normalized;
+    QString error;
+};
+
+struct GroupFilterState {
+    enum class Kind { All, Ungrouped, Named };
+    Kind kind = Kind::All;
+    QString groupName;
+
+    bool isAll() const { return kind == Kind::All; }
+    bool isUngrouped() const { return kind == Kind::Ungrouped; }
+    bool matches(const DeviceRecord &record) const;
+    QString buttonText() const;
+    void onGroupRenamed(const QString &oldName, const QString &newName);
+    void onGroupDeleted(const QString &deletedName);
+};
+
+enum class BookTab {
+    HomeRecent,
+    HomeFavorites,
+    DevicesAll,
+    DevicesFavorites,
+    DevicesPaired,
+};
+
+// Unified device address book implementing D-4 (one record per device, one group per device),
+// engine paired-table merging with dev:<32hex> inbound fallback, 12-entry transient eviction protection,
+// legacy v1/v2 migration helper, and deviceBookBackup crash-safe QSettings persistence.
+class DeviceBook final : public QObject {
+    Q_OBJECT
+public:
+    explicit DeviceBook(QObject *parent = nullptr);
+
+    const QList<DeviceRecord> &records() const { return records_; }
+    const DeviceRecord *findByKey(const QString &key) const;
+    DeviceRecord *findMutableByKey(const QString &key);
+    const DeviceRecord *findByPairedId(const QString &pairedId) const;
+    bool containsKey(const QString &key) const;
+    bool hasExplicitEntry(const QString &key) const;
+
+    const QStringList &groups() const { return groups_; }
+    int groupMemberCount(const QString &groupName) const;
+
+    QList<DeviceRecord> query(BookTab tab, const GroupFilterState &groupFilter = {}, const QString &searchQuery = {}) const;
+
+    // Mutations
+    QString rememberConnect(const QString &rawTarget, int defaultPort, qint64 nowUnix = QDateTime::currentSecsSinceEpoch());
+    QString upsertManual(const QString &rawTarget, int defaultPort, const QString &customName, const QString &group);
+    bool setFavorite(const QString &key, bool favorite);
+    bool renameAndGroup(const QString &key, const QString &customName, const QString &group);
+    bool updateOnlineState(const QString &key, bool online, const QString &remoteName,
+                           qint64 nowUnix = QDateTime::currentSecsSinceEpoch());
+    bool bindPairedId(const QString &key, const QString &pairedId);
+    bool clearPairedBinding(const QString &key);
+    bool removeRecord(const QString &key);
+
+    // Engine devices.dpapi overlay
+    void applyEnginePaired(const QList<PairedState> &engineList);
+
+    // Group validation and CRUD (locates by exact name rather than mutable index)
+    GroupValidation validateGroupName(const QString &draft, const QString &editingOrig = {}) const;
+    bool addGroup(const QString &name, QString *errorOut = nullptr);
+    bool renameGroup(const QString &oldName, const QString &newName, QString *errorOut = nullptr);
+    bool deleteGroup(const QString &name);
+
+    // Legacy v1/v2 reader (does not bump kSettingsVersion or delete legacy keys; Step 4 hooks this into upgradeSettings)
+    void migrateFromLegacy(QSettings &settings, int defaultPort = 44100,
+                           qint64 nowUnix = QDateTime::currentSecsSinceEpoch());
+
+    // Backup-first persistence (writes deviceBookBackup/deviceGroupsBackup before primary, restores if primary empty)
+    bool load(QSettings &settings);
+    bool save(QSettings &settings, QString *errorOut = nullptr) const;
+    void clear();
+
+signals:
+    void changed();
+    void groupsChanged();
+    void groupRenamed(const QString &oldName, const QString &newName);
+    void groupDeleted(const QString &deletedName);
+
+private:
+    static bool isReservedUngroupedName(const QString &trimmed);
+    static QString normalizePairedHex(const QString &pairedId);
+    void trimTransientRecent();
+    void ensureGroupRegistered(const QString &groupName);
+
+    QList<DeviceRecord> records_;
+    QStringList groups_;
+};
+
+// Fail-closed async revoke transaction coordinator (UI-D2/D4 & D1-01):
+// - Rejects immediately if system service is restarting its agent (attached && serviceAgent == "0").
+// - Enforces a hard timeout (default 10000 ms) so rows never stay locked indefinitely.
+// - Commits removal/unbind to DeviceBook ONLY on confirmed ok=1 or error=none; fails closed on error=store/timeout.
+class PairedRevokeGuard final : public QObject {
+    Q_OBJECT
+public:
+    struct Transport {
+        std::function<bool()> isServiceAttached;
+        std::function<QString()> serviceAgent;
+        std::function<bool()> isHostBusy;
+        std::function<bool(const QString &command)> sendHostCommand;
+        std::function<void(const QStringList &args, std::function<void(int exitCode, const QString &error)> done)> runHostTool;
+    };
+
+    using Callback = std::function<void(bool ok, const QString &code, const QString &message)>;
+
+    explicit PairedRevokeGuard(DeviceBook *book, Transport transport, QObject *parent = nullptr);
+
+    bool isRevoking(const QString &pairedId) const;
+    void revokePairedAsync(const QString &recordKey, const QString &pairedId, bool removeRecordOnSuccess, Callback done,
+                           int timeoutMs = kRevokeTimeoutMs);
+    void onHostRevokedReply(const QString &pairedId, bool ok, const QString &error);
+    void cancelAll();
+
+signals:
+    void pendingChanged(const QString &recordKey, bool busy);
+
+private:
+    struct PendingRequest {
+        quint64 token = 0;
+        QString recordKey;
+        QString pairedId;
+        bool removeOnSuccess = false;
+        Callback callback;
+        QTimer *timer = nullptr;
+    };
+
+    void finishRequest(quint64 token, bool ok, const QString &code, const QString &message);
+
+    DeviceBook *book_ = nullptr;
+    Transport transport_;
+    quint64 nextToken_ = 1;
+    QList<PendingRequest> pending_;
+};
+
+} // namespace ashdesk

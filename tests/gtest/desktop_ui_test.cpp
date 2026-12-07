@@ -4,11 +4,14 @@
 #include "controls.h"
 #include "core_process.h"
 #include "desktop_options.h"
+#include "device_book.h"
+#include "device_collection_view.h"
 #include "diagnostics.h"
 #include "driver_install.h"
 #include "firewall.h"
 #include "liquid_glass.h"
 #include "main_window.h"
+#include "manage_groups_dialog.h"
 #include "pairing_dialog.h"
 #include "security_dialogs.h"
 #include "update_controller.h"
@@ -11295,6 +11298,440 @@ TEST(DesktopUpdate, PostUpdateToastShowsForEightSecondsAndOpensReleaseTag) {
     control<QPushButton>(noUpdaterWindow, "checkUpdateBtn")->click();
     EXPECT_EQ(fallbackUrl.toString(), QStringLiteral("https://github.com/mrQzs/AshDesk/releases/latest"));
     noUpdaterWindow.close();
+}
+
+// ---------------- Batch 9 D1-01 Steps 1-3: DeviceBook, DeviceCollectionView, ManageGroupsDialog ----------------
+
+TEST(DeviceBookTest, NormalizesCodesEndpointsAndRejectsDecimalIpv4Confusion) {
+    EXPECT_EQ(ashdesk::kSettingsVersion, 2);
+
+    const auto spaced = ashdesk::normalizeDeviceKey(QStringLiteral(" 482 113 905 "), 44100);
+    EXPECT_TRUE(spaced.valid);
+    EXPECT_TRUE(spaced.isCode);
+    EXPECT_EQ(spaced.key, QStringLiteral("482113905"));
+    EXPECT_EQ(spaced.connectTarget, QStringLiteral("482113905"));
+
+    const auto fullwidth = ashdesk::normalizeDeviceKey(QStringLiteral("４８２-１１３-９０５"), 44100);
+    EXPECT_TRUE(fullwidth.valid);
+    EXPECT_EQ(fullwidth.key, QStringLiteral("482113905"));
+
+    const auto signaled = ashdesk::normalizeDeviceKey(QStringLiteral("482113905@5.253.17.21:44200"), 44100);
+    EXPECT_TRUE(signaled.valid);
+    EXPECT_TRUE(signaled.isCode);
+    EXPECT_EQ(signaled.key, QStringLiteral("482113905"));
+
+    // Must never allow non-9-digit integers or leading-zero codes to fall through into decimal IPv4
+    EXPECT_FALSE(ashdesk::normalizeDeviceKey(QStringLiteral("12345"), 44100).valid);
+    EXPECT_FALSE(ashdesk::normalizeDeviceKey(QStringLiteral("012345678"), 44100).valid);
+    EXPECT_FALSE(ashdesk::normalizeDeviceKey(QStringLiteral("1234567890"), 44100).valid);
+
+    const auto bareV6 = ashdesk::normalizeDeviceKey(QStringLiteral("2001:db8::1"), 44100);
+    EXPECT_TRUE(bareV6.valid);
+    EXPECT_FALSE(bareV6.isCode);
+    EXPECT_EQ(bareV6.key, QStringLiteral("[2001:db8::1]:44100"));
+    EXPECT_EQ(bareV6.connectTarget, QStringLiteral("[2001:db8::1]:44100"));
+
+    const auto upperHost = ashdesk::normalizeDeviceKey(QStringLiteral("StudioHost.LOCAL"), 44100);
+    EXPECT_TRUE(upperHost.valid);
+    EXPECT_EQ(upperHost.key, QStringLiteral("studiohost.local:44100"));
+}
+
+TEST(DeviceBookTest, MergesLegacyRecentDevicesAndEnginePairedByRuleD4AndFallbackInbound) {
+    QTemporaryDir dir;
+    QSettings legacy(dir.filePath(QStringLiteral("legacy.ini")), QSettings::IniFormat);
+    legacy.beginWriteArray(QStringLiteral("recent"), 2);
+    legacy.setArrayIndex(0);
+    legacy.setValue(QStringLiteral("address"), QStringLiteral("482 113 905"));
+    legacy.setValue(QStringLiteral("alias"), QStringLiteral("办公机"));
+    legacy.setValue(QStringLiteral("group"), QStringLiteral("公司"));
+    legacy.setArrayIndex(1);
+    legacy.setValue(QStringLiteral("address"), QStringLiteral("192.0.2.10:44100"));
+    legacy.setValue(QStringLiteral("alias"), QString());
+    legacy.setValue(QStringLiteral("group"), QString());
+    legacy.endArray();
+
+    legacy.beginWriteArray(QStringLiteral("devices"), 2);
+    legacy.setArrayIndex(0);
+    legacy.setValue(QStringLiteral("name"), QStringLiteral("Workstation"));
+    legacy.setValue(QStringLiteral("address"), QStringLiteral("482113905"));
+    legacy.setArrayIndex(1);
+    legacy.setValue(QStringLiteral("name"), QStringLiteral("NAS"));
+    legacy.setValue(QStringLiteral("address"), QStringLiteral("192.0.2.20:44100"));
+    legacy.endArray();
+    legacy.sync();
+
+    ashdesk::DeviceBook book;
+    book.migrateFromLegacy(legacy, 44100, 1762000100);
+    EXPECT_EQ(book.records().size(), 3);
+
+    const auto *office = book.findByKey(QStringLiteral("482113905"));
+    ASSERT_NE(office, nullptr);
+    EXPECT_TRUE(office->favorite);
+    EXPECT_TRUE(office->addedManually);
+    EXPECT_EQ(office->customName, QStringLiteral("办公机"));
+    EXPECT_EQ(office->group, QStringLiteral("公司"));
+    EXPECT_GT(office->lastConnectedAt, 0);
+
+    const auto *nas = book.findByKey(QStringLiteral("192.0.2.20:44100"));
+    ASSERT_NE(nas, nullptr);
+    EXPECT_TRUE(nas->favorite);
+    EXPECT_EQ(nas->customName, QStringLiteral("NAS"));
+    EXPECT_TRUE(nas->group.isEmpty());
+
+    // Apply engine devices: one matches 9-digit engineName, one is pure inbound phone/Mac
+    const QString officeDevId = QStringLiteral("00112233445566778899aabbccddeeff");
+    const QString phoneDevId = QStringLiteral("ffeeddccbbaa99887766554433221100");
+    book.applyEnginePaired({
+        ashdesk::PairedState{officeDevId, QStringLiteral("482113905"), 0x03u, 1762000000, false, 0, false},
+        ashdesk::PairedState{phoneDevId, QStringLiteral("Phone"), 0x01u, 1762500000, true, 0, false},
+    });
+    EXPECT_EQ(book.records().size(), 4);
+    office = book.findByKey(QStringLiteral("482113905"));
+    ASSERT_NE(office, nullptr);
+    ASSERT_TRUE(office->paired.has_value());
+    EXPECT_EQ(office->pairedId, officeDevId);
+    EXPECT_EQ(office->paired->permsMask, 0x03u);
+
+    const auto *phone = book.findByKey(QStringLiteral("dev:") + phoneDevId);
+    ASSERT_NE(phone, nullptr);
+    EXPECT_TRUE(phone->isInboundOnly());
+    EXPECT_TRUE(phone->connectTarget.isEmpty());
+    EXPECT_EQ(phone->displayName(), QStringLiteral("Phone"));
+
+    // Ambiguous remoteName must not bind heuristically; falls back safely to dev:<32hex>
+    book.upsertManual(QStringLiteral("198.51.100.1:44100"), 44100, QStringLiteral("Dup1"), {});
+    book.upsertManual(QStringLiteral("198.51.100.2:44100"), 44100, QStringLiteral("Dup2"), {});
+    book.updateOnlineState(QStringLiteral("198.51.100.1:44100"), true, QStringLiteral("SharedHost"), 1762500100);
+    book.updateOnlineState(QStringLiteral("198.51.100.2:44100"), true, QStringLiteral("SharedHost"), 1762500100);
+    const QString ambigId = QStringLiteral("11112222333344445555666677778888");
+    book.applyEnginePaired({
+        ashdesk::PairedState{officeDevId, QStringLiteral("482113905"), 0x03u, 1762000000, false, 0, false},
+        ashdesk::PairedState{ambigId, QStringLiteral("SharedHost"), 0x01u, 1762500200, false, 0, false},
+    });
+    EXPECT_FALSE(book.findByKey(QStringLiteral("198.51.100.1:44100"))->isPaired());
+    EXPECT_FALSE(book.findByKey(QStringLiteral("198.51.100.2:44100"))->isPaired());
+    EXPECT_NE(book.findByKey(QStringLiteral("dev:") + ambigId), nullptr);
+    // Ephemeral unstarred phone entry disappeared once unpaired
+    EXPECT_EQ(book.findByKey(QStringLiteral("dev:") + phoneDevId), nullptr);
+}
+
+TEST(DeviceBookTest, BackupRestoresWhenPrimaryIsInterruptedAndTransientRecentCapsAtTwelve) {
+    QTemporaryDir dir;
+    QSettings settings(dir.filePath(QStringLiteral("book.ini")), QSettings::IniFormat);
+
+    // Simulate interrupted primary array write where deviceBook is empty but deviceBookBackup has 2 devices
+    settings.beginWriteArray(QStringLiteral("deviceBookBackup"), 2);
+    settings.setArrayIndex(0);
+    settings.setValue(QStringLiteral("key"), QStringLiteral("482113905"));
+    settings.setValue(QStringLiteral("connectTarget"), QStringLiteral("482113905"));
+    settings.setValue(QStringLiteral("customName"), QStringLiteral("Studio"));
+    settings.setValue(QStringLiteral("group"), QStringLiteral("公司"));
+    settings.setValue(QStringLiteral("favorite"), true);
+    settings.setValue(QStringLiteral("macAddress"), QStringLiteral("AA:BB:CC:DD:EE:01"));
+    settings.setValue(QStringLiteral("peerWakeAllowed"), true);
+    settings.setArrayIndex(1);
+    settings.setValue(QStringLiteral("key"), QStringLiteral("192.0.2.50:44100"));
+    settings.setValue(QStringLiteral("connectTarget"), QStringLiteral("192.0.2.50:44100"));
+    settings.setValue(QStringLiteral("addedManually"), true);
+    settings.endArray();
+    settings.sync();
+
+    ashdesk::DeviceBook book;
+    EXPECT_TRUE(book.load(settings));
+    EXPECT_EQ(book.records().size(), 2);
+    ASSERT_NE(book.findByKey(QStringLiteral("482113905")), nullptr);
+    EXPECT_EQ(book.findByKey(QStringLiteral("482113905"))->macAddress, QStringLiteral("AA:BB:CC:DD:EE:01"));
+    EXPECT_TRUE(book.findByKey(QStringLiteral("482113905"))->peerWakeAllowed);
+    EXPECT_TRUE(book.groups().contains(QStringLiteral("公司")));
+
+    // Save cleans backup keys cleanly
+    QString err;
+    EXPECT_TRUE(book.save(settings, &err)) << err.toStdString();
+    EXPECT_EQ(settings.beginReadArray(QStringLiteral("deviceBookBackup")), 0);
+    settings.endArray();
+
+    // Add 20 pure transient connections: starred/manual devices remain intact and transient recent caps at 12
+    for (int i = 1; i <= 20; ++i) {
+        const QString addr = QStringLiteral("192.0.2.%1:44100").arg(100 + i);
+        book.rememberConnect(addr, 44100, 1762600000 + i);
+    }
+    EXPECT_NE(book.findByKey(QStringLiteral("482113905")), nullptr);
+    EXPECT_NE(book.findByKey(QStringLiteral("192.0.2.50:44100")), nullptr);
+    // Oldest 8 transient records (101..108) evicted; newest 12 (109..120) retained
+    EXPECT_EQ(book.findByKey(QStringLiteral("192.0.2.101:44100")), nullptr);
+    EXPECT_EQ(book.findByKey(QStringLiteral("192.0.2.108:44100")), nullptr);
+    EXPECT_NE(book.findByKey(QStringLiteral("192.0.2.109:44100")), nullptr);
+    EXPECT_NE(book.findByKey(QStringLiteral("192.0.2.120:44100")), nullptr);
+
+    // Search ignores whitespace and hyphens, HomeRecent sorts descending with no group headers
+    const auto searchHits = book.query(ashdesk::BookTab::DevicesAll, {}, QStringLiteral("482113"));
+    ASSERT_EQ(searchHits.size(), 1);
+    EXPECT_EQ(searchHits.front().key, QStringLiteral("482113905"));
+
+    const auto recent = book.query(ashdesk::BookTab::HomeRecent);
+    ASSERT_EQ(recent.size(), 12);
+    EXPECT_EQ(recent.front().key, QStringLiteral("192.0.2.120:44100"));
+    EXPECT_EQ(recent.back().key, QStringLiteral("192.0.2.109:44100"));
+}
+
+TEST(DeviceBookTest, ValidatesGroupsEnforcesMaxLengthReservedNameAndAtomicRenameDelete) {
+    ashdesk::DeviceBook book;
+    EXPECT_TRUE(book.validateGroupName(QStringLiteral("   ")).empty);
+    EXPECT_FALSE(book.validateGroupName(QStringLiteral("未分组")).valid);
+    EXPECT_FALSE(book.validateGroupName(QStringLiteral("  Ungrouped ")).valid);
+    EXPECT_FALSE(book.validateGroupName(QString(21, u'a')).valid);
+
+    EXPECT_TRUE(book.addGroup(QStringLiteral("公司")));
+    EXPECT_TRUE(book.addGroup(QStringLiteral("家里")));
+    EXPECT_FALSE(book.addGroup(QStringLiteral("公司")));
+
+    book.upsertManual(QStringLiteral("482113905"), 44100, QStringLiteral("OfficePC"), QStringLiteral("公司"));
+    EXPECT_EQ(book.groupMemberCount(QStringLiteral("公司")), 1);
+
+    ashdesk::GroupFilterState filter{ashdesk::GroupFilterState::Kind::Named, QStringLiteral("公司")};
+    QObject::connect(&book, &ashdesk::DeviceBook::groupRenamed,
+                     [&](const QString &oldName, const QString &newName) { filter.onGroupRenamed(oldName, newName); });
+    QObject::connect(&book, &ashdesk::DeviceBook::groupDeleted,
+                     [&](const QString &deletedName) { filter.onGroupDeleted(deletedName); });
+
+    EXPECT_TRUE(book.renameGroup(QStringLiteral("公司"), QStringLiteral("研发部")));
+    EXPECT_EQ(filter.groupName, QStringLiteral("研发部"));
+    EXPECT_EQ(book.findByKey(QStringLiteral("482113905"))->group, QStringLiteral("研发部"));
+
+    EXPECT_TRUE(book.deleteGroup(QStringLiteral("研发部")));
+    EXPECT_TRUE(filter.isAll());
+    EXPECT_TRUE(book.findByKey(QStringLiteral("482113905"))->group.isEmpty());
+}
+
+TEST(DeviceBookTest, PairedRevokeGuardFailsFastWhenServiceAgentZeroAndEnforcesTimeoutAndFailClosed) {
+    EXPECT_EQ(ashdesk::kRevokeTimeoutMs, 10000);
+
+    ashdesk::DeviceBook book;
+    const QString devId = QStringLiteral("00112233445566778899aabbccddeeff");
+    book.upsertManual(QStringLiteral("482113905"), 44100, QStringLiteral("Office"), {});
+    book.applyEnginePaired({ashdesk::PairedState{devId, QStringLiteral("482113905"), 0x0Fu, 1762000000, false, 0, false}});
+
+    bool attached = true;
+    QString agent = QStringLiteral("0");
+    bool hostBusy = true;
+    QStringList sentCommands;
+
+    ashdesk::PairedRevokeGuard guard(
+        &book,
+        ashdesk::PairedRevokeGuard::Transport{
+            [&] { return attached; },
+            [&] { return agent; },
+            [&] { return hostBusy; },
+            [&](const QString &cmd) {
+                sentCommands << cmd;
+                return true;
+            },
+            nullptr,
+        });
+
+    // 1. Service agent == "0": fail immediately without sending dropped pipe command
+    bool doneOk = true;
+    QString doneCode;
+    guard.revokePairedAsync(QStringLiteral("482113905"), devId, true,
+                            [&](bool ok, const QString &code, const QString &) {
+                                doneOk = ok;
+                                doneCode = code;
+                            });
+    EXPECT_FALSE(doneOk);
+    EXPECT_EQ(doneCode, QStringLiteral("starting"));
+    EXPECT_TRUE(sentCommands.isEmpty());
+    EXPECT_TRUE(book.containsKey(QStringLiteral("482113905")));
+
+    // 2. Service agent ready, but no reply arrives within timeout: fail-closed & unlock row
+    agent = QStringLiteral("4321");
+    QList<bool> busyEvents;
+    QObject::connect(&guard, &ashdesk::PairedRevokeGuard::pendingChanged,
+                     [&](const QString &, bool busy) { busyEvents.append(busy); });
+    bool timedOutCallbackCalled = false;
+    guard.revokePairedAsync(
+        QStringLiteral("482113905"), devId, true,
+        [&](bool ok, const QString &code, const QString &) {
+            timedOutCallbackCalled = true;
+            doneOk = ok;
+            doneCode = code;
+        },
+        25);
+    EXPECT_TRUE(guard.isRevoking(devId));
+    EXPECT_EQ(sentCommands.size(), 1);
+    QTRY_VERIFY_WITH_TIMEOUT(timedOutCallbackCalled, 1000);
+    EXPECT_FALSE(doneOk);
+    EXPECT_EQ(doneCode, QStringLiteral("timeout"));
+    EXPECT_FALSE(guard.isRevoking(devId));
+    EXPECT_EQ(busyEvents, (QList<bool>{true, false}));
+    EXPECT_TRUE(book.containsKey(QStringLiteral("482113905")));
+
+    // 3. error=store: fail-closed preserves record
+    doneCode.clear();
+    guard.revokePairedAsync(QStringLiteral("482113905"), devId, true,
+                            [&](bool ok, const QString &code, const QString &) {
+                                doneOk = ok;
+                                doneCode = code;
+                            });
+    guard.onHostRevokedReply(devId, false, QStringLiteral("store"));
+    EXPECT_FALSE(doneOk);
+    EXPECT_EQ(doneCode, QStringLiteral("store"));
+    EXPECT_TRUE(book.containsKey(QStringLiteral("482113905")));
+
+    // 4. Real hosts emit an 8-char id= prefix on @ui revoked: match prefix and commit removal on ok=1
+    guard.revokePairedAsync(QStringLiteral("482113905"), devId, true,
+                            [&](bool ok, const QString &code, const QString &) {
+                                doneOk = ok;
+                                doneCode = code;
+                            });
+    guard.onHostRevokedReply(devId.left(8), true, {});
+    EXPECT_TRUE(doneOk);
+    EXPECT_FALSE(book.containsKey(QStringLiteral("482113905")));
+
+    // 5. Offline runHostTool path: exitCode == 0 accompanied by error=store must STILL fail closed
+    const QString offlineKey = book.upsertManual(QStringLiteral("192.0.2.88:44100"), 44100, QStringLiteral("OfflineBox"), {});
+    const QString offlineDevId = QStringLiteral("abcdef0123456789abcdef0123456789");
+    book.bindPairedId(offlineKey, offlineDevId);
+    book.applyEnginePaired({ashdesk::PairedState{offlineDevId, QStringLiteral("OfflineBox"), 0x01u, 1762000100, false, 0, false}});
+    attached = false;
+    hostBusy = false;
+    ashdesk::PairedRevokeGuard offlineGuard(
+        &book,
+        ashdesk::PairedRevokeGuard::Transport{
+            [&] { return false; },
+            [&] { return QString(); },
+            [&] { return false; },
+            nullptr,
+            [&](const QStringList &, std::function<void(int, const QString &)> done) {
+                done(0, QStringLiteral("store"));
+            },
+        });
+    doneOk = true;
+    doneCode.clear();
+    offlineGuard.revokePairedAsync(offlineKey, offlineDevId, true,
+                                   [&](bool ok, const QString &code, const QString &) {
+                                       doneOk = ok;
+                                       doneCode = code;
+                                   });
+    EXPECT_FALSE(doneOk);
+    EXPECT_EQ(doneCode, QStringLiteral("store"));
+    EXPECT_TRUE(book.containsKey(offlineKey));
+}
+
+TEST(DeviceCollectionViewTest, NarrowWindow640x480HidesThumbsAndPermsWithZeroHorizontalScrollbar) {
+    ashdesk::DeviceBook book;
+    const QString officeKey = book.upsertManual(QStringLiteral("482113905"), 44100,
+                                                QStringLiteral("Very Long Remote Workstation Name For Narrow Test"),
+                                                QStringLiteral("公司"));
+    const QString devId = QStringLiteral("00112233445566778899aabbccddeeff");
+    book.applyEnginePaired({ashdesk::PairedState{devId, QStringLiteral("482113905"), 0x0Du, 1762000000, false, 0, false}});
+    const QString inboundKey = QStringLiteral("dev:ffeeddccbbaa99887766554433221100");
+    book.applyEnginePaired({
+        ashdesk::PairedState{devId, QStringLiteral("482113905"), 0x0Du, 1762000000, false, 0, false},
+        ashdesk::PairedState{QStringLiteral("ffeeddccbbaa99887766554433221100"), QStringLiteral("iPhone"), 0x01u, 1762500000, true, 0, false},
+    });
+
+    QList<ashdesk::DeviceCollectionView::DeviceItem> items;
+    for (const ashdesk::DeviceRecord &rec : book.records()) {
+        ashdesk::DeviceCollectionView::DeviceItem vm;
+        vm.record = rec;
+        vm.onlineState = ashdesk::DeviceCollectionView::OnlineState::Online;
+        vm.showTrustLine = rec.isPaired();
+        vm.trustText = rec.isPaired() ? QStringLiteral("永不过期") : QString();
+        items.append(vm);
+    }
+
+    ashdesk::DeviceCollectionView view(ashdesk::DeviceCollectionView::Mode::FullDevices);
+    view.resize(960, 600);
+    view.setItems(items, QStringLiteral("列表里还没有设备"));
+    view.show();
+    QTest::qWait(20);
+
+    // Wide mode shows perm button & thumb, inbound device has no Connect button but keeps More menu
+    EXPECT_NE(view.permButton(officeKey), nullptr);
+    EXPECT_NE(view.connectButton(officeKey), nullptr);
+    EXPECT_EQ(view.connectButton(inboundKey), nullptr);
+    EXPECT_NE(view.moreButton(inboundKey), nullptr);
+
+    // Narrow 640x480 mode: auto hides thumbs & perm summary and keeps horizontal scrollbar maximum == 0 in List & Cards
+    view.resize(640, 480);
+    QTest::qWait(20);
+    EXPECT_TRUE(view.isNarrowMode());
+    EXPECT_EQ(view.permButton(officeKey), nullptr);
+    EXPECT_EQ(view.scrollArea()->horizontalScrollBar()->maximum(), 0);
+
+    view.setViewMode(ashdesk::DeviceCollectionView::ViewMode::Cards);
+    QTest::qWait(20);
+    EXPECT_EQ(view.connectButton(inboundKey), nullptr);
+    EXPECT_NE(view.moreButton(inboundKey), nullptr);
+    EXPECT_EQ(view.scrollArea()->horizontalScrollBar()->maximum(), 0);
+    view.close();
+}
+
+TEST(ManageGroupsDialogTest, InlineCreateRenameValidationAndDeleteConfirmationUpdateBookAndFilter) {
+    ashdesk::DeviceBook book;
+    book.upsertManual(QStringLiteral("482113905"), 44100, QStringLiteral("Office"), {});
+    ashdesk::GroupFilterState activeFilter;
+    QObject::connect(&book, &ashdesk::DeviceBook::groupRenamed,
+                     [&](const QString &o, const QString &n) { activeFilter.onGroupRenamed(o, n); });
+    QObject::connect(&book, &ashdesk::DeviceBook::groupDeleted,
+                     [&](const QString &d) { activeFilter.onGroupDeleted(d); });
+
+    ashdesk::ManageGroupsDialog dlg(&book);
+    dlg.resize(420, 380);
+    dlg.show();
+    QTest::qWait(20);
+
+    // Initially empty
+    EXPECT_FALSE(control<QLabel>(dlg, "manageGroupsEmpty")->isHidden());
+    EXPECT_EQ(control<QLabel>(dlg, "manageGroupsEmpty")->text(), QStringLiteral("还没有分组"));
+
+    // Create group "公司" (maxLength 20 enforced)
+    auto *newBtn = control<QPushButton>(dlg, "newGroupBtn");
+    newBtn->click();
+    EXPECT_TRUE(dlg.isEditing());
+    EXPECT_FALSE(newBtn->isEnabled());
+    auto *input = control<QLineEdit>(dlg, "groupEditInput");
+    EXPECT_EQ(input->maxLength(), 20);
+    input->setText(QStringLiteral("公司"));
+    control<QPushButton>(dlg, "groupEditSaveBtn")->click();
+    EXPECT_FALSE(dlg.isEditing());
+    EXPECT_EQ(book.groups(), QStringList{QStringLiteral("公司")});
+
+    // Rejects reserved "未分组" and duplicate "公司"
+    newBtn->click();
+    input = control<QLineEdit>(dlg, "groupEditInput");
+    auto *saveBtn = control<QPushButton>(dlg, "groupEditSaveBtn");
+    auto *errLbl = control<QLabel>(dlg, "groupEditError");
+    input->setText(QStringLiteral("未分组"));
+    EXPECT_FALSE(saveBtn->isEnabled());
+    EXPECT_EQ(errLbl->text(), QStringLiteral("「未分组」不能用作分组名"));
+
+    input->setText(QStringLiteral("公司"));
+    EXPECT_FALSE(saveBtn->isEnabled());
+    EXPECT_EQ(errLbl->text(), QStringLiteral("已经有叫「公司」的分组了"));
+    control<QPushButton>(dlg, "groupEditCancelBtn")->click();
+
+    // Assign a device, select active filter = "公司", rename -> "研发部"
+    book.renameAndGroup(QStringLiteral("482113905"), QStringLiteral("Office"), QStringLiteral("公司"));
+    activeFilter = {ashdesk::GroupFilterState::Kind::Named, QStringLiteral("公司")};
+    control<QPushButton>(dlg, "groupRenameBtn-0")->click();
+    EXPECT_FALSE(newBtn->isEnabled());
+    control<QLineEdit>(dlg, "groupEditInput")->setText(QStringLiteral("研发部"));
+    control<QPushButton>(dlg, "groupEditSaveBtn")->click();
+    EXPECT_EQ(activeFilter.groupName, QStringLiteral("研发部"));
+    EXPECT_EQ(book.findByKey(QStringLiteral("482113905"))->group, QStringLiteral("研发部"));
+
+    // Delete group: shows member count and resets active filter on confirm
+    control<QPushButton>(dlg, "groupDeleteBtn-0")->click();
+    EXPECT_TRUE(dlg.isConfirmingDelete());
+    EXPECT_EQ(control<QLabel>(dlg, "confirmDangerTitle")->text(), QStringLiteral("删除分组「研发部」？"));
+    EXPECT_EQ(control<QLabel>(dlg, "confirmDangerBody")->text(), QStringLiteral("里面的 1 台设备会回到「未分组」。"));
+    control<QPushButton>(dlg, "confirmDangerConfirmBtn")->click();
+    EXPECT_FALSE(dlg.isConfirmingDelete());
+    EXPECT_TRUE(book.groups().isEmpty());
+    EXPECT_TRUE(book.findByKey(QStringLiteral("482113905"))->group.isEmpty());
+    EXPECT_TRUE(activeFilter.isAll());
+    dlg.close();
 }
 
 int main(int argc, char **argv) {

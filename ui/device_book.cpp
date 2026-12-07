@@ -1,0 +1,957 @@
+#include "device_book.h"
+
+#include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QRegularExpression>
+#include <QSet>
+#include <QTimer>
+#include <algorithm>
+
+namespace ashdesk {
+namespace {
+
+constexpr int kGradientSlots = 6;
+
+QString collapseForSearch(const QString &text) {
+    QString out;
+    out.reserve(text.size());
+    for (const QChar c : text) {
+        if (!c.isSpace() && c != u'-') {
+            out += c.toLower();
+        }
+    }
+    return out;
+}
+
+QString normalizeSanitizedGroup(const QString &group) {
+    const QString trimmed = group.trimmed().left(kMaxGroupNameLength);
+    if (trimmed.isEmpty() || trimmed == QLatin1String("未分组") ||
+        trimmed.compare(QCoreApplication::translate("ashdesk", "未分组"), Qt::CaseInsensitive) == 0 ||
+        trimmed.compare(QLatin1String("Ungrouped"), Qt::CaseInsensitive) == 0) {
+        return {};
+    }
+    return trimmed;
+}
+
+QList<DeviceRecord> readRecordArray(QSettings &settings, const QString &arrayName) {
+    QList<DeviceRecord> out;
+    const int count = settings.beginReadArray(arrayName);
+    out.reserve(count);
+    for (int i = 0; i < count; ++i) {
+        settings.setArrayIndex(i);
+        DeviceRecord rec;
+        rec.key = settings.value(QStringLiteral("key")).toString().trimmed();
+        if (rec.key.isEmpty()) continue;
+        rec.connectTarget = settings.value(QStringLiteral("connectTarget")).toString().trimmed();
+        rec.customName = settings.value(QStringLiteral("customName")).toString().trimmed();
+        rec.remoteName = settings.value(QStringLiteral("remoteName")).toString().trimmed();
+        rec.group = normalizeSanitizedGroup(settings.value(QStringLiteral("group")).toString());
+        rec.favorite = settings.value(QStringLiteral("favorite")).toBool();
+        rec.addedManually = settings.value(QStringLiteral("addedManually")).toBool();
+        rec.lastConnectedAt = settings.value(QStringLiteral("lastConnectedAt")).toLongLong();
+        rec.lastSeenOnlineAt = settings.value(QStringLiteral("lastSeenOnlineAt")).toLongLong();
+        rec.pairedId = settings.value(QStringLiteral("pairedId")).toString().trimmed().toLower();
+        rec.macAddress = settings.value(QStringLiteral("macAddress")).toString().trimmed();
+        rec.broadcastAddr = settings.value(QStringLiteral("broadcastAddr")).toString().trimmed();
+        rec.peerWakeAllowed = settings.value(QStringLiteral("peerWakeAllowed")).toBool();
+        out.append(rec);
+    }
+    settings.endArray();
+    return out;
+}
+
+void writeRecordArray(QSettings &settings, const QString &arrayName, const QList<DeviceRecord> &records) {
+    settings.remove(arrayName);
+    QList<const DeviceRecord *> toWrite;
+    toWrite.reserve(records.size());
+    for (const DeviceRecord &rec : records) {
+        if (rec.isInboundOnly() && !rec.favorite && !rec.addedManually && rec.customName.isEmpty() &&
+            rec.group.isEmpty() && rec.lastConnectedAt == 0) {
+            continue;
+        }
+        toWrite.append(&rec);
+    }
+    settings.beginWriteArray(arrayName, static_cast<int>(toWrite.size()));
+    for (qsizetype i = 0; i < toWrite.size(); ++i) {
+        const DeviceRecord &rec = *toWrite[i];
+        settings.setArrayIndex(static_cast<int>(i));
+        settings.setValue(QStringLiteral("key"), rec.key);
+        settings.setValue(QStringLiteral("connectTarget"), rec.connectTarget);
+        settings.setValue(QStringLiteral("customName"), rec.customName);
+        settings.setValue(QStringLiteral("remoteName"), rec.remoteName);
+        settings.setValue(QStringLiteral("group"), rec.group);
+        settings.setValue(QStringLiteral("favorite"), rec.favorite);
+        settings.setValue(QStringLiteral("addedManually"), rec.addedManually);
+        settings.setValue(QStringLiteral("lastConnectedAt"), rec.lastConnectedAt);
+        settings.setValue(QStringLiteral("lastSeenOnlineAt"), rec.lastSeenOnlineAt);
+        settings.setValue(QStringLiteral("pairedId"), rec.pairedId);
+        settings.setValue(QStringLiteral("macAddress"), rec.macAddress);
+        settings.setValue(QStringLiteral("broadcastAddr"), rec.broadcastAddr);
+        settings.setValue(QStringLiteral("peerWakeAllowed"), rec.peerWakeAllowed);
+    }
+    settings.endArray();
+}
+
+QStringList readGroupArray(QSettings &settings, const QString &keyName) {
+    QStringList out;
+    const int count = settings.beginReadArray(keyName);
+    if (count > 0) {
+        for (int i = 0; i < count; ++i) {
+            settings.setArrayIndex(i);
+            const QString g = normalizeSanitizedGroup(settings.value(QStringLiteral("name")).toString());
+            if (!g.isEmpty() && !out.contains(g)) out.append(g);
+        }
+        settings.endArray();
+        return out;
+    }
+    settings.endArray();
+    for (const QString &raw : settings.value(keyName).toStringList()) {
+        const QString g = normalizeSanitizedGroup(raw);
+        if (!g.isEmpty() && !out.contains(g)) out.append(g);
+    }
+    return out;
+}
+
+void writeGroupArray(QSettings &settings, const QString &keyName, const QStringList &groups) {
+    settings.remove(keyName);
+    settings.beginWriteArray(keyName, static_cast<int>(groups.size()));
+    for (qsizetype i = 0; i < groups.size(); ++i) {
+        settings.setArrayIndex(static_cast<int>(i));
+        settings.setValue(QStringLiteral("name"), groups[i]);
+    }
+    settings.endArray();
+}
+
+} // namespace
+
+QString DeviceRecord::displayId() const {
+    if (isInboundOnly()) {
+        return QCoreApplication::translate("ashdesk", "已配对设备");
+    }
+    QString digits;
+    if (parseNumber(key, digits) > 0) {
+        return groupDigits(digits);
+    }
+    return connectTarget.isEmpty() ? key : connectTarget;
+}
+
+QString DeviceRecord::displayName() const {
+    if (!customName.isEmpty()) return customName;
+    if (!remoteName.isEmpty()) return remoteName;
+    if (paired && !paired->engineName.isEmpty()) return paired->engineName;
+    return displayId();
+}
+
+int DeviceRecord::gradientSlot() const {
+    const QByteArray hash = QCryptographicHash::hash(key.toUtf8(), QCryptographicHash::Sha256);
+    if (hash.isEmpty()) return 0;
+    const unsigned char byte = static_cast<unsigned char>(hash.at(0));
+    return static_cast<int>(byte % kGradientSlots);
+}
+
+NormalizedDeviceKey normalizeDeviceKey(const QString &raw, int defaultPort) {
+    QString trimmed = raw.trimmed();
+    if (trimmed.isEmpty()) return {};
+
+    // Support "<9digits>@<signalServer>" persisted or pasted from rendezvous targets
+    const qsizetype atPos = trimmed.indexOf(u'@');
+    if (atPos > 0) {
+        const QString candidateCode = trimmed.left(atPos).trimmed();
+        QString digits;
+        if (parseNumber(candidateCode, digits) > 0) {
+            return {true, true, digits, digits};
+        }
+    }
+
+    QString digits;
+    const int numStatus = parseNumber(trimmed, digits);
+    if (numStatus > 0) {
+        return {true, true, digits, digits};
+    }
+    if (numStatus < 0) {
+        // Reject decimal digit strings that fail 9-digit rules before QUrl / resolver decimal-IPv4 conversion
+        return {};
+    }
+
+    Endpoint endpoint;
+    QString error;
+    if (parseEndpoint(trimmed, defaultPort, endpoint, error)) {
+        const QString canonical = endpoint.address();
+        return {true, false, canonical.toLower(), canonical};
+    }
+    return {};
+}
+
+bool matchesDeviceSearch(const DeviceRecord &record, const QString &query) {
+    const QString needle = collapseForSearch(query);
+    if (needle.isEmpty()) return true;
+    const QStringList haystacks{
+        record.displayName(),
+        record.customName,
+        record.remoteName,
+        record.paired ? record.paired->engineName : QString(),
+        record.key,
+        record.connectTarget,
+        record.displayId(),
+    };
+    for (const QString &h : haystacks) {
+        if (!h.isEmpty() && collapseForSearch(h).contains(needle)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool GroupFilterState::matches(const DeviceRecord &record) const {
+    switch (kind) {
+    case Kind::All:
+        return true;
+    case Kind::Ungrouped:
+        return record.group.isEmpty();
+    case Kind::Named:
+        return record.group == groupName;
+    }
+    return true;
+}
+
+QString GroupFilterState::buttonText() const {
+    switch (kind) {
+    case Kind::All:
+        return QCoreApplication::translate("ashdesk", "全部分组");
+    case Kind::Ungrouped:
+        return QCoreApplication::translate("ashdesk", "未分组");
+    case Kind::Named:
+        return groupName;
+    }
+    return QCoreApplication::translate("ashdesk", "全部分组");
+}
+
+void GroupFilterState::onGroupRenamed(const QString &oldName, const QString &newName) {
+    if (kind == Kind::Named && groupName == oldName) {
+        groupName = newName;
+    }
+}
+
+void GroupFilterState::onGroupDeleted(const QString &deletedName) {
+    if (kind == Kind::Named && groupName == deletedName) {
+        kind = Kind::All;
+        groupName.clear();
+    }
+}
+
+DeviceBook::DeviceBook(QObject *parent) : QObject(parent) {}
+
+const DeviceRecord *DeviceBook::findByKey(const QString &key) const {
+    for (const DeviceRecord &r : records_) {
+        if (r.key == key) return &r;
+    }
+    return nullptr;
+}
+
+DeviceRecord *DeviceBook::findMutableByKey(const QString &key) {
+    for (DeviceRecord &r : records_) {
+        if (r.key == key) return &r;
+    }
+    return nullptr;
+}
+
+const DeviceRecord *DeviceBook::findByPairedId(const QString &pairedId) const {
+    const QString norm = normalizePairedHex(pairedId);
+    if (norm.isEmpty()) return nullptr;
+    for (const DeviceRecord &r : records_) {
+        if (r.pairedId == norm || (r.paired && r.paired->id == norm)) return &r;
+    }
+    return nullptr;
+}
+
+bool DeviceBook::containsKey(const QString &key) const {
+    return findByKey(key) != nullptr;
+}
+
+bool DeviceBook::hasExplicitEntry(const QString &key) const {
+    const DeviceRecord *rec = findByKey(key);
+    return rec != nullptr && rec->hasExplicitEntry();
+}
+
+int DeviceBook::groupMemberCount(const QString &groupName) const {
+    int count = 0;
+    for (const DeviceRecord &r : records_) {
+        if (r.group == groupName) ++count;
+    }
+    return count;
+}
+
+QList<DeviceRecord> DeviceBook::query(BookTab tab, const GroupFilterState &groupFilter, const QString &searchQuery) const {
+    QList<DeviceRecord> result;
+    result.reserve(records_.size());
+    for (const DeviceRecord &r : records_) {
+        bool inTab = false;
+        switch (tab) {
+        case BookTab::HomeRecent:
+            inTab = r.lastConnectedAt > 0;
+            break;
+        case BookTab::HomeFavorites:
+        case BookTab::DevicesFavorites:
+            inTab = r.favorite;
+            break;
+        case BookTab::DevicesAll:
+            inTab = true;
+            break;
+        case BookTab::DevicesPaired:
+            inTab = r.isPaired();
+            break;
+        }
+        if (!inTab) continue;
+        if (tab == BookTab::DevicesAll || tab == BookTab::DevicesFavorites || tab == BookTab::DevicesPaired) {
+            if (!groupFilter.matches(r)) continue;
+        }
+        if (!matchesDeviceSearch(r, searchQuery)) continue;
+        result.append(r);
+    }
+
+    if (tab == BookTab::HomeRecent) {
+        std::stable_sort(result.begin(), result.end(), [](const DeviceRecord &a, const DeviceRecord &b) {
+            return a.lastConnectedAt > b.lastConnectedAt;
+        });
+    }
+    return result;
+}
+
+QString DeviceBook::rememberConnect(const QString &rawTarget, int defaultPort, qint64 nowUnix) {
+    const NormalizedDeviceKey norm = normalizeDeviceKey(rawTarget, defaultPort);
+    if (!norm.valid) return {};
+    const qint64 ts = nowUnix > 0 ? nowUnix : QDateTime::currentSecsSinceEpoch();
+
+    DeviceRecord entry;
+    if (DeviceRecord *existing = findMutableByKey(norm.key)) {
+        entry = *existing;
+        for (qsizetype i = 0; i < records_.size(); ++i) {
+            if (records_[i].key == norm.key) {
+                records_.removeAt(i);
+                break;
+            }
+        }
+    } else {
+        entry.key = norm.key;
+        entry.connectTarget = norm.connectTarget;
+    }
+    entry.connectTarget = norm.connectTarget;
+    entry.lastConnectedAt = ts;
+    records_.prepend(entry);
+    trimTransientRecent();
+    emit changed();
+    return norm.key;
+}
+
+QString DeviceBook::upsertManual(const QString &rawTarget, int defaultPort, const QString &customName, const QString &group) {
+    const NormalizedDeviceKey norm = normalizeDeviceKey(rawTarget, defaultPort);
+    if (!norm.valid) return {};
+
+    const QString cleanName = customName.trimmed().left(64);
+    const QString cleanGroup = normalizeSanitizedGroup(group);
+    if (!cleanGroup.isEmpty()) {
+        ensureGroupRegistered(cleanGroup);
+    }
+
+    if (DeviceRecord *existing = findMutableByKey(norm.key)) {
+        // Upgrade any existing transient record in place while preserving lastSeenOnlineAt / remoteName / paired
+        existing->connectTarget = norm.connectTarget;
+        existing->addedManually = true;
+        if (!cleanName.isEmpty() && cleanName != existing->displayId() && cleanName != norm.connectTarget) {
+            existing->customName = cleanName;
+        } else if (cleanName.isEmpty()) {
+            existing->customName.clear();
+        }
+        existing->group = cleanGroup;
+    } else {
+        DeviceRecord rec;
+        rec.key = norm.key;
+        rec.connectTarget = norm.connectTarget;
+        rec.addedManually = true;
+        if (!cleanName.isEmpty() && cleanName != rec.displayId() && cleanName != norm.connectTarget) {
+            rec.customName = cleanName;
+        }
+        rec.group = cleanGroup;
+        records_.append(rec);
+    }
+    emit changed();
+    return norm.key;
+}
+
+bool DeviceBook::setFavorite(const QString &key, bool favorite) {
+    DeviceRecord *rec = findMutableByKey(key);
+    if (!rec) return false;
+    if (rec->favorite == favorite) return true;
+    rec->favorite = favorite;
+    emit changed();
+    return true;
+}
+
+bool DeviceBook::renameAndGroup(const QString &key, const QString &customName, const QString &group) {
+    DeviceRecord *rec = findMutableByKey(key);
+    if (!rec) return false;
+    const QString cleanName = customName.trimmed().left(64);
+    const QString cleanGroup = normalizeSanitizedGroup(group);
+    if (!cleanGroup.isEmpty()) {
+        ensureGroupRegistered(cleanGroup);
+    }
+    const QString fallbackId = rec->displayId();
+    rec->customName = (!cleanName.isEmpty() && cleanName != fallbackId && cleanName != rec->connectTarget) ? cleanName : QString();
+    rec->group = cleanGroup;
+    emit changed();
+    return true;
+}
+
+bool DeviceBook::updateOnlineState(const QString &key, bool online, const QString &remoteName, qint64 nowUnix) {
+    DeviceRecord *rec = findMutableByKey(key);
+    if (!rec) return false;
+    bool updated = false;
+    const QString cleanRemote = remoteName.trimmed();
+    if (!cleanRemote.isEmpty() && rec->remoteName != cleanRemote) {
+        rec->remoteName = cleanRemote;
+        updated = true;
+    }
+    if (online && nowUnix > 0 && rec->lastSeenOnlineAt != nowUnix) {
+        rec->lastSeenOnlineAt = nowUnix;
+        updated = true;
+    }
+    if (updated) {
+        emit changed();
+    }
+    return updated;
+}
+
+bool DeviceBook::bindPairedId(const QString &key, const QString &pairedId) {
+    DeviceRecord *rec = findMutableByKey(key);
+    const QString norm = normalizePairedHex(pairedId);
+    if (!rec || norm.isEmpty()) return false;
+    rec->pairedId = norm;
+    if (rec->paired) rec->paired->id = norm;
+    emit changed();
+    return true;
+}
+
+bool DeviceBook::clearPairedBinding(const QString &key) {
+    for (qsizetype i = 0; i < records_.size(); ++i) {
+        if (records_[i].key != key) continue;
+        DeviceRecord &rec = records_[i];
+        rec.paired.reset();
+        rec.pairedId.clear();
+        if (rec.isInboundOnly() && !rec.favorite && !rec.addedManually && rec.customName.isEmpty() &&
+            rec.group.isEmpty() && rec.lastConnectedAt == 0) {
+            records_.removeAt(i);
+        }
+        emit changed();
+        return true;
+    }
+    return false;
+}
+
+bool DeviceBook::removeRecord(const QString &key) {
+    for (qsizetype i = 0; i < records_.size(); ++i) {
+        if (records_[i].key == key) {
+            records_.removeAt(i);
+            emit changed();
+            return true;
+        }
+    }
+    return false;
+}
+
+void DeviceBook::applyEnginePaired(const QList<PairedState> &engineList) {
+    for (qsizetype i = records_.size() - 1; i >= 0; --i) {
+        records_[i].paired.reset();
+        const DeviceRecord &r = records_[i];
+        if (r.isInboundOnly() && !r.favorite && !r.addedManually && r.customName.isEmpty() &&
+            r.group.isEmpty() && r.lastConnectedAt == 0) {
+            records_.removeAt(i);
+        }
+    }
+
+    QSet<QString> claimedRecordKeys;
+    for (const PairedState &rawState : engineList) {
+        PairedState state = rawState;
+        state.id = normalizePairedHex(state.id);
+        state.engineName = state.engineName.trimmed();
+        if (state.id.isEmpty()) continue;
+
+        DeviceRecord *target = nullptr;
+
+        // 1. Exact pairedId match or dev:<id> inbound slot match
+        const QString devKey = QStringLiteral("dev:") + state.id;
+        for (DeviceRecord &r : records_) {
+            if (claimedRecordKeys.contains(r.key)) continue;
+            if (r.pairedId == state.id || r.key == devKey) {
+                target = &r;
+                break;
+            }
+        }
+
+        // 2. Display-layer heuristic match (9-digit engineName or strictly unique remoteName match)
+        if (!target && !state.engineName.isEmpty()) {
+            QString digits;
+            if (parseNumber(state.engineName, digits) > 0) {
+                for (DeviceRecord &r : records_) {
+                    if (!claimedRecordKeys.contains(r.key) && r.key == digits) {
+                        target = &r;
+                        break;
+                    }
+                }
+            }
+            if (!target) {
+                DeviceRecord *uniqueMatch = nullptr;
+                int matchCount = 0;
+                for (DeviceRecord &r : records_) {
+                    if (claimedRecordKeys.contains(r.key)) continue;
+                    if (r.pairedId.isEmpty() && !r.remoteName.isEmpty() &&
+                        r.remoteName.compare(state.engineName, Qt::CaseInsensitive) == 0) {
+                        uniqueMatch = &r;
+                        ++matchCount;
+                    }
+                }
+                if (matchCount == 1) {
+                    target = uniqueMatch;
+                }
+            }
+        }
+
+        if (target) {
+            target->pairedId = state.id;
+            target->paired = state;
+            claimedRecordKeys.insert(target->key);
+        } else {
+            DeviceRecord inbound;
+            inbound.key = devKey;
+            inbound.pairedId = state.id;
+            inbound.paired = state;
+            records_.append(inbound);
+            claimedRecordKeys.insert(inbound.key);
+        }
+    }
+    emit changed();
+}
+
+bool DeviceBook::isReservedUngroupedName(const QString &trimmed) {
+    return trimmed == QLatin1String("未分组") ||
+           trimmed.compare(QCoreApplication::translate("ashdesk", "未分组"), Qt::CaseInsensitive) == 0 ||
+           trimmed.compare(QLatin1String("Ungrouped"), Qt::CaseInsensitive) == 0;
+}
+
+GroupValidation DeviceBook::validateGroupName(const QString &draft, const QString &editingOrig) const {
+    const QString trimmed = draft.trimmed();
+    if (trimmed.isEmpty()) {
+        return {false, true, {}, {}};
+    }
+    if (trimmed.size() > kMaxGroupNameLength) {
+        return {false, false, trimmed,
+                QCoreApplication::translate("ashdesk", "分组名称最多 %1 个字").arg(int(kMaxGroupNameLength))};
+    }
+    if (isReservedUngroupedName(trimmed)) {
+        return {false, false, trimmed, QCoreApplication::translate("ashdesk", "「未分组」不能用作分组名")};
+    }
+    const QString origTrimmed = editingOrig.trimmed();
+    if (trimmed != origTrimmed && groups_.contains(trimmed)) {
+        return {false, false, trimmed, QCoreApplication::translate("ashdesk", "已经有叫「%1」的分组了").arg(trimmed)};
+    }
+    return {true, false, trimmed, {}};
+}
+
+bool DeviceBook::addGroup(const QString &name, QString *errorOut) {
+    if (groups_.size() >= kMaxDeviceGroups) {
+        if (errorOut) *errorOut = QCoreApplication::translate("ashdesk", "分组数量已达上限");
+        return false;
+    }
+    const GroupValidation val = validateGroupName(name);
+    if (!val.valid) {
+        if (errorOut) *errorOut = val.error;
+        return false;
+    }
+    groups_.append(val.normalized);
+    emit groupsChanged();
+    emit changed();
+    return true;
+}
+
+bool DeviceBook::renameGroup(const QString &oldName, const QString &newName, QString *errorOut) {
+    const qsizetype idx = groups_.indexOf(oldName);
+    if (idx < 0) return false;
+    const GroupValidation val = validateGroupName(newName, oldName);
+    if (!val.valid) {
+        if (errorOut) *errorOut = val.error;
+        return false;
+    }
+    if (val.normalized == oldName) {
+        return true;
+    }
+    groups_[idx] = val.normalized;
+    for (DeviceRecord &r : records_) {
+        if (r.group == oldName) {
+            r.group = val.normalized;
+        }
+    }
+    emit groupRenamed(oldName, val.normalized);
+    emit groupsChanged();
+    emit changed();
+    return true;
+}
+
+bool DeviceBook::deleteGroup(const QString &name) {
+    const qsizetype idx = groups_.indexOf(name);
+    if (idx < 0) return false;
+    groups_.removeAt(idx);
+    for (DeviceRecord &r : records_) {
+        if (r.group == name) {
+            r.group.clear();
+        }
+    }
+    emit groupDeleted(name);
+    emit groupsChanged();
+    emit changed();
+    return true;
+}
+
+void DeviceBook::migrateFromLegacy(QSettings &settings, int defaultPort, qint64 nowUnix) {
+    const qint64 baseTs = std::max<qint64>(1000, nowUnix > 0 ? nowUnix : QDateTime::currentSecsSinceEpoch());
+
+    // 1. v2 "recent" array (or fallback v1 "connections/recent" string list)
+    struct LegacyRecent {
+        QString address;
+        QString alias;
+        QString group;
+        qint64 lastSeen = 0;
+    };
+    QList<LegacyRecent> recentRows;
+    const int recentCount = settings.beginReadArray(QStringLiteral("recent"));
+    for (int i = 0; i < recentCount; ++i) {
+        settings.setArrayIndex(i);
+        LegacyRecent item;
+        item.address = settings.value(QStringLiteral("address")).toString().trimmed();
+        item.alias = settings.value(QStringLiteral("alias")).toString().trimmed();
+        item.group = normalizeSanitizedGroup(settings.value(QStringLiteral("group")).toString());
+        item.lastSeen = std::max(settings.value(QStringLiteral("lastSeenOnlineAt")).toLongLong(),
+                                 settings.value(QStringLiteral("lastSeen")).toLongLong());
+        if (!item.address.isEmpty()) recentRows.append(item);
+    }
+    settings.endArray();
+    if (recentRows.isEmpty()) {
+        for (const QString &addr : settings.value(QStringLiteral("connections/recent")).toStringList()) {
+            const QString clean = addr.trimmed();
+            if (!clean.isEmpty()) recentRows.append({clean, {}, {}, 0});
+        }
+    }
+
+    for (qsizetype i = 0; i < recentRows.size(); ++i) {
+        const LegacyRecent &item = recentRows[i];
+        const NormalizedDeviceKey norm = normalizeDeviceKey(item.address, defaultPort);
+        if (!norm.valid) continue;
+        const qint64 syntheticConnectedAt = std::max<qint64>(1, baseTs - static_cast<qint64>(i));
+        if (!item.group.isEmpty()) ensureGroupRegistered(item.group);
+
+        if (DeviceRecord *existing = findMutableByKey(norm.key)) {
+            if (existing->customName.isEmpty() && !item.alias.isEmpty()) existing->customName = item.alias.left(64);
+            if (existing->group.isEmpty() && !item.group.isEmpty()) existing->group = item.group;
+            existing->lastConnectedAt = std::max(existing->lastConnectedAt, syntheticConnectedAt);
+            if (item.lastSeen > existing->lastSeenOnlineAt) existing->lastSeenOnlineAt = item.lastSeen;
+        } else {
+            DeviceRecord rec;
+            rec.key = norm.key;
+            rec.connectTarget = norm.connectTarget;
+            rec.customName = item.alias.left(64);
+            rec.group = item.group;
+            rec.lastConnectedAt = syntheticConnectedAt;
+            rec.lastSeenOnlineAt = item.lastSeen;
+            records_.append(rec);
+        }
+    }
+
+    // 2. v2 "devices" favorite table
+    const int favCount = settings.beginReadArray(QStringLiteral("devices"));
+    for (int i = 0; i < favCount; ++i) {
+        settings.setArrayIndex(i);
+        const QString name = settings.value(QStringLiteral("name")).toString().trimmed();
+        const QString address = settings.value(QStringLiteral("address")).toString().trimmed();
+        const QString group = normalizeSanitizedGroup(settings.value(QStringLiteral("group")).toString());
+        if (address.isEmpty()) continue;
+        const NormalizedDeviceKey norm = normalizeDeviceKey(address, defaultPort);
+        if (!norm.valid) continue;
+        if (!group.isEmpty()) ensureGroupRegistered(group);
+
+        if (DeviceRecord *existing = findMutableByKey(norm.key)) {
+            existing->favorite = true;
+            existing->addedManually = true;
+            if (existing->customName.isEmpty() && !name.isEmpty() && name != existing->displayId() &&
+                name != norm.connectTarget) {
+                existing->customName = name.left(64);
+            }
+            if (existing->group.isEmpty() && !group.isEmpty()) {
+                existing->group = group;
+            }
+        } else {
+            DeviceRecord rec;
+            rec.key = norm.key;
+            rec.connectTarget = norm.connectTarget;
+            rec.favorite = true;
+            rec.addedManually = true;
+            if (!name.isEmpty() && name != rec.displayId() && name != norm.connectTarget) {
+                rec.customName = name.left(64);
+            }
+            rec.group = group;
+            records_.append(rec);
+        }
+    }
+    settings.endArray();
+    emit groupsChanged();
+    emit changed();
+}
+
+bool DeviceBook::load(QSettings &settings) {
+    QList<DeviceRecord> loaded = readRecordArray(settings, QStringLiteral("deviceBook"));
+    QStringList loadedGroups = readGroupArray(settings, QStringLiteral("deviceGroups"));
+    bool recoveredFromBackup = false;
+
+    if (loaded.isEmpty()) {
+        const QList<DeviceRecord> backup = readRecordArray(settings, QStringLiteral("deviceBookBackup"));
+        if (!backup.isEmpty()) {
+            loaded = backup;
+            const QStringList backupGroups = readGroupArray(settings, QStringLiteral("deviceGroupsBackup"));
+            if (!backupGroups.isEmpty()) loadedGroups = backupGroups;
+            recoveredFromBackup = true;
+        }
+    }
+
+    records_.clear();
+    groups_.clear();
+
+    QSet<QString> seenKeys;
+    for (DeviceRecord &rec : loaded) {
+        if (seenKeys.contains(rec.key)) continue;
+        seenKeys.insert(rec.key);
+        records_.append(rec);
+    }
+
+    for (const QString &g : loadedGroups) {
+        ensureGroupRegistered(g);
+    }
+    for (const DeviceRecord &r : std::as_const(records_)) {
+        if (!r.group.isEmpty()) ensureGroupRegistered(r.group);
+    }
+
+    emit groupsChanged();
+    emit changed();
+    return recoveredFromBackup || !records_.isEmpty() || !groups_.isEmpty();
+}
+
+bool DeviceBook::save(QSettings &settings, QString *errorOut) const {
+    const auto fail = [&](const QString &detail) {
+        if (errorOut) *errorOut = detail;
+        return false;
+    };
+
+    // Write backup arrays first so an interrupted primary write can be recovered on next startup
+    writeRecordArray(settings, QStringLiteral("deviceBookBackup"), records_);
+    writeGroupArray(settings, QStringLiteral("deviceGroupsBackup"), groups_);
+    settings.sync();
+    if (settings.status() != QSettings::NoError) {
+        return fail(QCoreApplication::translate("ashdesk", "保存失败，请检查配置目录权限"));
+    }
+
+    writeRecordArray(settings, QStringLiteral("deviceBook"), records_);
+    writeGroupArray(settings, QStringLiteral("deviceGroups"), groups_);
+    settings.sync();
+    if (settings.status() != QSettings::NoError) {
+        return fail(QCoreApplication::translate("ashdesk", "保存失败，请检查配置目录权限"));
+    }
+
+    settings.remove(QStringLiteral("deviceBookBackup"));
+    settings.remove(QStringLiteral("deviceGroupsBackup"));
+    settings.sync();
+    if (settings.status() != QSettings::NoError) {
+        return fail(QCoreApplication::translate("ashdesk", "保存失败，请检查配置目录权限"));
+    }
+    return true;
+}
+
+void DeviceBook::clear() {
+    records_.clear();
+    groups_.clear();
+    emit groupsChanged();
+    emit changed();
+}
+
+QString DeviceBook::normalizePairedHex(const QString &pairedId) {
+    return pairedId.trimmed().toLower();
+}
+
+void DeviceBook::trimTransientRecent() {
+    // Sort or walk records_; preserve non-transient records and keep at most kMaxRecentTransient newest pure transient rows
+    QList<qsizetype> transientIndices;
+    for (qsizetype i = 0; i < records_.size(); ++i) {
+        const DeviceRecord &r = records_[i];
+        const bool isTransient = !r.favorite && !r.addedManually && r.customName.isEmpty() && r.group.isEmpty() &&
+                                 !r.paired.has_value() && r.pairedId.isEmpty() && r.lastConnectedAt > 0;
+        if (isTransient) transientIndices.append(i);
+    }
+    if (transientIndices.size() <= kMaxRecentTransient) return;
+
+    std::stable_sort(transientIndices.begin(), transientIndices.end(), [&](qsizetype a, qsizetype b) {
+        return records_[a].lastConnectedAt > records_[b].lastConnectedAt;
+    });
+    QList<qsizetype> toRemove;
+    for (qsizetype i = kMaxRecentTransient; i < transientIndices.size(); ++i) {
+        toRemove.append(transientIndices[i]);
+    }
+    std::sort(toRemove.begin(), toRemove.end(), std::greater<qsizetype>());
+    for (const qsizetype idx : toRemove) {
+        records_.removeAt(idx);
+    }
+}
+
+void DeviceBook::ensureGroupRegistered(const QString &groupName) {
+    const QString clean = normalizeSanitizedGroup(groupName);
+    if (clean.isEmpty() || groups_.contains(clean) || groups_.size() >= kMaxDeviceGroups) return;
+    groups_.append(clean);
+}
+
+// ---------------- PairedRevokeGuard ----------------
+
+PairedRevokeGuard::PairedRevokeGuard(DeviceBook *book, Transport transport, QObject *parent)
+    : QObject(parent), book_(book), transport_(std::move(transport)) {}
+
+bool PairedRevokeGuard::isRevoking(const QString &pairedId) const {
+    const QString norm = pairedId.trimmed().toLower();
+    for (const PendingRequest &req : pending_) {
+        if (req.pairedId == norm) return true;
+    }
+    return false;
+}
+
+void PairedRevokeGuard::revokePairedAsync(const QString &recordKey, const QString &pairedId, bool removeRecordOnSuccess,
+                                          Callback done, int timeoutMs) {
+    const QString normId = pairedId.trimmed().toLower();
+    if (normId.isEmpty()) {
+        if (done) done(false, QStringLiteral("invalid"), QCoreApplication::translate("ashdesk", "设备配对标识无效"));
+        return;
+    }
+    if (isRevoking(normId)) {
+        if (done) done(false, QStringLiteral("busy"), QCoreApplication::translate("ashdesk", "正在处理中，请稍候"));
+        return;
+    }
+
+    // Service agent == "0" means service is restarting/stopped: svc pipe drops commands without @ui revoked
+    const bool attached = transport_.isServiceAttached && transport_.isServiceAttached();
+    const QString agent = transport_.serviceAgent ? transport_.serviceAgent() : QString();
+    if (attached && agent == QLatin1String("0")) {
+        if (done) {
+            done(false, QStringLiteral("starting"), QCoreApplication::translate("ashdesk", "主机正在启动，稍后再试"));
+        }
+        return;
+    }
+
+    const quint64 token = nextToken_++;
+    auto *timer = new QTimer(this);
+    timer->setSingleShot(true);
+    const int effectiveTimeoutMs = std::max(1, timeoutMs);
+    timer->setInterval(effectiveTimeoutMs);
+
+    PendingRequest req{token, recordKey, normId, removeRecordOnSuccess, std::move(done), timer};
+    pending_.append(req);
+    emit pendingChanged(recordKey, true);
+
+    connect(timer, &QTimer::timeout, this, [this, token] {
+        finishRequest(token, false, QStringLiteral("timeout"),
+                      QCoreApplication::translate("ashdesk", "撤销配对超时，请稍后再试"));
+    });
+    timer->start();
+
+    const bool hostBusy = transport_.isHostBusy && transport_.isHostBusy();
+    if (hostBusy) {
+        if (!transport_.sendHostCommand || !transport_.sendHostCommand(QStringLiteral("revoke ") + normId)) {
+            finishRequest(token, false, QStringLiteral("send-failed"),
+                          QCoreApplication::translate("ashdesk", "撤销配对失败"));
+        }
+        return;
+    }
+
+    if (!transport_.runHostTool) {
+        finishRequest(token, false, QStringLiteral("unavailable"),
+                      QCoreApplication::translate("ashdesk", "无法启动主机工具"));
+        return;
+    }
+    transport_.runHostTool({QStringLiteral("--revoke"), normId, QStringLiteral("--ui-control")},
+                           [this, token](int exitCode, const QString &error) {
+                               const QString normErr = error.trimmed().toLower();
+                               if (normErr == QLatin1String("store")) {
+                                   finishRequest(
+                                       token, false, QStringLiteral("store"),
+                                       QCoreApplication::translate("ashdesk",
+                                                                   "已撤销配对，但设备表没能保存，主机重启后这台设备会回来"));
+                               } else if (normErr == QLatin1String("none") || (normErr.isEmpty() && exitCode == 0)) {
+                                   finishRequest(token, true, {}, {});
+                               } else {
+                                   finishRequest(token, false, normErr.isEmpty() ? QStringLiteral("failed") : normErr,
+                                                 QCoreApplication::translate("ashdesk", "撤销配对失败"));
+                               }
+                           });
+}
+
+void PairedRevokeGuard::onHostRevokedReply(const QString &pairedId, bool ok, const QString &error) {
+    const QString normId = pairedId.trimmed().toLower();
+    quint64 matchedToken = 0;
+    for (const PendingRequest &req : std::as_const(pending_)) {
+        if (normId.isEmpty() || req.pairedId == normId || req.pairedId.startsWith(normId)) {
+            matchedToken = req.token;
+            break;
+        }
+    }
+    if (matchedToken == 0) return;
+
+    const QString normErr = error.trimmed().toLower();
+    if (normErr == QLatin1String("store")) {
+        finishRequest(matchedToken, false, QStringLiteral("store"),
+                      QCoreApplication::translate("ashdesk", "已撤销配对，但设备表没能保存，主机重启后这台设备会回来"));
+        return;
+    }
+    if (ok || normErr == QLatin1String("none")) {
+        finishRequest(matchedToken, true, {}, {});
+        return;
+    }
+    finishRequest(matchedToken, false, normErr.isEmpty() ? QStringLiteral("failed") : normErr,
+                  QCoreApplication::translate("ashdesk", "撤销配对失败"));
+}
+
+void PairedRevokeGuard::cancelAll() {
+    while (!pending_.isEmpty()) {
+        finishRequest(pending_.front().token, false, QStringLiteral("canceled"), {});
+    }
+}
+
+void PairedRevokeGuard::finishRequest(quint64 token, bool ok, const QString &code, const QString &message) {
+    qsizetype idx = -1;
+    for (qsizetype i = 0; i < pending_.size(); ++i) {
+        if (pending_[i].token == token) {
+            idx = i;
+            break;
+        }
+    }
+    if (idx < 0) return;
+
+    PendingRequest req = pending_.takeAt(idx);
+    if (req.timer) {
+        req.timer->stop();
+        req.timer->deleteLater();
+    }
+
+    if (ok && book_) {
+        if (req.removeOnSuccess) {
+            book_->removeRecord(req.recordKey);
+        } else {
+            book_->clearPairedBinding(req.recordKey);
+        }
+    }
+    emit pendingChanged(req.recordKey, false);
+    if (req.callback) {
+        req.callback(ok, code, message);
+    }
+}
+
+} // namespace ashdesk
