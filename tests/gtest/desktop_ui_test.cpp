@@ -1,3 +1,4 @@
+#include "account_session_store.h"
 #include "ashdesk_version.h"
 #include "audio_devices.h"
 #include "config_import_dialog.h"
@@ -9,6 +10,7 @@
 #include "device_collection_view.h"
 #include "diagnostics.h"
 #include "driver_install.h"
+#include "e2ee_crypto.h"
 #include "firewall.h"
 #include "lan_discovery_controller.h"
 #include "liquid_glass.h"
@@ -15799,6 +15801,200 @@ TEST(DesktopMultiSession, SecondConnectionStartsConcurrentlyOnceFirstStreamsAndD
     expectNoChinese({enOpenWinBtn->text()});
     if (auto *menu = enWindow.findChild<ashdesk::DeviceRowMenu *>("deviceRowMenu")) menu->hide();
     enWindow.close();
+}
+
+TEST(DesktopAccountCrypto, BlocksPreloginKdfDowngradeAndDosCeiling) {
+    ashdesk::PreloginKdfParams valid;
+    valid.salt = QByteArray(16, '\x42');
+    EXPECT_TRUE(ashdesk::validatePreloginKdf(valid));
+
+    ashdesk::PreloginKdfParams lowMem = valid;
+    lowMem.memoryKib = 8192;
+    EXPECT_FALSE(ashdesk::validatePreloginKdf(lowMem));
+    EXPECT_FALSE(ashdesk::deriveAccountKeys(QByteArrayView("correct-horse-battery"), lowMem).valid);
+
+    ashdesk::PreloginKdfParams lowIter = valid;
+    lowIter.iterations = 1;
+    EXPECT_FALSE(ashdesk::validatePreloginKdf(lowIter));
+    EXPECT_FALSE(ashdesk::deriveAccountKeys(QByteArrayView("correct-horse-battery"), lowIter).valid);
+
+    ashdesk::PreloginKdfParams dosMem = valid;
+    dosMem.memoryKib = 524288;
+    EXPECT_FALSE(ashdesk::validatePreloginKdf(dosMem));
+    EXPECT_FALSE(ashdesk::deriveAccountKeys(QByteArrayView("correct-horse-battery"), dosMem).valid);
+
+    ashdesk::PreloginKdfParams badSalt = valid;
+    badSalt.salt = QByteArray(8, '\x11');
+    EXPECT_FALSE(ashdesk::validatePreloginKdf(badSalt));
+}
+
+TEST(DesktopAccountCrypto, DerivesDisjointAuthVerifierAndWrapKeyAndRoundTripsEnvelope) {
+    ashdesk::PreloginKdfParams params;
+    params.salt = QByteArray::fromHex("00112233445566778899aabbccddeeff");
+    params.memoryKib = ashdesk::kMinArgon2MemoryKib;
+    params.iterations = ashdesk::kMinArgon2Iterations;
+    params.parallelism = 1;
+
+    const ashdesk::DerivedAccountKeys keys =
+        ashdesk::deriveAccountKeys(QByteArrayView("SecretPassphrase!2026"), params);
+    ASSERT_TRUE(keys.valid);
+    EXPECT_NE(keys.authVerifier, keys.cfgWrapKey);
+
+    const ashdesk::DerivedAccountKeys again =
+        ashdesk::deriveAccountKeys(QByteArrayView("SecretPassphrase!2026"), params);
+    ASSERT_TRUE(again.valid);
+    EXPECT_EQ(keys.authVerifier, again.authVerifier);
+    EXPECT_EQ(keys.cfgWrapKey, again.cfgWrapKey);
+
+    const QByteArray wrapKeyView(reinterpret_cast<const char *>(keys.cfgWrapKey.data()),
+                                 static_cast<qsizetype>(keys.cfgWrapKey.size()));
+    const QByteArray kCfg = ashdesk::randomBytes(32);
+    const QByteArray aad = ashdesk::buildCfgKeyAad(QStringLiteral("acc-uuid-1"), 1);
+    const QByteArray sealed = ashdesk::aeadSeal(wrapKeyView, kCfg, aad, params);
+    ASSERT_FALSE(sealed.isEmpty());
+    EXPECT_TRUE(sealed.startsWith("ADSE"));
+
+    ashdesk::PreloginKdfParams parsedKdf;
+    ASSERT_TRUE(ashdesk::parseEnvelopeKdf(sealed, parsedKdf));
+    EXPECT_EQ(parsedKdf.salt, params.salt);
+    EXPECT_EQ(parsedKdf.memoryKib, params.memoryKib);
+    EXPECT_EQ(parsedKdf.iterations, params.iterations);
+
+    const std::optional<QByteArray> opened = ashdesk::aeadOpen(wrapKeyView, sealed, aad);
+    ASSERT_TRUE(opened.has_value());
+    EXPECT_EQ(*opened, kCfg);
+
+    EXPECT_FALSE(ashdesk::aeadOpen(wrapKeyView, sealed, ashdesk::buildCfgKeyAad(QStringLiteral("acc-uuid-1"), 2))
+                     .has_value());
+    QByteArray tampered = sealed;
+    tampered[tampered.size() - 1] = static_cast<char>(tampered.at(tampered.size() - 1) ^ 0x01);
+    EXPECT_FALSE(ashdesk::aeadOpen(wrapKeyView, tampered, aad).has_value());
+}
+
+TEST(DesktopAccountSession, PersistsSessionAndEnforcesFailClosedKeystoreAndUrlRules) {
+    struct MemoryKeystore final : public ashdesk::ISessionKeystore {
+        bool available = true;
+        QHash<QString, QByteArray> blobs;
+        bool isPersistentAvailable() const override { return available; }
+        bool writeBlob(const QString &dir, const QByteArray &blob) override {
+            if (!available) return false;
+            blobs.insert(dir, blob);
+            return true;
+        }
+        std::optional<QByteArray> readBlob(const QString &dir) override {
+            if (!available || !blobs.contains(dir)) return std::nullopt;
+            return blobs.value(dir);
+        }
+        bool clearBlob(const QString &dir) override {
+            blobs.remove(dir);
+            return true;
+        }
+    };
+
+    QTemporaryDir dir;
+    auto sharedBackend = std::make_shared<MemoryKeystore>();
+    struct ProxyKeystore final : public ashdesk::ISessionKeystore {
+        std::shared_ptr<MemoryKeystore> inner;
+        explicit ProxyKeystore(std::shared_ptr<MemoryKeystore> p) : inner(std::move(p)) {}
+        bool isPersistentAvailable() const override { return inner->isPersistentAvailable(); }
+        bool writeBlob(const QString &d, const QByteArray &b) override { return inner->writeBlob(d, b); }
+        std::optional<QByteArray> readBlob(const QString &d) override { return inner->readBlob(d); }
+        bool clearBlob(const QString &d) override { return inner->clearBlob(d); }
+    };
+
+    ashdesk::AccountSessionData session;
+    session.accountId = QStringLiteral("acc-1");
+    session.email = QStringLiteral("alex@example.com");
+    session.refreshToken = QStringLiteral("rt-secret");
+    session.cachedCfgKey = QByteArray(32, '\x2a');
+    session.cfgWrapKey = QByteArray(32, '\x3b');
+    session.cfgKeyEnvelope = QByteArrayLiteral("ADSE-stub-envelope");
+    session.cfgKeyEpoch = 3;
+
+    {
+        ashdesk::AccountSessionStore store(dir.path(), std::make_unique<ProxyKeystore>(sharedBackend));
+        EXPECT_TRUE(store.isPersistentAvailable());
+        const QString devId1 = store.deviceId();
+        EXPECT_FALSE(devId1.isEmpty());
+        EXPECT_EQ(store.deviceId(), devId1);
+        EXPECT_TRUE(store.saveSession(session, true));
+    }
+
+    {
+        ashdesk::AccountSessionStore reopened(dir.path(), std::make_unique<ProxyKeystore>(sharedBackend));
+        const std::optional<ashdesk::AccountSessionData> loaded = reopened.loadSession();
+        ASSERT_TRUE(loaded.has_value());
+        EXPECT_EQ(loaded->accountId, session.accountId);
+        EXPECT_EQ(loaded->email, session.email);
+        EXPECT_EQ(loaded->refreshToken, session.refreshToken);
+        EXPECT_EQ(loaded->cachedCfgKey, session.cachedCfgKey);
+        EXPECT_EQ(loaded->cfgWrapKey, session.cfgWrapKey);
+        EXPECT_EQ(loaded->cfgKeyEnvelope, session.cfgKeyEnvelope);
+        EXPECT_EQ(loaded->cfgKeyEpoch, 3u);
+        reopened.clearSession();
+        EXPECT_FALSE(sharedBackend->blobs.contains(dir.path()));
+    }
+
+    // Fail-closed unavailable keystore keeps session in memory only and returns false for persistent save
+    sharedBackend->available = false;
+    {
+        ashdesk::AccountSessionStore failClosed(dir.path(), std::make_unique<ProxyKeystore>(sharedBackend));
+        EXPECT_FALSE(failClosed.isPersistentAvailable());
+        EXPECT_FALSE(failClosed.saveSession(session, true));
+        EXPECT_TRUE(failClosed.loadSession().has_value());
+        EXPECT_FALSE(sharedBackend->blobs.contains(dir.path()));
+    }
+
+    // Options defaults + effectiveAccountBaseUrl HTTPS guard + diagnostics crash-dump isolation
+    QSettings settings(dir.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::DesktopOptions options = ashdesk::DesktopOptions::load(settings);
+    EXPECT_TRUE(options.accountAutoSync);
+    EXPECT_TRUE(options.syncDevices);
+    EXPECT_TRUE(options.syncBasic);
+    EXPECT_TRUE(options.syncAdvanced);
+    EXPECT_FALSE(options.syncSecrets);
+    options.syncSecrets = true;
+    options.accountServer = QStringLiteral("https://acc.example.com/");
+    options.save(settings);
+    const ashdesk::DesktopOptions reloaded = ashdesk::DesktopOptions::load(settings);
+    EXPECT_TRUE(reloaded.syncSecrets);
+
+    QString urlErr;
+    EXPECT_EQ(ashdesk::effectiveAccountBaseUrl(reloaded, &urlErr), QStringLiteral("https://acc.example.com"));
+    EXPECT_TRUE(urlErr.isEmpty());
+
+    ashdesk::DesktopOptions httpRemote = reloaded;
+    httpRemote.accountServer = QStringLiteral("http://acc.example.com");
+    EXPECT_TRUE(ashdesk::effectiveAccountBaseUrl(httpRemote, &urlErr).isEmpty());
+    EXPECT_EQ(urlErr, QStringLiteral("账号服务器必须使用 https://"));
+
+    ashdesk::DesktopOptions httpLoopback = reloaded;
+    httpLoopback.accountServer = QStringLiteral("http://127.0.0.1:18389/");
+    EXPECT_EQ(ashdesk::effectiveAccountBaseUrl(httpLoopback, &urlErr), QStringLiteral("http://127.0.0.1:18389"));
+
+    EXPECT_FALSE(ashdesk::hasCrashDumps({dir.path()}));
+    QFile dumpFile(dir.filePath(QStringLiteral("ashdesk-crash-20261208.dmp")));
+    ASSERT_TRUE(dumpFile.open(QIODevice::WriteOnly));
+    dumpFile.write("minidump");
+    dumpFile.close();
+    EXPECT_TRUE(ashdesk::hasCrashDumps({dir.path()}));
+
+    QFile sessFile(dir.filePath(QStringLiteral("account_session.dpapi")));
+    ASSERT_TRUE(sessFile.open(QIODevice::WriteOnly));
+    sessFile.write("protected-session-bytes");
+    sessFile.close();
+    const QString zipOut = dir.filePath(QStringLiteral("diag.zip"));
+    const QString packErr = ashdesk::packDiagnostics(zipOut, {{"data", dir.path()}}, {{"version.txt", "0.1.0"}});
+    ASSERT_EQ(packErr, QString());
+    QProcess unzip;
+    unzip.start(ashdesk::zipTool(), {QStringLiteral("-tf"), zipOut});
+    ASSERT_TRUE(unzip.waitForFinished(10000));
+    ASSERT_EQ(unzip.exitStatus(), QProcess::NormalExit);
+    ASSERT_EQ(unzip.exitCode(), 0);
+    const QString listing = QString::fromUtf8(unzip.readAllStandardOutput());
+    EXPECT_TRUE(listing.contains(QStringLiteral("ashdesk-crash-20261208.dmp")));
+    EXPECT_FALSE(listing.contains(QStringLiteral("account_session.dpapi")));
+    EXPECT_FALSE(listing.contains(QStringLiteral("account_device_id")));
 }
 
 int main(int argc, char **argv) {

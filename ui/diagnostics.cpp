@@ -222,6 +222,18 @@ QString zipTool() {
 #endif
 }
 
+bool hasCrashDumps(const QStringList &folders) {
+    for (const QString &path : folders) {
+        if (path.trimmed().isEmpty()) continue;
+        const QDir folder(path);
+        if (!folder.exists()) continue;
+        if (!folder.entryInfoList({QStringLiteral("*-crash-*.dmp")}, QDir::Files | QDir::NoSymLinks).isEmpty()) {
+            return true;
+        }
+    }
+    return false;
+}
+
 QString packDiagnostics(const QString &target, const DiagnosticEntries &folders, const DiagnosticEntries &texts) {
     const QTemporaryDir stage;
     if (!stage.isValid())

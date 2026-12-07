@@ -115,6 +115,12 @@ struct DesktopOptions {
     QString serverKey;
     // 账号服务器地址（供配置分发与后续账号同步读取，空 = 默认）
     QString accountServer;
+    // UI-5.3：账号与端到端配置同步开关（accountSync/*；密码与密钥硬编码默认关闭）
+    bool accountAutoSync = true;
+    bool syncDevices = true;
+    bool syncBasic = true;
+    bool syncAdvanced = true;
+    bool syncSecrets = false;
     // AshDesk 联网代理（0 不使用、1 SOCKS5、2 HTTP、3 HTTPS；真凭据仅存于数据目录 proxy.dpapi）
     int proxyType = 0;
     QString proxyAddress;
@@ -180,6 +186,8 @@ enum class RouteMode { Auto = 0, DirectOnly = 1, RelayOnly = 2 };
 
 // 认 主机[:端口]。认不出时 error 说是端口不在 1～65535，还是写法不对
 bool parseEndpoint(const QString &text, int defaultPort, Endpoint &endpoint, QString &error);
+// 校验并规整当前有效的账号服务器基准地址（空 = 未配置，非回环地址强校验 https://）
+QString effectiveAccountBaseUrl(const DesktopOptions &options, QString *error = nullptr);
 // AshDesk 联网代理地址校验（必填 1..65535 端口，支持 主机:端口 与 [IPv6]:端口，禁止协议头/空白/路径/查询串）
 QString proxySchemeName(int proxyType);
 bool validProxyAddress(const QString &text, QString *normalized = nullptr, QString *error = nullptr);

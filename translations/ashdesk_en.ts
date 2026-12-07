@@ -1197,6 +1197,10 @@
         <source>在新窗口中连接</source>
         <translation>Connect in new window</translation>
     </message>
+    <message>
+        <source>账号服务器必须使用 https://</source>
+        <translation>The account server must use https://</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::CodeInput</name>

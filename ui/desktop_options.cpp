@@ -97,6 +97,11 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     options.relayServer = settings.value("network/relay").toString().trimmed();
     options.serverKey = settings.value("network/serverKey").toString().trimmed();
     options.accountServer = settings.value("network/accountServer").toString().trimmed();
+    options.accountAutoSync = settings.value("accountSync/autoSync", true).toBool();
+    options.syncDevices = settings.value("accountSync/devices", true).toBool();
+    options.syncBasic = settings.value("accountSync/basic", true).toBool();
+    options.syncAdvanced = settings.value("accountSync/advanced", true).toBool();
+    options.syncSecrets = settings.value("accountSync/secrets", false).toBool();
     options.proxyType = std::clamp(settings.value("network/proxyType", 0).toInt(), 0, 3);
     options.proxyAddress = settings.value("network/proxyAddress").toString().trimmed();
     options.proxyUsername = settings.value("network/proxyUsername").toString().trimmed();
@@ -183,6 +188,11 @@ void DesktopOptions::save(QSettings &settings) const {
     settings.setValue("network/relay", relayServer.trimmed());
     settings.setValue("network/serverKey", serverKey.trimmed());
     settings.setValue("network/accountServer", accountServer.trimmed());
+    settings.setValue("accountSync/autoSync", accountAutoSync);
+    settings.setValue("accountSync/devices", syncDevices);
+    settings.setValue("accountSync/basic", syncBasic);
+    settings.setValue("accountSync/advanced", syncAdvanced);
+    settings.setValue("accountSync/secrets", syncSecrets);
     settings.setValue("network/proxyType", std::clamp(proxyType, 0, 3));
     settings.setValue("network/proxyAddress", proxyAddress.trimmed());
     settings.setValue("network/proxyUsername", proxyUsername.trimmed());
@@ -2239,6 +2249,39 @@ QString proxySchemeName(int proxyType) {
     case 3: return QStringLiteral("https");
     default: return {};
     }
+}
+
+QString effectiveAccountBaseUrl(const DesktopOptions &options, QString *error) {
+    auto fail = [&](const QString &msg) -> QString {
+        if (error) *error = msg;
+        return {};
+    };
+    QString raw = options.accountServer.trimmed();
+    if (raw.isEmpty()) {
+#ifdef ASHDESK_BUILTIN_ACCOUNT_URL
+        raw = QStringLiteral(ASHDESK_BUILTIN_ACCOUNT_URL).trimmed();
+#endif
+    }
+    if (raw.isEmpty()) {
+        if (error) error->clear();
+        return {};
+    }
+    while (raw.endsWith(u'/')) raw.chop(1);
+    const QUrl url(raw, QUrl::StrictMode);
+    if (!url.isValid() || url.host().trimmed().isEmpty() || !url.userInfo().isEmpty() || url.hasQuery() ||
+        url.hasFragment()) {
+        return fail(QCoreApplication::translate("ashdesk", "地址写法不对"));
+    }
+    const QString scheme = url.scheme().toLower();
+    if (scheme == QLatin1String("http")) {
+        if (!isLoopbackHost(url.host())) {
+            return fail(QCoreApplication::translate("ashdesk", "账号服务器必须使用 https://"));
+        }
+    } else if (scheme != QLatin1String("https")) {
+        return fail(QCoreApplication::translate("ashdesk", "地址写法不对"));
+    }
+    if (error) error->clear();
+    return url.toString(QUrl::RemoveUserInfo | QUrl::RemoveQuery | QUrl::RemoveFragment);
 }
 
 std::optional<int> stripProxySchemePrefix(QString &addressText) {
