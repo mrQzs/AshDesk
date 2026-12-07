@@ -443,10 +443,11 @@ constexpr std::pair<int, PasswordReason> kPasswordReasons[] = {
     {29, PasswordReason::Untrusted}, {31, PasswordReason::Format}, {32, PasswordReason::KindOff}};
 // 问了也没用的几种；不在表里的（解码、显示出错，核心异常退出、没起来）都算本机没法显示画面
 constexpr std::pair<int, FailureReason> kFailureReasons[] = {
-    {21, FailureReason::OnlyTrusted},   {34, FailureReason::NotAllowed},     {23, FailureReason::RateLimited},
-    {4, FailureReason::Rejected},       {26, FailureReason::Offline},        {33, FailureReason::AddressSilent},
-    {27, FailureReason::SignalSilent},  {24, FailureReason::PeerSilent},     {3, FailureReason::PeerSilent},
-    {1, FailureReason::Handshake},      {10, FailureReason::Handshake},      {28, FailureReason::Handshake}};
+    {21, FailureReason::OnlyTrusted},   {34, FailureReason::NotAllowed},     {35, FailureReason::PeerOff},
+    {23, FailureReason::RateLimited},   {4, FailureReason::Rejected},        {26, FailureReason::Offline},
+    {33, FailureReason::AddressSilent}, {27, FailureReason::SignalSilent},   {24, FailureReason::PeerSilent},
+    {3, FailureReason::PeerSilent},     {1, FailureReason::Handshake},       {10, FailureReason::Handshake},
+    {28, FailureReason::Handshake}};
 constexpr int kSecondsPerMinute = 60;
 
 } // namespace

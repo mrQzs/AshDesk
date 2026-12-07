@@ -228,6 +228,14 @@
         <translation>Only allowed devices or networks can connect. Send them this device code so they can add it.</translation>
     </message>
     <message>
+        <source>对方关闭了远程控制</source>
+        <translation>They turned off remote control</translation>
+    </message>
+    <message>
+        <source>对方的 AshDesk 开着，但现在不接受来访。</source>
+        <translation>Their AshDesk is open, but isn&apos;t accepting connections right now.</translation>
+    </message>
+    <message>
         <source>要等一会儿再试</source>
         <translation>Try again later</translation>
     </message>
@@ -1041,16 +1049,48 @@
         <translation>Local network addresses</translation>
     </message>
     <message>
-        <source>本机设备代码，点一下复制</source>
-        <translation>This computer&apos;s device code. Click to copy</translation>
+        <source>允许远程控制</source>
+        <translation>Allow remote control</translation>
+    </message>
+    <message>
+        <source>允许远程控制本机</source>
+        <translation>Allow remote control of this computer</translation>
+    </message>
+    <message>
+        <source>这台电脑只作控制端，不接受来访</source>
+        <translation>This computer is controller-only and doesn&apos;t accept incoming connections.</translation>
+    </message>
+    <message>
+        <source>主机的版本太旧，不支持这个开关，请更新后再用</source>
+        <translation>The host version is too old to support this switch. Update first.</translation>
+    </message>
+    <message>
+        <source>设备代码</source>
+        <translation>Device code</translation>
+    </message>
+    <message>
+        <source>本机设备代码</source>
+        <translation>This computer&apos;s device code</translation>
     </message>
     <message>
         <source>复制设备代码</source>
         <translation>Copy device code</translation>
     </message>
     <message>
-        <source>显示临时密码</source>
-        <translation>Show the one-time password</translation>
+        <source>没有密码 · 只有已信任的设备能连</source>
+        <translation>No password · Only trusted devices can connect</translation>
+    </message>
+    <message>
+        <source>设置密码</source>
+        <translation>Set a password</translation>
+    </message>
+    <message>
+        <source>已关闭临时密码 · 使用固定密码连接</source>
+        <translation>One-time password off · Connect with fixed password</translation>
+    </message>
+    <message>
+        <source>密码设置</source>
+        <translation>Password settings</translation>
     </message>
     <message>
         <source>设备代码已复制</source>
@@ -1093,12 +1133,20 @@
         <translation>Allow connecting by device code</translation>
     </message>
     <message>
-        <source>启动主机</source>
-        <translation>Start host</translation>
+        <source>重新启动</source>
+        <translation>Restart</translation>
     </message>
     <message>
-        <source>停止</source>
-        <translation>Stop</translation>
+        <source>装成系统服务</source>
+        <translation>Install as system service</translation>
+    </message>
+    <message>
+        <source>远程控制开关没能保存，原因见被控端的日志</source>
+        <translation>Could not save the remote control toggle; see the host log for details</translation>
+    </message>
+    <message>
+        <source>已关闭远程控制，但设置没能保存，主机重启后会恢复</source>
+        <translation>Remote control is off, but the setting couldn&apos;t be saved and will reset when the host restarts</translation>
     </message>
     <message>
         <source>配对新设备</source>
@@ -2103,8 +2151,12 @@
         <translation>Import</translation>
     </message>
     <message>
-        <source>先停掉主机再导入身份</source>
-        <translation>Stop the host before importing an identity</translation>
+        <source>系统服务正在运行主机，请先卸载系统服务再导入身份</source>
+        <translation>The system service is running the host. Uninstall the system service before importing an identity.</translation>
+    </message>
+    <message>
+        <source>导入身份会结束当前会话并重启主机，继续？</source>
+        <translation>Importing an identity will end the current session and restart the host. Continue?</translation>
     </message>
     <message>
         <source>AshDesk 身份 (*.ashid)</source>
@@ -2177,10 +2229,6 @@
     <message>
         <source>两次输入不一致</source>
         <translation>The two entries don&apos;t match</translation>
-    </message>
-    <message>
-        <source>先停用系统服务再导入身份</source>
-        <translation>Stop the system service before importing an identity</translation>
     </message>
     <message>
         <source>AshDesk 身份 (*.ashid *.adid)</source>
@@ -2299,16 +2347,28 @@
         <translation>Being controlled · %1 · %2</translation>
     </message>
     <message>
-        <source>等待连接</source>
-        <translation>Waiting for a connection</translation>
+        <source>主机运行中</source>
+        <translation>Host running</translation>
     </message>
     <message>
         <source>正在连接</source>
         <translation>Connecting</translation>
     </message>
     <message>
-        <source>系统服务正在拉起主机</source>
-        <translation>The system service is starting the host</translation>
+        <source>主机没在运行，别人连不进来</source>
+        <translation>The host isn&apos;t running. Nobody can connect.</translation>
+    </message>
+    <message>
+        <source>已关闭远程控制，别人连不进来</source>
+        <translation>Remote control is off. Nobody can connect.</translation>
+    </message>
+    <message>
+        <source>系统服务 · 锁屏和重启后也能连</source>
+        <translation>System service · Reachable when locked or after restart</translation>
+    </message>
+    <message>
+        <source>随程序运行 · 锁屏和重启后连不上</source>
+        <translation>Runs with the app · Not reachable when locked or after restart</translation>
     </message>
     <message>
         <source>主机由系统服务运行</source>

@@ -72,6 +72,7 @@ public:
     // goOnline 之后调：从安装包或绿色包第一次打开、系统服务还没装时问一次要不要装（关掉远程桌面以后、锁屏、登录界面、
     // 重启后没人登录都能连，靠的是它）。只问一次，以后在高级设置 → 安全 → 系统服务里装卸
     void offerService();
+    void setRemoteControlAllowed(bool allowed);
 
 protected:
     void closeEvent(QCloseEvent *event) override;
@@ -260,6 +261,9 @@ private:
     // V6-03 M1: 会话结束后锁定开关切换走实时管道下发并原地同步 appliedHostArgs_，不触发 syncHostSettings() 重启
     void toggleLockAfterSession(bool on);
     void lockOnEndReported(const CoreMessage &reply);
+    void acceptReported(const CoreMessage &reply);
+    void updateAllowRemoteControl();
+    void resetAcceptCapability();
     // 临时密码关着、也没设固定密码时的一句提醒（别人只能用信任过的设备连进来）；不是这样时为空
     QString passwordsOffNotice() const;
     void showPairing(const CoreMessage &pairing);
@@ -395,8 +399,19 @@ private:
     QString hostNumber_, hostPassword_;
     // 主机报的号码在信令服务器上登记上了没有（@ui number 的 online=）；刚起来、换了号码还没报 online= 时为空
     std::optional<bool> hostOnline_;
-    // 允许远程控制（设计稿的 D-3，批次 9 才有这个开关，现在一直开着）：关了主机照样在跑，只是不接受来访，侧栏显示“已关闭”
+    // 允许远程控制（D-3）：只认主机报回来的 @ui accept on=0|1，严禁乐观假关
     bool hostAccepting_ = true;
+    bool hostAcceptSupported_ = false;
+    bool hostAcceptCapabilityTimedOut_ = false;
+    bool acceptAckInFlight_ = false;
+    bool lastAcceptCommandOn_ = true;
+    std::optional<bool> offlinePendingAccept_;
+    QTimer acceptProbeTimer_;
+    QTimer acceptAckTimer_;
+    bool importAfterHostStop_ = false;
+    bool restartHostAfterImport_ = false;
+    QString pendingImportFile_, pendingImportPassphrase_;
+    QColor homeTextColor_{17, 24, 39}, homeMutedColor_{107, 114, 128};
     // 主机报的固定密码设没设（@ui fixed）；没报过（主机没在跑、没开连接密码）时为空
     std::optional<bool> hostFixed_;
     // 界面刚发了设置 / 清除固定密码，下一条 @ui fixed 是它的结果
@@ -834,15 +849,29 @@ private:
     QIcon warnIcon_, errorIcon_, infoIcon_, alertIcon_;
     // 遮罩打开前焦点在哪，关上时还回去
     QPointer<QWidget> focusBeforeModal_;
+    QCheckBox *allowRemote_ = nullptr;
     QLabel *localName_ = nullptr;
     QLabel *localAddress_ = nullptr;
+    QLabel *localCode_ = nullptr;
     QLabel *localPassword_ = nullptr;
     QWidget *localNumber_ = nullptr;
+    QWidget *passwordRow_ = nullptr;
+    QWidget *noPasswordRow_ = nullptr;
+    QLabel *noPasswordText_ = nullptr;
+    QPushButton *noPasswordBtn_ = nullptr;
     QPushButton *copyNumber_ = nullptr;
+    CopyTipBadge *copyCodeTip_ = nullptr;
     QPushButton *showPassword_ = nullptr;
+    QPushButton *copyBoth_ = nullptr;
     QPushButton *newPassword_ = nullptr;
+    CopyTipBadge *copyBothTip_ = nullptr;
+    HostStatusDot *hostStatusDot_ = nullptr;
     QLabel *clientStatus_ = nullptr;
     QLabel *hostStatus_ = nullptr;
+    QLabel *hostModeChip_ = nullptr;
+    enum class HostCardLinkTarget { Permissions, Security };
+    HostCardLinkTarget hostCardLinkTarget_ = HostCardLinkTarget::Permissions;
+    QPushButton *hostCardLink_ = nullptr;
     QLabel *hostDetail_ = nullptr;
     QLabel *fixedState_ = nullptr;
     QLabel *netdiagNote_ = nullptr;
@@ -853,7 +882,6 @@ private:
     QWidget *netdiagResults_ = nullptr;
     QPushButton *connect_ = nullptr;
     QPushButton *startHost_ = nullptr;
-    QPushButton *stopHost_ = nullptr;
     QPushButton *openPairing_ = nullptr;
     QPushButton *addDeviceBtn_ = nullptr;
     QPushButton *trustDevice_ = nullptr;

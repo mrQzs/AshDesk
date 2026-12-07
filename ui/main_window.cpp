@@ -342,6 +342,8 @@ constexpr Failure kFailures[] = {
      QT_TRANSLATE_NOOP("ashdesk", "对方没开临时密码和固定密码，只有已信任的设备能连。"), true, false, false},
     {FailureReason::NotAllowed, QT_TRANSLATE_NOOP("ashdesk", "对方不接受这台设备"),
      QT_TRANSLATE_NOOP("ashdesk", "对方只允许指定的设备或网络连进来。可以把本机的设备代码发给对方，请对方加上。"), true, false, false},
+    {FailureReason::PeerOff, QT_TRANSLATE_NOOP("ashdesk", "对方关闭了远程控制"),
+     QT_TRANSLATE_NOOP("ashdesk", "对方的 AshDesk 开着，但现在不接受来访。"), true, false, false},
     {FailureReason::RateLimited, QT_TRANSLATE_NOOP("ashdesk", "要等一会儿再试"), nullptr, true, false, false},
     {FailureReason::Rejected, QT_TRANSLATE_NOOP("ashdesk", "对方拒绝了"), QT_TRANSLATE_NOOP("ashdesk", "对方点了拒绝，或者没有及时确认。"),
      true, false, false},
@@ -369,7 +371,6 @@ enum Page { kHomePage, kDevicesPage, kBasicSettingsPage, kAdvancedSettingsPage, 
 
 constexpr int kProbeLimit = 16;               // adrd_client --probe 一次最多问这么多个地址
 constexpr int kLocalNumberSpacing = 6;        // “本设备”卡片里号码、密码、按钮之间的间距
-constexpr int kLocalPasswordGap = 8;          // 号码和密码之间再多留的一点
 constexpr int kPassphraseMin = 8;              // 身份导出的口令至少几个字节，同 proto/common/adp_identity.h 的 ADP_ID_PASS_MIN
 constexpr int kButtonIcon = 18;               // 图标按钮里图标的边长
 constexpr int kForwardPortWidth = 96;         // 端口转发本机端口与 SOCKS5 输入框宽度（glass.css .field.port）
@@ -534,8 +535,15 @@ QLabel#cardTitle { font-size: 15px; font-weight: 600; }
 QLabel#groupTitle { font-size: 12px; font-weight: 600; color: @muted; padding-top: 8px; }
 QLabel#emptyState { padding: 48px 0; }
 QLabel#hostName { font-size: 18px; font-weight: 600; }
-QLabel#tag { font-size: 12px; color: @muted; background: @hover; border-radius: 6px; padding: 2px 8px; }
+QLabel#tag, QLabel#hostModeChip { font-size: 12px; color: @muted; background: @hover; border-radius: 6px; padding: 2px 8px; }
 QLabel#hostStatus, QLabel#pairedName, QLabel#netdiagVerdict { font-weight: 600; }
+QLabel#fieldCaption { color: @muted; font-size: 12px; }
+QLabel#localCode { font-size: 30px; font-weight: 600; }
+QLabel#localCode[offline=true] { color: @muted; }
+QLabel#localPassword { font-size: 22px; font-weight: 600; min-width: 112px; }
+QFrame[role=copyTip] { background: @content; border: 1px solid @strong; border-radius: 8px; }
+QLabel[role=copyTipText] { font-size: 12px; font-weight: 600; color: @text; }
+QPushButton#noPasswordBtn { min-height: 26px; max-height: 26px; border-radius: 8px; padding: 0 10px; font-size: 12px; }
 QLabel[role=trustState] { font-size: 12px; color: @muted; }
 QLabel[role=trustState][level=warn] { color: @warnText; font-weight: 500; }
 QLabel[role=trustState][level=err] { color: @dangerText; font-weight: 500; }
@@ -549,15 +557,12 @@ QPushButton[role=danger] { background: @danger; color: #FFFFFF; border-color: @d
 QPushButton[role=primary]:disabled, QPushButton[role=danger]:disabled { background: @button; color: @muted; border-color: @strong; }
 QPushButton#connect { min-height: 46px; max-height: 46px; border-radius: 12px; padding: 0 28px; font-size: 15px; }
 QPushButton[role=link] { background: transparent; border: 0; padding: 0 4px; min-height: 26px; color: @accentText; font-size: 13px; }
-QPushButton#copyNumber, QPushButton#showPassword, QPushButton#newPassword, QPushButton#showPasswordCode { background: transparent; border: 0; padding: 0 6px; }
-QPushButton#copyNumber { font-size: 18px; }
-QPushButton#copyNumber[offline=true] { color: @muted; }
-QPushButton#copyNumber:hover, QPushButton#showPassword:hover, QPushButton#newPassword:hover,
+QPushButton#copyNumber, QPushButton#copyBoth, QPushButton#showPassword, QPushButton#newPassword, QPushButton#showPasswordCode { background: transparent; border: 0; border-radius: 9px; padding: 0; min-width: 32px; max-width: 32px; min-height: 32px; max-height: 32px; }
+QPushButton#copyNumber:hover, QPushButton#copyBoth:hover, QPushButton#showPassword:hover, QPushButton#newPassword:hover,
 QPushButton#showPasswordCode:hover { background: @hover; }
 QPushButton#showPassword:checked, QPushButton#showPasswordCode:checked { background: @selected; }
-QLabel#localPassword { font-size: 16px; font-weight: 600; }
-QPushButton[focusVisible=true], QPushButton#copyNumber[focusVisible=true], QPushButton#showPassword[focusVisible=true],
-QPushButton#newPassword[focusVisible=true],
+QPushButton[focusVisible=true], QPushButton#copyNumber[focusVisible=true], QPushButton#copyBoth[focusVisible=true],
+QPushButton#showPassword[focusVisible=true], QPushButton#newPassword[focusVisible=true],
 QPushButton#showPasswordCode[focusVisible=true] { border: 2px solid @ring; }
 QPushButton#connect[focusVisible=true] { min-height: 44px; max-height: 44px; padding: 0 27px; }
 QLineEdit, QComboBox, QSpinBox { background: @field; border: 1px solid @strong; border-radius: 8px; padding: 0 9px; min-height: 30px; }
@@ -843,6 +848,30 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     connect(&host_, &CoreProcess::message, this, &MainWindow::hostMessage);
     connect(&client_, &CoreProcess::finished, this, &MainWindow::clientFinished);
     connect(&host_, &CoreProcess::finished, this, &MainWindow::hostFinished);
+    acceptProbeTimer_.setSingleShot(true);
+    acceptProbeTimer_.setInterval(500);
+    connect(&acceptProbeTimer_, &QTimer::timeout, this, [this] {
+        if (!hostAcceptSupported_ && host_.busy() && !(host_.attached() && serviceAgent_ == QLatin1String("0"))) {
+            hostAcceptCapabilityTimedOut_ = true;
+            hostAccepting_ = true;
+            offlinePendingAccept_.reset();
+            updateAllowRemoteControl();
+            showStatus();
+        }
+    });
+    acceptAckTimer_.setSingleShot(true);
+    acceptAckTimer_.setInterval(1500);
+    connect(&acceptAckTimer_, &QTimer::timeout, this, [this] {
+        if (acceptAckInFlight_) {
+            acceptAckInFlight_ = false;
+            hostAcceptSupported_ = false;
+            hostAcceptCapabilityTimedOut_ = true;
+            hostAccepting_ = true;
+            offlinePendingAccept_.reset();
+            updateAllowRemoteControl();
+            showStatus();
+        }
+    });
     constexpr int kTrustRefreshMs = 3600 * 1000;
     pairedTrustTimer_.setInterval(kTrustRefreshMs);
     connect(&pairedTrustTimer_, &QTimer::timeout, this, &MainWindow::refreshPairedTrustStates);
@@ -1063,8 +1092,21 @@ QWidget *MainWindow::buildHome() {
     homeTop_->addWidget(mine, 1);
     auto *card = new QVBoxLayout(mine);
     card->setContentsMargins(18, 16, 18, 18);
-    card->setSpacing(10);
-    card->addWidget(label(tr("本设备"), "cardTitle"));
+    card->setSpacing(12);
+    auto *cardHead = new QHBoxLayout;
+    cardHead->setContentsMargins(0, 0, 0, 0);
+    cardHead->setSpacing(8);
+    cardHead->addWidget(label(tr("本设备"), "cardTitle"), 1);
+    auto *allowLabel = label(tr("允许远程控制"), "muted");
+    allowLabel->setObjectName("allowRemoteLabel");
+    allowRemote_ = toggleSwitch("allowRemote", {}, true);
+    allowRemote_->setAccessibleName(tr("允许远程控制本机"));
+    allowRemote_->setToolTip(tr("允许远程控制本机"));
+    cardHead->addWidget(allowLabel, 0, Qt::AlignVCenter);
+    cardHead->addWidget(allowRemote_, 0, Qt::AlignVCenter);
+    card->addLayout(cardHead);
+    connect(allowRemote_, &QCheckBox::clicked, this, &MainWindow::setRemoteControlAllowed);
+
     localName_ = label(QHostInfo::localHostName(), "hostName");
     localName_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     card->addWidget(localName_);
@@ -1081,57 +1123,120 @@ QWidget *MainWindow::buildHome() {
     localAddress_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     localAddress_->setAccessibleName(tr("本机网络地址"));
     card->addWidget(localAddress_);
-    // 主机在跑并且登记了号码时，机器名和地址换成本机号码和连接密码（showLocal）
+
+    const QFont monoFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    // 主机在跑并且登记了号码时，机器名和地址换成本机设备代码和临时密码（showLocal）
     localNumber_ = new QWidget;
     localNumber_->setObjectName("localNumber");
-    auto *number = new QHBoxLayout(localNumber_);
-    number->setContentsMargins(0, 0, 0, 0);
-    number->setSpacing(kLocalNumberSpacing);
+    auto *numberStack = new QVBoxLayout(localNumber_);
+    numberStack->setContentsMargins(0, 0, 0, 0);
+    numberStack->setSpacing(10);
+
+    auto *codeCaption = label(tr("设备代码"), "fieldCaption");
+    numberStack->addWidget(codeCaption);
+    auto *codeRow = new QHBoxLayout;
+    codeRow->setContentsMargins(0, 0, 0, 0);
+    codeRow->setSpacing(kLocalNumberSpacing);
+    localCode_ = label({}, "localCode");
+    QFont codeFont = monoFont;
+    codeFont.setPixelSize(30);
+    codeFont.setWeight(QFont::DemiBold);
+    localCode_->setFont(codeFont);
+    localCode_->setWordWrap(false);
+    localCode_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    localCode_->setAccessibleDescription(tr("本机设备代码"));
     copyNumber_ = iconButton({}, "copyNumber", "", "copy");
-    copyNumber_->setAccessibleDescription(tr("本机设备代码，点一下复制"));
+    copyNumber_->setFixedSize(32, 32);
+    copyNumber_->setAccessibleName(tr("复制设备代码"));
     copyNumber_->setToolTip(tr("复制设备代码"));
+    copyCodeTip_ = new CopyTipBadge(QStringLiteral("copyCodeTip"));
+    codeRow->addWidget(localCode_, 0, Qt::AlignVCenter);
+    codeRow->addWidget(copyNumber_, 0, Qt::AlignVCenter);
+    codeRow->addWidget(copyCodeTip_, 0, Qt::AlignVCenter);
+    codeRow->addStretch(1);
+    numberStack->addLayout(codeRow);
+
+    passwordRow_ = new QWidget;
+    passwordRow_->setObjectName("localPasswordRow");
+    auto *pwStack = new QVBoxLayout(passwordRow_);
+    pwStack->setContentsMargins(0, 0, 0, 0);
+    pwStack->setSpacing(4);
+    pwStack->addWidget(label(tr("临时密码"), "fieldCaption"));
+    auto *pwLine = new QHBoxLayout;
+    pwLine->setContentsMargins(0, 0, 0, 0);
+    pwLine->setSpacing(kLocalNumberSpacing);
     localPassword_ = label({}, "localPassword");
+    QFont pwFont = monoFont;
+    pwFont.setPixelSize(22);
+    pwFont.setWeight(QFont::DemiBold);
+    localPassword_->setFont(pwFont);
     localPassword_->setWordWrap(false);
+    localPassword_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     localPassword_->setAccessibleDescription(tr("临时密码"));
     localPassword_->setToolTip(tr("临时密码"));
-    showPassword_ = iconButton({}, "showPassword", "", "eye");
+    showPassword_ = button({}, "showPassword");
+    showPassword_->setIconSize(QSize(kButtonIcon, kButtonIcon));
+    showPassword_->setFixedSize(32, 32);
     showPassword_->setCheckable(true);
-    showPassword_->setAccessibleName(tr("显示临时密码"));
-    showPassword_->setToolTip(showPassword_->accessibleName());
+    showPassword_->setChecked(true);
+    showPassword_->setAccessibleName(tr("隐藏密码"));
+    showPassword_->setToolTip(tr("隐藏密码"));
+    copyBoth_ = iconButton({}, "copyBoth", "", "copy");
+    copyBoth_->setFixedSize(32, 32);
+    copyBoth_->setAccessibleName(tr("复制设备代码和密码"));
+    copyBoth_->setToolTip(tr("复制设备代码和密码"));
     newPassword_ = iconButton({}, "newPassword", "", "refresh");
+    newPassword_->setFixedSize(32, 32);
     newPassword_->setAccessibleName(tr("更换密码"));
-    newPassword_->setToolTip(newPassword_->accessibleName());
-    number->addWidget(copyNumber_);
-    number->addSpacing(kLocalPasswordGap);
-    number->addWidget(localPassword_);
-    number->addWidget(showPassword_);
-    number->addWidget(newPassword_);
-    number->addStretch();
+    newPassword_->setToolTip(tr("更换密码"));
+    copyBothTip_ = new CopyTipBadge(QStringLiteral("copyBothTip"));
+    pwLine->addWidget(localPassword_, 0, Qt::AlignVCenter);
+    pwLine->addWidget(showPassword_, 0, Qt::AlignVCenter);
+    pwLine->addWidget(copyBoth_, 0, Qt::AlignVCenter);
+    pwLine->addWidget(newPassword_, 0, Qt::AlignVCenter);
+    pwLine->addWidget(copyBothTip_, 0, Qt::AlignVCenter);
+    pwLine->addStretch(1);
+    pwStack->addLayout(pwLine);
+    numberStack->addWidget(passwordRow_);
+
+    noPasswordRow_ = new QWidget;
+    noPasswordRow_->setObjectName("localNoPasswordRow");
+    auto *noPwStack = new QVBoxLayout(noPasswordRow_);
+    noPwStack->setContentsMargins(0, 0, 0, 0);
+    noPwStack->setSpacing(4);
+    noPwStack->addWidget(label(tr("密码"), "fieldCaption"));
+    auto *noPwLine = new QHBoxLayout;
+    noPwLine->setContentsMargins(0, 0, 0, 0);
+    noPwLine->setSpacing(8);
+    noPasswordText_ = label({}, "noPasswordText");
+    noPasswordText_->setProperty("role", "subtitle");
+    noPasswordBtn_ = button({}, "noPasswordBtn");
+    noPwLine->addWidget(noPasswordText_, 0, Qt::AlignVCenter);
+    noPwLine->addWidget(noPasswordBtn_, 0, Qt::AlignVCenter);
+    noPwLine->addStretch(1);
+    noPwStack->addLayout(noPwLine);
+    noPasswordRow_->hide();
+    numberStack->addWidget(noPasswordRow_);
+
     card->addWidget(localNumber_);
     localNumber_->hide();
     connect(copyNumber_, &QPushButton::clicked, this, [this] {
-        QGuiApplication::clipboard()->setText(copyNumber_->property("share").toString());
-        message(hostPassword_.isEmpty() ? tr("设备代码已复制") : tr("设备代码和密码已复制"));
+        const QString codeText = groupDigits(hostNumber_);
+        QGuiApplication::clipboard()->setText(codeText);
+        if (copyBothTip_) copyBothTip_->hideTip();
+        if (copyCodeTip_) copyCodeTip_->showMessage(tr("设备代码已复制"), 2000);
+    });
+    connect(copyBoth_, &QPushButton::clicked, this, [this] {
+        const QString shareText = tr("设备代码 %1，密码 %2").arg(groupDigits(hostNumber_), groupDigits(hostPassword_));
+        QGuiApplication::clipboard()->setText(shareText);
+        if (copyCodeTip_) copyCodeTip_->hideTip();
+        if (copyBothTip_) copyBothTip_->showMessage(tr("设备代码和密码已复制"), 2000);
     });
     connect(showPassword_, &QPushButton::toggled, this, [this] { showLocal(); });
     connect(newPassword_, &QPushButton::clicked, this, [this] { host_.send(QStringLiteral("password new")); });
-    // 一行放不下（卡片窄、英文长）就折行
-    auto *actions = new FlowLayout(8);
-    startHost_ = button(tr("启动主机"), "startHost", "primary");
-    stopHost_ = iconButton(tr("停止"), "stopHost", "danger", "power");
-    for (QPushButton *action : {startHost_, stopHost_}) {
-        actions->addWidget(action);
-    }
-    card->addLayout(actions);
+    connect(noPasswordBtn_, &QPushButton::clicked, this, [this] { openAdvancedSection(AdvancedSection::Security); });
+
     card->addStretch();
-    auto *state = new QHBoxLayout;
-    state->setSpacing(8);
-    hostStatus_ = label({}, "hostStatus");
-    state->addWidget(hostStatus_, 1);
-    auto *hostSettings = button(tr("被控设置"), "hostSettings", "link");
-    hostSettings->setCursor(Qt::PointingHandCursor);
-    state->addWidget(hostSettings, 0, Qt::AlignTop);
-    card->addLayout(state);
     hostDetail_ = label({}, "hostDetail");
     card->addWidget(hostDetail_);
     // 正连着时显示被控会话操作：密码连接可信任设备、随时调整本次会话 8 项权限（与 D-2 引擎顶条并存）
@@ -1143,11 +1248,33 @@ QWidget *MainWindow::buildHome() {
     card->addLayout(hostActions);
     trustDevice_->hide();
     sessionPermsBtn_->hide();
+
+    auto *state = new QHBoxLayout;
+    state->setContentsMargins(0, 0, 0, 0);
+    state->setSpacing(8);
+    hostStatusDot_ = new HostStatusDot;
+    hostStatus_ = label({}, "hostStatus");
+    hostModeChip_ = label({}, "hostModeChip");
+    hostModeChip_->hide();
+    startHost_ = button(tr("重新启动"), "startHost");
+    startHost_->setProperty("role", "");
+    hostCardLink_ = button(tr("被控设置"), "hostSettings", "link");
+    hostCardLink_->setCursor(Qt::PointingHandCursor);
+    state->addWidget(hostStatusDot_, 0, Qt::AlignVCenter);
+    state->addWidget(hostStatus_, 0, Qt::AlignVCenter);
+    state->addWidget(hostModeChip_, 0, Qt::AlignVCenter);
+    state->addWidget(startHost_, 0, Qt::AlignVCenter);
+    state->addStretch(1);
+    state->addWidget(hostCardLink_, 0, Qt::AlignVCenter);
+    card->addLayout(state);
+
     connect(startHost_, &QPushButton::clicked, this, [this] { startHost(Pairing::None); });
-    connect(stopHost_, &QPushButton::clicked, &host_, &CoreProcess::stop);
     connect(trustDevice_, &QPushButton::clicked, this, &MainWindow::trustPeer);
     connect(sessionPermsBtn_, &QPushButton::clicked, this, &MainWindow::openSessionPermissionsDialog);
-    connect(hostSettings, &QPushButton::clicked, this, [this] { openAdvancedSection(AdvancedSection::Permissions); });
+    connect(hostCardLink_, &QPushButton::clicked, this, [this] {
+        openAdvancedSection(hostCardLinkTarget_ == HostCardLinkTarget::Security ? AdvancedSection::Security
+                                                                               : AdvancedSection::Permissions);
+    });
 
     auto *remote = new GlassPanel(GlassRole::Action, 20);
     remote->setObjectName("remoteControl");
@@ -3268,12 +3395,21 @@ void MainWindow::applyTheme() {
 
     forwardTextColor_ = text;
     forwardMutedColor_ = muted;
+    homeTextColor_ = text;
+    homeMutedColor_ = muted;
     for (const auto &[target, symbol] : icons_) {
         if (!target) continue;
         const QString role = target->property("role").toString();
         if (role == "primary" || role == "danger") target->setIcon(lineIcon(symbol, Qt::white, {}, muted));
         else target->setIcon(lineIcon(symbol, text, {}, muted));
     }
+    if (showPassword_) {
+        showPassword_->setIcon(lineIcon(showPassword_->isChecked() ? QStringLiteral("eye-off") : QStringLiteral("eye"),
+                                        homeTextColor_, {}, homeMutedColor_));
+    }
+    if (copyCodeTip_) copyCodeTip_->setCheckColor(goodText);
+    if (copyBothTip_) copyBothTip_->setCheckColor(goodText);
+    if (hostStatusDot_) hostStatusDot_->setMutedColor(muted);
     for (const ClientForwardRow &row : std::as_const(clientForwardRows_)) {
         if (row.arrow) row.arrow->setIcon(lineIcon("arrow-right", muted));
         if (row.remove) row.remove->setIcon(lineIcon("trash", text, {}, muted));
@@ -5279,26 +5415,49 @@ void MainWindow::showLocal() {
     localName_->setVisible(!numbered);
     localAddress_->setVisible(!numbered);
     localNumber_->setVisible(numbered);
-    copyNumber_->setText(groupDigits(hostNumber_));
-    QString tip = password ? tr("复制设备代码和密码") : tr("复制设备代码");
+    if (!numbered) {
+        if (copyCodeTip_) copyCodeTip_->hideTip();
+        if (copyBothTip_) copyBothTip_->hideTip();
+        return;
+    }
+    localCode_->setText(groupDigits(hostNumber_));
+    copyNumber_->setProperty("share", groupDigits(hostNumber_));
     const bool offline = hostOnline_ == false;
-    if (offline) {
-        tip = tr("没连上信令服务器，别人暂时用不了本机的设备代码");
+    localCode_->setToolTip(offline ? tr("没连上信令服务器，别人暂时用不了本机的设备代码") : QString());
+    if (localCode_->property("offline").toBool() != offline) {
+        localCode_->setProperty("offline", offline);
+        localCode_->style()->unpolish(localCode_);
+        localCode_->style()->polish(localCode_);
     }
-    copyNumber_->setToolTip(tip);
-    // 点号码复制出去的文字：开着连接密码就连密码一起，对方把这一句整个贴进地址栏就能连（parseNumberTarget）
-    copyNumber_->setProperty(
-        "share", password ? tr("设备代码 %1，密码 %2").arg(groupDigits(hostNumber_), groupDigits(hostPassword_)) : hostNumber_);
-    if (copyNumber_->property("offline").toBool() != offline) {
-        copyNumber_->setProperty("offline", offline);
-        copyNumber_->style()->unpolish(copyNumber_);
-        copyNumber_->style()->polish(copyNumber_);
-    }
+    passwordRow_->setVisible(password);
     for (QWidget *part : {static_cast<QWidget *>(localPassword_), static_cast<QWidget *>(showPassword_),
-                          static_cast<QWidget *>(newPassword_)}) {
+                          static_cast<QWidget *>(copyBoth_), static_cast<QWidget *>(newPassword_)}) {
         part->setVisible(password);
     }
-    localPassword_->setText(showPassword_->isChecked() ? groupDigits(hostPassword_) : QStringLiteral("•••• ••••"));
+    if (password) {
+        const bool shown = showPassword_->isChecked();
+        localPassword_->setText(shown ? groupDigits(hostPassword_) : QStringLiteral("•••• ••••"));
+        showPassword_->setIcon(
+            lineIcon(shown ? QStringLiteral("eye-off") : QStringLiteral("eye"), homeTextColor_, {}, homeMutedColor_));
+        const QString eyeLabel = shown ? tr("隐藏密码") : tr("显示密码");
+        showPassword_->setAccessibleName(eyeLabel);
+        showPassword_->setToolTip(eyeLabel);
+        copyBoth_->setProperty("share", tr("设备代码 %1，密码 %2").arg(groupDigits(hostNumber_), groupDigits(hostPassword_)));
+    } else {
+        copyBoth_->setProperty("share", QString());
+        if (copyBothTip_) copyBothTip_->hideTip();
+    }
+    const bool showNoPasswordGuide = !password && hostTempOn_.has_value() && !*hostTempOn_;
+    noPasswordRow_->setVisible(showNoPasswordGuide);
+    if (showNoPasswordGuide) {
+        if (hostFixed_.value_or(false)) {
+            noPasswordText_->setText(tr("已关闭临时密码 · 使用固定密码连接"));
+            noPasswordBtn_->setText(tr("密码设置"));
+        } else {
+            noPasswordText_->setText(tr("没有密码 · 只有已信任的设备能连"));
+            noPasswordBtn_->setText(tr("设置密码"));
+        }
+    }
 }
 
 void MainWindow::startHost(Pairing pairing) {
@@ -5322,6 +5481,7 @@ void MainWindow::startHost(Pairing pairing) {
     // 在 start 前记下：start 里就报状态，侧栏的“就绪”是哪一种看带没带 --number
     appliedHostArgs_ = arguments;
     hostWhitelistSynced_ = false;
+    resetAcceptCapability();
     if (!host_.start(coreProgram(true), QStringList(arguments) << "--log" << coreLog("host"))) {
         message(host_.status());
         return;
@@ -5346,6 +5506,7 @@ void MainWindow::goOnline() {
 
 bool MainWindow::attachHost() {
     if (!host_.attach(serviceName_)) return false;
+    resetAcceptCapability();
     // 服务的主机按安装时的设置运行，这里不知道是哪些；记下接上时的设置，之后改了被控端设置就提示要重装服务
     appliedHostArgs_ = hostArguments(options_, Pairing::None, hostStore());
     if (isSecuritySectionVisible()) {
@@ -5521,6 +5682,14 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         if (hostPhase_ != QLatin1String("stream") && hostPhase_ != QLatin1String("negotiate")) {
             checkDeferredUpdateOnSessionEnd();
         }
+        if (!hostAcceptSupported_ && !hostAcceptCapabilityTimedOut_ && !acceptProbeTimer_.isActive() &&
+            !(host_.attached() && serviceAgent_ == QLatin1String("0")) &&
+            (hostPhase_ == QLatin1String("listening") || hostPhase_ == QLatin1String("negotiate") ||
+             hostPhase_ == QLatin1String("stream"))) {
+            acceptProbeTimer_.start();
+        }
+    } else if (message.topic == "accept") {
+        acceptReported(message);
     } else if (message.topic == "fixed") {
         fixedReported(message);
     } else if (message.topic == "temp") {
@@ -5616,6 +5785,10 @@ void MainWindow::hostMessage(const CoreMessage &message) {
     } else if (message.topic == "number") {
         hostNumber_ = message.value("id");
         lanDiscovery_.setLocalIdentity(hostNumber_, options_.port);
+        if (!hostAcceptSupported_ && !hostAcceptCapabilityTimedOut_ && !acceptProbeTimer_.isActive() &&
+            !(host_.attached() && serviceAgent_ == QLatin1String("0"))) {
+            acceptProbeTimer_.start();
+        }
         const QString online = message.value("online");
         const bool offline = online == "0";
         if (offline && hostOnline_ != false) {
@@ -5632,6 +5805,7 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         // 服务换了代理（退出、重拉、换会话）：上一个代理报的会话状态作废，号码、密码、两种密码的设置等新代理再报
         serviceAgent_ = message.value("agent");
         clearHostSession();
+        resetAcceptCapability();
         hostNumber_.clear();
         lanDiscovery_.setLocalIdentity(hostNumber_, options_.port);
         hostPassword_.clear();
@@ -5648,6 +5822,9 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         }
         // 设备页开着：新代理起来了就按它的设备表重画；安全设置开着就查询服务生效的访问白名单
         if (serviceAgent_ != "0") {
+            if (!hostAcceptSupported_ && !hostAcceptCapabilityTimedOut_ && !acceptProbeTimer_.isActive()) {
+                acceptProbeTimer_.start();
+            }
             if (pages_->currentIndex() == kDevicesPage) {
                 refreshPaired();
             }
@@ -6079,6 +6256,7 @@ void MainWindow::fixedReported(const CoreMessage &fixed) {
         message(!notice.isEmpty() ? notice : set ? tr("固定密码已设置") : tr("固定密码已清除"));
     }
     showFixed();
+    showLocal();
 }
 
 // @ui temp on=0|1 keep=0|1 [len=6|8|10] [error=…]：主机启动、改了设置以后各来一条；带 error 时设置没改，行里是原来的
@@ -6102,6 +6280,7 @@ void MainWindow::tempReported(const CoreMessage &temp) {
         message(notice.isEmpty() ? tr("设置已保存") : notice);
     }
     showTemp();
+    showLocal();
 }
 
 void MainWindow::showTemp() {
@@ -6149,6 +6328,91 @@ void MainWindow::lockOnEndReported(const CoreMessage &reply) {
     }
     const QSignalBlocker blocker(lockAfterSession_);
     lockAfterSession_->setChecked(on);
+}
+
+void MainWindow::setRemoteControlAllowed(bool allowed) {
+    const bool hasHostCore = QFileInfo(coreProgram(true)).isExecutable() || host_.attached();
+    if (!hasHostCore || hostAcceptCapabilityTimedOut_) {
+        updateAllowRemoteControl();
+        return;
+    }
+    const bool serviceStarting = host_.attached() && serviceAgent_ == QLatin1String("0");
+    if (!host_.busy() || serviceStarting) {
+        // 主机未运行时记录待应用状态，但底栏仍优先提示主机异常停机，拉起后收到 @ui accept 再对账补发
+        offlinePendingAccept_ = allowed;
+        updateAllowRemoteControl();
+        showStatus();
+        return;
+    }
+    // 严禁乐观假关：开关锁定在已确认态，等主机 @ui accept 回执到位再翻转
+    updateAllowRemoteControl();
+    lastAcceptCommandOn_ = allowed;
+    acceptAckInFlight_ = true;
+    acceptAckTimer_.start();
+    host_.send(allowed ? QStringLiteral("accept on") : QStringLiteral("accept off"));
+}
+
+void MainWindow::acceptReported(const CoreMessage &reply) {
+    acceptProbeTimer_.stop();
+    acceptAckTimer_.stop();
+    const bool wasAck = std::exchange(acceptAckInFlight_, false);
+    hostAcceptSupported_ = true;
+    hostAcceptCapabilityTimedOut_ = false;
+    const bool on = reply.value(QStringLiteral("on")) == QLatin1String("1");
+    const QString error = reply.value(QStringLiteral("error"));
+    hostAccepting_ = on;
+    if (error == QLatin1String("store")) {
+        if (wasAck && lastAcceptCommandOn_) {
+            message(tr("远程控制开关没能保存，原因见被控端的日志"));
+        } else {
+            message(tr("已关闭远程控制，但设置没能保存，主机重启后会恢复"));
+        }
+    }
+    if (const std::optional<bool> pending = std::exchange(offlinePendingAccept_, std::nullopt);
+        pending && *pending != on && error.isEmpty()) {
+        lastAcceptCommandOn_ = *pending;
+        acceptAckInFlight_ = true;
+        acceptAckTimer_.start();
+        host_.send(*pending ? QStringLiteral("accept on") : QStringLiteral("accept off"));
+    }
+    updateAllowRemoteControl();
+    showLocal();
+    showStatus();
+}
+
+void MainWindow::resetAcceptCapability() {
+    acceptProbeTimer_.stop();
+    acceptAckTimer_.stop();
+    hostAcceptSupported_ = false;
+    hostAcceptCapabilityTimedOut_ = false;
+    acceptAckInFlight_ = false;
+    updateAllowRemoteControl();
+}
+
+void MainWindow::updateAllowRemoteControl() {
+    if (!allowRemote_) return;
+    const bool hasHostCore = QFileInfo(coreProgram(true)).isExecutable() || host_.attached();
+    const bool serviceStarting = host_.attached() && serviceAgent_ == QLatin1String("0");
+    if (!hasHostCore) {
+        const QSignalBlocker block(allowRemote_);
+        allowRemote_->setChecked(false);
+        allowRemote_->setEnabled(false);
+        allowRemote_->setToolTip(tr("这台电脑只作控制端，不接受来访"));
+        return;
+    }
+    if (hostAcceptCapabilityTimedOut_) {
+        const QSignalBlocker block(allowRemote_);
+        allowRemote_->setChecked(true);
+        allowRemote_->setEnabled(false);
+        allowRemote_->setToolTip(tr("主机的版本太旧，不支持这个开关，请更新后再用"));
+        return;
+    }
+    const bool checked =
+        (!host_.busy() || serviceStarting) ? offlinePendingAccept_.value_or(hostAccepting_) : hostAccepting_;
+    const QSignalBlocker block(allowRemote_);
+    allowRemote_->setChecked(checked);
+    allowRemote_->setEnabled(!serviceStarting && !closing_);
+    allowRemote_->setToolTip(tr("允许远程控制本机"));
 }
 
 QString MainWindow::passwordsOffNotice() const {
@@ -6307,6 +6571,7 @@ void MainWindow::clientFinished(int code) {
 void MainWindow::hostFinished() {
     pendingHostTotpReset_ = false;
     clearHostSession();
+    resetAcceptCapability();
     hostBusyKeys_.clear();
     refreshShortcutsUi();
     hostNumber_.clear();
@@ -6322,6 +6587,13 @@ void MainWindow::hostFinished() {
     showStatus();
     updateQualityServiceNote();
     checkDeferredUpdateOnSessionEnd();
+    if (std::exchange(importAfterHostStop_, false) && !closing_) {
+        const QString file = std::exchange(pendingImportFile_, {});
+        QString passphrase = std::exchange(pendingImportPassphrase_, {});
+        runIdentityTransfer(false, file, passphrase);
+        wipe(passphrase);
+        return;
+    }
     if (const std::optional<Pairing> pairing = std::exchange(hostRestart_, std::nullopt); pairing && !closing_) {
         startHost(*pairing);
         return;
@@ -6591,16 +6863,22 @@ void MainWindow::submitExportIdentity() {
     wipe(passphrase);
 }
 
-// 导入要主机停着：它跑着会拿内存里的旧设备表、旧密码设置盖回去
+// 导入要主机停着：服务主机请先卸载服务；用户态主机按 P-UIH1-2 (A) 自动停启闭环
 void MainWindow::startImportIdentity() {
-    if (host_.busy()) {
-        message(host_.attached() ? tr("先停用系统服务再导入身份") : tr("先停掉主机再导入身份"));
+    if (host_.attached()) {
+        message(tr("系统服务正在运行主机，请先卸载系统服务再导入身份"));
+        return;
+    }
+    const bool hostWasBusy = host_.busy();
+    if (hostWasBusy && (hostPhase_ == QLatin1String("stream") || hostPhase_ == QLatin1String("negotiate")) &&
+        !confirm(this, tr("导入身份"), tr("导入身份会结束当前会话并重启主机，继续？"))) {
         return;
     }
     const QString file = identityFilePicker_
                              ? identityFilePicker_(false)
                              : QFileDialog::getOpenFileName(this, tr("导入身份"), QString(), tr("AshDesk 身份 (*.ashid *.adid)"));
     if (file.isEmpty()) return;
+    restartHostAfterImport_ = hostWasBusy;
     openImportIdentity(file);
 }
 
@@ -6621,11 +6899,18 @@ void MainWindow::openImportIdentity(const QString &file) {
 
 void MainWindow::closeImportIdentity() {
     if (importRunning_) return;
+    importAfterHostStop_ = false;
+    pendingImportFile_.clear();
+    wipe(pendingImportPassphrase_);
+    const bool shouldResumeHost = std::exchange(restartHostAfterImport_, false) && !closing_;
     importPass_->setText({});
     importFilePath_.clear();
     importErrorRow_->hide();
     setStyleFlag(importPass_, "invalid", false);
     closeOverlay();
+    if (shouldResumeHost && !host_.busy()) {
+        goOnline();
+    }
 }
 
 void MainWindow::submitImportIdentity() {
@@ -6637,6 +6922,15 @@ void MainWindow::submitImportIdentity() {
     confirmImport_->setEnabled(false);
     importErrorRow_->hide();
     setStyleFlag(importPass_, "invalid", false);
+    if (host_.busy() && !host_.attached()) {
+        restartHostAfterImport_ = true;
+        pendingImportFile_ = importFilePath_;
+        pendingImportPassphrase_ = passphrase;
+        wipe(passphrase);
+        importAfterHostStop_ = true;
+        host_.stop();
+        return;
+    }
     runIdentityTransfer(false, importFilePath_, passphrase);
     wipe(passphrase);
 }
@@ -6671,6 +6965,9 @@ void MainWindow::runIdentityTransfer(bool out, const QString &file, const QStrin
                 closeOverlay();
                 updateTotpButton();
                 message(tr("身份已导入（%1 个文件），原来的改名留底").arg(result->value("n")));
+                if (std::exchange(restartHostAfterImport_, false) && !closing_) {
+                    goOnline();
+                }
             } else {
                 // 导入失败不关卡片，口令框标红并原位报错供直接重试
                 const QString text = tr("身份没能导入：%1").arg(why.isEmpty() ? tr("核心没起来") : why);
@@ -7195,12 +7492,79 @@ void MainWindow::showStatus() {
                                                                        : phase + QStringLiteral(" · ") + clientError_);
     clientStatus_->setVisible(!clientStatus_->text().isEmpty());
     status_->setVisible(!clientStatus_->text().isEmpty() || !message_->text().isEmpty());
-    const bool controlled = hostPhase_ == "stream";
-    hostStatus_->setText(controlled                                     ? tr("被控中 · %1 · %2").arg(hostPeerName_, hostPeer_)
-                         : hostPhase_ == "listening"                    ? tr("等待连接")
-                         : hostPhase_ == "negotiate"                    ? tr("正在连接")
-                         : host_.attached() && serviceAgent_ == "0"     ? tr("系统服务正在拉起主机")
-                                                                        : host_.status());
+    const bool hasHostCore = QFileInfo(coreProgram(true)).isExecutable() || host_.attached();
+    const bool service = host_.attached();
+    const bool serviceStarting = service && serviceAgent_ == QLatin1String("0");
+    const bool hostRunning = host_.busy() && !serviceStarting;
+    const bool controlled = hostRunning && hostPhase_ == QLatin1String("stream");
+    if (!hasHostCore) {
+        hostStatusDot_->setState(HostStatusDot::State::Off);
+        hostStatus_->setText(tr("这台电脑只作控制端，不接受来访"));
+        hostModeChip_->hide();
+        startHost_->hide();
+        hostCardLink_->hide();
+    } else if (!hostRunning) {
+        hostStatusDot_->setState(HostStatusDot::State::Err);
+        hostStatus_->setText(tr("主机没在运行，别人连不进来"));
+        hostModeChip_->hide();
+        startHost_->setVisible(!service);
+        hostCardLinkTarget_ = HostCardLinkTarget::Permissions;
+        hostCardLink_->setText(tr("被控设置"));
+        hostCardLink_->show();
+    } else if (controlled) {
+        hostStatusDot_->setState(HostStatusDot::State::Ok);
+        hostStatus_->setText(tr("被控中 · %1 · %2").arg(hostPeerName_, hostPeer_));
+        hostModeChip_->hide();
+        startHost_->hide();
+        hostCardLinkTarget_ = HostCardLinkTarget::Permissions;
+        hostCardLink_->setText(tr("被控设置"));
+        hostCardLink_->show();
+    } else if (hostPhase_ == QLatin1String("negotiate")) {
+        hostStatusDot_->setState(HostStatusDot::State::Ok);
+        hostStatus_->setText(tr("正在连接"));
+        hostModeChip_->hide();
+        startHost_->hide();
+        hostCardLinkTarget_ = HostCardLinkTarget::Permissions;
+        hostCardLink_->setText(tr("被控设置"));
+        hostCardLink_->show();
+    } else if (!hostAccepting_) {
+        hostStatusDot_->setState(HostStatusDot::State::Off);
+        hostStatus_->setText(tr("已关闭远程控制，别人连不进来"));
+        hostModeChip_->hide();
+        startHost_->hide();
+#ifdef Q_OS_WIN
+        if (!service) {
+            hostCardLinkTarget_ = HostCardLinkTarget::Security;
+            hostCardLink_->setText(tr("装成系统服务"));
+        } else {
+            hostCardLinkTarget_ = HostCardLinkTarget::Permissions;
+            hostCardLink_->setText(tr("被控设置"));
+        }
+#else
+        hostCardLinkTarget_ = HostCardLinkTarget::Permissions;
+        hostCardLink_->setText(tr("被控设置"));
+#endif
+        hostCardLink_->show();
+    } else {
+        hostStatusDot_->setState(HostStatusDot::State::Ok);
+        hostStatus_->setText(tr("主机运行中"));
+        hostModeChip_->setText(service ? tr("系统服务 · 锁屏和重启后也能连") : tr("随程序运行 · 锁屏和重启后连不上"));
+        hostModeChip_->show();
+        startHost_->hide();
+#ifdef Q_OS_WIN
+        if (!service) {
+            hostCardLinkTarget_ = HostCardLinkTarget::Security;
+            hostCardLink_->setText(tr("装成系统服务"));
+        } else {
+            hostCardLinkTarget_ = HostCardLinkTarget::Permissions;
+            hostCardLink_->setText(tr("被控设置"));
+        }
+#else
+        hostCardLinkTarget_ = HostCardLinkTarget::Permissions;
+        hostCardLink_->setText(tr("被控设置"));
+#endif
+        hostCardLink_->show();
+    }
     hostDetail_->setText(controlled ? permissionSummary(hostPerms_) : QString());
     hostDetail_->setVisible(controlled);
     trustDevice_->setVisible(!hostTrustDevice_.isEmpty());
@@ -7690,10 +8054,9 @@ void MainWindow::updateProcesses() {
     openPairing_->setToolTip(canPair ? QString() : tr("未安装此平台的核心程序"));
     netdiag_->setEnabled(hostAvailable && !netdiagRunning_);
     netdiag_->setToolTip(hostAvailable ? QString() : tr("未安装此平台的主机核心"));
-    stopHost_->setEnabled(host_.busy() && !service);
-    stopHost_->setToolTip(serviceTip);
-    hostControl_->setEnabled(!host_.busy());
-    numberHost_->setEnabled(!host_.busy());
+    hostControl_->setEnabled(true);
+    numberHost_->setEnabled(true);
+    updateAllowRemoteControl();
     showStatus();
     showFixed();
     showTemp();

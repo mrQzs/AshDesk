@@ -233,6 +233,13 @@ int serve(Passwords passwords = {false, true, false}, bool isHost = true) {
             line("@ui lock_on_end on=1");
         } else if (command == "lock-on-end off") {
             line("@ui lock_on_end on=0");
+        } else if (isHost && !std::ifstream("no-accept-cap.txt").good() &&
+                   (command == "accept on" || command == "accept off")) {
+            if (std::ifstream("accept-store.txt").good()) {
+                line("@ui accept on=0 error=store");
+            } else {
+                line(command == "accept on" ? "@ui accept on=1" : "@ui accept on=0");
+            }
         } else if (command == "whitelist query") {
             if (printLines("whitelist-query.txt", "@ui ") == 0) {
                 for (const std::string &rule : wlCur) {
@@ -555,6 +562,9 @@ int run(int argc, char **argv) {
         return 1;
     }
     line("@ui phase=listening");
+    if (!std::ifstream("no-accept-cap.txt").good()) {
+        line(std::ifstream("accept-off.txt").good() ? "@ui accept on=0" : "@ui accept on=1");
+    }
     if (has(argc, argv, "--number")) {
         line("@ui number id=123456789");
     }
