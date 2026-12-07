@@ -2596,7 +2596,7 @@ QWidget *MainWindow::buildAdvancedSettings() {
     controlled->addWidget(defaultPermSub);
     controlled->addWidget(defaultPermsPicker_);
     numberHost_ = toggleSwitch("numberHost", tr("允许用设备代码连接"), options_.numberHost);
-    clipboard_ = toggleSwitch("clipboard", tr("同步文本剪贴板"), options_.clipboard);
+    clipboard_ = toggleSwitch("clipboard", tr("同步剪贴板"), options_.clipboard);
     files_ = toggleSwitch("files", tr("允许文件复制粘贴"), options_.files);
     allowCurtain_ = toggleSwitch("allowCurtain", tr("允许对方开隐私幕布"), options_.allowCurtain);
     lockAfterSession_ = toggleSwitch("lockAfterSession", tr("会话结束后锁定这台电脑"), options_.lockAfterSession);

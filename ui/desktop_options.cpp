@@ -303,7 +303,7 @@ void addClientOptions(QStringList &arguments, const DesktopOptions &options, con
     }
     if (!options.forward.isEmpty()) arguments << "--forward" << options.forward;
     if (options.socks5 != 0) arguments << "--socks5" << QString::number(options.socks5);
-    arguments << "--clip" << (options.clipboard ? "text" : "off");
+    arguments << "--clip" << (options.clipboard ? "all" : "off");
     arguments << "--files" << (options.files ? "both" : "off");
     arguments << "--metered" << (options.metered ? "on" : "auto");
     if (!options.screenshotDir.trimmed().isEmpty()) {
@@ -916,7 +916,7 @@ QStringList hostArguments(const DesktopOptions &options, Pairing pairing, const 
     // 混合模式默认开（核心自己的默认就是开），只在用户关掉时带选项
     if (!options.textTiles) arguments << "--no-text-tiles";
     arguments << "--audio" << (options.audio ? "auto" : "off");
-    arguments << "--clip" << (options.clipboard ? "text" : "off");
+    arguments << "--clip" << (options.clipboard ? "all" : "off");
     arguments << "--files" << (options.files ? "both" : "off");
     if (options.hostControl) arguments << "--inject";
     if (options.defaultDevicePerms != kPermDefaultNewDevice) {

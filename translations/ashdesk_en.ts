@@ -1573,8 +1573,8 @@
         <translation>View only by default</translation>
     </message>
     <message>
-        <source>同步文本剪贴板</source>
-        <translation>Sync text clipboard</translation>
+        <source>同步剪贴板</source>
+        <translation>Sync clipboard</translation>
     </message>
     <message>
         <source>允许文件复制粘贴</source>

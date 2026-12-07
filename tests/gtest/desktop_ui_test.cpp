@@ -804,6 +804,58 @@ TEST(DesktopArguments, SaveDirectoriesPersistForwardCliAndLocalize) {
     enWindow.close();
 }
 
+TEST(DesktopArguments, PassesClipboardAllModeToClientAndHost) {
+    QTemporaryDir directory;
+    const auto expectClipArg = [](const QStringList &args, const QString &expected) {
+        const qsizetype idx = args.indexOf(QStringLiteral("--clip"));
+        ASSERT_GE(idx, 0);
+        ASSERT_LT(idx + 1, args.size());
+        EXPECT_EQ(args[idx + 1], expected);
+    };
+
+    ashdesk::DesktopOptions options;
+    ASSERT_TRUE(options.clipboard);
+    expectClipArg(ashdesk::clientArguments({"192.0.2.1", 44201}, options), QStringLiteral("all"));
+    expectClipArg(ashdesk::numberArguments({QStringLiteral("123456789"), {}}, options), QStringLiteral("all"));
+    expectClipArg(ashdesk::directArguments({"192.0.2.1", 44100}, false, options), QStringLiteral("all"));
+    expectClipArg(ashdesk::hostArguments(options), QStringLiteral("all"));
+    const auto svcOn = ashdesk::serviceHostArguments(options, directory.path());
+    ASSERT_TRUE(svcOn.has_value());
+    expectClipArg(*svcOn, QStringLiteral("all"));
+
+    options.clipboard = false;
+    expectClipArg(ashdesk::clientArguments({"192.0.2.1", 44201}, options), QStringLiteral("off"));
+    expectClipArg(ashdesk::numberArguments({QStringLiteral("123456789"), {}}, options), QStringLiteral("off"));
+    expectClipArg(ashdesk::directArguments({"192.0.2.1", 44100}, false, options), QStringLiteral("off"));
+    expectClipArg(ashdesk::hostArguments(options), QStringLiteral("off"));
+    const auto svcOff = ashdesk::serviceHostArguments(options, directory.path());
+    ASSERT_TRUE(svcOff.has_value());
+    expectClipArg(*svcOff, QStringLiteral("off"));
+
+    QSettings uiSettings(directory.filePath("ui.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(uiSettings, directory.path(), directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav4")->click();
+    auto *clipToggle = control<QCheckBox>(window, "clipboard");
+    ASSERT_NE(clipToggle, nullptr);
+    EXPECT_EQ(clipToggle->text(), QStringLiteral("同步剪贴板"));
+    window.close();
+
+    const struct English {
+        English() { ashdesk::useLanguage(2); }
+        ~English() { ashdesk::useLanguage(1); }
+    } english;
+    QSettings enSettings(directory.filePath("en.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow enWindow(enSettings, directory.path(), directory.filePath("en_data"));
+    enWindow.show();
+    control<QPushButton>(enWindow, "nav3")->click();
+    control<QPushButton>(enWindow, "advNav4")->click();
+    EXPECT_EQ(control<QCheckBox>(enWindow, "clipboard")->text(), QStringLiteral("Sync clipboard"));
+    expectNoChinese(screenTexts(enWindow));
+    enWindow.close();
+}
+
 TEST(DesktopArguments, LocalHostAndSwitchSidesPipeBridging) {
     const FakeCores cores;
     cores.write("known.txt", "trusted\n");
