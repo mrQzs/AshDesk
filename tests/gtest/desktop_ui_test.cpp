@@ -15642,6 +15642,162 @@ TEST(DesktopTransport, HomeRouteThreeWayAndForcedRelayLock) {
     window.close();
 }
 
+TEST(DesktopArguments, PassesOpenInWindowFlagOnlyWhenRequested) {
+    ashdesk::DesktopOptions options;
+    const ashdesk::Endpoint ep{"192.0.2.1", 44201};
+    const ashdesk::NumberTarget num{QStringLiteral("482113905"), {}};
+
+    EXPECT_FALSE(ashdesk::clientArguments(ep, options).contains(QStringLiteral("--open-in")));
+    EXPECT_FALSE(ashdesk::numberArguments(num, options).contains(QStringLiteral("--open-in")));
+    EXPECT_FALSE(ashdesk::directArguments(ep, false, options).contains(QStringLiteral("--open-in")));
+
+    const QStringList winClient = ashdesk::clientArguments(ep, options, {}, {}, true);
+    const qsizetype cIdx = winClient.indexOf(QStringLiteral("--open-in"));
+    ASSERT_GE(cIdx, 0);
+    ASSERT_LT(cIdx + 1, winClient.size());
+    EXPECT_EQ(winClient[cIdx + 1], QStringLiteral("window"));
+
+    const QStringList winNumber = ashdesk::numberArguments(num, options, {}, {}, ashdesk::RouteMode::Auto, true);
+    const qsizetype nIdx = winNumber.indexOf(QStringLiteral("--open-in"));
+    ASSERT_GE(nIdx, 0);
+    ASSERT_LT(nIdx + 1, winNumber.size());
+    EXPECT_EQ(winNumber[nIdx + 1], QStringLiteral("window"));
+
+    const QStringList winDirect = ashdesk::directArguments(ep, false, options, {}, {}, true);
+    const qsizetype dIdx = winDirect.indexOf(QStringLiteral("--open-in"));
+    ASSERT_GE(dIdx, 0);
+    ASSERT_LT(dIdx + 1, winDirect.size());
+    EXPECT_EQ(winDirect[dIdx + 1], QStringLiteral("window"));
+}
+
+TEST(DesktopMultiSession, SecondConnectionStartsConcurrentlyOnceFirstStreamsAndDuplicateFocusesExisting) {
+    const FakeCores cores;
+    cores.write("known.txt", "trusted\n");
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    {
+        ashdesk::DeviceBook seed;
+        seed.rememberConnect(QStringLiteral("555 666 777"), 44100);
+        seed.save(settings);
+    }
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    QTest::qWait(30);
+
+    auto *client1 = control<ashdesk::CoreProcess>(window, "clientCore");
+    const CoreOutput out1(client1);
+    auto *address = control<QLineEdit>(window, "address");
+    auto *connectBtn = control<QPushButton>(window, "connect");
+
+    // 1. Connect to first host (clientCore): connect stays disabled while pre-stream handshaking
+    address->setText(QStringLiteral("482 113 905"));
+    connectBtn->click();
+    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() == 1 && client1->busy(); }));
+    EXPECT_EQ(window.activeClientCount(), 1);
+    EXPECT_FALSE(connectBtn->isEnabled());
+    EXPECT_FALSE(cores.connections().last().contains(QStringLiteral("--open-in")));
+
+    // First session enters stream phase -> connect re-enables for concurrent sessions
+    client1->consume("@ui phase=stream path=direct\n");
+    ASSERT_TRUE(waitUntil([&] { return connectBtn->isEnabled(); }));
+
+    // 2. Connect to second host concurrently: spawns extraClientCore_1, activeClientCount == 2
+    address->setText(QStringLiteral("987 654 321"));
+    connectBtn->click();
+    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() == 2 && window.activeClientCount() == 2; }));
+    auto *client2 = control<ashdesk::CoreProcess>(window, "extraClientCore_1");
+    ASSERT_NE(client2, nullptr);
+    const CoreOutput out2(client2);
+    EXPECT_TRUE(client1->busy());
+    EXPECT_TRUE(client2->busy());
+    client2->consume("@ui phase=stream path=direct\n");
+    ASSERT_TRUE(waitUntil([&] { return connectBtn->isEnabled(); }));
+
+    // 3. Duplicate target connect must focus existing slot without spawning a 3rd process
+    address->setText(QStringLiteral("482 113 905"));
+    connectBtn->click();
+    ASSERT_TRUE(waitUntil([&] { return out1.text().contains(QStringLiteral("command focus")); }));
+    EXPECT_EQ(cores.connections().size(), 2);
+    EXPECT_EQ(window.activeClientCount(), 2);
+
+    address->setText(QStringLiteral("987 654 321"));
+    connectBtn->click();
+    ASSERT_TRUE(waitUntil([&] { return out2.text().contains(QStringLiteral("command focus")); }));
+    EXPECT_EQ(cores.connections().size(), 2);
+    EXPECT_EQ(window.activeClientCount(), 2);
+
+    // 4. @ui open page=home restores main window onto home page
+    control<QPushButton>(window, "nav1")->click();
+    client2->consume("@ui open page=home\n");
+    ASSERT_TRUE(waitUntil([&] {
+        return control<QStackedWidget>(window, "pages")->currentIndex() == 0;
+    }));
+
+    // 5. Row menu "在新窗口中连接" passes --open-in window on Devices/Home menus
+    control<QPushButton>(window, "nav1")->click();
+    control<QPushButton>(window, "devTabAll")->click();
+    auto *devicesView = control<ashdesk::DeviceCollectionView>(window, "allDevices");
+    auto *more555 = devicesView->moreButton(QStringLiteral("555666777"));
+    ASSERT_NE(more555, nullptr);
+    ASSERT_TRUE(triggerRowMenuItem(window, more555, "rowMenuOpenWindowBtn"));
+    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() == 3 && window.activeClientCount() == 3; }));
+    EXPECT_TRUE(cores.connections().last().contains(QStringLiteral("--open-in window")));
+    auto *client3 = control<ashdesk::CoreProcess>(window, "extraClientCore_2");
+    ASSERT_NE(client3, nullptr);
+    client3->consume("@ui phase=stream path=direct\n");
+    ASSERT_TRUE(waitUntil([&] { return connectBtn->isEnabled(); }));
+
+    // 6. Stopping primary session leaves extra sessions active (activeClientCount == 2 -> 0)
+    client1->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client1->busy() && window.activeClientCount() == 2; }));
+    client2->stop();
+    client3->stop();
+    ASSERT_TRUE(waitUntil([&] { return window.activeClientCount() == 0; }));
+
+    // 7. canReplaceEndedClient() preserves primaryClientTargetKey_ for focusExistingClient() dedup
+    address->setText(QStringLiteral("482 113 905"));
+    connectBtn->click();
+    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() == 4 && client1->busy(); }));
+    client1->consume("@ui phase=stream path=direct\n@ui error=14 text=ended\n");
+    ASSERT_TRUE(waitUntil([&] { return connectBtn->isEnabled(); }));
+    address->setText(QStringLiteral("246 813 579"));
+    connectBtn->click();
+    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() == 5 && client1->busy(); }));
+    client1->consume("@ui phase=stream path=direct\n");
+    ASSERT_TRUE(waitUntil([&] { return connectBtn->isEnabled(); }));
+    const qsizetype beforeFocus = cores.connections().size();
+    address->setText(QStringLiteral("246 813 579"));
+    connectBtn->click();
+    ASSERT_TRUE(waitUntil([&] { return out1.text().count(QStringLiteral("command focus")) >= 2; }));
+    EXPECT_EQ(cores.connections().size(), beforeFocus);
+    client1->stop();
+    ASSERT_TRUE(waitUntil([&] { return window.activeClientCount() == 0; }));
+    window.close();
+
+    // 8. English translation check for "Connect in new window"
+    const struct English {
+        English() { ashdesk::useLanguage(2); }
+        ~English() { ashdesk::useLanguage(1); }
+    } english;
+    QSettings enSettings(cores.directory.filePath("en.ini"), QSettings::IniFormat);
+    {
+        ashdesk::DeviceBook seed;
+        seed.rememberConnect(QStringLiteral("555 666 777"), 44100);
+        seed.save(enSettings);
+    }
+    ashdesk::MainWindow enWindow(enSettings, cores.directory.path(), cores.directory.filePath("en_data"));
+    enWindow.show();
+    control<QPushButton>(enWindow, "nav1")->click();
+    auto *enDevices = control<ashdesk::DeviceCollectionView>(enWindow, "allDevices");
+    auto *enMore = enDevices->moreButton(QStringLiteral("555666777"));
+    ASSERT_NE(enMore, nullptr);
+    QPushButton *enOpenWinBtn = openAndFindRowMenuButton(enWindow, enMore, "rowMenuOpenWindowBtn");
+    ASSERT_NE(enOpenWinBtn, nullptr);
+    EXPECT_EQ(enOpenWinBtn->text(), QStringLiteral("Connect in new window"));
+    expectNoChinese({enOpenWinBtn->text()});
+    if (auto *menu = enWindow.findChild<ashdesk::DeviceRowMenu *>("deviceRowMenu")) menu->hide();
+    enWindow.close();
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && std::strcmp(argv[1], "--process-fixture") == 0) {
         std::puts("ready");

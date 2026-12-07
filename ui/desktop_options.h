@@ -191,7 +191,8 @@ void appendTransportArguments(QStringList &arguments, const DesktopOptions &opti
 // totp：主机要二次验证时用户输入的验证码，空 = 不带；myNumber：本机 9 位设备代码（可选，供对方访问白名单校验）。
 // options.language 定下的界面语言不是中文时带 --lang en（判定同 useLanguage）
 QStringList clientArguments(const Endpoint &endpoint, const DesktopOptions &options, const QString &totp = {},
-                            const QString &myNumber = {});
+                            const QString &myNumber = {}, bool openInNewWindow = false);
+void appendOpenInWindowOption(QStringList &arguments, bool openInNewWindow);
 
 // 「主机允许转发到」（主机的 --forward-allow）合不合规则，同核心的 proto/common/adp_fwd.c（fw_parse_one、fw_addr_safe），
 // 两边的单测用同一张样本表：逗号分隔的 主机:端口，最多 16 条；端口 1–65535；IPv6 写在方括号里、不带 %作用域；
@@ -347,12 +348,13 @@ QString validateConnectInput(const QString &text, int defaultPort);
 // 有密码时再带 --password -：密码本身不进命令行，核心起来以后从 stdin 读一行（界面写给它）。
 // 没密码时不带 --password：对方信任过这台设备才连得上，否则核心报 error=30 马上退出。totp 同 clientArguments
 QStringList numberArguments(const NumberTarget &target, const DesktopOptions &options, const QString &totp = {},
-                            const QString &myNumber = {}, RouteMode route = RouteMode::Auto);
+                            const QString &myNumber = {}, RouteMode route = RouteMode::Auto,
+                            bool openInNewWindow = false);
 // 按地址连、按号码认（docs/CrossDesk借鉴设计.md CD10）：没存过共享密钥、也没选密钥文件时按地址连走这条。
 // --host 地址 --port 端口 --by-number：核心从对方的局域网发现应答里拿号码，对方信任过这台设备就直接连，没有就报要密码（error=30）；
 // 有密码时再带 --password -（同 numberArguments）。totp / myNumber 同 clientArguments
 QStringList directArguments(const Endpoint &endpoint, bool password, const DesktopOptions &options, const QString &totp = {},
-                            const QString &myNumber = {});
+                            const QString &myNumber = {}, bool openInNewWindow = false);
 // 当本机同时开着允许被控主机时，为交换控制方向补充本机可达地址与本机名（V6-04）
 void appendLocalHostOptions(QStringList &arguments, const QString &localHost, const QString &localName = {});
 // 只留数字，全角数字换成半角

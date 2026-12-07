@@ -1193,6 +1193,10 @@
         <source>视频/AshDesk</source>
         <translation>Videos/AshDesk</translation>
     </message>
+    <message>
+        <source>在新窗口中连接</source>
+        <translation>Connect in new window</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::CodeInput</name>
@@ -3907,6 +3911,10 @@ Log file: %3</translation>
     <message>
         <source>开着时，对方能在会话里改用虚拟屏，即使这台电脑接着显示器</source>
         <translation>When on, the viewer can switch to a virtual screen during a session even if a monitor is connected</translation>
+    </message>
+    <message>
+        <source>在新窗口中连接</source>
+        <translation>Connect in new window</translation>
     </message>
 </context>
 <context>

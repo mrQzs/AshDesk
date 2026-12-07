@@ -93,6 +93,7 @@ public:
     bool isFlippedUp() const { return flippedUp_; }
 
 signals:
+    void openInNewWindowRequested(const QString &key);
     void renameRequested(const QString &key);
     void permissionsRequested(const QString &key);
     void trustPeriodRequested(const QString &key);
