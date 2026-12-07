@@ -269,6 +269,8 @@ private:
     QWidget *pairedRow(const CoreMessage &device);
     void openTrustPeriodDialog(const QString &id, const QString &name, qint64 expiresUnix, bool skipTotp);
     void openTrustedFullDialog();
+    void updatePairedNarrowLayout();
+    void openDevicePermissionsDialog(const QString &id, const QString &name, const QString &permsSpec);
     // command：{"revoke", 设备号} 或 {"device-perm", 设备号, 权限} 或 {"device-trust", 设备号, 期限, skip}
     void changePaired(const QStringList &command, const QString &succeeded, const QString &failed);
     // 在跑的主机对 revoke / device-perm / device-trust 的答复
@@ -613,6 +615,13 @@ private:
     IconView *trustedFullIcon_ = nullptr;
     QPushButton *cancelTrustedFull_ = nullptr;
     QPushButton *goToPairedFromFull_ = nullptr;
+    GlassPanel *devicePermSheet_ = nullptr;
+    QLabel *devicePermTitle_ = nullptr;
+    QLabel *devicePermNote_ = nullptr;
+    PermissionPresetPicker *devicePermPicker_ = nullptr;
+    QPushButton *cancelPerm_ = nullptr;
+    QPushButton *savePerm_ = nullptr;
+    QString permDialogDeviceId_;
     // 仅供测试注入的非阻塞文件选择器（空时走系统 QFileDialog）
     std::function<QString(bool out)> identityFilePicker_;
     // 琥珀、红、蓝信息三种警示/状态图标，跟着主题换色

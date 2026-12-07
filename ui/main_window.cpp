@@ -279,7 +279,7 @@ constexpr std::array<QLatin1StringView, 5> kCoreDiagKeys{
     QLatin1StringView("nat"), QLatin1StringView("udp"), QLatin1StringView("tcp"), QLatin1StringView("relay_rtt"),
     QLatin1StringView("portmap")};
 
-// 核心报的 "control,files" 拆成名字；"view"（只看画面）是空表
+// 核心报的 "control,files" 拆成名字；"view"（仅看画面）是空表
 QStringList permissions(const QString &list) {
     return list == QLatin1String("view") ? QStringList() : list.split(',', Qt::SkipEmptyParts);
 }
@@ -289,7 +289,7 @@ QString permissionSummary(const QStringList &keys) {
     for (const Permission &permission : kPermissions)
         if (keys.contains(QLatin1String(permission.key)))
             labels << QCoreApplication::translate("ashdesk", permission.label);
-    return labels.isEmpty() ? QCoreApplication::translate("ashdesk", "只看画面")
+    return labels.isEmpty() ? QCoreApplication::translate("ashdesk", "仅看画面")
                             : labels.join(QCoreApplication::translate("ashdesk", "、"));
 }
 
@@ -371,6 +371,9 @@ constexpr int kSubnavWidth = 172;             // 设置页左边的子导航
 constexpr int kAccountCardWidth = 400;
 constexpr int kHomeNarrowWidth = 960;         // 窗口窄于它时主页的两张卡片上下排（设计稿的注释）
 constexpr int kSettingsNarrowWidth = 760;     // 窗口窄于它时设置页的子导航放到内容上面（设计稿没画窄窗口的设置页，过渡做法）
+// 实测 / 布局测算（ZH/EN 下 640 / 700 / 760 / 800 px）：已配对行右侧含日期、.pset 权限摘要（英文最长约 250 px）、信任期限、吊销，
+// 在 800 px 以下容易挤压或撑出横向滚动条；< 800 px 时隐藏行内 .pset 摘要按钮并显示紧凑「⋯」菜单（640×480 必走窄布局，horizontalScrollBar()->maximum() == 0）
+constexpr int kPairedNarrowWidth = 800;
 constexpr int kHistoryLimit = 5;              // 地址栏的历史列最近几台（设计稿注释 n-input）；“最近”列表照旧
 constexpr int kHistoryGap = 6;                // 历史浮层和地址栏之间（glass.css 的 .hist）
 constexpr int kHistoryEdge = 8;               // 历史浮层离窗口边上至少留这么多
@@ -516,12 +519,16 @@ QPushButton#addressHistory:hover, QPushButton#addressHistory:checked { backgroun
 QPushButton#addressHistory[focusVisible=true] { border: 2px solid @ring; min-width: 28px; max-width: 28px; min-height: 28px; max-height: 28px; }
 QLabel#addressError { color: @dangerText; font-size: 12px; font-weight: 500; }
 QLabel#optionLabel { color: @muted; font-size: 13px; }
-QFrame#route, QFrame#authentication { background: @hover; border-radius: 12px; }
-QFrame#route QPushButton, QFrame#authentication QPushButton { background: transparent; border: 0; border-radius: 9px; padding: 0 14px; min-height: 30px; max-height: 30px; color: @muted; }
-QFrame#route QPushButton:hover, QFrame#authentication QPushButton:hover { color: @text; }
-QFrame#route QPushButton:checked, QFrame#authentication QPushButton:checked { background: @segment; color: @text; }
-QFrame#route QPushButton:disabled, QFrame#authentication QPushButton:disabled { color: @faint; }
-QFrame#route QPushButton[focusVisible=true], QFrame#authentication QPushButton[focusVisible=true] { border: 2px solid @ring; padding: 0 12px; min-height: 26px; max-height: 26px; }
+QFrame#route, QFrame#authentication, QFrame[role=segmented] { background: @hover; border-radius: 12px; }
+QFrame#route QPushButton, QFrame#authentication QPushButton, QFrame[role=segmented] QPushButton { background: transparent; border: 0; border-radius: 9px; padding: 0 12px; min-height: 30px; max-height: 30px; color: @muted; }
+QFrame#route QPushButton:hover, QFrame#authentication QPushButton:hover, QFrame[role=segmented] QPushButton:hover { color: @text; }
+QFrame#route QPushButton:checked, QFrame#authentication QPushButton:checked, QFrame[role=segmented] QPushButton:checked { background: @segment; color: @text; }
+QFrame#route QPushButton:disabled, QFrame#authentication QPushButton:disabled, QFrame[role=segmented] QPushButton:disabled { color: @faint; }
+QFrame#route QPushButton[focusVisible=true], QFrame#authentication QPushButton[focusVisible=true], QFrame[role=segmented] QPushButton[focusVisible=true] { border: 2px solid @ring; padding: 0 10px; min-height: 26px; max-height: 26px; }
+QPushButton[role=permSummary] { border-radius: 8px; padding: 0 10px; min-height: 28px; font-size: 13px; font-weight: 500; }
+QPushButton[role=rowMore] { background: transparent; border: 0; border-radius: 8px; padding: 0; min-width: 32px; max-width: 32px; min-height: 28px; max-height: 28px; }
+QPushButton[role=rowMore]:hover { background: @hover; }
+QPushButton[role=rowMore][focusVisible=true] { border: 2px solid @ring; min-width: 28px; max-width: 28px; min-height: 24px; max-height: 24px; }
 QFrame#historyPopup { background: @solidPop; border: 1px solid @strong; border-radius: 14px; }
 QLabel#historyCaption { color: @muted; font-size: 12px; padding: 4px 10px 2px 10px; }
 QPushButton#historyItem { background: transparent; border: 0; border-radius: 9px; padding: 0; min-height: 44px; max-height: 44px; }
@@ -2635,6 +2642,7 @@ void MainWindow::resizeEvent(QResizeEvent *event) {
             subnav->setFixedWidth(kSubnavWidth + subnav->contentsMargins().left() + subnav->contentsMargins().right());
         }
     }
+    updatePairedNarrowLayout();
 }
 
 void MainWindow::changeEvent(QEvent *event) {
@@ -3662,6 +3670,39 @@ void MainWindow::buildSecuritySheets() {
             if (auto *scroll = qobject_cast<QScrollArea *>(pages_->currentWidget())) {
                 scroll->ensureWidgetVisible(pairedSection_);
             }
+        });
+    }
+
+    // 12. 已配对设备权限与预设弹窗（D3-01）
+    devicePermSheet_ = addSheet(modalOverlay_, "devicePermDialog");
+    allSheets_.append(devicePermSheet_);
+    {
+        auto *layout = static_cast<QVBoxLayout *>(devicePermSheet_->layout());
+        devicePermTitle_ = label({}, "sheetTitle");
+        layout->addWidget(devicePermTitle_);
+        devicePermNote_ = label(tr("修改后在下次连接时生效"), "devicePermNote");
+        devicePermNote_->setProperty("role", "subtitle");
+        layout->addWidget(devicePermNote_);
+
+        devicePermPicker_ = new PermissionPresetPicker(2, kPermDefaultNewDevice);
+        devicePermPicker_->setObjectName("devicePermPicker");
+        layout->addWidget(devicePermPicker_);
+
+        auto *actions = new QHBoxLayout;
+        actions->setSpacing(8);
+        actions->addStretch();
+        cancelPerm_ = button(tr("取消"), "cancelPerm");
+        savePerm_ = button(tr("保存"), "savePerm", "primary");
+        actions->addWidget(cancelPerm_);
+        actions->addWidget(savePerm_);
+        layout->addLayout(actions);
+
+        connect(cancelPerm_, &QPushButton::clicked, this, &MainWindow::closeOverlay);
+        connect(savePerm_, &QPushButton::clicked, this, [this] {
+            const QString id = permDialogDeviceId_;
+            const QString perms = formatPermSpec(devicePermPicker_->permissions());
+            closeOverlay();
+            changePaired({"device-perm", id, perms}, tr("设备权限已更新，下次连接生效"), tr("设备权限修改失败"));
         });
     }
 }
@@ -4886,6 +4927,7 @@ void MainWindow::showPaired(const QList<CoreMessage> &devices) {
     }
     permanentPairedCount_ = permanentCount;
     if (devices.isEmpty()) paired_->addWidget(label(tr("尚无已配对设备"), "muted"));
+    updatePairedNarrowLayout();
 }
 
 void MainWindow::refreshPairedTrustStates() {
@@ -4925,10 +4967,40 @@ void MainWindow::openTrustedFullDialog() {
     goToPairedFromFull_->setFocus(Qt::OtherFocusReason);
 }
 
-// 一台已配对设备：名称、配对日期、信任期限与吊销、状态行，下面一排权限勾选；勾选一动就按整排的状态改设备表
+void MainWindow::updatePairedNarrowLayout() {
+    if (!paired_) return;
+    const bool narrow = width() < kPairedNarrowWidth;
+    for (int i = 0; i < paired_->count(); ++i) {
+        QWidget *widget = paired_->itemAt(i)->widget();
+        if (!widget || widget->objectName() != QLatin1String("pairedRow")) continue;
+        const QString prefix = widget->property("deviceId").toString().left(8);
+        if (auto *permBtn = widget->findChild<QPushButton *>(QStringLiteral("permBtn-") + prefix)) {
+            permBtn->setVisible(!narrow);
+        }
+        if (auto *moreBtn = widget->findChild<QPushButton *>(QStringLiteral("more-") + prefix)) {
+            moreBtn->setVisible(narrow);
+        }
+    }
+}
+
+void MainWindow::openDevicePermissionsDialog(const QString &id, const QString &name, const QString &permsSpec) {
+    permDialogDeviceId_ = id;
+    devicePermTitle_->setText(tr("「%1」的权限").arg(name));
+    devicePermPicker_->setPermissions(parsePermMask(permsSpec));
+    devicePermSheet_->setAccessibleName(devicePermTitle_->text());
+    showSheet(devicePermSheet_);
+    if (auto *preset = devicePermPicker_->findChild<QPushButton *>("presetFull")) {
+        preset->setFocus(Qt::OtherFocusReason);
+    } else {
+        savePerm_->setFocus(Qt::OtherFocusReason);
+    }
+}
+
+// 一台已配对设备：名称、配对日期、权限摘要/窄屏菜单、信任期限与吊销、状态行；改权限走弹窗（DevicePermissionsDialog）
 QWidget *MainWindow::pairedRow(const CoreMessage &device) {
     const QString id = device.value("id");
     const QString name = device.value("name");
+    const QString permsSpec = device.value("perms");
     const bool isTemp = device.value("temp") == "1";
     const qint64 expiresUnix = device.value("expires").toLongLong();
     const bool skipTotp = device.value("skip_totp") == "1";
@@ -4950,6 +5022,33 @@ QWidget *MainWindow::pairedRow(const CoreMessage &device) {
     date->setToolTip(tr("配对日期"));
     date->setWordWrap(false);
     head->addWidget(date);
+    const uint8_t mask = parsePermMask(permsSpec);
+    const QString permTip = formatPermissionTooltip(mask);
+    auto *permBtn = button(formatPermissionButtonSummary(mask), QStringLiteral("permBtn-") + id.left(8), "permSummary");
+    permBtn->setToolTip(permTip);
+    permBtn->setAccessibleName(tr("%1 的权限：%2").arg(name, permTip));
+    head->addWidget(permBtn);
+    connect(permBtn, &QPushButton::clicked, this, [this, id, name, permsSpec] {
+        openDevicePermissionsDialog(id, name, permsSpec);
+    });
+    auto *moreBtn = button(QStringLiteral("⋯"), QStringLiteral("more-") + id.left(8), "rowMore");
+    moreBtn->setAccessibleName(tr("更多操作"));
+    moreBtn->setToolTip(tr("更多操作"));
+    auto *moreMenu = new QMenu(moreBtn);
+    moreMenu->setObjectName(QStringLiteral("moreMenu-") + id.left(8));
+    QAction *permAction = moreMenu->addAction(tr("权限…"));
+    permAction->setObjectName(QStringLiteral("permAction-") + id.left(8));
+    connect(permAction, &QAction::triggered, this, [this, moreMenu, id, name, permsSpec] {
+        moreMenu->close();
+        openDevicePermissionsDialog(id, name, permsSpec);
+    });
+    connect(moreBtn, &QPushButton::clicked, this, [moreBtn, moreMenu] {
+        moreMenu->popup(moreBtn->mapToGlobal(QPoint(0, moreBtn->height())));
+    });
+    head->addWidget(moreBtn);
+    const bool narrow = width() < kPairedNarrowWidth;
+    permBtn->setVisible(!narrow);
+    moreBtn->setVisible(narrow);
     if (!isTemp) {
         auto *trustBtn = button(tr("信任期限…"), QStringLiteral("trustPeriod-") + id.left(8));
         trustBtn->setAccessibleName(tr("修改 %1 的信任期限").arg(name));
@@ -4967,29 +5066,6 @@ QWidget *MainWindow::pairedRow(const CoreMessage &device) {
     trustLabel->setProperty("role", "trustState");
     setStyleProperty(trustLabel, "level", trust.level);
     layout->addWidget(trustLabel);
-    auto *choices = new FlowLayout(14);
-    layout->addLayout(choices);
-    const QStringList granted = permissions(device.value("perms"));
-    for (const Permission &permission : kPermissions) {
-        const QString key = QLatin1String(permission.key);
-        const QString text = QCoreApplication::translate("ashdesk", permission.label);
-        auto *choice = new QCheckBox(text);
-        choice->setObjectName(QStringLiteral("perm-%1-%2").arg(id.left(8), key));
-        choice->setAccessibleName(QStringLiteral("%1 · %2").arg(name, text));
-        choice->setProperty("permission", key);
-        choice->setChecked(granted.contains(key));
-        choices->addWidget(choice);
-        connect(choice, &QCheckBox::clicked, this, [this, id, row] {
-            QStringList keys;
-            const QList<QCheckBox *> boxes = row->findChildren<QCheckBox *>();
-            for (const QCheckBox *box : boxes)
-                if (box->isChecked()) keys << box->property("permission").toString();
-            const QString perms = keys.isEmpty()                                       ? QStringLiteral("view")
-                                  : keys.size() == qsizetype(std::size(kPermissions)) ? QStringLiteral("all")
-                                                                                       : keys.join(',');
-            changePaired({"device-perm", id, perms}, tr("设备权限已更新，下次连接生效"), tr("设备权限修改失败"));
-        });
-    }
     connect(revoke, &QPushButton::clicked, this, [this, id, name] {
         if (confirm(this, tr("吊销设备"), tr("吊销 %1？它之后无法再连接本机。").arg(name)))
             changePaired({"revoke", id}, tr("已吊销 %1").arg(name), tr("吊销失败"));
