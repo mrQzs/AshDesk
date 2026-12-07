@@ -80,6 +80,18 @@ struct MainWindowTestAccess {
     static QString exportDiagnostics(MainWindow &window, const QString &target) {
         return window.exportDiagnosticsTo(target);
     }
+    static void setServiceTestHooks(
+        MainWindow &window, const QString &installDir,
+        std::function<ServiceInspection(const QString &)> inspector,
+        std::function<bool(const ElevatedCommand &, bool, const std::function<void(int)> &)> runner = {}) {
+        window.serviceInstallDirOverride_ = installDir;
+        window.serviceInspector_ = std::move(inspector);
+        window.serviceElevatedRunner_ = std::move(runner);
+        window.showService();
+    }
+    static void setHostStreamingPhase(MainWindow &window, const QString &phase) {
+        window.hostPhase_ = phase;
+    }
 };
 } // namespace ashdesk
 
@@ -7108,6 +7120,326 @@ TEST(DesktopService, WindowsPowerShellReceivesTheHostArgumentLineIntact) {
     EXPECT_EQ(splitCommandLine("adrd_host.exe " + received).mid(1), host) << received.toStdString();
 }
 #endif
+
+TEST(DesktopService, SecuritySectionShowsAllFourStatesAndInlineErrorsAndConflicts) {
+    struct ScopedProgramData {
+        QByteArray prior = qgetenv("ProgramData");
+        bool had = qEnvironmentVariableIsSet("ProgramData");
+        explicit ScopedProgramData(const QString &dir) { qputenv("ProgramData", dir.toUtf8()); }
+        ~ScopedProgramData() {
+            if (had) qputenv("ProgramData", prior);
+            else qunsetenv("ProgramData");
+        }
+    };
+    QTemporaryDir temp;
+    ASSERT_TRUE(temp.isValid());
+    const ScopedProgramData scopedProgramData(temp.filePath("programdata"));
+    const QString fakeInstall = temp.filePath("AshDeskCopy");
+    ASSERT_TRUE(QDir().mkpath(fakeInstall + "/bin"));
+
+    QSettings settings(temp.filePath("desktop.ini"), QSettings::IniFormat);
+    settings.setValue("serviceName", "AshDeskTestSvc");
+    ashdesk::MainWindow window(settings, temp.path(), temp.filePath("data"));
+    auto *serviceGroup = control<QWidget>(window, "secServiceGroup");
+    EXPECT_TRUE(serviceGroup->isHidden());
+
+    ashdesk::ServiceInspection state;
+    bool runnerCalled = false;
+    std::function<void(int)> pendingDone;
+    ashdesk::ElevatedCommand lastCommand;
+    bool lastInstalling = false;
+
+    ashdesk::MainWindowTestAccess::setServiceTestHooks(
+        window, fakeInstall, [&](const QString &) { return state; },
+        [&](const ashdesk::ElevatedCommand &cmd, bool installing, const std::function<void(int)> &done) {
+            runnerCalled = true;
+            lastCommand = cmd;
+            lastInstalling = installing;
+            pendingDone = done;
+            return true;
+        });
+
+    auto *chip = control<QLabel>(window, "serviceChip");
+    auto *primaryBtn = control<QPushButton>(window, "service");
+    auto *uninstallBtn = control<QPushButton>(window, "serviceUninstall");
+    auto *note = control<QFrame>(window, "serviceNote");
+    auto *noteText = control<QLabel>(window, "serviceNoteText");
+    auto *installDlg = control<QWidget>(window, "serviceInstallConfirm");
+    window.show();
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav3")->click();
+
+    // 1. 未安装
+    EXPECT_FALSE(serviceGroup->isHidden());
+    EXPECT_EQ(chip->text(), "未安装");
+    EXPECT_EQ(chip->property("tone").toString(), "");
+    EXPECT_FALSE(primaryBtn->isHidden());
+    EXPECT_EQ(primaryBtn->text(), "安装…");
+    EXPECT_EQ(primaryBtn->toolTip(), "需要管理员授权");
+    EXPECT_TRUE(uninstallBtn->isHidden());
+    EXPECT_TRUE(note->isHidden());
+
+    // 2. 运行中（本目录）
+    const QString localSvc = QStringLiteral("\"") + QDir::toNativeSeparators(fakeInstall + "/bin/adrd_svc.exe") + QStringLiteral("\" service");
+    state = {true, true, localSvc};
+    ashdesk::MainWindowTestAccess::setServiceTestHooks(window, fakeInstall, [&](const QString &) { return state; });
+    EXPECT_EQ(chip->text(), "运行中");
+    EXPECT_EQ(chip->property("tone").toString(), "ok");
+    EXPECT_TRUE(primaryBtn->isHidden());
+    EXPECT_FALSE(uninstallBtn->isHidden());
+    EXPECT_EQ(uninstallBtn->text(), "卸载…");
+    EXPECT_TRUE(note->isHidden());
+
+    // 3. 已停止（本目录）
+    state = {true, false, localSvc};
+    ashdesk::MainWindowTestAccess::setServiceTestHooks(window, fakeInstall, [&](const QString &) { return state; });
+    EXPECT_EQ(chip->text(), "已停止");
+    EXPECT_EQ(chip->property("tone").toString(), "warn");
+    EXPECT_FALSE(primaryBtn->isHidden());
+    EXPECT_EQ(primaryBtn->text(), "安装…");
+    EXPECT_FALSE(uninstallBtn->isHidden());
+    EXPECT_FALSE(note->isHidden());
+    EXPECT_EQ(note->property("tone").toString(), "info");
+    EXPECT_EQ(noteText->text(), "系统服务已安装但未在运行。");
+
+    // 4. 用的是另一份 AshDesk
+    const QString otherSvc = QStringLiteral(R"("D:\Tools\AshDesk\bin\adrd_svc.exe" service)");
+    state = {true, true, otherSvc};
+    ashdesk::MainWindowTestAccess::setServiceTestHooks(window, fakeInstall, [&](const QString &) { return state; });
+    EXPECT_EQ(chip->text(), "用的是另一份 AshDesk");
+    EXPECT_EQ(chip->property("tone").toString(), "warn");
+    EXPECT_FALSE(primaryBtn->isHidden());
+    EXPECT_EQ(primaryBtn->text(), "换成这一份…");
+    EXPECT_FALSE(uninstallBtn->isHidden());
+    EXPECT_FALSE(note->isHidden());
+    EXPECT_EQ(note->property("tone").toString(), "info");
+    EXPECT_EQ(noteText->text(), QStringLiteral("系统服务现在用的是 %1").arg(ashdesk::serviceProgram(otherSvc)));
+
+    // 5. 前置密钥/TOTP 冲突拦截：不弹确认框、行内红字提示，调整设置后清除错误
+    state = {false, false, {}};
+    ashdesk::MainWindowTestAccess::setServiceTestHooks(
+        window, fakeInstall, [&](const QString &) { return state; },
+        [&](const ashdesk::ElevatedCommand &cmd, bool installing, const std::function<void(int)> &done) {
+            runnerCalled = true;
+            lastCommand = cmd;
+            lastInstalling = installing;
+            pendingDone = done;
+            return true;
+        });
+    control<QComboBox>(window, "totp")->setCurrentIndex(1);
+    primaryBtn->click();
+    EXPECT_TRUE(installDlg->isHidden());
+    EXPECT_FALSE(runnerCalled);
+    EXPECT_FALSE(note->isHidden());
+    EXPECT_EQ(note->property("tone").toString(), "err");
+    EXPECT_TRUE(noteText->text().contains("系统服务读不到你账户里存的共享密钥和二次验证密钥，不能安装"));
+
+    control<QComboBox>(window, "totp")->setCurrentIndex(0);
+    EXPECT_TRUE(note->isHidden());
+
+    control<QCheckBox>(window, "numberHost")->setChecked(false);
+    primaryBtn->click();
+    EXPECT_TRUE(installDlg->isHidden());
+    EXPECT_FALSE(note->isHidden());
+    EXPECT_EQ(note->property("tone").toString(), "err");
+    control<QCheckBox>(window, "numberHost")->setChecked(true);
+    EXPECT_TRUE(note->isHidden());
+
+    // 6. 安装返回非 0 退出码：行内持久红字报错
+    primaryBtn->click();
+    ASSERT_FALSE(installDlg->isHidden());
+    control<QPushButton>(*installDlg, "confirmServiceInstall")->click();
+    EXPECT_TRUE(installDlg->isHidden());
+    ASSERT_TRUE(runnerCalled);
+    EXPECT_TRUE(lastInstalling);
+    ASSERT_TRUE(pendingDone);
+    pendingDone(1603);
+    EXPECT_FALSE(note->isHidden());
+    EXPECT_EQ(note->property("tone").toString(), "err");
+    EXPECT_TRUE(noteText->text().contains("系统服务安装失败（退出码 1603）"));
+    EXPECT_TRUE(noteText->text().contains("install.ps1 -InPlace -Service"));
+}
+
+TEST(DesktopService, GlassModalsOfferOnceAndRespectCancelAndStreamNoticeAndEnglish) {
+    struct ScopedProgramData {
+        QByteArray prior = qgetenv("ProgramData");
+        bool had = qEnvironmentVariableIsSet("ProgramData");
+        explicit ScopedProgramData(const QString &dir) { qputenv("ProgramData", dir.toUtf8()); }
+        ~ScopedProgramData() {
+            if (had) qputenv("ProgramData", prior);
+            else qunsetenv("ProgramData");
+        }
+    };
+    QTemporaryDir temp;
+    ASSERT_TRUE(temp.isValid());
+    const ScopedProgramData scopedProgramData(temp.filePath("programdata"));
+    const QString fakeInstall = temp.filePath("AshDeskCopy");
+    ASSERT_TRUE(QDir().mkpath(fakeInstall + "/bin"));
+    FakeCores cores;
+
+    QSettings settings(temp.filePath("desktop.ini"), QSettings::IniFormat);
+    settings.setValue("serviceName", "AshDeskTestSvc");
+    ashdesk::MainWindow window(settings, cores.directory.path(), temp.filePath("data"));
+    ashdesk::ServiceInspection state;
+    int runnerCalls = 0;
+    ashdesk::ElevatedCommand lastCommand;
+    bool lastInstalling = false;
+    std::function<void(int)> lastDone;
+    ashdesk::MainWindowTestAccess::setServiceTestHooks(
+        window, fakeInstall, [&](const QString &) { return state; },
+        [&](const ashdesk::ElevatedCommand &cmd, bool installing, const std::function<void(int)> &done) {
+            ++runnerCalls;
+            lastCommand = cmd;
+            lastInstalling = installing;
+            lastDone = done;
+            return true;
+        });
+
+    auto *installDlg = control<QWidget>(window, "serviceInstallConfirm");
+    auto *uninstallDlg = control<QWidget>(window, "serviceUninstallConfirm");
+    auto *switchDlg = control<QWidget>(window, "serviceSwitchConfirm");
+
+    // 冲突设置下 offerService() 跳过且不置 service/offered
+    control<QComboBox>(window, "totp")->setCurrentIndex(1);
+    window.offerService();
+    EXPECT_TRUE(installDlg->isHidden());
+    EXPECT_FALSE(settings.value("service/offered", false).toBool());
+
+    // 合规后首次 offerService() 弹出玻璃确认框，且不再含“号码”术语
+    control<QComboBox>(window, "totp")->setCurrentIndex(0);
+    window.offerService();
+    ASSERT_FALSE(installDlg->isHidden());
+    EXPECT_TRUE(settings.value("service/offered", false).toBool());
+    {
+        const QList<QLabel *> labels = installDlg->findChildren<QLabel *>();
+        const auto hasText = [&](const QString &needle) {
+            return std::any_of(labels.begin(), labels.end(), [&](const QLabel *l) { return l->text().contains(needle); });
+        };
+        EXPECT_TRUE(hasText("装成系统服务？"));
+        EXPECT_TRUE(hasText("装好以后，本机的设备代码会换成服务的设备代码。"));
+        EXPECT_FALSE(hasText("号码"));
+    }
+    control<QPushButton>(*installDlg, "cancelServiceInstall")->click();
+    EXPECT_TRUE(installDlg->isHidden());
+    EXPECT_EQ(runnerCalls, 0);
+    window.offerService();
+    EXPECT_TRUE(installDlg->isHidden());
+
+    // 正在流式被控时点“安装…”，弹窗提示“安装会先结束当前的远程协助会话。”；确认后先停主机再调提权
+    window.show();
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav3")->click();
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !cores.calls().isEmpty() && control<ashdesk::CoreProcess>(window, "hostCore")->busy(); }));
+    ashdesk::MainWindowTestAccess::setHostStreamingPhase(window, "stream");
+    control<QPushButton>(window, "service")->click();
+    ASSERT_FALSE(installDlg->isHidden());
+    {
+        const QList<QLabel *> labels = installDlg->findChildren<QLabel *>();
+        EXPECT_TRUE(std::any_of(labels.begin(), labels.end(), [](const QLabel *l) {
+            return l->text().contains("安装会先结束当前的远程协助会话。");
+        }));
+    }
+    control<QPushButton>(*installDlg, "confirmServiceInstall")->click();
+    EXPECT_TRUE(installDlg->isHidden());
+    ASSERT_TRUE(waitUntil([&] { return runnerCalls == 1; }));
+    EXPECT_TRUE(lastInstalling);
+    EXPECT_TRUE(lastCommand.parameters.contains("-Service"));
+    ASSERT_TRUE(lastDone);
+    lastDone(0);
+
+    // 卸载确认框与取消/确认
+    const QString localSvc = QStringLiteral("\"") + QDir::toNativeSeparators(fakeInstall + "/bin/adrd_svc.exe") + QStringLiteral("\" service");
+    state = {true, true, localSvc};
+    ashdesk::MainWindowTestAccess::setServiceTestHooks(
+        window, fakeInstall, [&](const QString &) { return state; },
+        [&](const ashdesk::ElevatedCommand &cmd, bool installing, const std::function<void(int)> &done) {
+            ++runnerCalls;
+            lastCommand = cmd;
+            lastInstalling = installing;
+            lastDone = done;
+            return true;
+        });
+    control<QPushButton>(window, "serviceUninstall")->click();
+    ASSERT_FALSE(uninstallDlg->isHidden());
+    {
+        const QList<QLabel *> labels = uninstallDlg->findChildren<QLabel *>();
+        EXPECT_TRUE(std::any_of(labels.begin(), labels.end(), [](const QLabel *l) {
+            return l->text().contains("卸载系统服务？");
+        }));
+    }
+    control<QPushButton>(*uninstallDlg, "cancelServiceUninstall")->click();
+    EXPECT_TRUE(uninstallDlg->isHidden());
+    EXPECT_EQ(runnerCalls, 1);
+
+    control<QPushButton>(window, "serviceUninstall")->click();
+    ASSERT_FALSE(uninstallDlg->isHidden());
+    control<QPushButton>(*uninstallDlg, "confirmServiceUninstall")->click();
+    EXPECT_TRUE(uninstallDlg->isHidden());
+    EXPECT_EQ(runnerCalls, 2);
+    EXPECT_FALSE(lastInstalling);
+    EXPECT_EQ(lastCommand.parameters, "uninstall");
+    state = {false, false, {}};
+    lastDone(0);
+
+    // 换成这一份 AshDesk 确认框
+    ashdesk::MainWindowTestAccess::setHostStreamingPhase(window, {});
+    state = {true, true, R"("D:\Tools\AshDesk\bin\adrd_svc.exe" service)"};
+    ashdesk::MainWindowTestAccess::setServiceTestHooks(
+        window, fakeInstall, [&](const QString &) { return state; },
+        [&](const ashdesk::ElevatedCommand &cmd, bool installing, const std::function<void(int)> &done) {
+            ++runnerCalls;
+            lastCommand = cmd;
+            lastInstalling = installing;
+            lastDone = done;
+            return true;
+        });
+    control<QPushButton>(window, "service")->click();
+    ASSERT_FALSE(switchDlg->isHidden());
+    {
+        const QList<QLabel *> labels = switchDlg->findChildren<QLabel *>();
+        EXPECT_TRUE(std::any_of(labels.begin(), labels.end(), [](const QLabel *l) {
+            return l->text().contains("换成这一份 AshDesk？");
+        }));
+        EXPECT_TRUE(std::any_of(labels.begin(), labels.end(), [](const QLabel *l) {
+            return l->text().contains(QStringLiteral(R"(D:\Tools\AshDesk\bin\adrd_svc.exe)"));
+        }));
+    }
+    control<QPushButton>(*switchDlg, "cancelServiceSwitch")->click();
+    EXPECT_EQ(runnerCalls, 2);
+    control<QPushButton>(window, "service")->click();
+    control<QPushButton>(*switchDlg, "confirmServiceSwitch")->click();
+    ASSERT_TRUE(waitUntil([&] { return runnerCalls == 3; }));
+    EXPECT_TRUE(lastInstalling);
+    ASSERT_TRUE(lastDone);
+    lastDone(0);
+
+    // 英文翻译覆盖 DS-07 / DS-A601-01
+    struct ChineseRestore {
+        ~ChineseRestore() { ashdesk::useLanguage(1); }
+    } restore;
+    ashdesk::useLanguage(2);
+    QSettings enSettings(temp.filePath("desktop_en.ini"), QSettings::IniFormat);
+    enSettings.setValue("serviceName", "AshDeskTestSvc");
+    ashdesk::MainWindow enWindow(enSettings, temp.path(), temp.filePath("data_en"));
+    ashdesk::ServiceInspection enState{true, false, localSvc};
+    ashdesk::MainWindowTestAccess::setServiceTestHooks(enWindow, fakeInstall, [&](const QString &) { return enState; });
+    EXPECT_EQ(control<QLabel>(enWindow, "serviceChip")->text(), "Stopped");
+    EXPECT_EQ(control<QLabel>(enWindow, "serviceNoteText")->text(), "The system service is installed but not running.");
+    EXPECT_EQ(control<QPushButton>(enWindow, "service")->text(), "Install…");
+    EXPECT_EQ(control<QPushButton>(enWindow, "serviceUninstall")->text(), "Uninstall…");
+    enState = {true, true, R"("D:\Tools\AshDesk\bin\adrd_svc.exe" service)"};
+    ashdesk::MainWindowTestAccess::setServiceTestHooks(enWindow, fakeInstall, [&](const QString &) { return enState; });
+    EXPECT_EQ(control<QLabel>(enWindow, "serviceChip")->text(), "Uses another copy of AshDesk");
+    EXPECT_EQ(control<QPushButton>(enWindow, "service")->text(), "Use this copy…");
+    control<QPushButton>(enWindow, "service")->click();
+    auto *enSwitchDlg = control<QWidget>(enWindow, "serviceSwitchConfirm");
+    EXPECT_FALSE(enSwitchDlg->isHidden());
+    const QList<QLabel *> enLabels = enSwitchDlg->findChildren<QLabel *>();
+    EXPECT_TRUE(std::any_of(enLabels.begin(), enLabels.end(), [](const QLabel *l) {
+        return l->text() == "Switch to this copy of AshDesk?";
+    }));
+}
 
 #ifdef Q_OS_WIN
 TEST(DesktopCore, ClientClosesItsViewerThroughTheControlPipe) {

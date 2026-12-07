@@ -74,7 +74,10 @@ add_test(NAME test_glass COMMAND test_glass)
 
 # GoogleTest 1.18（BSD-3，third_party/googletest/README.AshDesk.md）：Windows 用 vcpkg 编出来放进 third_party/googletest，
 # 别的平台用系统的包
-if(WIN32)
+option(ASHDESK_BUILD_TESTS "Build GoogleTest UI suite and test-only hooks" ON)
+if(NOT ASHDESK_BUILD_TESTS)
+  set(ASHDESK_HAVE_GTEST OFF)
+elseif(WIN32)
   set(ASHDESK_GTEST_DIR ${CMAKE_SOURCE_DIR}/third_party/googletest)
   if(EXISTS ${ASHDESK_GTEST_DIR}/lib/gtest.lib AND EXISTS ${ASHDESK_GTEST_DIR}/lib/gtest_main.lib)
     add_library(GTest::gtest STATIC IMPORTED)
@@ -217,6 +220,7 @@ target_link_libraries(ashdesk PRIVATE ashdesk_widgets)
 target_compile_options(ashdesk PRIVATE ${ASHDESK_WARN})
 
 if(ASHDESK_HAVE_GTEST)
+  target_compile_definitions(ashdesk_widgets PUBLIC ASHDESK_BUILD_TESTS)
   include(GoogleTest)
   find_package(Qt6 REQUIRED COMPONENTS Test)
   add_executable(ashdesk_ui_tests tests/gtest/desktop_ui_test.cpp tests/gtest/glass_benchmark_test.cpp)
