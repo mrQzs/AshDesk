@@ -2348,6 +2348,23 @@
         <source>用手机热点时降低码率</source>
         <translation>Lowers bitrate on mobile hotspots</translation>
     </message>
+    <message>
+        <source>对方需要安装虚拟声卡驱动才能放出来</source>
+        <translation>The remote computer needs the virtual audio driver to play it</translation>
+    </message>
+    <message>
+        <source>播放设备</source>
+        <translation>Playback device</translation>
+    </message>
+    <message>
+        <source>跟随系统</source>
+        <comment>audioOutput</comment>
+        <translation>System default</translation>
+    </message>
+    <message>
+        <source>%1（未连接）</source>
+        <translation>%1 (disconnected)</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::QrCodeWidget</name>

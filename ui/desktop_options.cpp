@@ -61,6 +61,8 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     options.qualityPreset = std::clamp(settings.value("quality/preset", 1).toInt(), 0, 2);
     options.audio = settings.value("audio/enabled", true).toBool();
     options.microphone = settings.value("audio/microphone", false).toBool();
+    options.audioDevice = settings.value("audio/device").toString().trimmed();
+    options.audioDeviceName = settings.value("audio/deviceName").toString().trimmed();
     options.clipboard = settings.value("security/clipboard", true).toBool();
     options.files = settings.value("security/files", true).toBool();
     options.defaultDevicePerms = loadDefaultDevicePerms(settings);
@@ -132,6 +134,8 @@ void DesktopOptions::save(QSettings &settings) const {
     settings.setValue("quality/preset", qualityPreset);
     settings.setValue("audio/enabled", audio);
     settings.setValue("audio/microphone", microphone);
+    settings.setValue("audio/device", audioDevice.trimmed());
+    settings.setValue("audio/deviceName", audioDeviceName.trimmed());
     settings.setValue("security/clipboard", clipboard);
     settings.setValue("security/files", files);
     settings.setValue("security/defaultDevicePerms", formatPermSpec(defaultDevicePerms));
@@ -261,6 +265,7 @@ void addClientOptions(QStringList &arguments, const DesktopOptions &options, con
     arguments << "--metered" << (options.metered ? "on" : "auto");
     if (!options.audio) arguments << "--no-audio";
     if (options.microphone) arguments << "--mic";
+    if (!options.audioDevice.trimmed().isEmpty()) arguments << "--audio-device" << options.audioDevice.trimmed();
     if (options.viewOnly) arguments << "--no-input";
     if (options.yuv444) arguments << "--yuv444";   // 全彩 4:4:4 是看画面的这一边要的，主机照两边都支持的编
 #ifdef Q_OS_MACOS

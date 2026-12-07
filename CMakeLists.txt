@@ -160,15 +160,17 @@ add_library(ashdesk_qrcodegen STATIC third_party/qrcodegen/qrcodegen.cpp)
 target_compile_features(ashdesk_qrcodegen PUBLIC cxx_std_17)
 target_include_directories(ashdesk_qrcodegen SYSTEM PUBLIC third_party/qrcodegen)
 
-add_library(ashdesk_widgets STATIC ui/desktop_options.cpp ui/core_process.cpp ui/liquid_glass.cpp
+add_library(ashdesk_widgets STATIC ui/audio_devices.cpp ui/desktop_options.cpp ui/core_process.cpp ui/liquid_glass.cpp
   ui/controls.cpp ui/security_dialogs.cpp ui/main_window.cpp ui/diagnostics.cpp ui/firewall.cpp ui/driver_install.cpp)
 set_target_properties(ashdesk_widgets PROPERTIES AUTOMOC ON)
 target_compile_features(ashdesk_widgets PUBLIC cxx_std_17)
 target_include_directories(ashdesk_widgets PUBLIC ui PRIVATE ${PROJECT_BINARY_DIR}/version)
 target_link_libraries(ashdesk_widgets PUBLIC Qt6::Widgets Qt6::Network ashdesk_glass PRIVATE Qt6::Svg ashdesk_qrcodegen)
 if(WIN32)
-  # ui/firewall.cpp 用系统防火墙的 COM 接口（INetFwPolicy2）查规则；ui/driver_install.cpp 用 ShellExecuteEx 提权跑安装脚本
+  # ui/firewall.cpp 用系统防火墙的 COM 接口（INetFwPolicy2）查规则；ui/driver_install.cpp 用 ShellExecuteEx 提权跑安装脚本；ui/audio_devices.cpp 用 WASAPI COM 枚举
   target_link_libraries(ashdesk_widgets PRIVATE ole32 oleaut32 shell32)
+elseif(APPLE)
+  target_link_libraries(ashdesk_widgets PRIVATE "-framework CoreAudio")
 endif()
 # ui/icons/app/* 由 tools/make_app_icon.py 从 Logo 生成，不要手改
 set(ASHDESK_APP_ICON_PNGS)

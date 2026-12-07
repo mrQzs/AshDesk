@@ -71,6 +71,9 @@ struct DesktopOptions {
     int qualityPreset = 1;
     bool audio = true;
     bool microphone = false;
+    // 控制别人时播放设备（audio/device 与 audio/deviceName）：空 = 跟随系统
+    QString audioDevice;
+    QString audioDeviceName;
     bool clipboard = true;
     bool files = true;   /* 文件复制粘贴默认开（用户实测默认关导致主机→客户端粘贴无反应） */
     // 新通过配对/密码连入的设备的默认权限（0x0D = 控制、剪贴板、声音），存在 security/defaultDevicePerms

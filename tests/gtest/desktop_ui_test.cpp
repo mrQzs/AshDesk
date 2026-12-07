@@ -1,3 +1,4 @@
+#include "audio_devices.h"
 #include "controls.h"
 #include "core_process.h"
 #include "desktop_options.h"
@@ -10193,6 +10194,127 @@ TEST(DesktopQuality, ServiceBannerAndClientPresetsPersistWithoutRestartingHost) 
     EXPECT_TRUE(control<QLabel>(svcWindow, "qualityPlainNote")->isHidden());
     svcWindow.close();
 #endif
+}
+
+TEST(DesktopAudio, DefaultsToSystemDefaultAndPassesSelectedDeviceToClientOnly) {
+    struct ResetAudioMock {
+        ~ResetAudioMock() { ashdesk::setAudioOutputsForTesting(std::nullopt); }
+    } resetMock;
+
+    ashdesk::setAudioOutputsForTesting(QList<ashdesk::AudioOutputDevice>{
+        {QStringLiteral("id-spk"), QStringLiteral("扬声器 (Realtek)"), true},
+        {QStringLiteral("id-usb"), QStringLiteral("耳机 (USB)"), false},
+    });
+
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+    const qsizetype hostCallsBefore = cores.calls().size();
+
+    control<QPushButton>(window, "nav2")->click();
+    control<QPushButton>(window, "basicNav1")->click();
+    auto *combo = control<QComboBox>(window, "audioOutput");
+    ASSERT_EQ(combo->count(), 3);
+    EXPECT_EQ(combo->itemText(0), QStringLiteral("跟随系统"));
+    EXPECT_EQ(combo->currentIndex(), 0);
+    EXPECT_EQ(combo->itemText(1), QStringLiteral("扬声器 (Realtek)"));
+    EXPECT_EQ(combo->itemText(2), QStringLiteral("耳机 (USB)"));
+
+    const ashdesk::Endpoint ep{"192.0.2.1", 44201};
+    const ashdesk::NumberTarget num{"123456789", "12345678"};
+    EXPECT_FALSE(ashdesk::clientArguments(ep, ashdesk::DesktopOptions::load(settings)).contains("--audio-device"));
+
+    // 选「耳机 (USB)」后立即写盘并传入三大客户端命令，且绝不重启本机被控主机
+    combo->setCurrentIndex(2);
+    const ashdesk::DesktopOptions chosen = ashdesk::DesktopOptions::load(settings);
+    EXPECT_EQ(chosen.audioDevice, QStringLiteral("id-usb"));
+    EXPECT_EQ(chosen.audioDeviceName, QStringLiteral("耳机 (USB)"));
+    EXPECT_EQ(cores.calls().size(), hostCallsBefore);
+
+    for (const QStringList &args : {ashdesk::clientArguments(ep, chosen), ashdesk::numberArguments(num, chosen),
+                                    ashdesk::directArguments(ep, true, chosen)}) {
+        const qsizetype idx = args.indexOf("--audio-device");
+        ASSERT_GE(idx, 0);
+        EXPECT_EQ(args.value(idx + 1), QStringLiteral("id-usb"));
+    }
+    EXPECT_FALSE(ashdesk::hostArguments(chosen).contains("--audio-device"));
+    const auto svcHost = ashdesk::serviceHostArguments(chosen, cores.directory.path());
+    ASSERT_TRUE(svcHost.has_value());
+    EXPECT_FALSE(svcHost->contains("--audio-device"));
+    control<ashdesk::CoreProcess>(window, "hostCore")->stop();
+    ASSERT_TRUE(waitUntil([&] { return !control<ashdesk::CoreProcess>(window, "hostCore")->busy(); }));
+    window.close();
+}
+
+TEST(DesktopAudio, UnpluggedSavedDevicePreservesPreferenceUntilUserChangesIt) {
+    struct ResetAudioMock {
+        ~ResetAudioMock() { ashdesk::setAudioOutputsForTesting(std::nullopt); }
+    } resetMock;
+
+    ashdesk::setAudioOutputsForTesting(QList<ashdesk::AudioOutputDevice>{
+        {QStringLiteral("id-spk"), QStringLiteral("扬声器 (Realtek)"), true},
+    });
+
+    const FakeCores cores;
+    const QString ini = cores.directory.filePath("desktop.ini");
+    {
+        QSettings init(ini, QSettings::IniFormat);
+        init.setValue("audio/device", QStringLiteral("id-bt"));
+        init.setValue("audio/deviceName", QStringLiteral("AirPods"));
+        init.sync();
+    }
+
+    QSettings settings(ini, QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav2")->click();
+    control<QPushButton>(window, "basicNav1")->click();
+
+    auto *combo = control<QComboBox>(window, "audioOutput");
+    EXPECT_EQ(combo->currentText(), QStringLiteral("AirPods（未连接）"));
+    EXPECT_EQ(combo->currentData().toString(), QStringLiteral("id-bt"));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).audioDevice, QStringLiteral("id-bt"));
+
+    // 耳机重新插回后点开下拉框刷新（showPopup）：文案恢复为干净设备名并保持选中
+    ashdesk::setAudioOutputsForTesting(QList<ashdesk::AudioOutputDevice>{
+        {QStringLiteral("id-spk"), QStringLiteral("扬声器 (Realtek)"), true},
+        {QStringLiteral("id-bt"), QStringLiteral("AirPods"), false},
+    });
+    combo->showPopup();
+    combo->hidePopup();
+    EXPECT_EQ(combo->currentText(), QStringLiteral("AirPods"));
+    EXPECT_EQ(combo->currentData().toString(), QStringLiteral("id-bt"));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).audioDevice, QStringLiteral("id-bt"));
+    window.close();
+}
+
+TEST(DesktopAudio, HostAudioSwitchStillRestartsRunningHost) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+    const auto hostCount = [&] {
+        qsizetype n = 0;
+        for (const QString &call : cores.calls()) {
+            if (call.contains("--host")) ++n;
+        }
+        return n;
+    };
+    const qsizetype before = hostCount();
+
+    control<QPushButton>(window, "nav2")->click();
+    control<QPushButton>(window, "basicNav1")->click();
+    control<QCheckBox>(window, "audio")->click();
+    ASSERT_TRUE(waitUntil([&] { return hostCount() == before + 1; }));
+    EXPECT_TRUE(cores.calls().constLast().contains("--audio off"));
+    control<ashdesk::CoreProcess>(window, "hostCore")->stop();
+    ASSERT_TRUE(waitUntil([&] { return !control<ashdesk::CoreProcess>(window, "hostCore")->busy(); }));
+    window.close();
 }
 
 int main(int argc, char **argv) {

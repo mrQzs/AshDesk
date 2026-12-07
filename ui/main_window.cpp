@@ -1,6 +1,7 @@
 #include "main_window.h"
 
 #include "ashdesk_version.h"
+#include "audio_devices.h"
 #include "controls.h"
 #include "diagnostics.h"
 #include "driver_install.h"
@@ -386,6 +387,20 @@ constexpr int kLongestWaitInSeconds = 120;    // 试得太频繁时要等的超�
 constexpr int kRateLimited = 23;              // 客户端核心报的原因：试得太频繁，要等一会儿（带 wait=秒）
 constexpr int kSessionEnded = 14;             // 连上过、会话结束了（对方断开、另一台设备接管、坏数据太多）：不是“连接失败”
 constexpr int kPasswordSpent = 25;            // 一次性的临时密码连上以后断了线、已经失效：连上过也还要再问密码
+
+class AudioOutputCombo final : public QComboBox {
+public:
+    explicit AudioOutputCombo(std::function<void()> onPopup, QWidget *parent = nullptr)
+        : QComboBox(parent), onPopup_(std::move(onPopup)) {}
+
+    void showPopup() override {
+        if (onPopup_) onPopup_();
+        QComboBox::showPopup();
+    }
+
+private:
+    std::function<void()> onPopup_;
+};
 
 // 遮罩正中的一张浮层（glass.css 的 .dlg）：440 宽，四边留白同设计稿，各块之间隔 16。
 // 内部包一层透明纵向 QScrollArea，窄/矮窗口下限宽限高并支持内部滚动
@@ -1385,10 +1400,29 @@ QWidget *MainWindow::buildBasicSettings() {
     clientGroup->addWidget(makeTwoLineSettingRow(tr("省流"), tr("用手机热点时降低码率"), metered_).row);
 
     QVBoxLayout *audio = sections[int(BasicSection::Audio)];
+    audio->setSpacing(12);
+    QVBoxLayout *audioHostGroup = settingsGroup(audio, "audioHostGroup", tr("被控时（别人连我）"), &audioHostGroup_);
+    audioHostGroup_->setVisible(QFileInfo(coreProgram(true)).isExecutable());
     audio_ = toggleSwitch("audio", tr("传输系统声音"), options_.audio);
-    microphone_ = toggleSwitch("microphone", tr("发送本机麦克风"), options_.microphone);
-    audio->addWidget(audio_);
-    audio->addWidget(microphone_);
+    audioHostGroup->addWidget(audio_);
+
+    QVBoxLayout *audioClientGroup = settingsGroup(audio, "audioClientGroup", tr("控制别人时"), &audioClientGroup_);
+    microphone_ = toggleSwitch("microphone", {}, options_.microphone);
+    audioClientGroup->addWidget(
+        makeTwoLineSettingRow(tr("发送本机麦克风"), tr("对方需要安装虚拟声卡驱动才能放出来"), microphone_).row);
+
+    audioOutput_ = new AudioOutputCombo([this] { refreshAudioOutputs(); });
+    audioOutput_->setObjectName("audioOutput");
+    audioOutput_->setMinimumWidth(140);
+    audioOutput_->setMaximumWidth(280);
+    audioOutput_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    settingsRow(audioClientGroup, tr("播放设备"), audioOutput_);
+    refreshAudioOutputs();
+    if (auto *basicStack = page->findChild<QStackedWidget *>(QStringLiteral("basicStack"))) {
+        connect(basicStack, &QStackedWidget::currentChanged, this, [this](int idx) {
+            if (idx == int(BasicSection::Audio)) refreshAudioOutputs();
+        });
+    }
 
     QVBoxLayout *appearance = sections[int(BasicSection::Appearance)];
     theme_ = choiceBox("theme", {tr("跟随系统"), tr("浅色"), tr("深色")}, options_.theme);
@@ -1862,6 +1896,7 @@ void MainWindow::restoreFromTray() {
 void MainWindow::bindSettings() {
     for (auto *control : {theme_, material_, language_, totp_, confirm_})
         connect(control, &QComboBox::currentIndexChanged, this, [this] { saveOptions(); });
+    connect(audioOutput_, &QComboBox::currentIndexChanged, this, [this] { saveOptions(); });
     connect(credGroup_, &QButtonGroup::idClicked, this, [this] {
         saveOptions();
         syncHostSettings();
@@ -2645,6 +2680,14 @@ void MainWindow::saveOptions() {
     }
     options_.audio = audio_->isChecked();
     options_.microphone = microphone_->isChecked();
+    if (audioOutput_) {
+        const int idx = audioOutput_->currentIndex();
+        options_.audioDevice = idx >= 0 ? audioOutput_->itemData(idx).toString().trimmed() : QString();
+        const QString rawName = idx >= 0 ? audioOutput_->itemData(idx, Qt::UserRole + 1).toString().trimmed() : QString();
+        options_.audioDeviceName = options_.audioDevice.isEmpty()
+                                       ? QString()
+                                       : (!rawName.isEmpty() ? rawName : audioOutput_->itemText(idx).trimmed());
+    }
     options_.clipboard = clipboard_->isChecked();
     options_.files = files_->isChecked();
     options_.defaultDevicePerms = defaultPermsPicker_->permissions();
@@ -2698,6 +2741,41 @@ QString MainWindow::qualityPresetDescription(int preset) const {
     if (preset == 0) return tr("画质优先，网速不够时帧率先降");
     if (preset == 2) return tr("帧率优先，网速不够时画质先降");
     return tr("画质和帧率兼顾");
+}
+
+void MainWindow::refreshAudioOutputs() {
+    if (!audioOutput_) return;
+    const QSignalBlocker blocker(audioOutput_);
+    audioOutput_->clear();
+    audioOutput_->addItem(tr("跟随系统", "audioOutput"), QString{});
+
+    const QList<AudioOutputDevice> devices = enumerateAudioOutputs();
+    QHash<QString, int> nameCounts;
+    for (const AudioOutputDevice &dev : devices) {
+        nameCounts[dev.name] = nameCounts.value(dev.name, 0) + 1;
+    }
+    QHash<QString, int> seenCounts;
+    int matchedIndex = 0;
+    const QString savedId = options_.audioDevice.trimmed();
+    for (const AudioOutputDevice &dev : devices) {
+        const int order = seenCounts.value(dev.name, 0) + 1;
+        seenCounts[dev.name] = order;
+        const QString labelText =
+            nameCounts.value(dev.name, 0) > 1 ? QStringLiteral("%1 (#%2)").arg(dev.name).arg(order) : dev.name;
+        audioOutput_->addItem(labelText, dev.id);
+        audioOutput_->setItemData(audioOutput_->count() - 1, dev.name, Qt::UserRole + 1);
+        if (!savedId.isEmpty() && dev.id == savedId) {
+            matchedIndex = audioOutput_->count() - 1;
+        }
+    }
+    if (!savedId.isEmpty() && matchedIndex == 0) {
+        const QString missingName =
+            options_.audioDeviceName.trimmed().isEmpty() ? savedId : options_.audioDeviceName.trimmed();
+        audioOutput_->addItem(tr("%1（未连接）").arg(missingName), savedId);
+        audioOutput_->setItemData(audioOutput_->count() - 1, missingName, Qt::UserRole + 1);
+        matchedIndex = audioOutput_->count() - 1;
+    }
+    audioOutput_->setCurrentIndex(matchedIndex);
 }
 
 void MainWindow::syncHostSettings() {
@@ -2900,6 +2978,12 @@ void MainWindow::showPage(int index) {
     if (index == kDevicesPage && !pairedSection_->isHidden()) {
         refreshPairedTrustStates();
         refreshPaired();
+    }
+    if (index == kBasicSettingsPage) {
+        if (auto *stack = findChild<QStackedWidget *>(QStringLiteral("basicStack"));
+            stack && stack->currentIndex() == int(BasicSection::Audio)) {
+            refreshAudioOutputs();
+        }
     }
     if (index == kAdvancedSettingsPage && isSecuritySectionVisible()) {
         queryHostWhitelist();

@@ -281,6 +281,7 @@ private:
     void openTrustedFullDialog();
     void commitBitrateIfChanged();
     void updateQualityServiceNote();
+    void refreshAudioOutputs();
     QString qualityPresetDescription(int preset) const;
     void applyResponsiveLayout();
     void setNarrowMode(bool narrow);
@@ -557,8 +558,11 @@ private:
     QLabel *qualityPresetNote_ = nullptr;
     QCheckBox *reduceTransparency_ = nullptr;
     QCheckBox *reduceMotion_ = nullptr;
+    QWidget *audioHostGroup_ = nullptr;
+    QWidget *audioClientGroup_ = nullptr;
     QCheckBox *audio_ = nullptr;
     QCheckBox *microphone_ = nullptr;
+    QComboBox *audioOutput_ = nullptr;
     QCheckBox *clipboard_ = nullptr;
     QCheckBox *files_ = nullptr;
     QCheckBox *allowCurtain_ = nullptr;
