@@ -3,6 +3,7 @@
 #include "controls.h"
 #include "core_process.h"
 #include "desktop_options.h"
+#include "driver_install.h"
 #include <QDateTime>
 #include <QHash>
 #include <QIcon>
@@ -174,8 +175,16 @@ private:
     void installService();
     void uninstallService();
     void switchService(const QString &commandLine);
+    void openServiceInstallSheet();
+    void performServiceInstall();
+    void launchServiceInstall();
+    void performServiceUninstall();
     void serviceChanged(bool installing, int code);
     void showService();
+    QString effectiveInstallDirectory() const;
+    ServiceInspection inspectCurrentService() const;
+    bool isServiceFromHere(const QString &commandLine) const;
+    bool runServiceElevated(const ElevatedCommand &command, bool installing);
     void listSessionPermissions();
     // “信任这台设备”（号码连接设计 §4.5）：确认以后让主机把正连着的、用密码连进来的设备转成长期设备。
     // 发的是弹确认框那一刻那台的设备号（trust 设备号）：确认框开着时会话换了人，主机不会信任新来的那台
@@ -334,7 +343,27 @@ private:
     // 装卸系统服务的提权脚本正在跑；装之前先停自己起的主机（占着端口和号码），停下后接着装；
     // 卸掉以后要等服务那个主机断开再让本机上线
     bool serviceBusy_ = false, serviceAfterStop_ = false, onlineAfterService_ = false;
-    QPushButton *service_ = nullptr;
+    QString serviceError_;
+    QLabel *serviceChip_ = nullptr;
+    QPushButton *servicePrimaryBtn_ = nullptr;
+    QPushButton *serviceUninstallBtn_ = nullptr;
+    QFrame *serviceNote_ = nullptr;
+    IconView *serviceNoteIcon_ = nullptr;
+    QLabel *serviceNoteText_ = nullptr;
+    GlassPanel *serviceInstallSheet_ = nullptr;
+    QLabel *serviceInstallBody_ = nullptr;
+    IconView *serviceInstallInfoIcon_ = nullptr;
+    QPushButton *cancelServiceInstall_ = nullptr;
+    GlassPanel *serviceUninstallSheet_ = nullptr;
+    QPushButton *cancelServiceUninstall_ = nullptr;
+    GlassPanel *serviceSwitchSheet_ = nullptr;
+    QLabel *serviceSwitchBody_ = nullptr;
+    QPushButton *cancelServiceSwitch_ = nullptr;
+#ifdef ASHDESK_BUILD_TESTS
+    QString serviceInstallDirOverride_;
+    std::function<ServiceInspection(const QString &)> serviceInspector_;
+    std::function<bool(const ElevatedCommand &, bool, const std::function<void(int)> &)> serviceElevatedRunner_;
+#endif
     bool netdiagRunning_ = false;
     bool netdiagCompleted_ = false;
     NetdiagInputs lastNetdiagInputs_;
@@ -486,8 +515,8 @@ private:
     bool importRunning_ = false;
     // 仅供测试注入的非阻塞文件选择器（空时走系统 QFileDialog）
     std::function<QString(bool out)> identityFilePicker_;
-    // 琥珀、红两种警示图标（原因那一行、连接失败头上），跟着主题换色
-    QIcon warnIcon_, errorIcon_;
+    // 琥珀、红、蓝信息三种警示/状态图标，跟着主题换色
+    QIcon warnIcon_, errorIcon_, infoIcon_, alertIcon_;
     // 遮罩打开前焦点在哪，关上时还回去
     QPointer<QWidget> focusBeforeModal_;
     QLabel *localName_ = nullptr;

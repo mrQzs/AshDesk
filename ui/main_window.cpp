@@ -107,6 +107,13 @@ void setStyleFlag(QWidget *widget, const char *name, bool on) {
     widget->style()->polish(widget);
 }
 
+void setStyleProperty(QWidget *widget, const char *name, const QString &value) {
+    if (widget->property(name).toString() == value) return;
+    widget->setProperty(name, value);
+    widget->style()->unpolish(widget);
+    widget->style()->polish(widget);
+}
+
 // 装在 qApp 上，把每次鼠标按下按在了哪个控件上告诉 pressed；不拦事件
 class PressWatcher final : public QObject {
 public:
@@ -541,6 +548,15 @@ QLabel#netdiagVerdict[level=good] { color: @goodText; }
 QLabel#netdiagVerdict[level=warn] { color: @warnText; }
 QLabel#netdiagVerdict[level=info] { color: @accentText; }
 QLabel#netdiagVerdict[level=err] { color: @dangerText; }
+QLabel#serviceChip { background: @hover; color: @muted; border-radius: 9px; padding: 2px 9px; font-size: 12px; font-weight: 500; }
+QLabel#serviceChip[tone=ok] { background: @goodSoft; color: @goodText; }
+QLabel#serviceChip[tone=warn] { background: @warnSoft; color: @warnText; }
+QFrame#serviceNote { border-radius: 10px; border: 1px solid @line; background: @warnNote; }
+QFrame#serviceNote[tone=info], QFrame#serviceInstallInfo { background: @accentSoft; border-radius: 10px; border: 1px solid @infoLine; }
+QFrame#serviceNote[tone=err] { background: @dangerSoft; border-color: @dangerLine; }
+QLabel#serviceNoteText { font-size: 13px; font-weight: 500; color: @warnText; }
+QLabel#serviceNoteText[tone=info], QLabel#serviceInstallInfoText { font-size: 13px; font-weight: 500; color: @accentText; }
+QLabel#serviceNoteText[tone=err] { color: @dangerText; }
 QLabel#fieldLabel { color: @muted; font-size: 13px; }
 QLabel#codeLabel, QLabel#codeHint { color: @muted; font-size: 12px; }
 QLineEdit#passwordEdit { background: @content; border-radius: 10px; padding: 0 44px 0 12px; min-height: 40px; max-height: 40px; }
@@ -1234,21 +1250,67 @@ QWidget *MainWindow::buildAdvancedSettings() {
     updateTotpButton();
 
     serviceLayout_ = settingsGroup(security, "secServiceGroup", tr("系统服务"), &serviceSection_);
-    if (!installDirectory().isEmpty()) {
-        service_ = button({}, "service");
-        settingsRow(serviceLayout_, tr("系统服务"), service_);
-        connect(service_, &QPushButton::clicked, this, [this] {
-            const QString line = serviceCommandLine(serviceName_);
-            if (line.isEmpty()) {
+    {
+        auto *row = new QHBoxLayout;
+        row->setSpacing(16);
+        auto *left = new QVBoxLayout;
+        left->setContentsMargins(0, 4, 0, 4);
+        left->setSpacing(2);
+        auto *head = new QHBoxLayout;
+        head->setContentsMargins(0, 0, 0, 0);
+        head->setSpacing(8);
+        auto *serviceTitle = label(tr("系统服务"));
+        serviceTitle->setWordWrap(false);
+        serviceChip_ = label(tr("未安装"), "serviceChip");
+        serviceChip_->setWordWrap(false);
+        head->addWidget(serviceTitle);
+        head->addWidget(serviceChip_);
+        head->addStretch();
+        auto *serviceSub = label(tr("装成系统服务以后，锁屏、重启后也能连"));
+        serviceSub->setProperty("role", "subtitle");
+        left->addLayout(head);
+        left->addWidget(serviceSub);
+        row->addLayout(left, 1);
+
+        auto *actionsWrap = new QWidget;
+        auto *actions = new QHBoxLayout(actionsWrap);
+        actions->setContentsMargins(0, 0, 0, 0);
+        actions->setSpacing(8);
+        servicePrimaryBtn_ = iconButton(tr("安装…"), "service", "", "shield");
+        servicePrimaryBtn_->setToolTip(tr("需要管理员授权"));
+        serviceUninstallBtn_ = iconButton(tr("卸载…"), "serviceUninstall", "", "shield");
+        serviceUninstallBtn_->setToolTip(tr("需要管理员授权"));
+        actions->addWidget(servicePrimaryBtn_);
+        actions->addWidget(serviceUninstallBtn_);
+        row->addWidget(actionsWrap, 0, Qt::AlignVCenter);
+        serviceLayout_->addLayout(row);
+
+        serviceNote_ = new QFrame;
+        serviceNote_->setObjectName("serviceNote");
+        auto *noteLayout = new QHBoxLayout(serviceNote_);
+        noteLayout->setContentsMargins(12, 8, 12, 8);
+        noteLayout->setSpacing(8);
+        serviceNoteIcon_ = new IconView(16);
+        serviceNoteText_ = label({}, "serviceNoteText");
+        serviceNoteText_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        noteLayout->addWidget(serviceNoteIcon_, 0, Qt::AlignTop);
+        noteLayout->addWidget(serviceNoteText_, 1);
+        serviceNote_->hide();
+        serviceLayout_->addWidget(serviceNote_);
+
+        connect(servicePrimaryBtn_, &QPushButton::clicked, this, [this] {
+            serviceError_.clear();
+            const ServiceInspection info = inspectCurrentService();
+            if (!info.installed || isServiceFromHere(info.commandLine)) {
                 installService();
-            } else if (serviceRunsHere(line)) {
-                uninstallService();
             } else {
-                switchService(line);
+                switchService(info.commandLine);
             }
         });
-    } else {
-        serviceSection_->hide();
+        connect(serviceUninstallBtn_, &QPushButton::clicked, this, [this] {
+            serviceError_.clear();
+            uninstallService();
+        });
     }
 
     passwordGroupLayout_ = settingsGroup(security, "secPasswordsGroup", tr("密码"));
@@ -1438,9 +1500,15 @@ QWidget *MainWindow::buildAdvancedSettings() {
     settingsRow(support, tr("核心目录"), corePath);
     connect(netdiag_, &QPushButton::clicked, this, &MainWindow::runNetdiag);
     connect(pack, &QPushButton::clicked, this, &MainWindow::exportDiagnostics);
+    if (auto *advStack = page->findChild<QStackedWidget *>("advStack")) {
+        connect(advStack, &QStackedWidget::currentChanged, this, [this](int index) {
+            if (index == int(AdvancedSection::Security)) showService();
+        });
+    }
     for (QVBoxLayout *section : sections) {
         section->addStretch();
     }
+    showService();
     return page;
 }
 
@@ -1584,6 +1652,10 @@ void MainWindow::saveOptions() {
     options_.save(settings_);
     if (netdiagCompleted_ && !netdiagRunning_ && currentNetdiagInputs() != lastNetdiagInputs_) {
         netdiagNote_->setText(tr("网络或传输设置已更改，请重新诊断"));
+    }
+    if (!serviceError_.isEmpty()) {
+        serviceError_.clear();
+        showService();
     }
     const bool isFile = options_.authentication == 1;
     keyFile_->setEnabled(isFile);
@@ -1735,8 +1807,12 @@ void MainWindow::applyTheme() {
     revealPassword_->setIcon(lineIcon("eye", muted, text));
     warnIcon_ = lineIcon("warning", warnText);
     errorIcon_ = lineIcon("warning", dangerText);
+    infoIcon_ = lineIcon("info", accentText);
+    alertIcon_ = lineIcon("alert", dangerText);
     passwordNoteIcon_->setIcon(warnIcon_);
     importWarnIcon_->setIcon(warnIcon_);
+    serviceInstallInfoIcon_->setIcon(infoIcon_);
+    serviceNoteIcon_->setIcon(serviceNote_->property("tone").toString() == QLatin1String("err") ? alertIcon_ : infoIcon_);
     failureIcon_->setIcon(failureBadge_->property("tone").toString() == QLatin1String("warn") ? warnIcon_ : errorIcon_);
     for (StepSpinner *mark : findChildren<StepSpinner *>()) {
         mark->setLineColor(strong);
@@ -2608,6 +2684,75 @@ void MainWindow::buildSecuritySheets() {
         connect(cancelImport_, &QPushButton::clicked, this, &MainWindow::closeImportIdentity);
         connect(confirmImport_, &QPushButton::clicked, this, &MainWindow::submitImportIdentity);
     }
+
+    // 7. 装成系统服务确认（DS-07）
+    serviceInstallSheet_ = addSheet(modalOverlay_, "serviceInstallConfirm");
+    allSheets_.append(serviceInstallSheet_);
+    {
+        auto *layout = static_cast<QVBoxLayout *>(serviceInstallSheet_->layout());
+        layout->addWidget(label(tr("装成系统服务？"), "sheetTitle"));
+        serviceInstallBody_ = label(tr("锁屏、登录界面、重启后没人登录时，别人都能连进来。需要管理员授权一次。"), "sheetBody");
+        layout->addWidget(serviceInstallBody_);
+        auto *info = new QFrame;
+        info->setObjectName("serviceInstallInfo");
+        auto *il = new QHBoxLayout(info);
+        il->setContentsMargins(12, 8, 12, 8);
+        il->setSpacing(8);
+        serviceInstallInfoIcon_ = new IconView(16);
+        auto *infoText = label(tr("装好以后，本机的设备代码会换成服务的设备代码。"), "serviceInstallInfoText");
+        il->addWidget(serviceInstallInfoIcon_, 0, Qt::AlignTop);
+        il->addWidget(infoText, 1);
+        layout->addWidget(info);
+        auto *actions = new QHBoxLayout;
+        actions->setSpacing(8);
+        actions->addStretch();
+        cancelServiceInstall_ = button(tr("取消"), "cancelServiceInstall");
+        auto *confirmBtn = iconButton(tr("安装"), "confirmServiceInstall", "primary", "shield");
+        actions->addWidget(cancelServiceInstall_);
+        actions->addWidget(confirmBtn);
+        layout->addLayout(actions);
+        connect(cancelServiceInstall_, &QPushButton::clicked, this, &MainWindow::closeOverlay);
+        connect(confirmBtn, &QPushButton::clicked, this, &MainWindow::performServiceInstall);
+    }
+
+    // 8. 卸载系统服务确认（DS-07）
+    serviceUninstallSheet_ = addSheet(modalOverlay_, "serviceUninstallConfirm");
+    allSheets_.append(serviceUninstallSheet_);
+    {
+        auto *layout = static_cast<QVBoxLayout *>(serviceUninstallSheet_->layout());
+        layout->addWidget(label(tr("卸载系统服务？"), "sheetTitle"));
+        layout->addWidget(label(tr("卸载以后，关掉 AshDesk 或锁屏时，别人就连不进来了。需要管理员授权。"), "sheetBody"));
+        auto *actions = new QHBoxLayout;
+        actions->setSpacing(8);
+        actions->addStretch();
+        cancelServiceUninstall_ = button(tr("取消"), "cancelServiceUninstall");
+        auto *confirmBtn = iconButton(tr("卸载"), "confirmServiceUninstall", "danger", "shield");
+        actions->addWidget(cancelServiceUninstall_);
+        actions->addWidget(confirmBtn);
+        layout->addLayout(actions);
+        connect(cancelServiceUninstall_, &QPushButton::clicked, this, &MainWindow::closeOverlay);
+        connect(confirmBtn, &QPushButton::clicked, this, &MainWindow::performServiceUninstall);
+    }
+
+    // 9. 换成这一份 AshDesk 确认（DS-07）
+    serviceSwitchSheet_ = addSheet(modalOverlay_, "serviceSwitchConfirm");
+    allSheets_.append(serviceSwitchSheet_);
+    {
+        auto *layout = static_cast<QVBoxLayout *>(serviceSwitchSheet_->layout());
+        layout->addWidget(label(tr("换成这一份 AshDesk？"), "sheetTitle"));
+        serviceSwitchBody_ = label({}, "sheetBody");
+        layout->addWidget(serviceSwitchBody_);
+        auto *actions = new QHBoxLayout;
+        actions->setSpacing(8);
+        actions->addStretch();
+        cancelServiceSwitch_ = button(tr("取消"), "cancelServiceSwitch");
+        auto *confirmBtn = iconButton(tr("换成这一份"), "confirmServiceSwitch", "primary", "shield");
+        actions->addWidget(cancelServiceSwitch_);
+        actions->addWidget(confirmBtn);
+        layout->addLayout(actions);
+        connect(cancelServiceSwitch_, &QPushButton::clicked, this, &MainWindow::closeOverlay);
+        connect(confirmBtn, &QPushButton::clicked, this, &MainWindow::performServiceInstall);
+    }
 }
 
 void MainWindow::openFixedPasswordSheet() {
@@ -2969,15 +3114,27 @@ void MainWindow::driverInstalled(const QString &driver, int code) {
 }
 
 void MainWindow::offerService() {
-    if (settings_.value("service/offered", false).toBool() || installDirectory().isEmpty() || serviceInstalled(serviceName_)) {
+    if (settings_.value("service/offered", false).toBool() || effectiveInstallDirectory().isEmpty() || inspectCurrentService().installed) {
+        return;
+    }
+    const QString programData = qEnvironmentVariable("ProgramData");
+    if (!serviceHostArguments(options_, programData.isEmpty() ? QString() : QDir(programData).filePath(QStringLiteral("AshDesk")))) {
+        qDebug("offerService: skipped prompt because serviceHostArguments is unavailable for current security settings");
         return;
     }
     settings_.setValue("service/offered", true);
-    if (confirm(this, tr("系统服务"),
-                tr("装成系统服务？关掉远程桌面以后、锁屏、登录界面、重启后没人登录时都能连进来。要管理员授权一次，本机的设备代码会换成服务的设备代码。"),
-                tr("安装"))) {
-        installService();
+    openServiceInstallSheet();
+}
+
+void MainWindow::openServiceInstallSheet() {
+    QString body = tr("锁屏、登录界面、重启后没人登录时，别人都能连进来。需要管理员授权一次。");
+    if (host_.busy() && !host_.attached() && hostPhase_ == QLatin1String("stream")) {
+        body += QStringLiteral(" ") + tr("安装会先结束当前的远程协助会话。");
     }
+    serviceInstallBody_->setText(body);
+    serviceInstallSheet_->setAccessibleName(tr("装成系统服务？"));
+    showSheet(serviceInstallSheet_);
+    cancelServiceInstall_->setFocus(Qt::OtherFocusReason);
 }
 
 void MainWindow::installService() {
@@ -2985,20 +3142,43 @@ void MainWindow::installService() {
     const std::optional<QStringList> arguments =
         serviceHostArguments(options_, programData.isEmpty() ? QString() : QDir(programData).filePath(QStringLiteral("AshDesk")));
     if (!arguments) {
-        message(tr("系统服务读不到你账户里存的共享密钥和二次验证密钥：改用设备代码连接或密钥文件、关掉二次验证后再装"));
+        serviceError_ = tr("系统服务读不到你账户里存的共享密钥和二次验证密钥，不能安装。改用设备代码连接或密钥文件，关掉二次验证后再装。");
+        showService();
+        return;
+    }
+    openServiceInstallSheet();
+}
+
+void MainWindow::performServiceInstall() {
+    closeOverlay();
+    const QString programData = qEnvironmentVariable("ProgramData");
+    const std::optional<QStringList> arguments =
+        serviceHostArguments(options_, programData.isEmpty() ? QString() : QDir(programData).filePath(QStringLiteral("AshDesk")));
+    if (!arguments) {
+        serviceError_ = tr("系统服务读不到你账户里存的共享密钥和二次验证密钥，不能安装。改用设备代码连接或密钥文件，关掉二次验证后再装。");
+        showService();
         return;
     }
     // 自己起的主机占着端口和号码：先停，hostFinished 里接着装
     if (host_.busy() && !host_.attached()) {
-        if (hostPhase_ == "stream" && !confirm(this, tr("系统服务"), tr("安装会结束当前会话，继续？"))) {
-            return;
-        }
         serviceAfterStop_ = true;
         host_.stop();
         return;
     }
-    serviceBusy_ = runElevated(serviceInstallCommand(installDirectory(), *arguments), this,
-                               [this](int code) { serviceChanged(true, code); });
+    launchServiceInstall();
+}
+
+void MainWindow::launchServiceInstall() {
+    const QString programData = qEnvironmentVariable("ProgramData");
+    const std::optional<QStringList> arguments =
+        serviceHostArguments(options_, programData.isEmpty() ? QString() : QDir(programData).filePath(QStringLiteral("AshDesk")));
+    if (!arguments) {
+        serviceError_ = tr("系统服务读不到你账户里存的共享密钥和二次验证密钥，不能安装。改用设备代码连接或密钥文件，关掉二次验证后再装。");
+        showService();
+        return;
+    }
+    serviceError_.clear();
+    serviceBusy_ = runServiceElevated(serviceInstallCommand(effectiveInstallDirectory(), *arguments), true);
     message(serviceBusy_ ? tr("正在安装系统服务…") : tr("系统服务没有安装"));
     if (!serviceBusy_) {
         goOnline();
@@ -3007,27 +3187,35 @@ void MainWindow::installService() {
 }
 
 void MainWindow::uninstallService() {
-    if (!confirm(this, tr("系统服务"), tr("卸载系统服务？之后关掉远程桌面以后、锁屏时就连不进来了。"), tr("卸载"))) {
-        return;
-    }
-    serviceBusy_ = runElevated(serviceUninstallCommand(installDirectory()), this, [this](int code) { serviceChanged(false, code); });
+    serviceUninstallSheet_->setAccessibleName(tr("卸载系统服务？"));
+    showSheet(serviceUninstallSheet_);
+    cancelServiceUninstall_->setFocus(Qt::OtherFocusReason);
+}
+
+void MainWindow::performServiceUninstall() {
+    closeOverlay();
+    serviceError_.clear();
+    serviceBusy_ = runServiceElevated(serviceUninstallCommand(effectiveInstallDirectory()), false);
     message(serviceBusy_ ? tr("正在卸载系统服务…") : tr("系统服务没有卸载"));
     showService();
 }
 
 void MainWindow::serviceChanged(bool installing, int code) {
     serviceBusy_ = false;
-    showService();
     if (code != 0) {
-        message((installing ? tr("系统服务安装失败（退出码 %1）。在管理员 PowerShell 里运行安装目录的 %2 可以看到原因")
-                            : tr("系统服务卸载失败（退出码 %1）。在管理员 PowerShell 里运行安装目录的 %2 可以看到原因"))
-                    .arg(code)
-                    .arg(installing ? QStringLiteral("install.ps1 -InPlace -Service") : QStringLiteral("bin\\adrd_svc.exe uninstall")));
+        serviceError_ = (installing ? tr("系统服务安装失败（退出码 %1）。在管理员 PowerShell 里运行安装目录的 %2 可以看到原因。")
+                                    : tr("系统服务卸载失败（退出码 %1）。在管理员 PowerShell 里运行安装目录的 %2 可以看到原因。"))
+                            .arg(code)
+                            .arg(installing ? QStringLiteral("install.ps1 -InPlace -Service") : QStringLiteral("bin\\adrd_svc.exe uninstall"));
+        showService();
+        message(serviceError_);
         if (installing) {
             goOnline();
         }
         return;
     }
+    serviceError_.clear();
+    showService();
     message(installing ? tr("已装成系统服务") : tr("系统服务已卸载"));
     // 装好：服务的主机起来以后 serviceTimer_ 接上它。卸掉：服务的主机断开以后本机照常上线
     if (installing) {
@@ -3041,25 +3229,124 @@ void MainWindow::serviceChanged(bool installing, int code) {
 
 // 服务装在别的目录（以前的绿色包）：装的命令同一条，install.ps1 先卸掉旧的再照这一份装
 void MainWindow::switchService(const QString &commandLine) {
-    const QString there = QDir::toNativeSeparators(QFileInfo(QDir::fromNativeSeparators(serviceProgram(commandLine))).path());
-    if (confirm(this, tr("系统服务"), tr("系统服务现在用的是另一份 AshDesk（%1），换成这一份？").arg(there), tr("换成这一份"))) {
-        installService();
+    const QString programData = qEnvironmentVariable("ProgramData");
+    const std::optional<QStringList> arguments =
+        serviceHostArguments(options_, programData.isEmpty() ? QString() : QDir(programData).filePath(QStringLiteral("AshDesk")));
+    if (!arguments) {
+        serviceError_ = tr("系统服务读不到你账户里存的共享密钥和二次验证密钥，不能安装。改用设备代码连接或密钥文件，关掉二次验证后再装。");
+        showService();
+        return;
     }
+    const QString there = QDir::toNativeSeparators(serviceProgram(commandLine));
+    QString body = tr("系统服务现在用的是另一份 AshDesk（%1）。需要管理员授权。").arg(there);
+    if (host_.busy() && !host_.attached() && hostPhase_ == QLatin1String("stream")) {
+        body += QStringLiteral(" ") + tr("安装会先结束当前的远程协助会话。");
+    }
+    serviceSwitchBody_->setText(body);
+    serviceSwitchSheet_->setAccessibleName(tr("换成这一份 AshDesk？"));
+    showSheet(serviceSwitchSheet_);
+    cancelServiceSwitch_->setFocus(Qt::OtherFocusReason);
 }
 
 void MainWindow::showService() {
-    if (service_ == nullptr) {
+    if (serviceSection_ == nullptr || serviceChip_ == nullptr) {
         return;
     }
-    const QString line = serviceCommandLine(serviceName_);
-    const bool here = serviceRunsHere(line);
-    const QString action = line.isEmpty() ? tr("安装") : here ? tr("卸载") : tr("换成这一份");
-    service_->setText(action);
-    // 按钮的名字是行标题，读屏和 UI 自动化读不到上面的字：把动作也写进去
-    service_->setAccessibleName(tr("系统服务：%1").arg(action));
-    service_->setToolTip(line.isEmpty() || here ? QString()
-                                                : tr("系统服务现在用的是 %1").arg(QDir::toNativeSeparators(serviceProgram(line))));
-    service_->setEnabled(!serviceBusy_);
+    const QString directory = effectiveInstallDirectory();
+    if (directory.isEmpty()) {
+        serviceSection_->hide();
+        return;
+    }
+    serviceSection_->show();
+    const ServiceInspection info = inspectCurrentService();
+    const bool here = info.installed && isServiceFromHere(info.commandLine);
+    QString chipText;
+    QString chipTone;
+    bool showPrimary = true;
+    bool showUninstall = false;
+    QString primaryText = tr("安装…");
+    QString defaultNote;
+
+    if (!info.installed) {
+        chipText = tr("未安装");
+    } else if (here) {
+        showUninstall = true;
+        if (info.running) {
+            chipText = tr("运行中");
+            chipTone = QStringLiteral("ok");
+            showPrimary = false;
+        } else {
+            chipText = tr("已停止");
+            chipTone = QStringLiteral("warn");
+            defaultNote = tr("系统服务已安装但未在运行。");
+        }
+    } else {
+        chipText = tr("用的是另一份 AshDesk");
+        chipTone = QStringLiteral("warn");
+        primaryText = tr("换成这一份…");
+        showUninstall = true;
+        defaultNote = tr("系统服务现在用的是 %1").arg(QDir::toNativeSeparators(serviceProgram(info.commandLine)));
+    }
+
+    serviceChip_->setText(chipText);
+    setStyleProperty(serviceChip_, "tone", chipTone);
+    servicePrimaryBtn_->setText(primaryText);
+    servicePrimaryBtn_->setAccessibleName(tr("系统服务：%1").arg(primaryText));
+    servicePrimaryBtn_->setVisible(showPrimary);
+    servicePrimaryBtn_->setEnabled(!serviceBusy_);
+    serviceUninstallBtn_->setAccessibleName(tr("系统服务：%1").arg(tr("卸载…")));
+    serviceUninstallBtn_->setVisible(showUninstall);
+    serviceUninstallBtn_->setEnabled(!serviceBusy_);
+
+    const bool hasError = !serviceError_.isEmpty();
+    const QString noteText = hasError ? serviceError_ : defaultNote;
+    if (noteText.isEmpty()) {
+        serviceNote_->hide();
+        serviceNoteText_->clear();
+    } else {
+        const QString noteTone = hasError ? QStringLiteral("err") : QStringLiteral("info");
+        setStyleProperty(serviceNote_, "tone", noteTone);
+        setStyleProperty(serviceNoteText_, "tone", noteTone);
+        serviceNoteIcon_->setIcon(hasError ? alertIcon_ : infoIcon_);
+        serviceNoteText_->setText(noteText);
+        serviceNote_->show();
+    }
+}
+
+QString MainWindow::effectiveInstallDirectory() const {
+#ifdef ASHDESK_BUILD_TESTS
+    if (!serviceInstallDirOverride_.isEmpty()) return serviceInstallDirOverride_;
+#endif
+    return installDirectory();
+}
+
+ServiceInspection MainWindow::inspectCurrentService() const {
+#ifdef ASHDESK_BUILD_TESTS
+    if (serviceInspector_) return serviceInspector_(serviceName_);
+#endif
+    return inspectService(serviceName_);
+}
+
+bool MainWindow::isServiceFromHere(const QString &commandLine) const {
+#ifdef ASHDESK_BUILD_TESTS
+    if (!serviceInstallDirOverride_.isEmpty()) {
+        const QString program = serviceProgram(commandLine);
+        if (program.isEmpty()) return false;
+        const QString here = QDir::cleanPath(QDir(serviceInstallDirOverride_).filePath(QStringLiteral("bin")));
+        const QString there = QFileInfo(QDir::fromNativeSeparators(program)).path();
+        return QDir::cleanPath(there).compare(here, Qt::CaseInsensitive) == 0;
+    }
+#endif
+    return serviceRunsHere(commandLine);
+}
+
+bool MainWindow::runServiceElevated(const ElevatedCommand &command, bool installing) {
+#ifdef ASHDESK_BUILD_TESTS
+    if (serviceElevatedRunner_) {
+        return serviceElevatedRunner_(command, installing, [this, installing](int code) { serviceChanged(installing, code); });
+    }
+#endif
+    return runElevated(command, this, [this, installing](int code) { serviceChanged(installing, code); });
 }
 
 // "pair code=… ttl=… temp=…" 把码亮出来并开始倒计时；"pair done" / "pair closed" 没有 code，收起
@@ -3295,7 +3582,7 @@ void MainWindow::hostFinished() {
         return;
     }
     if (std::exchange(serviceAfterStop_, false) && !closing_) {
-        installService();
+        launchServiceInstall();
         return;
     }
     if (std::exchange(onlineAfterService_, false) && !closing_) {

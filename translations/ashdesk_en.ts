@@ -1223,8 +1223,8 @@
         <translation>Driver installed; it takes effect the next time the host starts</translation>
     </message>
     <message>
-        <source>安装会结束当前会话，继续？</source>
-        <translation>Installing ends the current session. Continue?</translation>
+        <source>安装会先结束当前的远程协助会话。</source>
+        <translation>Installing ends the current remote support session.</translation>
     </message>
     <message>
         <source>正在安装系统服务…</source>
@@ -1235,8 +1235,12 @@
         <translation>System service not installed</translation>
     </message>
     <message>
-        <source>卸载系统服务？之后关掉远程桌面以后、锁屏时就连不进来了。</source>
-        <translation>Uninstall the system service? This computer can then no longer be reached after Remote Desktop is closed or on the lock screen.</translation>
+        <source>卸载系统服务？</source>
+        <translation>Uninstall the system service?</translation>
+    </message>
+    <message>
+        <source>卸载以后，关掉 AshDesk 或锁屏时，别人就连不进来了。需要管理员授权。</source>
+        <translation>After uninstalling, others can&apos;t connect when AshDesk is closed or the screen is locked. Requires administrator approval.</translation>
     </message>
     <message>
         <source>卸载</source>
@@ -1251,12 +1255,12 @@
         <translation>System service not uninstalled</translation>
     </message>
     <message>
-        <source>系统服务安装失败（退出码 %1）。在管理员 PowerShell 里运行安装目录的 %2 可以看到原因</source>
-        <translation>System service installation failed (exit code %1). Run %2 from the install folder in an administrator PowerShell to see why</translation>
+        <source>系统服务安装失败（退出码 %1）。在管理员 PowerShell 里运行安装目录的 %2 可以看到原因。</source>
+        <translation>System service installation failed (exit code %1). Run %2 from the install folder in an administrator PowerShell to see why.</translation>
     </message>
     <message>
-        <source>系统服务卸载失败（退出码 %1）。在管理员 PowerShell 里运行安装目录的 %2 可以看到原因</source>
-        <translation>System service removal failed (exit code %1). Run %2 from the install folder in an administrator PowerShell to see why</translation>
+        <source>系统服务卸载失败（退出码 %1）。在管理员 PowerShell 里运行安装目录的 %2 可以看到原因。</source>
+        <translation>System service removal failed (exit code %1). Run %2 from the install folder in an administrator PowerShell to see why.</translation>
     </message>
     <message>
         <source>已装成系统服务</source>
@@ -1267,8 +1271,12 @@
         <translation>System service uninstalled</translation>
     </message>
     <message>
-        <source>系统服务现在用的是另一份 AshDesk（%1），换成这一份？</source>
-        <translation>The system service runs another copy of AshDesk (%1). Switch it to this copy?</translation>
+        <source>换成这一份 AshDesk？</source>
+        <translation>Switch to this copy of AshDesk?</translation>
+    </message>
+    <message>
+        <source>系统服务现在用的是另一份 AshDesk（%1）。需要管理员授权。</source>
+        <translation>The system service uses another copy of AshDesk (%1). Requires administrator approval.</translation>
     </message>
     <message>
         <source>换成这一份</source>
@@ -1280,7 +1288,47 @@
     </message>
     <message>
         <source>系统服务现在用的是 %1</source>
-        <translation>The system service runs %1</translation>
+        <translation>The system service currently uses %1</translation>
+    </message>
+    <message>
+        <source>未安装</source>
+        <translation>Not installed</translation>
+    </message>
+    <message>
+        <source>运行中</source>
+        <translation>Running</translation>
+    </message>
+    <message>
+        <source>已停止</source>
+        <translation>Stopped</translation>
+    </message>
+    <message>
+        <source>用的是另一份 AshDesk</source>
+        <translation>Uses another copy of AshDesk</translation>
+    </message>
+    <message>
+        <source>装成系统服务以后，锁屏、重启后也能连</source>
+        <translation>As a system service, AshDesk stays reachable when locked or after a restart</translation>
+    </message>
+    <message>
+        <source>安装…</source>
+        <translation>Install…</translation>
+    </message>
+    <message>
+        <source>卸载…</source>
+        <translation>Uninstall…</translation>
+    </message>
+    <message>
+        <source>换成这一份…</source>
+        <translation>Use this copy…</translation>
+    </message>
+    <message>
+        <source>需要管理员授权</source>
+        <translation>Requires administrator approval</translation>
+    </message>
+    <message>
+        <source>系统服务已安装但未在运行。</source>
+        <translation>The system service is installed but not running.</translation>
     </message>
     <message>
         <source>已配对：%1</source>
@@ -1375,12 +1423,20 @@
         <translation>AshDesk identity (*.ashid)</translation>
     </message>
     <message>
-        <source>装成系统服务？关掉远程桌面以后、锁屏、登录界面、重启后没人登录时都能连进来。要管理员授权一次，本机的设备代码会换成服务的设备代码。</source>
-        <translation>Install as a system service? Then this computer can be reached after Remote Desktop is closed, on the lock screen, on the sign-in screen and after a restart with nobody signed in. Needs administrator approval once; this computer&apos;s device code changes to the service&apos;s.</translation>
+        <source>装成系统服务？</source>
+        <translation>Install as a system service?</translation>
     </message>
     <message>
-        <source>系统服务读不到你账户里存的共享密钥和二次验证密钥：改用设备代码连接或密钥文件、关掉二次验证后再装</source>
-        <translation>The service cannot read the shared key and the two-step verification key stored in your account: switch to device-code connection or a key file and turn off two-step verification, then install</translation>
+        <source>锁屏、登录界面、重启后没人登录时，别人都能连进来。需要管理员授权一次。</source>
+        <translation>Others can connect at the lock screen, the sign-in screen, and after a restart with no one signed in. Requires administrator approval once.</translation>
+    </message>
+    <message>
+        <source>装好以后，本机的设备代码会换成服务的设备代码。</source>
+        <translation>After installing, this computer&apos;s device code changes to the service&apos;s device code.</translation>
+    </message>
+    <message>
+        <source>系统服务读不到你账户里存的共享密钥和二次验证密钥，不能安装。改用设备代码连接或密钥文件，关掉二次验证后再装。</source>
+        <translation>The system service can&apos;t read the shared key and two-step key stored in your account, so it can&apos;t be installed. Switch to device-code connections or a key file and turn off two-step verification first.</translation>
     </message>
     <message>
         <source>信任 %1？以后它按设备代码连接本机不用输密码，可以在设备列表里撤销。</source>
