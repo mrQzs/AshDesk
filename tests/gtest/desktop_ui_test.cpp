@@ -17,6 +17,7 @@
 #include <QComboBox>
 #include <QFileDialog>
 #include <QDateTime>
+#include <QGridLayout>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -1936,20 +1937,32 @@ TEST(DesktopLanguage, EnglishCoversLiveStatusTrayPairedDevicesDiagnosticsAndDial
         collect();
     }
 
-    // 已配对设备：列表、改权限、吊销确认、空列表；窄窗口里权限勾选折行，不撑出水平滚动
+    // 已配对设备：列表、改权限、吊销确认、空列表；窄窗口里隐藏行内 .pset 摘要按钮并显示「⋯」菜单，不撑出水平滚动
     control<QPushButton>(window, "nav1")->click();
     auto *paired = control<QWidget>(window, "paired");
     const auto scrollsSideways = [&] {
         auto *scroll = qobject_cast<QScrollArea *>(control<QStackedWidget>(window, "pages")->currentWidget());
         return !scroll || scroll->horizontalScrollBar()->maximum() > 0;
     };
-    ASSERT_TRUE(waitUntil([&] { return window.findChild<QCheckBox *>("perm-00112233-audio") != nullptr; }));
+    ASSERT_TRUE(waitUntil([&] { return window.findChild<QPushButton *>("permBtn-00112233") != nullptr; }));
     window.resize(640, 480);
     QTest::qWait(30);
     EXPECT_FALSE(scrollsSideways());
+    EXPECT_TRUE(window.findChild<QPushButton *>("permBtn-00112233")->isHidden());
+    auto *enMore = window.findChild<QPushButton *>("more-00112233");
+    ASSERT_NE(enMore, nullptr);
+    EXPECT_TRUE(enMore->isVisible());
     collect();
     snapshot(window, "en-paired-small");
-    window.findChild<QCheckBox *>("perm-00112233-audio")->click();
+    enMore->click();
+    auto *enPermAct = window.findChild<QAction *>("permAction-00112233");
+    ASSERT_NE(enPermAct, nullptr);
+    EXPECT_EQ(enPermAct->text(), QStringLiteral("Permissions…"));
+    enPermAct->trigger();
+    auto *enPermDlg = window.findChild<QWidget *>("devicePermDialog");
+    ASSERT_TRUE(enPermDlg && enPermDlg->isVisible());
+    enPermDlg->findChild<QCheckBox *>("permCheck-audio")->click();
+    enPermDlg->findChild<QPushButton *>("savePerm")->click();
     ASSERT_TRUE(waitUntil([&] { return paired->isEnabled(); }));
     collect();
     cores.write("devices.txt", {});
@@ -3680,7 +3693,7 @@ TEST(DesktopStatus, SessionAndHostPagesShowWhatTheCoreReports) {
     EXPECT_EQ(window.findChild<QLabel *>("hostStats"), nullptr);
     host->consume("@ui stats fps=60 mbps=35.29 rtt_ms=0.2 loss=0.0 path=direct enc=4 cap=3 perms=view curtain=0 blocked=0\n");
     EXPECT_FALSE(screenTexts(window).join('\n').contains("35.29"));
-    EXPECT_EQ(hostDetail->text(), QStringLiteral("只看画面"));
+    EXPECT_EQ(hostDetail->text(), QStringLiteral("仅看画面"));
     EXPECT_TRUE(hostOutput.text().isEmpty());
     host->consume("@ui phase=listening\n");
     EXPECT_EQ(hostStatus->text(), QStringLiteral("等待连接"));
@@ -3867,8 +3880,12 @@ TEST(DesktopService, HostRunByTheServiceIsShownAndDrivenThroughItsPipe) {
     control<QPushButton>(window, "nav1")->click();
     EXPECT_TRUE(received("devices"));
     pipe->write("@ui device id=00112233445566778899aabbccddeeff name=Laptop perms=control,files paired=1762000000 temp=0\n@ui devices n=1\n");
-    ASSERT_TRUE(waitUntil([&] { return window.findChild<QCheckBox *>("perm-00112233-files") != nullptr; }));
-    window.findChild<QCheckBox *>("perm-00112233-files")->click();
+    ASSERT_TRUE(waitUntil([&] { return window.findChild<QPushButton *>("permBtn-00112233") != nullptr; }));
+    window.findChild<QPushButton *>("permBtn-00112233")->click();
+    auto *svcPermDlg = window.findChild<QWidget *>("devicePermDialog");
+    ASSERT_TRUE(svcPermDlg && svcPermDlg->isVisible());
+    svcPermDlg->findChild<QCheckBox *>("permCheck-files")->click();
+    svcPermDlg->findChild<QPushButton *>("savePerm")->click();
     EXPECT_TRUE(received("device-perm 00112233445566778899aabbccddeeff control"));
     pipe->write("@ui device-perm ok=1\n");
     EXPECT_TRUE(received("devices"));
@@ -5975,54 +5992,75 @@ TEST(DesktopPaired, DevicesPageListsPairedDevicesAndChangesGoThroughTheHostCore)
     ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
     window.show();
     EXPECT_FALSE(control<QWidget>(window, "pairedSection")->isHidden());
-    const auto box = [&](const char *name) { return window.findChild<QCheckBox *>(name); };
+    const auto permBtn = [&](const char *prefix) { return window.findChild<QPushButton *>(QStringLiteral("permBtn-%1").arg(prefix)); };
+    const auto moreBtn = [&](const char *prefix) { return window.findChild<QPushButton *>(QStringLiteral("more-%1").arg(prefix)); };
+    auto *permDlg = control<QWidget>(window, "devicePermDialog");
+    const auto box = [&](const char *name) { return permDlg->findChild<QCheckBox *>(name); };
     const auto checked = [&](const char *name) { return box(name) && box(name)->isChecked(); };
     const auto messageIs = [&](const QString &text) { return control<QLabel>(window, "message")->text() == text; };
     control<QPushButton>(window, "nav1")->click();
-    ASSERT_TRUE(waitUntil([&] { return box("perm-00112233-control") != nullptr; }));
+    ASSERT_TRUE(waitUntil([&] { return permBtn("00112233") != nullptr; }));
     QStringList names;
     for (const QLabel *name : window.findChildren<QLabel *>("pairedName")) names << name->text();
     EXPECT_EQ(names, QStringList({QStringLiteral("书房 笔记本"), "Phone"}));
-    for (const char *granted : {"perm-00112233-control", "perm-00112233-files", "perm-00112233-clipboard"})
-        EXPECT_TRUE(checked(granted)) << granted;
-    for (const char *denied : {"perm-00112233-audio", "perm-00112233-mic", "perm-00112233-curtain", "perm-00112233-forward"})
-        EXPECT_FALSE(checked(denied)) << denied;
-    EXPECT_EQ(window.findChildren<QCheckBox *>(QRegularExpression("^perm-ffeeddcc-")).size(), 8);
+    EXPECT_EQ(permBtn("00112233")->text(), QStringLiteral("控制 · 传文件 · 剪贴板"));
+    EXPECT_TRUE(permBtn("00112233")->accessibleName().contains(QStringLiteral("书房 笔记本")));
+    EXPECT_EQ(permBtn("ffeeddcc")->text(), QStringLiteral("控制 · 传文件 · 剪贴板 +4"));
     EXPECT_FALSE(control<QPushButton>(window, "revoke-ffeeddcc")->accessibleName().isEmpty());
-    EXPECT_TRUE(box("perm-00112233-files")->accessibleName().contains(QStringLiteral("书房 笔记本")));
+
+    permBtn("00112233")->click();
+    ASSERT_TRUE(permDlg->isVisible());
+    for (const char *granted : {"permCheck-control", "permCheck-files", "permCheck-clipboard"})
+        EXPECT_TRUE(checked(granted)) << granted;
+    for (const char *denied : {"permCheck-audio", "permCheck-mic", "permCheck-curtain", "permCheck-forward"})
+        EXPECT_FALSE(checked(denied)) << denied;
+    EXPECT_EQ(permDlg->findChildren<QCheckBox *>(QRegularExpression("^permCheck-")).size(), 8);
+    EXPECT_TRUE(permDlg->findChild<QPushButton *>("presetCustom")->isChecked());
+    permDlg->findChild<QPushButton *>("cancelPerm")->click();
+    EXPECT_TRUE(permDlg->isHidden());
+
     snapshot(window, "paired");
     window.resize(640, 480);
     QTest::qWait(30);
     auto *scroll = qobject_cast<QScrollArea *>(control<QStackedWidget>(window, "pages")->currentWidget());
     ASSERT_NE(scroll, nullptr);
     EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0);
+    EXPECT_TRUE(permBtn("00112233")->isHidden());
+    ASSERT_NE(moreBtn("00112233"), nullptr);
+    EXPECT_TRUE(moreBtn("00112233")->isVisible());
     snapshot(window, "paired-small");
+    window.resize(1120, 740);
+    QTest::qWait(30);
+    EXPECT_TRUE(permBtn("00112233")->isVisible());
+    EXPECT_TRUE(moreBtn("00112233")->isHidden());
 
     // 假核心不改设备表：每次点之前先把“改完以后核心会列出的内容”写好，界面重新取到的就是它。
     // 这一栏从点下去到按新列表重画完之前不可点，等它恢复可点就是重画完了
     auto *panel = control<QWidget>(window, "paired");
-    const auto change = [&](const char *name) {
-        box(name)->click();
+    const auto change = [&](const char *prefix, const char *checkName) {
+        permBtn(prefix)->click();
+        EXPECT_TRUE(permDlg->isVisible());
+        box(checkName)->click();
+        permDlg->findChild<QPushButton *>("savePerm")->click();
         EXPECT_FALSE(panel->isEnabled());
         return waitUntil([&] { return panel->isEnabled(); });
     };
     list("control,clipboard", "control,files,clipboard,audio,mic,curtain,restart");
-    ASSERT_TRUE(change("perm-00112233-files"));
+    ASSERT_TRUE(change("00112233", "permCheck-files"));
     EXPECT_TRUE(messageIs(QStringLiteral("设备权限已更新，下次连接生效")));
-    EXPECT_FALSE(checked("perm-00112233-files"));
-    EXPECT_TRUE(checked("perm-00112233-clipboard"));
+    EXPECT_EQ(permBtn("00112233")->text(), QStringLiteral("控制 · 剪贴板"));
     EXPECT_TRUE(cores.calls().contains("--device-perm 00112233445566778899aabbccddeeff control,clipboard"));
     // 核心列设备时八项全有也是逐项列出来，不写 all
     const QByteArray everything = "control,files,clipboard,audio,mic,curtain,forward,restart";
     list("control,clipboard", everything);
-    ASSERT_TRUE(change("perm-ffeeddcc-forward"));
-    EXPECT_TRUE(checked("perm-ffeeddcc-forward"));
+    ASSERT_TRUE(change("ffeeddcc", "permCheck-forward"));
+    EXPECT_EQ(permBtn("ffeeddcc")->text(), QStringLiteral("完全访问"));
     EXPECT_TRUE(cores.calls().contains("--device-perm ffeeddccbbaa99887766554433221100 all"));
     list("clipboard", everything);
-    ASSERT_TRUE(change("perm-00112233-control"));
+    ASSERT_TRUE(change("00112233", "permCheck-control"));
     list("view", everything);
-    ASSERT_TRUE(change("perm-00112233-clipboard"));
-    EXPECT_FALSE(checked("perm-00112233-clipboard"));
+    ASSERT_TRUE(change("00112233", "permCheck-clipboard"));
+    EXPECT_EQ(permBtn("00112233")->text(), QStringLiteral("仅看画面"));
     EXPECT_TRUE(cores.calls().contains("--device-perm 00112233445566778899aabbccddeeff view"));
 
     list("view", {});
@@ -6034,13 +6072,13 @@ TEST(DesktopPaired, DevicesPageListsPairedDevicesAndChangesGoThroughTheHostCore)
     control<QPushButton>(window, "revoke-ffeeddcc")->click();
     ASSERT_TRUE(waitUntil([&] { return panel->isEnabled(); }));
     EXPECT_TRUE(messageIs(QStringLiteral("已吊销 Phone")));
-    EXPECT_EQ(box("perm-ffeeddcc-control"), nullptr);
-    EXPECT_NE(box("perm-00112233-control"), nullptr);
+    EXPECT_EQ(permBtn("ffeeddcc"), nullptr);
+    EXPECT_NE(permBtn("00112233"), nullptr);
     EXPECT_TRUE(cores.calls().contains("--revoke ffeeddccbbaa99887766554433221100"));
 
     cores.write("devices.txt", {});
     control<QPushButton>(window, "nav1")->click();
-    ASSERT_TRUE(waitUntil([&] { return !box("perm-00112233-control"); }));
+    ASSERT_TRUE(waitUntil([&] { return !permBtn("00112233"); }));
     QStringList empty;
     for (const QLabel *label : control<QWidget>(window, "pairedSection")->findChildren<QLabel *>()) empty << label->text();
     EXPECT_TRUE(empty.contains(QStringLiteral("尚无已配对设备")));
@@ -6066,11 +6104,14 @@ TEST(DesktopPaired, RunningHostOwnsTheDeviceTableAndAnswersThroughTheControlPipe
     const CoreOutput hostOutput(host);
     auto *message = control<QLabel>(window, "message");
     auto *panel = control<QWidget>(window, "paired");
-    const auto box = [&](const char *name) { return window.findChild<QCheckBox *>(name); };
-    const auto checked = [&](const char *name) { return box(name) != nullptr && box(name)->isChecked(); };
+    const auto permBtn = [&](const char *prefix) { return window.findChild<QPushButton *>(QStringLiteral("permBtn-%1").arg(prefix)); };
+    auto *permDlg = control<QWidget>(window, "devicePermDialog");
     const auto sent = [&](const char *command) { return commandsSeen(hostOutput.text()).contains(QLatin1String(command)); };
-    const auto change = [&](const char *name) {
-        box(name)->click();
+    const auto change = [&](const char *prefix, const char *checkName) {
+        permBtn(prefix)->click();
+        EXPECT_TRUE(permDlg->isVisible());
+        permDlg->findChild<QCheckBox *>(checkName)->click();
+        permDlg->findChild<QPushButton *>("savePerm")->click();
         EXPECT_FALSE(panel->isEnabled());
         return waitUntil([&] { return panel->isEnabled(); });
     };
@@ -6088,27 +6129,26 @@ TEST(DesktopPaired, RunningHostOwnsTheDeviceTableAndAnswersThroughTheControlPipe
 
     // 打开设备页：问在跑的主机，一台一行，收到 devices n=… 才画
     control<QPushButton>(window, "nav1")->click();
-    ASSERT_TRUE(waitUntil([&] { return box("perm-00112233-control") != nullptr; }));
+    ASSERT_TRUE(waitUntil([&] { return permBtn("00112233") != nullptr; }));
     EXPECT_TRUE(sent("devices"));
     QStringList names;
     for (const QLabel *name : window.findChildren<QLabel *>("pairedName")) {
         names << name->text();
     }
     EXPECT_EQ(names, QStringList({QStringLiteral("书房 笔记本"), "Phone"}));
-    EXPECT_TRUE(checked("perm-00112233-files"));
-    EXPECT_FALSE(checked("perm-00112233-audio"));
+    EXPECT_EQ(permBtn("00112233")->text(), QStringLiteral("控制 · 传文件 · 剪贴板"));
 
     // 改权限：发 device-perm，主机答了再按它的设备表重画
     list("control,clipboard", true);
-    ASSERT_TRUE(change("perm-00112233-files"));
+    ASSERT_TRUE(change("00112233", "permCheck-files"));
     EXPECT_EQ(message->text(), QStringLiteral("设备权限已更新，下次连接生效"));
-    EXPECT_FALSE(checked("perm-00112233-files"));
+    EXPECT_EQ(permBtn("00112233")->text(), QStringLiteral("控制 · 剪贴板"));
     EXPECT_TRUE(sent("device-perm 00112233445566778899aabbccddeeff control,clipboard"));
     // 主机说没改成：照说，再按主机手里的实际内容画回去
     cores.write("device-perm.txt", "@ui device-perm ok=0\n");
-    ASSERT_TRUE(change("perm-00112233-clipboard"));
+    ASSERT_TRUE(change("00112233", "permCheck-clipboard"));
     EXPECT_EQ(message->text(), QStringLiteral("设备权限修改失败"));
-    EXPECT_TRUE(checked("perm-00112233-clipboard"));
+    EXPECT_EQ(permBtn("00112233")->text(), QStringLiteral("控制 · 剪贴板"));
     EXPECT_TRUE(sent("device-perm 00112233445566778899aabbccddeeff control"));
     cores.remove("device-perm.txt");
 
@@ -6116,8 +6156,8 @@ TEST(DesktopPaired, RunningHostOwnsTheDeviceTableAndAnswersThroughTheControlPipe
     list("control,clipboard", false);
     ASSERT_TRUE(revoke("revoke-ffeeddcc", QStringLiteral("已吊销 Phone")));
     EXPECT_TRUE(sent("revoke ffeeddccbbaa99887766554433221100"));
-    EXPECT_EQ(box("perm-ffeeddcc-control"), nullptr);
-    EXPECT_NE(box("perm-00112233-control"), nullptr);
+    EXPECT_EQ(permBtn("ffeeddcc"), nullptr);
+    EXPECT_NE(permBtn("00112233"), nullptr);
     // 吊销了、可是设备表存不下来；设备表里已经没有这台：各说一句
     cores.write("revoked.txt", "@ui revoked ok=0 id=00112233 error=store\n");
     ASSERT_TRUE(revoke("revoke-00112233", QStringLiteral("已吊销，但设备表没能保存，主机重启后这台设备会回来")));
@@ -6132,10 +6172,93 @@ TEST(DesktopPaired, RunningHostOwnsTheDeviceTableAndAnswersThroughTheControlPipe
     ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
     list("control", false);
     control<QPushButton>(window, "nav1")->click();
-    ASSERT_TRUE(waitUntil([&] { return !checked("perm-00112233-clipboard"); }));
+    ASSERT_TRUE(waitUntil([&] { return permBtn("00112233")->text() == QStringLiteral("控制"); }));
     EXPECT_TRUE(cores.calls().contains("--devices --ui-control"));
     ASSERT_TRUE(revoke("revoke-00112233", QStringLiteral("已吊销 书房 笔记本")));
     EXPECT_TRUE(cores.calls().contains("--revoke 00112233445566778899aabbccddeeff"));
+    window.close();
+}
+
+TEST(DesktopPaired, DevicePermissionsDialogPresetsAndNarrowLayout) {
+    const FakeCores cores;
+    const QByteArray laptop =
+        QStringLiteral("@ui device id=00112233445566778899aabbccddeeff name=Office\\sLaptop perms=%1 paired=1762000000 temp=0\n")
+            .toUtf8();
+    const auto list = [&](const QByteArray &perms) { cores.write("devices.txt", QByteArray(laptop).replace("%1", perms)); };
+    list("control,files,clipboard");
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    const CoreOutput hostOutput(host);
+    auto *message = control<QLabel>(window, "message");
+    auto *panel = control<QWidget>(window, "paired");
+    auto *permDlg = control<QWidget>(window, "devicePermDialog");
+    const auto permBtn = [&] { return window.findChild<QPushButton *>("permBtn-00112233"); };
+    const auto moreBtn = [&] { return window.findChild<QPushButton *>("more-00112233"); };
+    const auto scrollsSideways = [&] {
+        auto *scroll = qobject_cast<QScrollArea *>(control<QStackedWidget>(window, "pages")->currentWidget());
+        return !scroll || scroll->horizontalScrollBar()->maximum() > 0;
+    };
+
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+    control<QPushButton>(window, "nav1")->click();
+    ASSERT_TRUE(waitUntil([&] { return permBtn() != nullptr; }));
+
+    // 弹窗打开按设备掩码复位预设，点「取消」不发 device-perm
+    permBtn()->click();
+    ASSERT_TRUE(permDlg->isVisible());
+    EXPECT_TRUE(permDlg->findChild<QPushButton *>("presetCustom")->isChecked());
+    permDlg->findChild<QPushButton *>("presetView")->click();
+    EXPECT_FALSE(permDlg->findChild<QCheckBox *>("permCheck-control")->isChecked());
+    permDlg->findChild<QPushButton *>("presetCustom")->click();
+    EXPECT_TRUE(permDlg->findChild<QCheckBox *>("permCheck-files")->isChecked());
+    permDlg->findChild<QPushButton *>("cancelPerm")->click();
+    EXPECT_TRUE(permDlg->isHidden());
+    EXPECT_FALSE(commandsSeen(hostOutput.text()).contains(QStringLiteral("device-perm 00112233445566778899aabbccddeeff view")));
+
+    // 再次打开确认已复位为原权限；切「仅看画面」并保存发送 view
+    permBtn()->click();
+    ASSERT_TRUE(permDlg->isVisible());
+    EXPECT_TRUE(permDlg->findChild<QCheckBox *>("permCheck-files")->isChecked());
+    permDlg->findChild<QPushButton *>("presetView")->click();
+    list("view");
+    permDlg->findChild<QPushButton *>("savePerm")->click();
+    EXPECT_FALSE(panel->isEnabled());
+    ASSERT_TRUE(waitUntil([&] { return panel->isEnabled(); }));
+    EXPECT_TRUE(commandsSeen(hostOutput.text()).contains(QStringLiteral("device-perm 00112233445566778899aabbccddeeff view")));
+    EXPECT_EQ(message->text(), QStringLiteral("设备权限已更新，下次连接生效"));
+    EXPECT_EQ(permBtn()->text(), QStringLiteral("仅看画面"));
+
+    // 窄断点（640 / 700 / 760 < 800）隐藏 .pset 摘要按钮并显示「⋯」菜单，不出现水平滚动条；从菜单点「权限…」保存完全访问
+    for (int width : {640, 700, 760}) {
+        window.resize(width, 480);
+        QTest::qWait(30);
+        EXPECT_FALSE(scrollsSideways()) << width;
+        EXPECT_TRUE(permBtn()->isHidden()) << width;
+        EXPECT_TRUE(moreBtn()->isVisible()) << width;
+    }
+    moreBtn()->click();
+    auto *permAction = window.findChild<QAction *>("permAction-00112233");
+    ASSERT_NE(permAction, nullptr);
+    permAction->trigger();
+    ASSERT_TRUE(permDlg->isVisible());
+    permDlg->findChild<QPushButton *>("presetFull")->click();
+    list("control,files,clipboard,audio,mic,curtain,forward,restart");
+    permDlg->findChild<QPushButton *>("savePerm")->click();
+    ASSERT_TRUE(waitUntil([&] { return panel->isEnabled(); }));
+    EXPECT_TRUE(commandsSeen(hostOutput.text()).contains(QStringLiteral("device-perm 00112233445566778899aabbccddeeff all")));
+
+    // 达到断点宽度（800）恢复行内 .pset 摘要按钮，依然无水平滚动条
+    window.resize(800, 520);
+    QTest::qWait(30);
+    EXPECT_FALSE(scrollsSideways());
+    EXPECT_TRUE(permBtn()->isVisible());
+    EXPECT_TRUE(moreBtn()->isHidden());
+    EXPECT_EQ(permBtn()->text(), QStringLiteral("完全访问"));
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
     window.close();
 }
 
@@ -8653,6 +8776,151 @@ TEST(DesktopTrustedDevices, EnglishCoversTrustedDeviceStatesAndDialogs) {
     expectNoChinese(screenTexts(window));
     control<QPushButton>(window, "cancelTrustedFull")->click();
     window.close();
+}
+
+TEST(DesktopPermPreset, ParsesFormatsAndSummarizesAllPermissionCounts) {
+    EXPECT_EQ(ashdesk::kPermViewOnly, 0x00u);
+    EXPECT_EQ(ashdesk::kPermDefaultNewDevice, 0x0Du);
+    EXPECT_EQ(ashdesk::kPermAll, 0xFFu);
+
+    EXPECT_EQ(ashdesk::parsePermMask("all"), ashdesk::kPermAll);
+    EXPECT_EQ(ashdesk::parsePermMask("view"), ashdesk::kPermViewOnly);
+    EXPECT_EQ(ashdesk::parsePermMask(""), ashdesk::kPermViewOnly);
+    EXPECT_EQ(ashdesk::parsePermMask("control"), 0x01u);
+    EXPECT_EQ(ashdesk::parsePermMask("control,files"), 0x03u);
+    EXPECT_EQ(ashdesk::parsePermMask("control,clipboard,audio"), ashdesk::kPermDefaultNewDevice);
+    EXPECT_EQ(ashdesk::parsePermMask(" control , unknown , restart "), 0x81u);
+    EXPECT_EQ(ashdesk::parsePermMask("control,files,clipboard,audio,mic,curtain,forward,restart"), ashdesk::kPermAll);
+
+    EXPECT_EQ(ashdesk::formatPermSpec(ashdesk::kPermAll), "all");
+    EXPECT_EQ(ashdesk::formatPermSpec(ashdesk::kPermViewOnly), "view");
+    EXPECT_EQ(ashdesk::formatPermSpec(ashdesk::kPermDefaultNewDevice), "control,clipboard,audio");
+    EXPECT_EQ(ashdesk::formatPermSpec(0x81u), "control,restart");
+
+    EXPECT_EQ(ashdesk::permPresetOf(ashdesk::kPermAll), ashdesk::PermPreset::Full);
+    EXPECT_EQ(ashdesk::permPresetOf(ashdesk::kPermViewOnly), ashdesk::PermPreset::ViewOnly);
+    EXPECT_EQ(ashdesk::permPresetOf(0x01u), ashdesk::PermPreset::Custom);
+    EXPECT_EQ(ashdesk::permPresetOf(ashdesk::kPermDefaultNewDevice), ashdesk::PermPreset::Custom);
+    EXPECT_EQ(ashdesk::permPresetOf(0xFEu), ashdesk::PermPreset::Custom);
+
+    EXPECT_EQ(ashdesk::formatPermissionButtonSummary(ashdesk::kPermAll), QStringLiteral("完全访问"));
+    EXPECT_EQ(ashdesk::formatPermissionTooltip(ashdesk::kPermAll),
+              QStringLiteral("控制、传文件、剪贴板、声音、麦克风、隐私幕布、端口转发、重启"));
+
+    EXPECT_EQ(ashdesk::formatPermissionButtonSummary(ashdesk::kPermViewOnly), QStringLiteral("仅看画面"));
+    EXPECT_EQ(ashdesk::formatPermissionTooltip(ashdesk::kPermViewOnly), QStringLiteral("仅看画面"));
+
+    EXPECT_EQ(ashdesk::formatPermissionButtonSummary(0x01u), QStringLiteral("控制"));
+    EXPECT_EQ(ashdesk::formatPermissionTooltip(0x01u), QStringLiteral("控制"));
+
+    EXPECT_EQ(ashdesk::formatPermissionButtonSummary(0x03u), QStringLiteral("控制 · 传文件"));
+    EXPECT_EQ(ashdesk::formatPermissionTooltip(0x03u), QStringLiteral("控制、传文件"));
+
+    EXPECT_EQ(ashdesk::formatPermissionButtonSummary(0x07u), QStringLiteral("控制 · 传文件 · 剪贴板"));
+    EXPECT_EQ(ashdesk::formatPermissionTooltip(0x07u), QStringLiteral("控制、传文件、剪贴板"));
+
+    EXPECT_EQ(ashdesk::formatPermissionButtonSummary(0x0Fu), QStringLiteral("控制 · 传文件 · 剪贴板 +1"));
+    EXPECT_EQ(ashdesk::formatPermissionTooltip(0x0Fu), QStringLiteral("控制、传文件、剪贴板、声音"));
+
+    const uint8_t five = ashdesk::parsePermMask("control,files,clipboard,audio,restart");
+    EXPECT_EQ(ashdesk::formatPermissionButtonSummary(five), QStringLiteral("控制 · 传文件 · 剪贴板 +2"));
+    EXPECT_EQ(ashdesk::formatPermissionTooltip(five), QStringLiteral("控制、传文件、剪贴板、声音、重启"));
+
+    EXPECT_EQ(ashdesk::formatPermissionButtonSummary(0x7Fu), QStringLiteral("控制 · 传文件 · 剪贴板 +4"));
+    EXPECT_EQ(ashdesk::formatPermissionTooltip(0x7Fu),
+              QStringLiteral("控制、传文件、剪贴板、声音、麦克风、隐私幕布、端口转发"));
+}
+
+TEST(DesktopPermPreset, PickerSyncsPresetsAndResetsCustomMemoryOnSetPermissions) {
+    ashdesk::PermissionPresetPicker picker(2);
+    auto *presetFull = control<QPushButton>(picker, "presetFull");
+    auto *presetView = control<QPushButton>(picker, "presetView");
+    auto *presetCustom = control<QPushButton>(picker, "presetCustom");
+    ASSERT_TRUE(presetFull && presetView && presetCustom);
+    EXPECT_TRUE(presetFull->isCheckable() && presetView->isCheckable() && presetCustom->isCheckable());
+
+    auto *grid = picker.findChild<QGridLayout *>();
+    ASSERT_NE(grid, nullptr);
+    EXPECT_EQ(grid->count(), 8);
+    EXPECT_EQ(grid->columnCount(), 2);
+
+    std::vector<uint8_t> emitted;
+    QObject::connect(&picker, &ashdesk::PermissionPresetPicker::permissionsChanged, &picker,
+                     [&](uint8_t mask) { emitted.push_back(mask); });
+
+    const uint8_t initialCustom = ashdesk::parsePermMask("control,files,clipboard");
+    picker.setPermissions(initialCustom);
+    EXPECT_TRUE(emitted.empty());
+    EXPECT_EQ(picker.permissions(), initialCustom);
+    EXPECT_EQ(picker.lastCustomMask(), initialCustom);
+    EXPECT_TRUE(presetCustom->isChecked());
+    EXPECT_FALSE(presetFull->isChecked());
+    EXPECT_FALSE(presetView->isChecked());
+    EXPECT_TRUE(control<QCheckBox>(picker, "permCheck-control")->isChecked());
+    EXPECT_TRUE(control<QCheckBox>(picker, "permCheck-files")->isChecked());
+    EXPECT_TRUE(control<QCheckBox>(picker, "permCheck-clipboard")->isChecked());
+    EXPECT_FALSE(control<QCheckBox>(picker, "permCheck-audio")->isChecked());
+
+    // 点「完全访问」全勾，再点「自定义」无损恢复上次自定义组合
+    presetFull->click();
+    EXPECT_EQ(picker.permissions(), ashdesk::kPermAll);
+    EXPECT_TRUE(presetFull->isChecked());
+    for (const auto &item : ashdesk::permissionItems()) {
+        EXPECT_TRUE(control<QCheckBox>(picker, qPrintable(QStringLiteral("permCheck-") + item.key))->isChecked());
+    }
+    presetCustom->click();
+    EXPECT_EQ(picker.permissions(), initialCustom);
+    EXPECT_TRUE(presetCustom->isChecked());
+    EXPECT_FALSE(control<QCheckBox>(picker, "permCheck-audio")->isChecked());
+
+    // 点「仅看画面」全取消，再点「自定义」无损恢复
+    presetView->click();
+    EXPECT_EQ(picker.permissions(), ashdesk::kPermViewOnly);
+    EXPECT_TRUE(presetView->isChecked());
+    for (const auto &item : ashdesk::permissionItems()) {
+        EXPECT_FALSE(control<QCheckBox>(picker, qPrintable(QStringLiteral("permCheck-") + item.key))->isChecked());
+    }
+    presetCustom->click();
+    EXPECT_EQ(picker.permissions(), initialCustom);
+
+    // 手动勾满 8 项自动切「完全访问」，再手动全取消自动切「仅看画面」
+    for (const char *key : {"audio", "mic", "curtain", "forward", "restart"}) {
+        control<QCheckBox>(picker, qPrintable(QStringLiteral("permCheck-") + key))->click();
+    }
+    EXPECT_EQ(picker.permissions(), ashdesk::kPermAll);
+    EXPECT_TRUE(presetFull->isChecked());
+
+    for (const auto &item : ashdesk::permissionItems()) {
+        control<QCheckBox>(picker, qPrintable(QStringLiteral("permCheck-") + item.key))->click();
+    }
+    EXPECT_EQ(picker.permissions(), ashdesk::kPermViewOnly);
+    EXPECT_TRUE(presetView->isChecked());
+    EXPECT_FALSE(emitted.empty());
+
+    // 每次 setPermissions 重置 lastCustomMask_（不保留上一次交互残留），全开/全关回填 fallbackCustomMask
+    picker.setPermissions(ashdesk::kPermAll);
+    EXPECT_EQ(picker.lastCustomMask(), ashdesk::kPermDefaultNewDevice);
+    EXPECT_TRUE(presetFull->isChecked());
+    presetCustom->click();
+    EXPECT_EQ(picker.permissions(), ashdesk::kPermDefaultNewDevice);
+    EXPECT_TRUE(control<QCheckBox>(picker, "permCheck-control")->isChecked());
+    EXPECT_FALSE(control<QCheckBox>(picker, "permCheck-files")->isChecked());
+    EXPECT_TRUE(control<QCheckBox>(picker, "permCheck-clipboard")->isChecked());
+    EXPECT_TRUE(control<QCheckBox>(picker, "permCheck-audio")->isChecked());
+
+    // 4 列网格与自定义 fallbackCustomMask（非法全 0 / 全 FF 回退到 kPermDefaultNewDevice）
+    ashdesk::PermissionPresetPicker picker4(4, 0x03u);
+    auto *grid4 = picker4.findChild<QGridLayout *>();
+    ASSERT_NE(grid4, nullptr);
+    EXPECT_EQ(grid4->columnCount(), 4);
+    picker4.setPermissions(ashdesk::kPermViewOnly);
+    control<QPushButton>(picker4, "presetCustom")->click();
+    EXPECT_EQ(picker4.permissions(), 0x03u);
+
+    ashdesk::PermissionPresetPicker pickerBadFallback(2, ashdesk::kPermAll);
+    pickerBadFallback.setPermissions(ashdesk::kPermViewOnly);
+    control<QPushButton>(pickerBadFallback, "presetCustom")->click();
+    EXPECT_EQ(pickerBadFallback.permissions(), ashdesk::kPermDefaultNewDevice);
 }
 
 int main(int argc, char **argv) {

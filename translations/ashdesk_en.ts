@@ -100,8 +100,24 @@
         <translation>Firewall rule</translation>
     </message>
     <message>
-        <source>只看画面</source>
+        <source>仅看画面</source>
         <translation>View only</translation>
+    </message>
+    <message>
+        <source>完全访问</source>
+        <translation>Full access</translation>
+    </message>
+    <message>
+        <source>自定义</source>
+        <translation>Custom</translation>
+    </message>
+    <message>
+        <source>预设</source>
+        <translation>Preset</translation>
+    </message>
+    <message>
+        <source>%1 · %2 · %3 +%4</source>
+        <translation>%1 · %2 · %3 +%4</translation>
     </message>
     <message>
         <source>、</source>
@@ -1975,6 +1991,26 @@
     <message>
         <source>去已配对</source>
         <translation>Go to Paired</translation>
+    </message>
+    <message>
+        <source>修改后在下次连接时生效</source>
+        <translation>Changes take effect on the next connection</translation>
+    </message>
+    <message>
+        <source>「%1」的权限</source>
+        <translation>Permissions for &quot;%1&quot;</translation>
+    </message>
+    <message>
+        <source>%1 的权限：%2</source>
+        <translation>Permissions for %1: %2</translation>
+    </message>
+    <message>
+        <source>更多操作</source>
+        <translation>More actions</translation>
+    </message>
+    <message>
+        <source>权限…</source>
+        <translation>Permissions…</translation>
     </message>
 </context>
 <context>
