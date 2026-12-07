@@ -3688,6 +3688,47 @@ TEST(DesktopStatus, SessionEndedAfterConnectingIsNotShownAsAConnectionFailure) {
     window.close();
 }
 
+// V11-01：旧会话窗口仍停在终态卡片（已报 @ui error=14 但进程仍驻留）时，从主窗口点击连接会优雅 stop() 旧客户端后再起新连接
+TEST(DesktopStatus, SessionEndedCardAllowsStartingFreshConnectionFromMainWindow) {
+    const FakeCores cores;
+    cores.storeKey();
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    auto *status = control<QLabel>(window, "clientStatus");
+    auto *address = control<QLineEdit>(window, "address");
+    auto *connectButton = control<QPushButton>(window, "connect");
+    auto *failed = control<QWidget>(window, "connectFailedDialog");
+    auto *password = control<QWidget>(window, "passwordDialog");
+
+    address->setText("192.0.2.9:44100");
+    connectButton->click();
+    ASSERT_TRUE(waitUntil([&] { return status->text() == QStringLiteral("已连接 · 直连"); })) << status->text().toStdString();
+    ASSERT_TRUE(client->busy());
+    ASSERT_EQ(cores.calls().size(), 1);
+
+    // 模拟对端结束会话后引擎停在终态卡片（@ui error=14 且进程尚未退出）
+    client->consume(QStringLiteral("@ui error=14 text=对方电脑上断开了这次会话\n").toUtf8());
+    EXPECT_TRUE(client->busy());
+    EXPECT_TRUE(connectButton->isEnabled());
+    EXPECT_FALSE(failed->isVisible());
+    EXPECT_FALSE(password->isVisible());
+
+    address->setText("192.0.2.10:44100");
+    connectButton->click();
+    ASSERT_TRUE(waitUntil([&] { return cores.calls().size() >= 2; }));
+    EXPECT_TRUE(cores.calls().last().contains("--host 192.0.2.10"));
+    ASSERT_TRUE(waitUntil([&] { return status->text() == QStringLiteral("已连接 · 直连") && client->busy(); }))
+        << status->text().toStdString();
+    EXPECT_FALSE(failed->isVisible());
+    EXPECT_FALSE(password->isVisible());
+
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    window.close();
+}
+
 // O-04：本机的转发入口没开起来（SOCKS5 端口被别的程序占着）：画面照常，状态栏说是哪个端口、这次会话不转发
 TEST(DesktopStatus, BusyLocalForwardPortIsReportedWhileTheSessionGoesOn) {
     const FakeCores cores;
@@ -5532,6 +5573,45 @@ TEST(DesktopPassword, SpentPasswordAfterTheFirstFrameAsksForANewOne) {
     QTest::qWait(100);
     EXPECT_FALSE(sheet->isVisible());
     EXPECT_FALSE(failed->isVisible());
+    window.close();
+}
+
+// V11-01：成流后先进入终态卡片（error=14），用户在卡片上点重连时因一次性临时密码已失效报 @ui error=25 并以退出码 3 关窗：
+// 主窗口只弹一次密码输入框，不叠出连接失败框
+TEST(DesktopPassword, SessionCardReconnectWithExpiredTempPasswordPromptsOnce) {
+    const FakeCores cores;
+    cores.write("password.txt", "11112222");
+    cores.write("ended.txt",
+                QStringLiteral("@ui error=14 text=对方电脑上断开了这次会话\n"
+                               "@ui error=25 text=这个临时密码只能用一次，已经失效\n")
+                    .toUtf8());
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    auto *status = control<QLabel>(window, "clientStatus");
+    auto *sheet = control<QWidget>(window, "passwordDialog");
+    auto *failed = control<QWidget>(window, "connectFailedDialog");
+    auto *address = control<QLineEdit>(window, "address");
+    address->setText(QStringLiteral("设备代码 987 654 321，密码 1111 2222"));
+    control<QPushButton>(window, "connect")->click();
+
+    ASSERT_TRUE(waitUntil([&] { return sheet->isVisible(); }));
+    EXPECT_FALSE(failed->isVisible());
+    EXPECT_EQ(control<QLabel>(*sheet, "passwordReasonText")->text(), QStringLiteral("这个临时密码只能用一次，已经失效"));
+    EXPECT_EQ(cores.calls().size(), 1);
+
+    cores.remove("ended.txt");
+    cores.write("password.txt", "33334444");
+    control<QLineEdit>(*sheet, "passwordEdit")->setText("3333 4444");
+    control<QPushButton>(*sheet, "submitPassword")->click();
+    ASSERT_TRUE(waitUntil([&] { return status->text() == QStringLiteral("已连接 · 中转"); })) << status->text().toStdString();
+    EXPECT_FALSE(sheet->isVisible());
+    EXPECT_FALSE(failed->isVisible());
+    EXPECT_EQ(cores.calls().size(), 2);
+
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
     window.close();
 }
 
