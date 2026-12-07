@@ -8457,6 +8457,204 @@ TEST(DesktopWhitelist, EnglishCoversWhitelistLabelsAndErrors) {
     window.close();
 }
 
+TEST(DesktopTrustedDevices, FormatTrustStateCoversFiveStatesAndPreview) {
+    const qint64 now = 1765000000;
+    const auto temp = ashdesk::formatTrustState(true, now + 86400, now);
+    EXPECT_EQ(temp.text, QStringLiteral("只配这一次 · 连一次或 10 分钟内没连就失效"));
+    EXPECT_TRUE(temp.level.isEmpty());
+
+    const auto never = ashdesk::formatTrustState(false, 0, now);
+    EXPECT_EQ(never.text, QStringLiteral("永不过期"));
+    EXPECT_TRUE(never.level.isEmpty());
+
+    const qint64 eightDays = now + 8 * 86400;
+    const auto valid = ashdesk::formatTrustState(false, eightDays, now);
+    const QString expectedDate = QDateTime::fromSecsSinceEpoch(eightDays).date().toString(Qt::ISODate);
+    EXPECT_EQ(valid.text, QStringLiteral("信任到 ") + expectedDate);
+    EXPECT_TRUE(valid.level.isEmpty());
+
+    const auto sevenDays = ashdesk::formatTrustState(false, now + 7 * 86400, now);
+    EXPECT_EQ(sevenDays.text, QStringLiteral("7 天后到期"));
+    EXPECT_EQ(sevenDays.level, QStringLiteral("warn"));
+
+    const auto fiveHours = ashdesk::formatTrustState(false, now + 5 * 3600, now);
+    EXPECT_EQ(fiveHours.text, QStringLiteral("1 天后到期"));
+    EXPECT_EQ(fiveHours.level, QStringLiteral("warn"));
+
+    const auto expired = ashdesk::formatTrustState(false, now - 1, now);
+    EXPECT_EQ(expired.text, QStringLiteral("信任已到期，再连要输密码"));
+    EXPECT_EQ(expired.level, QStringLiteral("err"));
+
+    const QDate today(2026, 12, 7);
+    EXPECT_EQ(ashdesk::formatTrustPreview(30, today), QStringLiteral("从今天算起，到 2027-01-06"));
+    EXPECT_EQ(ashdesk::formatTrustPreview(90, today), QStringLiteral("从今天算起，到 2027-03-07"));
+    EXPECT_EQ(ashdesk::formatTrustPreview(365, today), QStringLiteral("从今天算起，到 2027-12-07"));
+    EXPECT_EQ(ashdesk::formatTrustPreview(0, today), QStringLiteral("一直信任，直到你撤销配对"));
+}
+
+TEST(DesktopTrustedDevices, PairedRowDisplaysStatesAndTrustPeriodDialogRenewsExpiredAndSkipTotp) {
+    const FakeCores cores;
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    const QByteArray initialDevices =
+        QStringLiteral(
+            "@ui device id=00112233445566778899aabbccddeeff name=OldLaptop perms=control,files paired=1762000000 temp=0 expires=%1 skip_totp=0\n"
+            "@ui device id=112233445566778899aabbccddeeff00 name=SoonPhone perms=control paired=1762000000 temp=0 expires=%2 skip_totp=1\n"
+            "@ui device id=2233445566778899aabbccddeeff0011 name=LabBox perms=all paired=1762000000 temp=0 expires=0 skip_totp=0\n"
+            "@ui device id=ffeeddccbbaa99887766554433221100 name=TempGuest perms=control paired=1762500000 temp=1 expires=0 skip_totp=0\n")
+            .arg(now - 60)
+            .arg(now + 5 * 3600)
+            .toUtf8();
+    cores.write("devices.txt", initialDevices);
+
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav1")->click();
+    ASSERT_TRUE(waitUntil([&] { return window.findChild<QLabel *>("trustState-00112233") != nullptr; }));
+
+    auto *expiredLbl = control<QLabel>(window, "trustState-00112233");
+    auto *soonLbl = control<QLabel>(window, "trustState-11223344");
+    auto *neverLbl = control<QLabel>(window, "trustState-22334455");
+    auto *tempLbl = control<QLabel>(window, "trustState-ffeeddcc");
+    EXPECT_EQ(expiredLbl->text(), QStringLiteral("信任已到期，再连要输密码"));
+    EXPECT_EQ(expiredLbl->property("level").toString(), QStringLiteral("err"));
+    EXPECT_EQ(soonLbl->text(), QStringLiteral("1 天后到期"));
+    EXPECT_EQ(soonLbl->property("level").toString(), QStringLiteral("warn"));
+    EXPECT_EQ(neverLbl->text(), QStringLiteral("永不过期"));
+    EXPECT_TRUE(neverLbl->property("level").toString().isEmpty());
+    EXPECT_EQ(tempLbl->text(), QStringLiteral("只配这一次 · 连一次或 10 分钟内没连就失效"));
+    EXPECT_NE(window.findChild<QPushButton *>("trustPeriod-00112233"), nullptr);
+    EXPECT_EQ(window.findChild<QPushButton *>("trustPeriod-ffeeddcc"), nullptr);
+    EXPECT_NE(window.findChild<QPushButton *>("revoke-00112233"), nullptr);
+
+    control<QPushButton>(window, "trustPeriod-00112233")->click();
+    auto *dlg = control<QWidget>(window, "trustPeriodDialog");
+    ASSERT_FALSE(dlg->isHidden());
+    EXPECT_EQ(control<QLabel>(*dlg, "trustPeriodCurrent")->text(), QStringLiteral("现在：信任已到期，再连要输密码"));
+    auto *combo = control<QComboBox>(*dlg, "trustPeriodCombo");
+    auto *preview = control<QLabel>(*dlg, "trustPeriodPreview");
+    combo->setCurrentIndex(0);
+    EXPECT_EQ(preview->text(), ashdesk::formatTrustPreview(30));
+    combo->setCurrentIndex(2);
+    EXPECT_EQ(preview->text(), ashdesk::formatTrustPreview(365));
+    combo->setCurrentIndex(3);
+    EXPECT_EQ(preview->text(), QStringLiteral("一直信任，直到你撤销配对"));
+    auto *skipSwitch = control<QCheckBox>(*dlg, "skipTotpSwitch");
+    EXPECT_FALSE(skipSwitch->isChecked());
+    skipSwitch->click();
+    EXPECT_TRUE(skipSwitch->isChecked());
+
+    cores.write("devices.txt",
+                "@ui device id=00112233445566778899aabbccddeeff name=OldLaptop perms=control,files paired=1762000000 temp=0 expires=0 skip_totp=1\n");
+    control<QPushButton>(*dlg, "saveTrustPeriod")->click();
+    EXPECT_TRUE(dlg->isHidden());
+    auto *panel = control<QWidget>(window, "paired");
+    ASSERT_TRUE(waitUntil([&] {
+        return panel->isEnabled() && cores.calls().contains("--device-trust 00112233445566778899aabbccddeeff never 1");
+    }));
+    EXPECT_EQ(control<QLabel>(window, "trustState-00112233")->text(), QStringLiteral("永不过期"));
+    EXPECT_EQ(control<QLabel>(window, "message")->text(), QStringLiteral("已更新 OldLaptop 的信任设置"));
+
+    // 运行中主机走控制管道下发 device-trust
+    control<QPushButton>(window, "startHost")->click();
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    ASSERT_TRUE(waitUntil([&] { return host->busy() && control<QPushButton>(window, "copyNumber")->text() == QStringLiteral("123 456 789"); }));
+    control<QPushButton>(window, "trustPeriod-00112233")->click();
+    EXPECT_TRUE(skipSwitch->isChecked());
+    combo->setCurrentIndex(0);
+    skipSwitch->click();
+    control<QPushButton>(*dlg, "saveTrustPeriod")->click();
+    ASSERT_TRUE(waitUntil([&] {
+        return panel->isEnabled() &&
+               ashdesk::MainWindowTestAccess::hostLogText(window).contains("command device-trust 00112233445566778899aabbccddeeff 30 0");
+    }));
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
+TEST(DesktopTrustedDevices, SixtyFourPermanentDevicesShowTrustedFullDialogAndNavigateToPaired) {
+    const FakeCores cores;
+    QByteArray sixtyFour;
+    for (int i = 0; i < ashdesk::kMaxTrustedDevices; ++i) {
+        const QString id = QStringLiteral("%1").arg(i + 1, 32, 16, QLatin1Char('0'));
+        sixtyFour += QStringLiteral("@ui device id=%1 name=Dev%2 perms=control paired=1762000000 temp=0 expires=0 skip_totp=0\n")
+                         .arg(id)
+                         .arg(i)
+                         .toUtf8();
+    }
+    cores.write("devices.txt", sixtyFour);
+
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    // 路径 1：尚未拉过设备表时点「配对」，由核心回报 @ui pair full=1 max=64 触发满额提示卡
+    control<QPushButton>(window, "pairDevice")->click();
+    auto *fullDlg = control<QWidget>(window, "trustedFullDialog");
+    ASSERT_TRUE(waitUntil([&] { return !fullDlg->isHidden(); }));
+    EXPECT_EQ(control<QLabel>(*fullDlg, "dialogTitle")->text(), QStringLiteral("已信任的设备满了"));
+    control<QPushButton>(*fullDlg, "goToPairedFromFull")->click();
+    EXPECT_TRUE(fullDlg->isHidden());
+    ASSERT_TRUE(waitUntil([&] { return control<QPushButton>(window, "nav1")->isChecked() && window.findChild<QPushButton *>("trustPeriod-00000000") != nullptr; }));
+
+    // 路径 2：已知 64 台长期设备后回主页再点「配对」，不拉起主机直接弹出满额提示卡
+    control<QPushButton>(window, "nav0")->click();
+    const qsizetype callsBefore = cores.calls().size();
+    control<QPushButton>(window, "pairDevice")->click();
+    EXPECT_FALSE(fullDlg->isHidden());
+    EXPECT_EQ(cores.calls().size(), callsBefore);
+    control<QPushButton>(*fullDlg, "cancelTrustedFull")->click();
+    EXPECT_TRUE(fullDlg->isHidden());
+    window.close();
+}
+
+TEST(DesktopTrustedDevices, EnglishCoversTrustedDeviceStatesAndDialogs) {
+    const struct English {
+        English() { ashdesk::useLanguage(2); }
+        ~English() { ashdesk::useLanguage(1); }
+    } english;
+    const qint64 now = 1765000000;
+    QStringList unitTexts{
+        ashdesk::formatTrustState(true, now, now).text,
+        ashdesk::formatTrustState(false, 0, now).text,
+        ashdesk::formatTrustState(false, now + 8 * 86400, now).text,
+        ashdesk::formatTrustState(false, now + 7 * 86400, now).text,
+        ashdesk::formatTrustState(false, now + 5 * 3600, now).text,
+        ashdesk::formatTrustState(false, now - 1, now).text,
+        ashdesk::formatTrustPreview(30, QDate(2026, 12, 7)),
+        ashdesk::formatTrustPreview(0, QDate(2026, 12, 7)),
+    };
+    expectNoChinese(unitTexts);
+
+    const FakeCores cores;
+    QByteArray sixtyFour;
+    for (int i = 0; i < ashdesk::kMaxTrustedDevices; ++i) {
+        const QString id = QStringLiteral("%1").arg(i + 1, 32, 16, QLatin1Char('0'));
+        sixtyFour += QStringLiteral("@ui device id=%1 name=Dev%2 perms=control paired=1762000000 temp=0 expires=0 skip_totp=0\n")
+                         .arg(id)
+                         .arg(i)
+                         .toUtf8();
+    }
+    cores.write("devices.txt", sixtyFour);
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav1")->click();
+    ASSERT_TRUE(waitUntil([&] { return window.findChild<QPushButton *>("trustPeriod-00000000") != nullptr; }));
+    expectNoChinese(screenTexts(window));
+
+    control<QPushButton>(window, "trustPeriod-00000000")->click();
+    expectNoChinese(screenTexts(window));
+    control<QPushButton>(window, "cancelTrustPeriod")->click();
+
+    control<QPushButton>(window, "nav0")->click();
+    control<QPushButton>(window, "pairDevice")->click();
+    expectNoChinese(screenTexts(window));
+    control<QPushButton>(window, "cancelTrustedFull")->click();
+    window.close();
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && std::strcmp(argv[1], "--process-fixture") == 0) {
         std::puts("ready");

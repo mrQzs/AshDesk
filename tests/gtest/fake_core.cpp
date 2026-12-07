@@ -30,9 +30,11 @@
 //   password temp on|off|keep|rotate：照真主机的 temp_set 报 temp on= keep=，开关变了另报一个密码。没带 --password 起的报 error=off、
 //   工作目录里有 temp-store.txt 时报 error=store，这两种时设置不变；
 //   devices：把 devices.txt 里的设备一台一行报出来，再报 devices n=台数；
-//   trust [设备号] / revoke 设备号 / device-perm 设备号 权限：工作目录里有 trusted.txt / revoked.txt / device-perm.txt 就原样打印它
+//   trust [设备号] / revoke 设备号 / device-perm 设备号 权限 / device-trust 设备号 <30|90|365|never> <0|1>：工作目录里有
+//   trusted.txt / revoked.txt / device-perm.txt / device-trust.txt 就原样打印它
 //   （测试用它安排答复，比如会话换了人时的 trusted ok=0 error=changed），没有就报 trusted ok=0 error=none（假主机没有会话）/
-//   revoked ok=1 id=设备号前 8 位 / device-perm ok=1。
+//   revoked ok=1 id=设备号前 8 位 / device-perm ok=1 / device-trust ok=1。
+//   devices.txt 里长期设备（temp=0）达 64 台或存在 pair-full.txt 时，--pair 报 @ui pair full=1 max=64 并以 2 退出。
 //   whitelist query / clear / add <规则> / apply on|off：照真主机双缓冲暂存规则表与应答 @ui whitelist-item / @ui whitelist
 //   （有 whitelist-query.txt 时照它报，有 whitelist-store.txt 时 apply 报 ok=0）。
 #include <chrono>
@@ -206,6 +208,8 @@ int serve(Passwords passwords = {false, true, false}) {
             reply("revoked.txt", "@ui revoked ok=1 id=" + command.substr(revoke.size(), kShortId));
         } else if (startsWith(command, "device-perm ")) {
             reply("device-perm.txt", "@ui device-perm ok=1");
+        } else if (startsWith(command, "device-trust ")) {
+            reply("device-trust.txt", "@ui device-trust ok=1");
         } else if (command == "totp-reset") {
             reply("totp-reset.txt", "@ui totp-reset ok=1");
         } else if (command == "lock-on-end on") {
@@ -353,6 +357,10 @@ int run(int argc, char **argv) {
         return probe(argc, argv);
     }
     if (has(argc, argv, "--device-perm") || has(argc, argv, "--revoke")) return 0;
+    if (has(argc, argv, "--device-trust")) {
+        reply("device-trust.txt", "@ui device-trust ok=1");
+        return std::ifstream("device-trust-fail.txt").good() ? 1 : 0;
+    }
     // 按地址连、按号码认（--host … --by-number）：真客户端拿到号码以后同按号码连，这里不分
     if (has(argc, argv, "--host") && has(argc, argv, "--by-number")) {
         return connectByNumber(argc, argv);
@@ -402,7 +410,21 @@ int run(int argc, char **argv) {
         line(tempLine(passwords));
         line(codeLine(passwords, passwords.len == 6 ? "123456" : passwords.len == 10 ? "1234567890" : "12345678"));
     }
-    if (has(argc, argv, "--pair")) line("@ui pair code=135792 ttl=600 temp=0");
+    if (has(argc, argv, "--pair")) {
+        int permCount = 0;
+        std::ifstream devs("devices.txt");
+        std::string devLine;
+        while (std::getline(devs, devLine)) {
+            if (devLine.find("@ui device ") == 0 && devLine.find(" temp=0") != std::string::npos) {
+                ++permCount;
+            }
+        }
+        if (std::ifstream("pair-full.txt").good() || permCount >= 64) {
+            line("@ui pair full=1 max=64");
+            return 2;
+        }
+        line("@ui pair code=135792 ttl=600 temp=0");
+    }
     if (has(argc, argv, "--pair-temp")) line("@ui pair code=246801 ttl=600 temp=1");
     if (has(argc, argv, "--lock-on-end")) line("@ui lock_on_end on=1");
     return serve(passwords);
