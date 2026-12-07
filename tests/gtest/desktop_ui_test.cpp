@@ -739,6 +739,214 @@ TEST(DesktopForward, ProbesLocalTcpPortAvailabilityAndValidatesAllowTargets) {
               QStringLiteral("不能填写通配符、未指定地址或链路本地元数据地址"));
 }
 
+TEST(DesktopPortForward, ClientRulesValidateRangeDuplicatesSocks5CollisionAndLimit) {
+    QTcpServer probeA, probeB, probeS;
+    ASSERT_TRUE(probeA.listen(QHostAddress::LocalHost, 0));
+    ASSERT_TRUE(probeB.listen(QHostAddress::LocalHost, 0));
+    ASSERT_TRUE(probeS.listen(QHostAddress::LocalHost, 0));
+    const quint16 portA = probeA.serverPort();
+    const quint16 portB = probeB.serverPort();
+    const quint16 portS = probeS.serverPort();
+    probeA.close();
+    probeB.close();
+    probeS.close();
+
+    QTemporaryDir directory;
+    const QString path = directory.filePath("desktop.ini");
+    QSettings settings(path, QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, directory.path());
+    window.show();
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav2")->click();
+
+    auto *addRule = control<QPushButton>(window, "addForwardRule");
+    addRule->click();
+    auto *local0 = control<QLineEdit>(window, "fwdLocal-0");
+    auto *target0 = control<QLineEdit>(window, "fwdTarget-0");
+    auto *err0 = control<QLabel>(window, "fwdError-0");
+    local0->setText("70000");
+    target0->setText("127.0.0.1:3389");
+    QTest::keyClick(local0, Qt::Key_Return);
+    EXPECT_FALSE(err0->isHidden());
+    EXPECT_EQ(err0->text(), QStringLiteral("端口要在 1～65535 之间"));
+    EXPECT_TRUE(local0->property("invalid").toBool());
+    EXPECT_FALSE(target0->property("invalid").toBool());
+    EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).forward.isEmpty());
+
+    local0->setText(QString::number(portA));
+    EXPECT_TRUE(err0->isHidden());
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).forward, QStringLiteral("%1=127.0.0.1:3389").arg(portA));
+
+    addRule->click();
+    auto *local1 = control<QLineEdit>(window, "fwdLocal-1");
+    auto *target1 = control<QLineEdit>(window, "fwdTarget-1");
+    auto *err1 = control<QLabel>(window, "fwdError-1");
+    local1->setText(QString::number(portA));
+    target1->setText("192.168.1.20:22");
+    QTest::keyClick(local1, Qt::Key_Return);
+    EXPECT_FALSE(err1->isHidden());
+    EXPECT_EQ(err1->text(), QStringLiteral("本机端口重复"));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).forward, QStringLiteral("%1=127.0.0.1:3389").arg(portA));
+
+    local1->setText(QString::number(portB));
+    EXPECT_TRUE(err1->isHidden());
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).forward,
+              QStringLiteral("%1=127.0.0.1:3389,%2=192.168.1.20:22").arg(portA).arg(portB));
+
+    auto *socks5 = control<QLineEdit>(window, "socks5Edit");
+    auto *socks5Err = control<QLabel>(window, "socks5Error");
+    socks5->setText(QString::number(portA));
+    QTest::keyClick(socks5, Qt::Key_Return);
+    EXPECT_FALSE(socks5Err->isHidden());
+    EXPECT_EQ(socks5Err->text(), QStringLiteral("本机端口重复"));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).socks5, 0);
+
+    socks5->setText(QString::number(portS));
+    EXPECT_TRUE(socks5Err->isHidden());
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).socks5, int(portS));
+
+    // Up to 16 rules: add button disables with tooltip; deleting re-enables and re-indexes rows.
+    for (int i = 2; i < ashdesk::kMaxForwardRules; ++i) addRule->click();
+    EXPECT_FALSE(addRule->isEnabled());
+    EXPECT_EQ(addRule->toolTip(), QStringLiteral("最多添加 16 条规则"));
+    control<QPushButton>(window, "fwdDelete-0")->click();
+    EXPECT_TRUE(addRule->isEnabled());
+    EXPECT_TRUE(addRule->toolTip().isEmpty());
+    EXPECT_EQ(control<QLineEdit>(window, "fwdLocal-0")->text(), QString::number(portB));
+    window.close();
+}
+
+TEST(DesktopPortForward, OccupiedLocalPortIsRejectedAndExemptedDuringActiveSession) {
+    const FakeCores cores;
+    cores.storeKey();
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav2")->click();
+
+    QTcpServer occupier;
+    ASSERT_TRUE(occupier.listen(QHostAddress::LocalHost, 0));
+    const quint16 port = occupier.serverPort();
+    const QString portText = QString::number(port);
+
+    control<QPushButton>(window, "addForwardRule")->click();
+    auto *local0 = control<QLineEdit>(window, "fwdLocal-0");
+    auto *target0 = control<QLineEdit>(window, "fwdTarget-0");
+    auto *err0 = control<QLabel>(window, "fwdError-0");
+    local0->setText(portText);
+    target0->setText("127.0.0.1:3389");
+    QTest::keyClick(local0, Qt::Key_Return);
+    EXPECT_FALSE(err0->isHidden());
+    EXPECT_EQ(err0->text(), QStringLiteral("本机端口已被占用"));
+    EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).forward.isEmpty());
+
+    occupier.close();
+    QTest::keyClick(local0, Qt::Key_Return);
+    EXPECT_TRUE(err0->isHidden());
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).forward, QStringLiteral("%1=127.0.0.1:3389").arg(port));
+
+    // Start a client session using that forward port; activeClientForwardPorts_ exempts it from occupied error.
+    control<QPushButton>(window, "nav0")->click();
+    control<QLineEdit>(window, "address")->setText("192.0.2.9:44100");
+    control<QPushButton>(window, "connect")->click();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "clientStatus")->text() == QStringLiteral("已连接 · 直连"); }));
+    EXPECT_TRUE(cores.calls().last().contains(QStringLiteral("--forward %1=127.0.0.1:3389").arg(port)));
+
+    QTcpServer clientSelfListener;
+    ASSERT_TRUE(clientSelfListener.listen(QHostAddress::LocalHost, port));
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav2")->click();
+    target0->setText("127.0.0.1:22");
+    QTest::keyClick(target0, Qt::Key_Return);
+    EXPECT_TRUE(err0->isHidden());
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).forward, QStringLiteral("%1=127.0.0.1:22").arg(port));
+
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    QTest::keyClick(local0, Qt::Key_Return);
+    EXPECT_FALSE(err0->isHidden());
+    EXPECT_EQ(err0->text(), QStringLiteral("本机端口已被占用"));
+    window.close();
+}
+
+TEST(DesktopPortForward, AllowlistEmptyStateValidationAndHostSync) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !cores.calls().isEmpty(); }));
+
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav2")->click();
+    auto *empty = control<QLabel>(window, "allowEmptyLabel");
+    auto *addAllow = control<QPushButton>(window, "addAllowTarget");
+    EXPECT_FALSE(empty->isHidden());
+    EXPECT_EQ(empty->text(), QStringLiteral("没有允许的目标，对方不能转发"));
+
+    addAllow->click();
+    EXPECT_TRUE(empty->isHidden());
+    auto *target0 = control<QLineEdit>(window, "allowTarget-0");
+    auto *err0 = control<QLabel>(window, "allowError-0");
+    QTest::keyClick(target0, Qt::Key_Return);
+    EXPECT_EQ(err0->text(), QStringLiteral("目标写成 主机:端口，IPv6 加方括号"));
+    EXPECT_EQ(cores.calls().size(), 1);
+
+    target0->setText("0.0.0.0:3389");
+    EXPECT_EQ(err0->text(), QStringLiteral("不能填写通配符、未指定地址或链路本地元数据地址"));
+    EXPECT_EQ(cores.calls().size(), 1);
+
+    target0->setText("[::1]:22");
+    EXPECT_TRUE(err0->isHidden());
+    ASSERT_TRUE(waitUntil([&] { return cores.calls().size() >= 2; }));
+    EXPECT_TRUE(cores.calls().last().contains("--forward-allow [::1]:22"));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).forwardAllow, "[::1]:22");
+
+    for (int i = 1; i < ashdesk::kMaxForwardRules; ++i) addAllow->click();
+    EXPECT_FALSE(addAllow->isEnabled());
+    EXPECT_EQ(addAllow->toolTip(), QStringLiteral("最多添加 16 条规则"));
+    for (int i = ashdesk::kMaxForwardRules - 1; i >= 0; --i) {
+        control<QPushButton>(window, qPrintable(QString("allowDelete-%1").arg(i)))->click();
+    }
+    EXPECT_TRUE(addAllow->isEnabled());
+    EXPECT_FALSE(empty->isHidden());
+    ASSERT_TRUE(waitUntil([&] { return cores.calls().size() >= 3; }));
+    EXPECT_FALSE(cores.calls().last().contains("--forward-allow"));
+
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !control<ashdesk::CoreProcess>(window, "hostCore")->busy(); }));
+    window.close();
+}
+
+TEST(DesktopPortForward, EnglishCoversPortForwardingLabelsAndErrors) {
+    const struct English {
+        English() { ashdesk::useLanguage(2); }
+        ~English() { ashdesk::useLanguage(1); }
+    } english;
+    QTemporaryDir directory;
+    QSettings settings(directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, directory.path());
+    window.show();
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav2")->click();
+    control<QPushButton>(window, "addForwardRule")->click();
+    control<QPushButton>(window, "addAllowTarget")->click();
+    auto *local0 = control<QLineEdit>(window, "fwdLocal-0");
+    local0->setText("70000");
+    QTest::keyClick(local0, Qt::Key_Return);
+    auto *allow0 = control<QLineEdit>(window, "allowTarget-0");
+    QTest::keyClick(allow0, Qt::Key_Return);
+    QStringList texts = screenTexts(window);
+    texts << control<QLabel>(window, "fwdError-0")->text() << control<QLabel>(window, "allowError-0")->text()
+          << control<QLineEdit>(window, "socks5Edit")->placeholderText()
+          << control<QPushButton>(window, "fwdDelete-0")->accessibleName()
+          << control<QPushButton>(window, "allowDelete-0")->accessibleName();
+    expectNoChinese(texts);
+    window.close();
+}
+
 // 文字无损清晰是主机的启动参数：拨一下不能只存进 ini，要真的重启主机并把 --no-text-tiles 带给它（同文件/剪贴板开关）
 TEST(DesktopSettings, LosslessTextSwitchRestartsTheHostAndReachesItsCommandLine) {
     const FakeCores cores;
@@ -784,24 +992,26 @@ TEST(DesktopSettings, HostSettingsChangesRestartRunningHostUniformly) {
     EXPECT_FALSE(cores.calls().last().contains("--forward-allow"));
     control<QPushButton>(window, "nav3")->click();
 
-    // 允许转发到：打字途中合规的才存，回车以后带着它重启；改成不合规的回车只报原因，存着的和主机都不变；清空就一个都不允许
+    // 允许转发到：新增行失焦校验，不合规时不保存也不重启主机；改对或删除合法条目后同步主机
     control<QPushButton>(window, "advNav2")->click();
-    auto *allow = control<QLineEdit>(window, "forwardAllow");
+    control<QPushButton>(window, "addAllowTarget")->click();
+    auto *allow = control<QLineEdit>(window, "allowTarget-0");
     allow->setText("127.0.0.1");
-    EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).forwardAllow.isEmpty());
-    allow->setText("127.0.0.1:3389");
-    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).forwardAllow, "127.0.0.1:3389");
-    EXPECT_TRUE(stays(1));
     QTest::keyClick(allow, Qt::Key_Return);
+    EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).forwardAllow.isEmpty());
+    EXPECT_EQ(control<QLabel>(window, "allowError-0")->text(), QStringLiteral("目标写成 主机:端口，IPv6 加方括号"));
+    EXPECT_TRUE(stays(1));
+    allow->setText("127.0.0.1:3389");
+    EXPECT_TRUE(control<QLabel>(window, "allowError-0")->isHidden());
     ASSERT_TRUE(restarted(2));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).forwardAllow, "127.0.0.1:3389");
     EXPECT_EQ(value("--forward-allow"), "127.0.0.1:3389");
     allow->setText("192.168.1.20");
     QTest::keyClick(allow, Qt::Key_Return);
-    EXPECT_EQ(message->text(), QStringLiteral("目标写成 主机:端口，IPv6 加方括号"));
+    EXPECT_EQ(control<QLabel>(window, "allowError-0")->text(), QStringLiteral("目标写成 主机:端口，IPv6 加方括号"));
     EXPECT_EQ(ashdesk::DesktopOptions::load(settings).forwardAllow, "127.0.0.1:3389");
     EXPECT_TRUE(stays(2));
-    allow->clear();
-    QTest::keyClick(allow, Qt::Key_Return);
+    control<QPushButton>(window, "allowDelete-0")->click();
     ASSERT_TRUE(restarted(3));
     EXPECT_FALSE(cores.calls().last().contains("--forward-allow"));
 
@@ -834,8 +1044,9 @@ TEST(DesktopSettings, HostSettingsChangesRestartRunningHostUniformly) {
 
     // 客户端自己的设置不动主机
     control<QPushButton>(window, "advNav2")->click();
-    control<QSpinBox>(window, "socks5")->setValue(1080);
-    QTest::keyClick(control<QSpinBox>(window, "socks5"), Qt::Key_Return);
+    auto *socks5 = control<QLineEdit>(window, "socks5Edit");
+    socks5->setText("1080");
+    QTest::keyClick(socks5, Qt::Key_Return);
     control<QCheckBox>(window, "viewOnly")->setChecked(true);
     EXPECT_TRUE(stays(6));
 
@@ -919,17 +1130,29 @@ TEST(DesktopWidgets, PreferencesSurviveReopeningAndThemeAppliesImmediately) {
         control<QCheckBox>(window, "files")->setChecked(true);
         EXPECT_TRUE(control<QCheckBox>(window, "textTiles")->isChecked());   /* 默认开 */
         control<QCheckBox>(window, "textTiles")->setChecked(false);
-        control<QLineEdit>(window, "forwardAllow")->setText(" 192.168.1.10:3389, nas.local:445 ");
-        control<QSpinBox>(window, "socks5")->setValue(1080);
+        control<QPushButton>(window, "nav3")->click();
+        control<QPushButton>(window, "advNav2")->click();
+        control<QPushButton>(window, "addAllowTarget")->click();
+        auto *allow0 = control<QLineEdit>(window, "allowTarget-0");
+        allow0->setText(" 192.168.1.10:3389 ");
+        QTest::keyClick(allow0, Qt::Key_Return);
+        control<QPushButton>(window, "addAllowTarget")->click();
+        auto *allow1 = control<QLineEdit>(window, "allowTarget-1");
+        allow1->setText(" nas.local:445 ");
+        QTest::keyClick(allow1, Qt::Key_Return);
+        auto *socks5 = control<QLineEdit>(window, "socks5Edit");
+        socks5->setText("1080");
+        QTest::keyClick(socks5, Qt::Key_Return);
         EXPECT_TRUE(window.property("darkTheme").toBool());
         window.close();
     }
     QSettings restored(path, QSettings::IniFormat);
     EXPECT_EQ(ashdesk::DesktopOptions::load(restored).forwardAllow, "192.168.1.10:3389,nas.local:445");
     ashdesk::MainWindow reopened(restored, directory.path());
-    EXPECT_EQ(control<QLineEdit>(reopened, "forwardAllow")->text(), "192.168.1.10:3389,nas.local:445");
-    EXPECT_EQ(control<QSpinBox>(reopened, "socks5")->value(), 1080);
-    EXPECT_TRUE(control<QLineEdit>(reopened, "forward")->text().isEmpty());
+    EXPECT_EQ(control<QLineEdit>(reopened, "allowTarget-0")->text(), "192.168.1.10:3389");
+    EXPECT_EQ(control<QLineEdit>(reopened, "allowTarget-1")->text(), "nas.local:445");
+    EXPECT_EQ(control<QLineEdit>(reopened, "socks5Edit")->text(), "1080");
+    EXPECT_EQ(reopened.findChild<QWidget *>("fwdRule-0"), nullptr);
     EXPECT_EQ(control<QSpinBox>(reopened, "port")->value(), 44202);
     EXPECT_EQ(control<QSpinBox>(reopened, "fps")->value(), 120);
     EXPECT_TRUE(control<QCheckBox>(reopened, "hostControl")->isChecked());
@@ -2193,7 +2416,7 @@ TEST(DesktopNavigation, SettingsSplitIntoBasicFiveAndAdvancedSevenSubsectionsAnd
               {QStringLiteral("关于"), {}}},
       advanced[]{{QStringLiteral("网络"), {"rendezvous"}},
                  {QStringLiteral("传输"), {"port"}},
-                 {QStringLiteral("端口转发"), {"forward", "socks5", "forwardAllow"}},
+                 {QStringLiteral("端口转发"), {"addForwardRule", "socks5Edit", "allowEmptyLabel", "addAllowTarget"}},
                  {QStringLiteral("安全"),
                   {"confirm", "totp", "totpSetup", "tempPassword", "tempLength", "tempKeep", "fixedState", "setFixed", "clearFixed",
                    "authentication", "credStored", "credFile", "keyFile", "browseKey", "identityExport", "identityImport"}},
@@ -3475,7 +3698,9 @@ TEST(DesktopStatus, BusyLocalForwardPortIsReportedWhileTheSessionGoesOn) {
     window.show();
     auto *message = control<QLabel>(window, "message");
     auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
-    control<QSpinBox>(window, "socks5")->setValue(1080);
+    auto *socks5 = control<QLineEdit>(window, "socks5Edit");
+    socks5->setText("1080");
+    QTest::keyClick(socks5, Qt::Key_Return);
     control<QLineEdit>(window, "address")->setText("192.0.2.9:44100");
     control<QPushButton>(window, "connect")->click();
     ASSERT_TRUE(waitUntil([&] { return message->text() == QStringLiteral("本机转发端口 1080 已被占用，本次会话未开启端口转发"); }))

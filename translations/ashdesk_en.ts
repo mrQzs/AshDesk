@@ -279,6 +279,14 @@
         <source>不能只有数字、空格和连字符</source>
         <translation>Can&apos;t be only digits, spaces and hyphens</translation>
     </message>
+    <message>
+        <source>本机端口重复</source>
+        <translation>Duplicate local port</translation>
+    </message>
+    <message>
+        <source>本机端口已被占用</source>
+        <translation>Local port already in use</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::CodeInput</name>
@@ -521,32 +529,60 @@
         <translation>Core folder</translation>
     </message>
     <message>
-        <source>主机:端口，逗号分隔</source>
-        <translation>host:port, comma-separated</translation>
+        <source>控制别人时：把对方的端口接到本机</source>
+        <translation>When controlling others: map remote ports here</translation>
     </message>
     <message>
-        <source>本地端口=主机:端口</source>
-        <translation>local port=host:port</translation>
+        <source>被控时：允许对方转发到</source>
+        <translation>When being controlled: allowed targets</translation>
     </message>
     <message>
-        <source>主机允许转发到</source>
-        <translation>Host may forward to</translation>
+        <source>本机端口</source>
+        <translation>Local port</translation>
     </message>
     <message>
-        <source>留空则不允许对方转发到任何目标；按主机名和端口精确匹配。</source>
-        <translation>Leave empty to allow no forwarding at all. Host names and ports must match exactly.</translation>
+        <source>对方的主机:端口</source>
+        <translation>Remote host:port</translation>
     </message>
     <message>
-        <source>客户端端口转发</source>
-        <translation>Client port forwards</translation>
+        <source>添加规则</source>
+        <translation>Add rule</translation>
     </message>
     <message>
-        <source>客户端经对方转发的 SOCKS5 端口</source>
-        <translation>Client SOCKS5 port forwarded through the other computer</translation>
+        <source>最多添加 16 条规则</source>
+        <translation>Up to 16 rules</translation>
     </message>
     <message>
-        <source>给本机别的程序用，连向对方允许转发的目标；不是 AshDesk 自己的联网代理。</source>
-        <translation>For other programs on this computer, reaching the targets the other computer allows; it is not a proxy for AshDesk&apos;s own traffic.</translation>
+        <source>经对方转发的 SOCKS5 端口</source>
+        <translation>SOCKS5 port forwarded through the other computer</translation>
+    </message>
+    <message>
+        <source>给本机别的程序用，访问对方允许转发的目标；不是 AshDesk 自己的联网代理</source>
+        <translation>For other programs on this computer to reach targets the other computer allows; not a proxy for AshDesk&apos;s own traffic</translation>
+    </message>
+    <message>
+        <source>主机:端口</source>
+        <translation>host:port</translation>
+    </message>
+    <message>
+        <source>添加目标</source>
+        <translation>Add target</translation>
+    </message>
+    <message>
+        <source>没有允许的目标，对方不能转发</source>
+        <translation>No allowed targets. They can&apos;t forward.</translation>
+    </message>
+    <message>
+        <source>删除规则 %1 到 %2</source>
+        <translation>Delete rule %1 to %2</translation>
+    </message>
+    <message>
+        <source>删除目标 %1</source>
+        <translation>Delete target %1</translation>
+    </message>
+    <message>
+        <source>空</source>
+        <translation>empty</translation>
     </message>
     <message>
         <source>安全</source>

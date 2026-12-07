@@ -480,7 +480,8 @@ bool isLocalTcpPortAvailable(quint16 port) {
     return true;
 }
 
-QString validateClientRule(const ForwardRule &rule, const QSet<quint16> &usedPorts, bool *errorOnTarget) {
+QString validateClientRule(const ForwardRule &rule, const QSet<quint16> &usedPorts, bool *errorOnTarget,
+                             const QSet<quint16> &exemptOccupiedPorts) {
     if (errorOnTarget) {
         *errorOnTarget = false;
     }
@@ -494,7 +495,7 @@ QString validateClientRule(const ForwardRule &rule, const QSet<quint16> &usedPor
     if (usedPorts.contains(localPort)) {
         return QCoreApplication::translate("ashdesk", "本机端口重复");
     }
-    if (!isLocalTcpPortAvailable(localPort)) {
+    if (!exemptOccupiedPorts.contains(localPort) && !isLocalTcpPortAvailable(localPort)) {
         return QCoreApplication::translate("ashdesk", "本机端口已被占用");
     }
     const QString targetProblem = forwardRuleProblem(rule.remoteTarget.trimmed());

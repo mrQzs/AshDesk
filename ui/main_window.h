@@ -8,6 +8,7 @@
 #include <QIcon>
 #include <QMainWindow>
 #include <QPointer>
+#include <QSet>
 #include <QTimer>
 #include <functional>
 #include <optional>
@@ -86,6 +87,17 @@ private:
     QList<QVBoxLayout *> buildSettingsPage(QWidget *page, const QString &title, const QString &navigationName,
                                            const QString &prefix, const QList<QPair<QString, QString>> &sections);
     void openAdvancedSection(AdvancedSection section);
+    void buildPortForwardingSection(QVBoxLayout *forwarding);
+    void addClientForwardRow(const ForwardRule &rule = {}, bool focusLocal = false);
+    void removeClientForwardRow(QWidget *container);
+    void reindexClientForwardRows();
+    void updateClientForwardButtons();
+    void revalidateClientForwarding(bool saveChanges);
+    void addAllowForwardRow(const QString &target = {}, bool focusInput = false);
+    void removeAllowForwardRow(QWidget *container);
+    void reindexAllowForwardRows();
+    void updateAllowForwardState();
+    void revalidateAllowForwarding(bool syncHost);
     void buildTray();
     void restoreFromTray();
     void bindSettings();
@@ -360,7 +372,7 @@ private:
     bool probing_ = false;
     bool probeAgain_ = false;              // 这一轮还没问完列表就变了：问完按新列表再问一轮
     QStringList probeRound_, probeQueue_;  // 这一轮要问的全部地址、其中还没问的
-    QList<QPair<QAbstractButton *, QString>> icons_;
+    QList<QPair<QPointer<QAbstractButton>, QString>> icons_;
     QList<NavButton *> navigation_;
     RailStatus *railStatus_ = nullptr;
     QStackedWidget *pages_ = nullptr;
@@ -370,8 +382,40 @@ private:
     QLineEdit *address_ = nullptr;
     QLineEdit *keyFile_ = nullptr;
     QLineEdit *rendezvous_ = nullptr;
-    QLineEdit *forwardAllow_ = nullptr;
-    QLineEdit *forward_ = nullptr;
+    struct ClientForwardRow {
+        QWidget *container = nullptr;
+        QLineEdit *local = nullptr;
+        IconView *arrow = nullptr;
+        QLineEdit *target = nullptr;
+        QPushButton *remove = nullptr;
+        QLabel *error = nullptr;
+        bool localTouched = false;
+        bool targetTouched = false;
+        bool hasError = false;
+    };
+    struct AllowForwardRow {
+        QWidget *container = nullptr;
+        QLineEdit *target = nullptr;
+        QPushButton *remove = nullptr;
+        QLabel *error = nullptr;
+        bool touched = false;
+        bool hasError = false;
+    };
+    QVBoxLayout *clientRulesLayout_ = nullptr;
+    QPushButton *addForwardRule_ = nullptr;
+    QLineEdit *socks5Edit_ = nullptr;
+    QLabel *socks5Error_ = nullptr;
+    bool socks5Touched_ = false;
+    bool socks5HasError_ = false;
+    QVBoxLayout *allowRulesLayout_ = nullptr;
+    QLabel *allowEmptyLabel_ = nullptr;
+    QPushButton *addAllowTarget_ = nullptr;
+    QList<ClientForwardRow> clientForwardRows_;
+    QList<AllowForwardRow> allowForwardRows_;
+    // 当前正在进行的客户端会话传给 adrd_client 的转发 / SOCKS5 端口：设置页试探 127.0.0.1 占用时豁免它们，
+    // 收到 @ui fwd ok=0 或 clientFinished 时清空
+    QSet<quint16> activeClientForwardPorts_;
+    QColor forwardTextColor_, forwardMutedColor_;
     QComboBox *theme_ = nullptr;
     QComboBox *material_ = nullptr;
     QComboBox *language_ = nullptr;
@@ -387,7 +431,6 @@ private:
     QSpinBox *port_ = nullptr;
     QSpinBox *fps_ = nullptr;
     QSpinBox *bitrate_ = nullptr;
-    QSpinBox *socks5_ = nullptr;
     QCheckBox *reduceTransparency_ = nullptr;
     QCheckBox *reduceMotion_ = nullptr;
     QCheckBox *audio_ = nullptr;
