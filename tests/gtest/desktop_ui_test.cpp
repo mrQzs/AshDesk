@@ -681,6 +681,10 @@ TEST(DesktopArguments, SwapCtrlCmdRememberedPerPeer) {
     ASSERT_GE(v6Idx, 0);
     EXPECT_EQ(v6Args.value(v6Idx + 1), QStringLiteral("on"));
 
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
     window.close();
 }
 
