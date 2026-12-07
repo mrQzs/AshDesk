@@ -9887,6 +9887,82 @@ TEST(DesktopShortcuts, NarrowWindowAndEnglishTranslations) {
     ashdesk::useLanguage(1);
 }
 
+TEST(DesktopNarrowLayout, ModalSheetClampsWithin640x480Viewport) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.resize(640, 480);
+    window.show();
+    ASSERT_TRUE(waitUntil([&] { return window.isVisible() && window.isNarrowWindow(); }));
+    EXPECT_EQ(window.width(), 640);
+    EXPECT_EQ(window.height(), 480);
+
+    // 960 px 断点响应式钩子切换幂等准确
+    window.resize(960, 600);
+    ASSERT_TRUE(waitUntil([&] { return !window.isNarrowWindow(); }));
+    window.resize(959, 600);
+    ASSERT_TRUE(waitUntil([&] { return window.isNarrowWindow(); }));
+    window.resize(640, 480);
+    ASSERT_TRUE(waitUntil([&] { return window.width() == 640 && window.height() == 480 && window.isNarrowWindow(); }));
+
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+    host->consume(QStringLiteral(
+        "@ui phase=stream peer=192.0.2.7:50000 name=Studio\\sMac perms=control,clipboard,audio trust=1 "
+        "dev=00112233445566778899aabbccddeeff\n")
+                      .toUtf8());
+
+    auto *sessionBtn = control<QPushButton>(window, "sessionPermsBtn");
+    auto *dlg = control<QWidget>(window, "sessionPermDialog");
+    sessionBtn->click();
+    ASSERT_TRUE(waitUntil([&] { return dlg->isVisible(); }));
+
+    EXPECT_GE(dlg->width(), 280);
+    EXPECT_LE(dlg->width(), window.width() - 32);
+    EXPECT_LE(dlg->height(), window.height() - 40);
+    EXPECT_TRUE(window.rect().contains(dlg->geometry()));
+
+    auto *scroll = dlg->findChild<QScrollArea *>("sheetScroll", Qt::FindDirectChildrenOnly);
+    ASSERT_NE(scroll, nullptr);
+    EXPECT_EQ(scroll->horizontalScrollBarPolicy(), Qt::ScrollBarAlwaysOff);
+    EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0);
+
+    // 注入确定超过 h - 40 的正文，锁死 640×480 下最大高度限幅与内部纵向滚动触达底部主按钮
+    ASSERT_NE(scroll->widget(), nullptr);
+    ASSERT_NE(scroll->widget()->layout(), nullptr);
+    auto *tallNote = new QLabel(QStringList(24, QStringLiteral("窄窗口弹窗内容溢出滚动验证行")).join(u'\n'));
+    tallNote->setWordWrap(true);
+    scroll->widget()->layout()->addWidget(tallNote);
+    ASSERT_TRUE(waitUntil([&] { return scroll->verticalScrollBar()->maximum() > 0 && dlg->height() <= window.height() - 40; }));
+
+    EXPECT_GE(dlg->width(), 280);
+    EXPECT_LE(dlg->width(), window.width() - 32);
+    EXPECT_LE(dlg->height(), window.height() - 40);
+    EXPECT_TRUE(window.rect().contains(dlg->geometry()));
+    EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0);
+
+    // 若弹窗偏好宽度超过窗口宽度 - 32（例如较宽配对或更新弹窗），仍严格钳制到 qBound(280, pref, w - 32)
+    dlg->setProperty("preferredWidth", 720);
+    window.resize(641, 480);
+    window.resize(640, 480);
+    ASSERT_TRUE(waitUntil([&] { return dlg->width() == window.width() - 32; }));
+    EXPECT_TRUE(window.rect().contains(dlg->geometry()));
+
+    auto *closeBtn = dlg->findChild<QPushButton *>("closeSessionPerm");
+    ASSERT_NE(closeBtn, nullptr);
+    scroll->ensureWidgetVisible(closeBtn);
+    QCoreApplication::processEvents();
+    const QRect btnInViewport(closeBtn->mapTo(scroll->viewport(), QPoint(0, 0)), closeBtn->size());
+    EXPECT_TRUE(scroll->viewport()->rect().contains(btnInViewport));
+
+    closeBtn->click();
+    EXPECT_FALSE(dlg->isVisible());
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && std::strcmp(argv[1], "--process-fixture") == 0) {
         std::puts("ready");

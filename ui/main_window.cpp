@@ -46,6 +46,7 @@
 #include <QResizeEvent>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QShowEvent>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStackedWidget>
@@ -385,17 +386,75 @@ constexpr int kRateLimited = 23;              // 客户端核心报的原因：�
 constexpr int kSessionEnded = 14;             // 连上过、会话结束了（对方断开、另一台设备接管、坏数据太多）：不是“连接失败”
 constexpr int kPasswordSpent = 25;            // 一次性的临时密码连上以后断了线、已经失效：连上过也还要再问密码
 
-// 遮罩正中的一张浮层（glass.css 的 .dlg）：440 宽，四边留白同设计稿，各块之间隔 16。先藏着，showSheet 时才露出来
-GlassPanel *addSheet(QWidget *overlay, const QString &name) {
+// 遮罩正中的一张浮层（glass.css 的 .dlg）：440 宽，四边留白同设计稿，各块之间隔 16。
+// 内部包一层透明纵向 QScrollArea，窄/矮窗口下限宽限高并支持内部滚动
+class SheetScrollArea final : public QScrollArea {
+public:
+    using QScrollArea::QScrollArea;
+    QSize sizeHint() const override {
+        const QWidget *body = widget();
+        if (!body) return QScrollArea::sizeHint();
+        const int fw = frameWidth() * 2;
+        const int propW = property("bodyWidth").toInt();
+        const int w = viewport() && viewport()->width() > 0 ? viewport()->width()
+                      : (propW > 0                          ? propW
+                                                            : body->sizeHint().width());
+        const int h = body->hasHeightForWidth() ? body->heightForWidth(w) : body->sizeHint().height();
+        return QSize(body->sizeHint().width() + fw, h + fw);
+    }
+    bool hasHeightForWidth() const override {
+        const QWidget *body = widget();
+        return body && body->hasHeightForWidth();
+    }
+    int heightForWidth(int width) const override {
+        const QWidget *body = widget();
+        if (!body) return QScrollArea::heightForWidth(width);
+        const int fw = frameWidth() * 2;
+        const int w = qMax(1, width - fw);
+        return (body->hasHeightForWidth() ? body->heightForWidth(w) : body->sizeHint().height()) + fw;
+    }
+};
+
+QVBoxLayout *sheetLayout(QWidget *sheet) {
+    if (auto *scroll = sheet->findChild<QScrollArea *>("sheetScroll", Qt::FindDirectChildrenOnly)) {
+        if (QWidget *body = scroll->widget()) {
+            return qobject_cast<QVBoxLayout *>(body->layout());
+        }
+    }
+    return qobject_cast<QVBoxLayout *>(sheet->layout());
+}
+
+GlassPanel *addSheet(QWidget *overlay, const QString &name, int preferredWidth = kDialogWidth) {
     auto *sheet = new GlassPanel(GlassRole::Popup, 22);
     sheet->setObjectName(name);
     const QMargins shadow = sheet->contentsMargins();
-    sheet->setFixedWidth(kDialogWidth + shadow.left() + shadow.right());
+    const int sheetPrefW = preferredWidth + shadow.left() + shadow.right();
+    sheet->setProperty("preferredWidth", sheetPrefW);
+    sheet->setFixedWidth(sheetPrefW);
     sheet->hide();
     static_cast<QVBoxLayout *>(overlay->layout())->addWidget(sheet, 0, Qt::AlignCenter);
-    auto *layout = new QVBoxLayout(sheet);
+
+    auto *outer = new QVBoxLayout(sheet);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+
+    auto *scroll = new SheetScrollArea(sheet);
+    scroll->setObjectName("sheetScroll");
+    scroll->setWidgetResizable(true);
+    scroll->setSizeAdjustPolicy(QAbstractScrollArea::AdjustToContents);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    scroll->setProperty("bodyWidth", preferredWidth);
+    seeThrough(scroll);
+
+    auto *body = new QWidget;
+    body->setObjectName("sheetBody");
+    body->setAutoFillBackground(false);
+    auto *layout = new QVBoxLayout(body);
     layout->setContentsMargins(22, 20, 22, 20);
     layout->setSpacing(16);
+    scroll->setWidget(body);
+    outer->addWidget(scroll);
     return sheet;
 }
 
@@ -421,7 +480,7 @@ SheetHead addSheetHead(QWidget *sheet) {
     names->addWidget(head.title);
     names->addWidget(head.detail);
     row->addLayout(names, 1);
-    static_cast<QVBoxLayout *>(sheet->layout())->addLayout(row);
+    sheetLayout(sheet)->addLayout(row);
     return head;
 }
 
@@ -463,6 +522,7 @@ constexpr char kStyleSheet[] = R"qss(
 QMainWindow, QDialog, QMessageBox { background: @window; }
 QWidget { color: @text; font-size: 14px; }
 QScrollArea#pageScroll, QScrollArea#pageScroll > QWidget, QScrollArea#pageScroll > QWidget > QWidget { background: transparent; border: 0; }
+QScrollArea#sheetScroll, QScrollArea#sheetScroll > QWidget, QScrollArea#sheetScroll > QWidget > QWidget { background: transparent; border: 0; }
 QLabel { background: transparent; }
 QLabel#muted, QLabel#hostDetail, QLabel#pairingTime, QLabel#fixedState, QLabel#emptyState, QLabel[role=subtitle] { color: @muted; }
 QLabel[role=subtitle] { font-size: 12px; }
@@ -2675,22 +2735,57 @@ void MainWindow::openAdvancedSection(AdvancedSection section) {
     findChild<NavButton *>(QStringLiteral("advNav%1").arg(int(section)))->click();
 }
 
+void MainWindow::showEvent(QShowEvent *event) {
+    QMainWindow::showEvent(event);
+    applyResponsiveLayout();
+}
+
 void MainWindow::resizeEvent(QResizeEvent *event) {
     QMainWindow::resizeEvent(event);
     closeHistoryPopup();
+    applyResponsiveLayout();
+}
+
+void MainWindow::applyResponsiveLayout() {
     modalOverlay_->setGeometry(surface_->rect());
-    homeTop_->setDirection(width() < kHomeNarrowWidth ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-    const bool narrow = width() < kSettingsNarrowWidth;
+    setNarrowMode(width() < kHomeNarrowWidth);
+    compactSettings_ = width() < kSettingsNarrowWidth;
     for (const auto &[wrap, subnav] : std::as_const(settingsWraps_)) {
-        wrap->setDirection(narrow ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-        if (narrow) {
+        wrap->setDirection(compactSettings_ ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+        if (compactSettings_) {
             subnav->setMinimumWidth(0);
             subnav->setMaximumWidth(QWIDGETSIZE_MAX);
         } else {
             subnav->setFixedWidth(kSubnavWidth + subnav->contentsMargins().left() + subnav->contentsMargins().right());
         }
     }
+    clampModalSheets();
+}
+
+void MainWindow::setNarrowMode(bool narrow) {
+    narrowWindow_ = narrow;
+    homeTop_->setDirection(narrow ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
     updatePairedNarrowLayout();
+}
+
+void MainWindow::clampModalSheets() {
+    if (!modalOverlay_) return;
+    const QSize viewportSize = modalOverlay_->size().isEmpty() ? size() : modalOverlay_->size();
+    const int availW = qMax(280, viewportSize.width() - 32);
+    const int availH = qMax(200, viewportSize.height() - 40);
+    for (GlassPanel *sheet : std::as_const(allSheets_)) {
+        const QMargins shadow = sheet->contentsMargins();
+        const int defaultSheetW = kDialogWidth + shadow.left() + shadow.right();
+        const int pref = sheet->property("preferredWidth").toInt();
+        const int targetW = qBound(280, pref > 0 ? pref : defaultSheetW, availW);
+        const int bodyW = qMax(1, targetW - shadow.left() - shadow.right());
+        if (auto *scroll = sheet->findChild<QScrollArea *>("sheetScroll", Qt::FindDirectChildrenOnly)) {
+            scroll->setProperty("bodyWidth", bodyW);
+            scroll->updateGeometry();
+        }
+        sheet->setFixedWidth(targetW);
+        sheet->setMaximumHeight(availH);
+    }
 }
 
 void MainWindow::changeEvent(QEvent *event) {
@@ -3048,10 +3143,17 @@ void MainWindow::launchClient(const QStringList &arguments) {
 void MainWindow::showSheet(GlassPanel *sheet) {
     // 焦点在要藏起来的那张上时先拿掉：不然 Qt 藏它时把焦点挪去下一个控件，会落到遮罩下面
     if (QWidget *focus = focusWidget(); focus && modalOverlay_->isAncestorOf(focus)) focus->clearFocus();
+    const bool wasHidden = sheet->isHidden();
     for (GlassPanel *each : std::as_const(allSheets_)) each->setVisible(each == sheet);
+    modalOverlay_->setGeometry(surface_->rect());
+    clampModalSheets();
+    if (wasHidden) {
+        if (auto *scroll = sheet->findChild<QScrollArea *>("sheetScroll", Qt::FindDirectChildrenOnly)) {
+            scroll->verticalScrollBar()->setValue(0);
+        }
+    }
     if (!modalOverlay_->isHidden()) return;
     focusBeforeModal_ = focusWidget();
-    modalOverlay_->setGeometry(surface_->rect());
     modalOverlay_->show();
     modalOverlay_->raise();
 }
@@ -3082,10 +3184,12 @@ void MainWindow::buildConnecting() {
     modalOverlay_ = new QWidget(surface_);
     modalOverlay_->setObjectName("modalOverlay");
     modalOverlay_->hide();
-    modalOverlay_->setLayout(new QVBoxLayout);
+    auto *overlayLayout = new QVBoxLayout(modalOverlay_);
+    overlayLayout->setContentsMargins(16, 20, 16, 20);
+    overlayLayout->setSpacing(0);
     connectingDialog_ = addSheet(modalOverlay_, "connectingDialog");
     allSheets_.append(connectingDialog_);
-    auto *layout = static_cast<QVBoxLayout *>(connectingDialog_->layout());
+    auto *layout = sheetLayout(connectingDialog_);
     // 头上：浅蓝底的显示器图标，名字，有名字时下面一行是地址
     const SheetHead head = addSheetHead(connectingDialog_);
     connectingIcon_ = head.icon;
@@ -3176,7 +3280,7 @@ void MainWindow::cancelConnecting() {
 void MainWindow::buildPasswordSheet() {
     passwordSheet_ = addSheet(modalOverlay_, "passwordDialog");
     allSheets_.append(passwordSheet_);
-    auto *layout = static_cast<QVBoxLayout *>(passwordSheet_->layout());
+    auto *layout = sheetLayout(passwordSheet_);
     const SheetHead head = addSheetHead(passwordSheet_);
     passwordIcon_ = head.icon;
     passwordTitle_ = head.title;
@@ -3311,7 +3415,7 @@ void MainWindow::submitPassword() {
 void MainWindow::buildFailureSheet() {
     failureSheet_ = addSheet(modalOverlay_, "connectFailedDialog");
     allSheets_.append(failureSheet_);
-    auto *layout = static_cast<QVBoxLayout *>(failureSheet_->layout());
+    auto *layout = sheetLayout(failureSheet_);
     const SheetHead head = addSheetHead(failureSheet_);
     failureBadge_ = head.badge;
     failureIcon_ = head.icon;
@@ -3377,7 +3481,7 @@ void MainWindow::buildSecuritySheets() {
     totpReplaceSheet_ = addSheet(modalOverlay_, "totpReplaceConfirm");
     allSheets_.append(totpReplaceSheet_);
     {
-        auto *layout = static_cast<QVBoxLayout *>(totpReplaceSheet_->layout());
+        auto *layout = sheetLayout(totpReplaceSheet_);
         layout->addWidget(label(tr("换成新密钥？"), "sheetTitle"));
         layout->addWidget(label(tr("验证器里的旧条目会失效。"), "sheetBody"));
         auto *actions = new QHBoxLayout;
@@ -3399,7 +3503,7 @@ void MainWindow::buildSecuritySheets() {
     totpKeySheet_ = addSheet(modalOverlay_, "totpDialog");
     allSheets_.append(totpKeySheet_);
     {
-        auto *layout = static_cast<QVBoxLayout *>(totpKeySheet_->layout());
+        auto *layout = sheetLayout(totpKeySheet_);
         layout->addWidget(label(tr("二次验证密钥"), "sheetTitle"));
         layout->addWidget(label(tr("用验证器 App 扫码，或者手动输入密钥。"), "sheetBody"));
         auto *body = new QHBoxLayout;
@@ -3448,7 +3552,7 @@ void MainWindow::buildSecuritySheets() {
     fixedPasswordSheet_ = addSheet(modalOverlay_, "fixedPasswordDialog");
     allSheets_.append(fixedPasswordSheet_);
     {
-        auto *layout = static_cast<QVBoxLayout *>(fixedPasswordSheet_->layout());
+        auto *layout = sheetLayout(fixedPasswordSheet_);
         fixedSheetTitle_ = label(tr("设置固定密码"), "sheetTitle");
         layout->addWidget(fixedSheetTitle_);
         fixedPass1_ = makeField(layout, tr("新的固定密码"), "fixedPass1");
@@ -3476,7 +3580,7 @@ void MainWindow::buildSecuritySheets() {
     clearFixedSheet_ = addSheet(modalOverlay_, "clearFixedConfirm");
     allSheets_.append(clearFixedSheet_);
     {
-        auto *layout = static_cast<QVBoxLayout *>(clearFixedSheet_->layout());
+        auto *layout = sheetLayout(clearFixedSheet_);
         layout->addWidget(label(tr("清除固定密码？"), "sheetTitle"));
         clearFixedBody_ = label({}, "sheetBody");
         layout->addWidget(clearFixedBody_);
@@ -3500,7 +3604,7 @@ void MainWindow::buildSecuritySheets() {
     exportIdentitySheet_ = addSheet(modalOverlay_, "exportIdentityDialog");
     allSheets_.append(exportIdentitySheet_);
     {
-        auto *layout = static_cast<QVBoxLayout *>(exportIdentitySheet_->layout());
+        auto *layout = sheetLayout(exportIdentitySheet_);
         layout->addWidget(label(tr("导出身份"), "sheetTitle"));
         layout->addWidget(label(tr("设备代码、设备表和密钥会用口令加密，存成一个文件。"), "sheetBody"));
         exportPass1_ = makeField(layout, tr("口令"), "passphrase");
@@ -3527,7 +3631,7 @@ void MainWindow::buildSecuritySheets() {
     importIdentitySheet_ = addSheet(modalOverlay_, "importIdentityDialog");
     allSheets_.append(importIdentitySheet_);
     {
-        auto *layout = static_cast<QVBoxLayout *>(importIdentitySheet_->layout());
+        auto *layout = sheetLayout(importIdentitySheet_);
         layout->addWidget(label(tr("导入身份"), "sheetTitle"));
         auto *badge = new QFrame;
         badge->setObjectName("importFileBadge");
@@ -3574,7 +3678,7 @@ void MainWindow::buildSecuritySheets() {
     serviceInstallSheet_ = addSheet(modalOverlay_, "serviceInstallConfirm");
     allSheets_.append(serviceInstallSheet_);
     {
-        auto *layout = static_cast<QVBoxLayout *>(serviceInstallSheet_->layout());
+        auto *layout = sheetLayout(serviceInstallSheet_);
         layout->addWidget(label(tr("装成系统服务？"), "sheetTitle"));
         serviceInstallBody_ = label(tr("锁屏、登录界面、重启后没人登录时，别人都能连进来。需要管理员授权一次。"), "sheetBody");
         layout->addWidget(serviceInstallBody_);
@@ -3604,7 +3708,7 @@ void MainWindow::buildSecuritySheets() {
     serviceUninstallSheet_ = addSheet(modalOverlay_, "serviceUninstallConfirm");
     allSheets_.append(serviceUninstallSheet_);
     {
-        auto *layout = static_cast<QVBoxLayout *>(serviceUninstallSheet_->layout());
+        auto *layout = sheetLayout(serviceUninstallSheet_);
         layout->addWidget(label(tr("卸载系统服务？"), "sheetTitle"));
         layout->addWidget(label(tr("卸载以后，关掉 AshDesk 或锁屏时，别人就连不进来了。需要管理员授权。"), "sheetBody"));
         auto *actions = new QHBoxLayout;
@@ -3623,7 +3727,7 @@ void MainWindow::buildSecuritySheets() {
     serviceSwitchSheet_ = addSheet(modalOverlay_, "serviceSwitchConfirm");
     allSheets_.append(serviceSwitchSheet_);
     {
-        auto *layout = static_cast<QVBoxLayout *>(serviceSwitchSheet_->layout());
+        auto *layout = sheetLayout(serviceSwitchSheet_);
         layout->addWidget(label(tr("换成这一份 AshDesk？"), "sheetTitle"));
         serviceSwitchBody_ = label({}, "sheetBody");
         layout->addWidget(serviceSwitchBody_);
@@ -3643,7 +3747,7 @@ void MainWindow::buildSecuritySheets() {
     trustPeriodSheet_ = addSheet(modalOverlay_, "trustPeriodDialog");
     allSheets_.append(trustPeriodSheet_);
     {
-        auto *layout = static_cast<QVBoxLayout *>(trustPeriodSheet_->layout());
+        auto *layout = sheetLayout(trustPeriodSheet_);
         trustPeriodTitle_ = label({}, "sheetTitle");
         layout->addWidget(trustPeriodTitle_);
         trustPeriodCurrent_ = label({}, "trustPeriodCurrent");
@@ -3696,7 +3800,7 @@ void MainWindow::buildSecuritySheets() {
     trustedFullSheet_ = addSheet(modalOverlay_, "trustedFullDialog");
     allSheets_.append(trustedFullSheet_);
     {
-        auto *layout = static_cast<QVBoxLayout *>(trustedFullSheet_->layout());
+        auto *layout = sheetLayout(trustedFullSheet_);
         const SheetHead head = addSheetHead(trustedFullSheet_);
         head.badge->setProperty("tone", "warn");
         trustedFullIcon_ = head.icon;
@@ -3728,7 +3832,7 @@ void MainWindow::buildSecuritySheets() {
     devicePermSheet_ = addSheet(modalOverlay_, "devicePermDialog");
     allSheets_.append(devicePermSheet_);
     {
-        auto *layout = static_cast<QVBoxLayout *>(devicePermSheet_->layout());
+        auto *layout = sheetLayout(devicePermSheet_);
         devicePermTitle_ = label({}, "sheetTitle");
         layout->addWidget(devicePermTitle_);
         devicePermNote_ = label(tr("修改后在下次连接时生效"), "devicePermNote");
@@ -3761,7 +3865,7 @@ void MainWindow::buildSecuritySheets() {
     sessionPermSheet_ = addSheet(modalOverlay_, "sessionPermDialog");
     allSheets_.append(sessionPermSheet_);
     {
-        auto *layout = static_cast<QVBoxLayout *>(sessionPermSheet_->layout());
+        auto *layout = sheetLayout(sessionPermSheet_);
         sessionPermTitle_ = label({}, "sheetTitle");
         layout->addWidget(sessionPermTitle_);
         sessionPermNote_ = label(tr("改了马上生效"), "sessionPermNote");
@@ -3792,7 +3896,7 @@ void MainWindow::buildSecuritySheets() {
     resetShortcutsSheet_ = addSheet(modalOverlay_, "resetShortcutsDialog");
     allSheets_.append(resetShortcutsSheet_);
     {
-        auto *layout = static_cast<QVBoxLayout *>(resetShortcutsSheet_->layout());
+        auto *layout = sheetLayout(resetShortcutsSheet_);
         layout->addWidget(label(tr("全部恢复默认？"), "sheetTitle"));
         resetShortcutsBody_ = label({}, "sheetBody");
         layout->addWidget(resetShortcutsBody_);

@@ -54,6 +54,7 @@ public:
     explicit MainWindow(QSettings &settings, const QString &coreDirectory = {}, const QString &dataDirectory = {},
                         QWidget *parent = nullptr);
     ~MainWindow() override;
+    bool isNarrowWindow() const { return narrowWindow_; }
     void message(const QString &text);
     // 程序一打开就调：号码连接开着时让本机上线，主页马上有号码和密码（RustDesk、ToDesk 都是打开就有）。
     // 主机归系统服务管时接上服务的那一个，不另起；关了“允许用本机号码连接”就什么都不做
@@ -64,6 +65,7 @@ public:
 
 protected:
     void closeEvent(QCloseEvent *event) override;
+    void showEvent(QShowEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     void changeEvent(QEvent *event) override;
     // 浮层开着时按 Esc：连接中的等于点「取消」，输入密码、连接失败的等于点「取消」「关闭」
@@ -276,6 +278,9 @@ private:
     QWidget *pairedRow(const CoreMessage &device);
     void openTrustPeriodDialog(const QString &id, const QString &name, qint64 expiresUnix, bool skipTotp);
     void openTrustedFullDialog();
+    void applyResponsiveLayout();
+    void setNarrowMode(bool narrow);
+    void clampModalSheets();
     void updatePairedNarrowLayout();
     void openDevicePermissionsDialog(const QString &id, const QString &name, const QString &permsSpec);
     void openSessionPermissionsDialog();
@@ -444,6 +449,8 @@ private:
     QStackedWidget *pages_ = nullptr;
     QStackedWidget *advStack_ = nullptr;
     // 主页的两张卡片、两页设置的子导航和内容面板：窗口窄了改成上下排（resizeEvent），子导航那时不再定宽
+    bool narrowWindow_ = false;
+    bool compactSettings_ = false;
     QBoxLayout *homeTop_ = nullptr;
     QList<QPair<QBoxLayout *, QWidget *>> settingsWraps_;
     QLineEdit *address_ = nullptr;
