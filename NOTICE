@@ -18,4 +18,5 @@ Third-party components:
   for software video decoding. Unmodified upstream source, linked dynamically (avcodec-62.dll, avutil-60.dll);
   where to get the source and how they were built: licenses/ffmpeg in the release package.
 - GoogleTest (BSD-3-Clause), tests only. third_party/googletest/LICENSE
+- QR Code generator library (MIT), used for offline two-step verification QR codes. third_party/qrcodegen/LICENSE
 - OpenH264 (BSD-2-Clause, Cisco binary license), downloaded at install time, not redistributed.

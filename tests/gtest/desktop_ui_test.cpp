@@ -6,12 +6,14 @@
 #include "firewall.h"
 #include "liquid_glass.h"
 #include "main_window.h"
+#include "security_dialogs.h"
 
 #include <gtest/gtest.h>
 #include <QAccessible>
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QFileDialog>
 #include <QDateTime>
@@ -67,6 +69,14 @@
 #include <sddl.h>
 #include <shellapi.h>
 #endif
+
+namespace ashdesk {
+struct MainWindowTestAccess {
+    static void setIdentityFilePicker(MainWindow &window, std::function<QString(bool out)> picker) {
+        window.identityFilePicker_ = std::move(picker);
+    }
+};
+} // namespace ashdesk
 
 namespace {
 
@@ -1472,12 +1482,27 @@ TEST(DesktopLanguage, EnglishCoversLiveStatusTrayPairedDevicesDiagnosticsAndDial
         collect();
     }
     EXPECT_EQ(control<QLabel>(window, "message")->text(), "The fixed password was not changed (locked)");
-    control<QLineEdit>(window, "fixedPassword")->setText("Summer-2026");
     control<QPushButton>(window, "setFixed")->click();
+    {
+        auto *fixedDlg = control<QWidget>(window, "fixedPasswordDialog");
+        ASSERT_FALSE(fixedDlg->isHidden());
+        collect();
+        control<QLineEdit>(*fixedDlg, "fixedPass1")->setText("Summer-2026");
+        control<QLineEdit>(*fixedDlg, "fixedPass2")->setText("Summer-2026");
+        control<QPushButton>(*fixedDlg, "saveFixed")->click();
+        EXPECT_TRUE(fixedDlg->isHidden());
+    }
     host->consume("@ui fixed set=1\n");
     EXPECT_EQ(control<QLabel>(window, "message")->text(), "Fixed password set");
     collect();
     control<QPushButton>(window, "clearFixed")->click();
+    {
+        auto *clearDlg = control<QWidget>(window, "clearFixedConfirm");
+        ASSERT_FALSE(clearDlg->isHidden());
+        collect();
+        control<QPushButton>(*clearDlg, "confirmClearFixed")->click();
+        EXPECT_TRUE(clearDlg->isHidden());
+    }
     host->consume("@ui fixed set=0\n");
     collect();
     // 临时密码的两个开关和各句：关了而固定密码也没设时的提醒，存不下来、认不得的原因、主机没开连接密码
@@ -1998,8 +2023,8 @@ TEST(DesktopNavigation, SettingsSplitIntoBasicFiveAndAdvancedSevenSubsectionsAnd
                  {QStringLiteral("传输"), {"port"}},
                  {QStringLiteral("端口转发"), {"forward", "socks5", "forwardAllow"}},
                  {QStringLiteral("安全"),
-                  {"confirm", "totp", "totpSetup", "tempPassword", "tempKeep", "fixedPassword", "setFixed", "clearFixed",
-                   "authentication", "keyFile", "browseKey", "identityExport", "identityImport"}},
+                  {"confirm", "totp", "totpSetup", "tempPassword", "tempKeep", "fixedState", "setFixed", "clearFixed",
+                   "authentication", "credStored", "credFile", "keyFile", "browseKey", "identityExport", "identityImport"}},
                  {QStringLiteral("权限"), {"hostControl", "numberHost", "clipboard", "files", "viewOnly"}},
                  {QStringLiteral("连接记录"), {}},
                  {QStringLiteral("诊断"), {"startNetdiag", "packDiagnostics", "netdiagResults"}}};
@@ -3342,17 +3367,29 @@ TEST(DesktopService, HostRunByTheServiceIsShownAndDrivenThroughItsPipe) {
 
     // N4：主机归服务管时，固定密码和设备页一样经这条管道——界面那个账户读不了服务主机的设备表，更不能另起进程去改
     auto *fixedState = control<QLabel>(window, "fixedState");
-    auto *fixedPassword = control<QLineEdit>(window, "fixedPassword");
+    auto *setFixed = control<QPushButton>(window, "setFixed");
     auto *message = control<QLabel>(window, "message");
-    EXPECT_FALSE(fixedPassword->isEnabled());
+    EXPECT_FALSE(setFixed->isEnabled());
     pipe->write("@ui fixed set=0\n");
     ASSERT_TRUE(waitUntil([&] { return fixedState->text() == QStringLiteral("未设置"); }));
-    fixedPassword->setText("Summer-2026");
-    control<QPushButton>(window, "setFixed")->click();
+    EXPECT_TRUE(setFixed->isEnabled());
+    setFixed->click();
+    {
+        auto *fixedDlg = control<QWidget>(window, "fixedPasswordDialog");
+        ASSERT_FALSE(fixedDlg->isHidden());
+        control<QLineEdit>(*fixedDlg, "fixedPass1")->setText("Summer-2026");
+        control<QLineEdit>(*fixedDlg, "fixedPass2")->setText("Summer-2026");
+        control<QPushButton>(*fixedDlg, "saveFixed")->click();
+    }
     EXPECT_TRUE(received("password fixed Summer-2026"));
     pipe->write("@ui fixed set=1\n");
     ASSERT_TRUE(waitUntil([&] { return message->text() == QStringLiteral("固定密码已设置"); }));
     control<QPushButton>(window, "clearFixed")->click();
+    {
+        auto *clearDlg = control<QWidget>(window, "clearFixedConfirm");
+        ASSERT_FALSE(clearDlg->isHidden());
+        control<QPushButton>(*clearDlg, "confirmClearFixed")->click();
+    }
     EXPECT_TRUE(received("password fixed-clear"));
     pipe->write("@ui fixed set=0\n");
     ASSERT_TRUE(waitUntil([&] { return message->text() == QStringLiteral("固定密码已清除"); }));
@@ -3398,7 +3435,7 @@ TEST(DesktopService, HostRunByTheServiceIsShownAndDrivenThroughItsPipe) {
     pipe->write("@ui service agent=4244\n");
     EXPECT_TRUE(received("devices"));
     EXPECT_TRUE(fixedState->text().isEmpty());
-    EXPECT_FALSE(fixedPassword->isEnabled());
+    EXPECT_FALSE(setFixed->isEnabled());
     EXPECT_FALSE(temp->isEnabled());
     EXPECT_FALSE(keep->isEnabled());
     pipe->write("@ui devices n=0\n@ui fixed set=1\n@ui temp on=1 keep=1\n");
@@ -3644,6 +3681,176 @@ TEST(DesktopTotp, HostModeReachesTheCoreAndTheClientAsksForACodeUntilItIsAccepte
     window.close();
 }
 
+TEST(DesktopTotp, QrCodeWidgetEncodesStandardAndLongUrisAndDrawsCrispModules) {
+    ashdesk::QrCodeWidget qr;
+    EXPECT_EQ(qr.size(), QSize(176, 176));
+    EXPECT_EQ(qr.accessibleName(), QStringLiteral("二次验证密钥的二维码"));
+    EXPECT_FALSE(qr.setText({}));
+    EXPECT_EQ(qr.moduleCount(), 0);
+
+    const QString standardUri =
+        QStringLiteral("otpauth://totp/AshDesk:WorkPC?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=AshDesk");
+    ASSERT_TRUE(qr.setText(standardUri));
+    EXPECT_GE(qr.moduleCount(), 29);
+    // 左上角 7×7 定位符中心 (3,3) 必为深色模块，边界外返回 false
+    EXPECT_TRUE(qr.moduleAt(0, 0));
+    EXPECT_TRUE(qr.moduleAt(3, 3));
+    EXPECT_FALSE(qr.moduleAt(-1, 0));
+    EXPECT_FALSE(qr.moduleAt(qr.moduleCount(), 0));
+    EXPECT_EQ(ashdesk::totpSecretFromUri(standardUri), QStringLiteral("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"));
+    EXPECT_EQ(ashdesk::groupTotpSecret(QStringLiteral("JBSWY3DPEHPK3PXP")), QStringLiteral("JBSW Y3DP EHPK 3PXP"));
+
+    // 长主机名把矩阵推到 Version 7+（>=45×45），仍能编码且在 176×176 内绘制出白底黑码
+    const QString longHost(80, u'A');
+    const QString longUri =
+        QStringLiteral("otpauth://totp/AshDesk:%1?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=AshDesk").arg(longHost);
+    ASSERT_TRUE(qr.setText(longUri));
+    EXPECT_GE(qr.moduleCount(), 45);
+    const QImage rendered = qr.grab().toImage().convertToFormat(QImage::Format_ARGB32);
+    ASSERT_EQ(rendered.size(), QSize(176, 176));
+    // 静区内边角（(5, 5) 位于 10 px 静区内部，避开圆角边框）应为纯白，画布内必有深色模块 (#111111)
+    EXPECT_EQ(rendered.pixelColor(6, 6), QColor(Qt::white));
+    int darkPixels = 0;
+    for (int y = 10; y < 166; ++y) {
+        for (int x = 10; x < 166; ++x) {
+            if (rendered.pixelColor(x, y) == QColor(0x11, 0x11, 0x11)) ++darkPixels;
+        }
+    }
+    EXPECT_GT(darkPixels, 500);
+}
+
+TEST(DesktopTotp, ReplaceFileAtomicallySucceedsAndKeepsSourceOnFailure) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString pending = dir.filePath("totp.pending.dpapi");
+    const QString live = dir.filePath("totp.dpapi");
+    {
+        QFile f(live);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        f.write("old-secret");
+    }
+    {
+        QFile f(pending);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        f.write("new-secret");
+    }
+    QString err;
+    ASSERT_TRUE(ashdesk::replaceFileAtomically(pending, live, &err)) << err.toStdString();
+    EXPECT_FALSE(QFileInfo::exists(pending));
+    {
+        QFile f(live);
+        ASSERT_TRUE(f.open(QIODevice::ReadOnly));
+        EXPECT_EQ(f.readAll(), QByteArray("new-secret"));
+    }
+
+    // 目标被同名非空目录占坑时，原子替换必须失败并保留 .pending 源文件
+    const QString blockedDir = dir.filePath("blocked.dpapi");
+    ASSERT_TRUE(QDir(dir.path()).mkdir("blocked.dpapi"));
+    {
+        QFile marker(QDir(blockedDir).filePath("keep"));
+        ASSERT_TRUE(marker.open(QIODevice::WriteOnly));
+        marker.write("x");
+    }
+    {
+        QFile f(pending);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        f.write("retry-secret");
+    }
+    err.clear();
+    EXPECT_FALSE(ashdesk::replaceFileAtomically(pending, blockedDir, &err));
+    EXPECT_FALSE(err.isEmpty());
+    EXPECT_TRUE(QFileInfo::exists(pending));
+}
+
+TEST(DesktopTotp, SetupModalProtectsExistingKeyAndKeepsDialogOpenWhenSaveFails) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    const QString dataDir = cores.directory.filePath("data");
+    ashdesk::MainWindow window(settings, cores.directory.path(), dataDir);
+    window.show();
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav3")->click();
+
+    auto *setupBtn = control<QPushButton>(window, "totpSetup");
+    auto *replaceDlg = control<QWidget>(window, "totpReplaceConfirm");
+    auto *totpDlg = control<QWidget>(window, "totpDialog");
+    auto *msg = control<QLabel>(window, "message");
+    const QString livePath = QDir(dataDir).filePath("totp.dpapi");
+    const QString pendingPath = QDir(dataDir).filePath("totp.pending.dpapi");
+
+    // 1. 首次无 totp.dpapi：显示「生成密钥…」，直接开二维码弹窗（不弹替换确认）
+    EXPECT_EQ(setupBtn->text(), QStringLiteral("生成密钥…"));
+    setupBtn->click();
+    ASSERT_TRUE(waitUntil([&] { return !totpDlg->isHidden(); }));
+    EXPECT_TRUE(replaceDlg->isHidden());
+    auto *qr = control<ashdesk::QrCodeWidget>(*totpDlg, "totpQr");
+    EXPECT_TRUE(qr->isVisible());
+    EXPECT_EQ(qr->size(), QSize(176, 176));
+    EXPECT_GT(qr->moduleCount(), 20);
+    EXPECT_EQ(control<QLabel>(*totpDlg, "totpSecret")->text(),
+              QStringLiteral("JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXP"));
+    auto *copyBtn = control<QPushButton>(*totpDlg, "copyTotp");
+    copyBtn->click();
+    EXPECT_EQ(QGuiApplication::clipboard()->text(), QStringLiteral("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"));
+    EXPECT_EQ(copyBtn->text(), QStringLiteral("已复制"));
+    EXPECT_TRUE(QFileInfo::exists(pendingPath));
+    EXPECT_FALSE(QFileInfo::exists(livePath));
+
+    // 2. 点「取消」：删掉 .pending，正式 totp.dpapi 未生成
+    control<QPushButton>(*totpDlg, "cancelTotpKey")->click();
+    EXPECT_TRUE(totpDlg->isHidden());
+    EXPECT_FALSE(QFileInfo::exists(pendingPath));
+    EXPECT_FALSE(QFileInfo::exists(livePath));
+    EXPECT_EQ(setupBtn->text(), QStringLiteral("生成密钥…"));
+
+    // 3. 模拟替换失败（打开弹窗后在目标位置放同名非空目录）：点「完成」不关窗、保留 .pending、报红字、按钮不变
+    setupBtn->click();
+    ASSERT_TRUE(waitUntil([&] { return !totpDlg->isHidden(); }));
+    ASSERT_TRUE(QDir(dataDir).mkdir("totp.dpapi"));
+    {
+        QFile lockMarker(QDir(livePath).filePath("busy"));
+        ASSERT_TRUE(lockMarker.open(QIODevice::WriteOnly));
+        lockMarker.write("lock");
+    }
+    control<QPushButton>(*totpDlg, "finishTotpKey")->click();
+    EXPECT_FALSE(totpDlg->isHidden());
+    EXPECT_TRUE(QFileInfo::exists(pendingPath));
+    EXPECT_EQ(control<QLabel>(*totpDlg, "totpError")->text(), QStringLiteral("二次验证密钥没能保存，原因见日志"));
+    EXPECT_EQ(msg->text(), QStringLiteral("二次验证密钥没能保存，原因见日志"));
+    EXPECT_EQ(setupBtn->text(), QStringLiteral("生成密钥…"));
+
+    // 清理占坑目录后再点「完成」：原子落盘成功，按钮变为「换新密钥…」
+    ASSERT_TRUE(QDir(livePath).removeRecursively());
+    control<QPushButton>(*totpDlg, "finishTotpKey")->click();
+    EXPECT_TRUE(totpDlg->isHidden());
+    EXPECT_FALSE(QFileInfo::exists(pendingPath));
+    EXPECT_TRUE(QFileInfo::exists(livePath));
+    EXPECT_EQ(setupBtn->text(), QStringLiteral("换新密钥…"));
+    EXPECT_EQ(msg->text(), QStringLiteral("二次验证密钥已更新"));
+
+    // 4. 已有 totp.dpapi：写自定义旧内容，再点「换新密钥…」先弹替换确认；确认后进入二维码窗再按 Esc，原文件一字未变
+    {
+        QFile f(livePath);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write("original-key-bytes");
+    }
+    cores.write("totp-store-content.txt", "brand-new-key-bytes");
+    setupBtn->click();
+    ASSERT_FALSE(replaceDlg->isHidden());
+    EXPECT_TRUE(totpDlg->isHidden());
+    control<QPushButton>(*replaceDlg, "confirmTotpReplace")->click();
+    ASSERT_TRUE(waitUntil([&] { return !totpDlg->isHidden(); }));
+    QTest::keyClick(&window, Qt::Key_Escape);
+    EXPECT_TRUE(totpDlg->isHidden());
+    EXPECT_FALSE(QFileInfo::exists(pendingPath));
+    {
+        QFile f(livePath);
+        ASSERT_TRUE(f.open(QIODevice::ReadOnly));
+        EXPECT_EQ(f.readAll(), QByteArray("original-key-bytes"));
+    }
+    window.close();
+}
+
 TEST(DesktopPairing, PairActionsRestartTheHostAndShowTheCodeUntilPairingEnds) {
     ashdesk::DesktopOptions options;
     EXPECT_FALSE(ashdesk::hostArguments(options).join(' ').contains("--pair"));
@@ -3851,6 +4058,110 @@ TEST(DesktopIdentity, ArgumentsCarryNoPassphraseAndImportWaitsForTheHostToStop) 
     EXPECT_EQ(window.findChild<QFileDialog *>(), nullptr);
     control<QPushButton>(window, "stopHost")->click();
     ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+}
+
+TEST(DesktopIdentity, ExportValidationAndImportWrongPassphraseRetryInPlace) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    const QString exportFile = cores.directory.filePath("backup.ashid");
+    const QString importFile = cores.directory.filePath("ashdesk-identity.adid");
+    ashdesk::MainWindowTestAccess::setIdentityFilePicker(
+        window, [exportFile, importFile](bool out) { return out ? exportFile : importFile; });
+
+    // 1. 导出弹窗：7 字节报错、不一致报错、合格口令经 stdin 传给核心并清空输入框
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav3")->click();
+    control<QPushButton>(window, "identityExport")->click();
+    auto *exportDlg = control<QWidget>(window, "exportIdentityDialog");
+    ASSERT_FALSE(exportDlg->isHidden());
+    auto *p1 = control<QLineEdit>(*exportDlg, "passphrase");
+    auto *p2 = control<QLineEdit>(*exportDlg, "passphraseAgain");
+    auto *pErr = control<QLabel>(*exportDlg, "passphraseError");
+    auto *goExport = control<QPushButton>(*exportDlg, "confirmExport");
+    EXPECT_FALSE(goExport->isEnabled());
+    p1->setText("1234567");
+    EXPECT_EQ(pErr->text(), QStringLiteral("口令至少 8 个字符"));
+    EXPECT_FALSE(goExport->isEnabled());
+    p1->setText("correct-horse");
+    p2->setText("wrong-horse");
+    EXPECT_EQ(pErr->text(), QStringLiteral("两次输入不一致"));
+    EXPECT_FALSE(goExport->isEnabled());
+    p2->setText("correct-horse");
+    EXPECT_TRUE(pErr->text().isEmpty());
+    EXPECT_TRUE(goExport->isEnabled());
+    goExport->click();
+    EXPECT_TRUE(exportDlg->isHidden());
+    EXPECT_TRUE(p1->text().isEmpty());
+    EXPECT_TRUE(p2->text().isEmpty());
+    ASSERT_TRUE(waitUntil([&] {
+        return control<QLabel>(window, "message")->text().contains(QStringLiteral("身份已导出（3 个文件）"));
+    }));
+
+    // 2. 导入弹窗：展示文件名，错口令不关窗原位报错，改对口令重试后关闭并报成功
+    cores.write("identity-pass.txt", "correct-horse");
+    control<QPushButton>(window, "identityImport")->click();
+    auto *importDlg = control<QWidget>(window, "importIdentityDialog");
+    ASSERT_FALSE(importDlg->isHidden());
+    EXPECT_EQ(control<QLabel>(*importDlg, "importFileLabel")->text(), QStringLiteral("ashdesk-identity.adid"));
+    auto *impPass = control<QLineEdit>(*importDlg, "passphrase");
+    auto *impErr = control<QLabel>(*importDlg, "importError");
+    auto *goImport = control<QPushButton>(*importDlg, "confirmImport");
+    impPass->setText("wrong-pass");
+    goImport->click();
+    ASSERT_TRUE(waitUntil([&] { return impErr->isVisible(); }));
+    EXPECT_FALSE(importDlg->isHidden());
+    EXPECT_EQ(impErr->text(), QStringLiteral("身份没能导入：口令不对，或者文件被改过"));
+    EXPECT_TRUE(impPass->property("invalid").toBool());
+
+    impPass->setText("correct-horse");
+    EXPECT_FALSE(impPass->property("invalid").toBool());
+    goImport->click();
+    ASSERT_TRUE(waitUntil([&] { return importDlg->isHidden(); }));
+    EXPECT_TRUE(impPass->text().isEmpty());
+    EXPECT_EQ(control<QLabel>(window, "message")->text(), QStringLiteral("身份已导入（3 个文件），原来的改名留底"));
+    window.close();
+}
+
+TEST(DesktopSettings, SharedKeySourceDisablesKeyFileWhenStoredIsSelected) {
+    QTemporaryDir dir;
+    const QString ini = dir.filePath("desktop.ini");
+    {
+        QSettings settings(ini, QSettings::IniFormat);
+        ashdesk::MainWindow window(settings, dir.path());
+        window.show();
+        control<QPushButton>(window, "nav3")->click();
+        control<QPushButton>(window, "advNav3")->click();
+        auto *stored = control<QPushButton>(window, "credStored");
+        auto *file = control<QPushButton>(window, "credFile");
+        auto *keyFile = control<QLineEdit>(window, "keyFile");
+        auto *browse = control<QPushButton>(window, "browseKey");
+        EXPECT_TRUE(stored->isChecked());
+        EXPECT_FALSE(file->isChecked());
+        EXPECT_FALSE(keyFile->isEnabled());
+        EXPECT_FALSE(browse->isEnabled());
+
+        file->click();
+        EXPECT_TRUE(file->isChecked());
+        EXPECT_TRUE(keyFile->isEnabled());
+        EXPECT_TRUE(browse->isEnabled());
+        EXPECT_EQ(settings.value("security/authentication").toInt(), 1);
+
+        stored->click();
+        EXPECT_TRUE(stored->isChecked());
+        EXPECT_FALSE(keyFile->isEnabled());
+        EXPECT_FALSE(browse->isEnabled());
+        EXPECT_EQ(settings.value("security/authentication").toInt(), 0);
+
+        file->click();
+        window.close();
+    }
+    QSettings restored(ini, QSettings::IniFormat);
+    ashdesk::MainWindow reopened(restored, dir.path());
+    EXPECT_TRUE(control<QPushButton>(reopened, "credFile")->isChecked());
+    EXPECT_TRUE(control<QLineEdit>(reopened, "keyFile")->isEnabled());
+    EXPECT_TRUE(control<QPushButton>(reopened, "browseKey")->isEnabled());
 }
 
 TEST(DesktopDirect, AddressWithoutStoredKeyConnectsByNumberAndAsksForThePassword) {
@@ -5306,7 +5617,7 @@ TEST(DesktopTrust, PasswordSessionOffersTrustOnTheHostPageAndInTheTrayAndReports
     window.close();
 }
 
-// N4（号码连接设计 §4.3）：高级设置 → 安全里的固定密码。设没设由在跑的主机说了算；界面只把新密码交给它，自己不存
+// N4 + UI-A4：高级设置 → 安全里的固定密码。设没设由在跑的主机说了算；界面经双输入校验弹窗设置、经二次确认弹窗清除，自己不存
 TEST(DesktopFixedPassword, SecurityTabSetsAndClearsItThroughTheRunningHostAndExplainsFailures) {
     const FakeCores cores;
     const QString path = cores.directory.filePath("desktop.ini");
@@ -5317,11 +5628,15 @@ TEST(DesktopFixedPassword, SecurityTabSetsAndClearsItThroughTheRunningHostAndExp
     const CoreOutput hostOutput(host);
     auto *message = control<QLabel>(window, "message");
     auto *state = control<QLabel>(window, "fixedState");
-    auto *input = control<QLineEdit>(window, "fixedPassword");
-    auto *reveal = control<QPushButton>(window, "showFixed");
     auto *set = control<QPushButton>(window, "setFixed");
     auto *clear = control<QPushButton>(window, "clearFixed");
     auto *numberHost = control<QCheckBox>(window, "numberHost");
+    auto *fixedDlg = control<QWidget>(window, "fixedPasswordDialog");
+    auto *fp1 = control<QLineEdit>(*fixedDlg, "fixedPass1");
+    auto *fp2 = control<QLineEdit>(*fixedDlg, "fixedPass2");
+    auto *fpErr = control<QLabel>(*fixedDlg, "fixedPassError");
+    auto *saveBtn = control<QPushButton>(*fixedDlg, "saveFixed");
+    auto *clearDlg = control<QWidget>(window, "clearFixedConfirm");
     const auto start = [&] {
         control<QPushButton>(window, "startHost")->click();
         return waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); });
@@ -5336,74 +5651,92 @@ TEST(DesktopFixedPassword, SecurityTabSetsAndClearsItThroughTheRunningHostAndExp
     control<QPushButton>(window, "nav3")->click();
     control<QPushButton>(window, "advNav3")->click();
 
-    // 每个控件读屏都叫得出名字；显示“设没设”的标签不另设名字（设了会盖掉它的文字）
-    EXPECT_FALSE(input->accessibleName().isEmpty());
-    EXPECT_FALSE(reveal->accessibleName().isEmpty());
+    // 读屏语义保留；状态标签不另设 accessibleName
     EXPECT_FALSE(set->accessibleName().isEmpty());
     EXPECT_FALSE(clear->accessibleName().isEmpty());
     EXPECT_TRUE(state->accessibleName().isEmpty());
-    EXPECT_EQ(input->echoMode(), QLineEdit::Password);
+    EXPECT_EQ(fp1->echoMode(), QLineEdit::Password);
+    EXPECT_EQ(fp2->echoMode(), QLineEdit::Password);
 
-    // 主机没在跑：没处设。几个控件不可用，提示里说为什么
-    EXPECT_FALSE(input->isEnabled());
-    EXPECT_FALSE(reveal->isEnabled());
+    // 主机没在跑：按钮不可用，提示原因
     EXPECT_FALSE(set->isEnabled());
     EXPECT_FALSE(clear->isEnabled());
     EXPECT_TRUE(state->text().isEmpty());
-    EXPECT_EQ(input->toolTip(), QStringLiteral("主机在运行时才能设置固定密码"));
-    EXPECT_EQ(set->toolTip(), input->toolTip());
-    EXPECT_EQ(clear->toolTip(), input->toolTip());
-    // 主机在跑、可是没开号码连接（也就没开连接密码）：一样不可用，原因不同
+    EXPECT_EQ(set->toolTip(), QStringLiteral("主机在运行时才能设置固定密码"));
+    EXPECT_EQ(clear->toolTip(), set->toolTip());
+    // 主机在跑但没开密码连接：一样不可用，原因不同
     numberHost->setChecked(false);
     ASSERT_TRUE(start());
-    EXPECT_FALSE(input->isEnabled());
     EXPECT_FALSE(set->isEnabled());
     EXPECT_TRUE(state->text().isEmpty());
-    EXPECT_EQ(input->toolTip(), QStringLiteral("这个主机没开密码连接，用不了固定密码"));
-    EXPECT_EQ(set->toolTip(), input->toolTip());
+    EXPECT_EQ(set->toolTip(), QStringLiteral("这个主机没开密码连接，用不了固定密码"));
     ASSERT_TRUE(stop());
     numberHost->setChecked(true);
 
-    // 主机报还没设：可以输了；不合规则的设不了——太短、8 位数字（那是临时密码的格式）、只有数字和连字符
+    // 主机报未设置：点「设置…」打开双输入校验弹窗，逐类报错并保持「保存」禁用
     ASSERT_TRUE(start());
     ASSERT_TRUE(waitUntil([&] { return state->text() == unset; }));
-    EXPECT_TRUE(input->isEnabled());
-    EXPECT_TRUE(reveal->isEnabled());
-    EXPECT_TRUE(input->toolTip().isEmpty());
-    EXPECT_FALSE(set->isEnabled());
-    EXPECT_FALSE(clear->isEnabled());
-    for (const char *weak : {"short-1", "12345678", "1234-5678-90"}) {
-        input->setText(weak);
-        EXPECT_FALSE(set->isEnabled()) << weak;
-    }
-    input->setText(" Summer-2026 ");
     EXPECT_TRUE(set->isEnabled());
-    // 默认遮着，点眼睛才显示
-    reveal->click();
-    EXPECT_EQ(input->echoMode(), QLineEdit::Normal);
+    EXPECT_EQ(set->text(), QStringLiteral("设置…"));
+    EXPECT_TRUE(set->toolTip().isEmpty());
+    EXPECT_FALSE(clear->isEnabled());
+    set->click();
+    ASSERT_FALSE(fixedDlg->isHidden());
+    EXPECT_FALSE(saveBtn->isEnabled());
+
+    fp1->setText("short");
+    EXPECT_EQ(fpErr->text(), QStringLiteral("长度要在 8～64 个字符之间"));
+    EXPECT_FALSE(saveBtn->isEnabled());
+    fp1->setText(QStringLiteral("密码123456"));
+    EXPECT_EQ(fpErr->text(), QStringLiteral("只能用可打印的英文字符"));
+    EXPECT_FALSE(saveBtn->isEnabled());
+    fp1->setText(" Summer-2026");
+    EXPECT_EQ(fpErr->text(), QStringLiteral("首尾不能是空格"));
+    EXPECT_FALSE(saveBtn->isEnabled());
+    fp1->setText("1234-5678");
+    EXPECT_EQ(fpErr->text(), QStringLiteral("不能只有数字、空格和连字符"));
+    EXPECT_FALSE(saveBtn->isEnabled());
+    fp1->setText("Summer-2026");
+    fp2->setText("Summer-2027");
+    EXPECT_EQ(fpErr->text(), QStringLiteral("两次输入不一致"));
+    EXPECT_FALSE(saveBtn->isEnabled());
+    fp2->setText("Summer-2026");
+    EXPECT_TRUE(fpErr->text().isEmpty());
+    EXPECT_TRUE(saveBtn->isEnabled());
     snapshot(window, "security-fixed");
 
-    // 设置：密码（去掉首尾空白）交给主机，输入框当场清空——正显示着的时候按撤销也找不回来；主机说设好了才显示“已设置”
-    set->click();
-    EXPECT_TRUE(input->text().isEmpty());
-    input->undo();
-    EXPECT_TRUE(input->text().isEmpty());
-    reveal->click();
-    EXPECT_EQ(input->echoMode(), QLineEdit::Password);
+    // 保存：发给主机并清空两框（撤销栈也为空）；主机回 set=1 后显示「已设置」「修改…」「清除…」
+    saveBtn->click();
+    EXPECT_TRUE(fixedDlg->isHidden());
+    EXPECT_TRUE(fp1->text().isEmpty());
+    EXPECT_TRUE(fp2->text().isEmpty());
+    fp1->undo();
+    fp2->undo();
+    EXPECT_TRUE(fp1->text().isEmpty());
+    EXPECT_TRUE(fp2->text().isEmpty());
     ASSERT_TRUE(waitUntil([&] { return state->text() == isSet; }));
     EXPECT_TRUE(sent("password fixed Summer-2026"));
     EXPECT_EQ(message->text(), QStringLiteral("固定密码已设置"));
+    EXPECT_EQ(set->text(), QStringLiteral("修改…"));
     EXPECT_TRUE(clear->isEnabled());
-    EXPECT_FALSE(set->isEnabled());
-    // 清除
+
+    // 清除二次确认（临时密码开着）：点取消不发命令，点清除发 password fixed-clear
     clear->click();
+    ASSERT_FALSE(clearDlg->isHidden());
+    EXPECT_EQ(control<QLabel>(*clearDlg, "sheetBody")->text(),
+              QStringLiteral("清除以后，别人要用临时密码，或者从已信任的设备连进来。"));
+    control<QPushButton>(*clearDlg, "cancelClearFixed")->click();
+    EXPECT_TRUE(clearDlg->isHidden());
+    EXPECT_FALSE(sent("password fixed-clear"));
+    clear->click();
+    ASSERT_FALSE(clearDlg->isHidden());
+    control<QPushButton>(*clearDlg, "confirmClearFixed")->click();
     ASSERT_TRUE(waitUntil([&] { return state->text() == unset; }));
     EXPECT_TRUE(sent("password fixed-clear"));
     EXPECT_EQ(message->text(), QStringLiteral("固定密码已清除"));
     EXPECT_FALSE(clear->isEnabled());
 
-    // 主机说没成的四种原因各说一句，设没设照它报的来；界面认不得的原因也不吞掉。
-    // 没开连接密码（off）的主机报的 set 说明不了什么：这一行收起来，和没报过一样
+    // 主机报五种错误：原样提示且状态与可用性准确
     const QList<QPair<QByteArray, QString>> failures{
         {"set=0 error=weak", QStringLiteral("固定密码要 8–64 个英文字母、数字或符号，不能只有数字、空格和连字符")},
         {"set=1 error=store", QStringLiteral("固定密码没能存取，原因写在主机日志里（高级设置 → 诊断 → 打包诊断）")},
@@ -5415,34 +5748,90 @@ TEST(DesktopFixedPassword, SecurityTabSetsAndClearsItThroughTheRunningHostAndExp
         const bool off = report.endsWith("error=off");
         EXPECT_EQ(message->text(), text) << report.toStdString();
         EXPECT_EQ(state->text(), off ? QString() : report.startsWith("set=1") ? isSet : unset) << report.toStdString();
-        EXPECT_EQ(input->isEnabled(), !off) << report.toStdString();
-        EXPECT_EQ(input->toolTip(), off ? text : QString()) << report.toStdString();
+        EXPECT_EQ(set->isEnabled(), !off) << report.toStdString();
+        EXPECT_EQ(set->toolTip(), off ? text : QString()) << report.toStdString();
     }
 
-    // 新密码只交给了主机：界面的设置文件里没有它
+    // 配置文件零明文留存
     settings.sync();
     QFile stored(path);
     ASSERT_TRUE(stored.open(QIODevice::ReadOnly));
     EXPECT_FALSE(stored.readAll().contains("Summer"));
 
-    // 主机停了：设没设不知道了，控件收回去
+    // 主机停了：按钮不可用；带 fixed.txt 重启后报已设置但不误弹提示，弹窗内回车等同点「保存」
     ASSERT_TRUE(stop());
-    EXPECT_FALSE(input->isEnabled());
+    EXPECT_FALSE(set->isEnabled());
     EXPECT_FALSE(clear->isEnabled());
     EXPECT_TRUE(state->text().isEmpty());
-    // 以前设过的（盘上有派生值）：主机一启动就报设着，界面不把它当成自己刚设的去说“已设置”
     cores.write("fixed.txt", "1");
     ASSERT_TRUE(start());
     ASSERT_TRUE(waitUntil([&] { return state->text() == isSet; }));
     EXPECT_TRUE(clear->isEnabled());
     EXPECT_TRUE(message->text().isEmpty()) << message->text().toStdString();
-    // 输完按回车等于点“设置”
-    input->setText("Winter-2027");
-    QTest::keyClick(input, Qt::Key_Return);
-    EXPECT_TRUE(input->text().isEmpty());
+    set->click();
+    ASSERT_FALSE(fixedDlg->isHidden());
+    EXPECT_EQ(control<QLabel>(*fixedDlg, "sheetTitle")->text(), QStringLiteral("修改固定密码"));
+    fp1->setText("Winter-2027");
+    fp2->setText("Winter-2027");
+    QTest::keyClick(fp2, Qt::Key_Return);
+    EXPECT_TRUE(fixedDlg->isHidden());
+    EXPECT_TRUE(fp1->text().isEmpty());
     ASSERT_TRUE(waitUntil([&] { return sent("password fixed Winter-2027"); }));
     ASSERT_TRUE(stop());
     window.close();
+}
+
+TEST(DesktopFixedPassword, ValidationChecksEveryErrorClassAndBoundary) {
+    bool onSecond = true;
+    EXPECT_TRUE(ashdesk::fixedPasswordError({}, {}, &onSecond).isEmpty());
+    EXPECT_FALSE(onSecond);
+
+    // 1. 非可打印 ASCII（中文与控制字符）
+    EXPECT_EQ(ashdesk::fixedPasswordError(QStringLiteral("密码123456"), {}, &onSecond),
+              QStringLiteral("只能用可打印的英文字符"));
+    EXPECT_FALSE(onSecond);
+    EXPECT_EQ(ashdesk::fixedPasswordError(QStringLiteral("Summer\t2026"), {}, &onSecond),
+              QStringLiteral("只能用可打印的英文字符"));
+
+    // 2. 首尾空格
+    EXPECT_EQ(ashdesk::fixedPasswordError(QStringLiteral(" Summer-2026"), {}, &onSecond),
+              QStringLiteral("首尾不能是空格"));
+    EXPECT_FALSE(onSecond);
+    EXPECT_EQ(ashdesk::fixedPasswordError(QStringLiteral("Summer-2026 "), {}, &onSecond),
+              QStringLiteral("首尾不能是空格"));
+
+    // 3. 长度边界（7 拒、8 过、64 过、65 拒）
+    EXPECT_EQ(ashdesk::fixedPasswordError(QStringLiteral("short-1"), {}, &onSecond),
+              QStringLiteral("长度要在 8～64 个字符之间"));
+    EXPECT_FALSE(onSecond);
+    EXPECT_TRUE(ashdesk::fixedPasswordError(QStringLiteral("Abcd-123"), QStringLiteral("Abcd-123"), &onSecond).isEmpty());
+    const QString exact64 = QStringLiteral("A") + QString(63, u'9');
+    EXPECT_TRUE(ashdesk::fixedPasswordError(exact64, exact64, &onSecond).isEmpty());
+    EXPECT_EQ(ashdesk::fixedPasswordError(exact64 + u'z', {}, &onSecond), QStringLiteral("长度要在 8～64 个字符之间"));
+
+    // 4. 纯数字、空格、连字符
+    EXPECT_EQ(ashdesk::fixedPasswordError(QStringLiteral("1234-5678"), {}, &onSecond),
+              QStringLiteral("不能只有数字、空格和连字符"));
+    EXPECT_FALSE(onSecond);
+    EXPECT_EQ(ashdesk::fixedPasswordError(QStringLiteral("1234 5678"), {}, &onSecond),
+              QStringLiteral("不能只有数字、空格和连字符"));
+
+    // 5. 两次输入不一致（第二框空时不抢报；非空不等时报在第二框）
+    EXPECT_TRUE(ashdesk::fixedPasswordError(QStringLiteral("Summer-2026"), {}, &onSecond).isEmpty());
+    EXPECT_EQ(ashdesk::fixedPasswordError(QStringLiteral("Summer-2026"), QStringLiteral("Summer-2027"), &onSecond),
+              QStringLiteral("两次输入不一致"));
+    EXPECT_TRUE(onSecond);
+    EXPECT_EQ(ashdesk::fixedPasswordError({}, QStringLiteral("Summer-2026"), &onSecond),
+              QStringLiteral("两次输入不一致"));
+    EXPECT_TRUE(onSecond);
+
+    // 与 validFixedPassword 放行集合严格一致
+    for (const QString &sample : {QStringLiteral("Summer-2026"), QStringLiteral("a b c d e"),
+                                  QStringLiteral("short-1"), QStringLiteral(" Summer-2026"),
+                                  QStringLiteral("1234-5678"), QStringLiteral("密码123456"), exact64, exact64 + u'x'}) {
+        EXPECT_EQ(ashdesk::fixedPasswordError(sample, sample).isEmpty(), ashdesk::validFixedPassword(sample))
+            << sample.toStdString();
+    }
 }
 
 // N4（号码连接设计 §4.3）：高级设置 → 安全里临时密码的两个开关。两项都存在主机上：界面把改动发给在跑的主机，开关照主机报回来的摆。
@@ -5588,15 +5977,28 @@ TEST(DesktopTempPassword, SwitchesFollowTheRunningHostAndTheHomePageDropsThePass
     EXPECT_TRUE(message->text().isEmpty()) << message->text().toStdString();
     EXPECT_TRUE(password->isHidden());
     EXPECT_EQ(number->property("share").toString(), "123456789");
-    // 临时密码关着时清掉固定密码，同样提醒；设上了就不提醒
+    // 临时密码关着时清掉固定密码：确认弹窗切为「只有已信任的设备能连进来」，确认后同样提醒；设上了就不提醒
     ASSERT_TRUE(waitUntil([&] { return control<QPushButton>(window, "clearFixed")->isEnabled(); }));
     window.message({});
     control<QPushButton>(window, "clearFixed")->click();
+    {
+        auto *clearDlg = control<QWidget>(window, "clearFixedConfirm");
+        ASSERT_FALSE(clearDlg->isHidden());
+        EXPECT_EQ(control<QLabel>(*clearDlg, "sheetBody")->text(),
+                  QStringLiteral("清除以后，只有已信任的设备能连进来。"));
+        control<QPushButton>(*clearDlg, "confirmClearFixed")->click();
+    }
     ASSERT_TRUE(waitUntil([&] { return !message->text().isEmpty(); }));
     EXPECT_EQ(message->text(), bothOff);
     window.message({});
-    control<QLineEdit>(window, "fixedPassword")->setText("Summer-2026");
     control<QPushButton>(window, "setFixed")->click();
+    {
+        auto *fixedDlg = control<QWidget>(window, "fixedPasswordDialog");
+        ASSERT_FALSE(fixedDlg->isHidden());
+        control<QLineEdit>(*fixedDlg, "fixedPass1")->setText("Summer-2026");
+        control<QLineEdit>(*fixedDlg, "fixedPass2")->setText("Summer-2026");
+        control<QPushButton>(*fixedDlg, "saveFixed")->click();
+    }
     ASSERT_TRUE(waitUntil([&] { return !message->text().isEmpty(); }));
     EXPECT_EQ(message->text(), QStringLiteral("固定密码已设置"));
     ASSERT_TRUE(stop());

@@ -132,12 +132,18 @@ endif()
 # 引擎的安装目录（引擎仓库 cmake --install 的前缀）。只有 macOS 打包要它：引擎的 adrd_client.app 套进 AshDesk.app/Contents/Helpers
 set(ASHDESK_ENGINE_DIR "" CACHE PATH "引擎的安装目录（macOS 打包时取其中的 adrd_client.app）")
 find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Network Svg LinguistTools)
+# 离线二维码（Project Nayuki QR-Code-generator，MIT，third_party/qrcodegen/README.AshDesk.md）：
+# 单独成库以保持上游源码零修改、免受项目 -Wconversion 严格警告拦截
+add_library(ashdesk_qrcodegen STATIC third_party/qrcodegen/qrcodegen.cpp)
+target_compile_features(ashdesk_qrcodegen PUBLIC cxx_std_17)
+target_include_directories(ashdesk_qrcodegen SYSTEM PUBLIC third_party/qrcodegen)
+
 add_library(ashdesk_widgets STATIC ui/desktop_options.cpp ui/core_process.cpp ui/liquid_glass.cpp
-  ui/controls.cpp ui/main_window.cpp ui/diagnostics.cpp ui/firewall.cpp ui/driver_install.cpp)
+  ui/controls.cpp ui/security_dialogs.cpp ui/main_window.cpp ui/diagnostics.cpp ui/firewall.cpp ui/driver_install.cpp)
 set_target_properties(ashdesk_widgets PROPERTIES AUTOMOC ON)
 target_compile_features(ashdesk_widgets PUBLIC cxx_std_17)
 target_include_directories(ashdesk_widgets PUBLIC ui PRIVATE ${PROJECT_BINARY_DIR}/version)
-target_link_libraries(ashdesk_widgets PUBLIC Qt6::Widgets Qt6::Network ashdesk_glass PRIVATE Qt6::Svg)
+target_link_libraries(ashdesk_widgets PUBLIC Qt6::Widgets Qt6::Network ashdesk_glass PRIVATE Qt6::Svg ashdesk_qrcodegen)
 if(WIN32)
   # ui/firewall.cpp 用系统防火墙的 COM 接口（INetFwPolicy2）查规则；ui/driver_install.cpp 用 ShellExecuteEx 提权跑安装脚本
   target_link_libraries(ashdesk_widgets PRIVATE ole32 oleaut32 shell32)
@@ -162,6 +168,7 @@ if(WIN32)
   install(TARGETS ashdesk ashdesk_update RUNTIME DESTINATION bin)
   install(FILES "${OPENSSL_BIN_DIR}/libcrypto-3-x64.dll" DESTINATION bin)
   install(FILES third_party/openssl/LICENSE.txt DESTINATION licenses/openssl)
+  install(FILES third_party/qrcodegen/LICENSE DESTINATION licenses/qrcodegen)
   # windeployqt 把 Qt 的 DLL 和插件装进包；VC 运行库由 InstallRequiredSystemLibraries 装。
   # Widgets 界面纯 CPU 绘制，用不到 OpenGL 软渲染和 D3D / DXC 着色器编译器
   qt_generate_deploy_app_script(TARGET ashdesk OUTPUT_SCRIPT ashdesk_deploy NO_COMPILER_RUNTIME

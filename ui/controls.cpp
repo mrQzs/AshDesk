@@ -73,6 +73,7 @@ constexpr Symbol kSymbols[] = {
     {"alert", R"(<circle cx="12" cy="12" r="8.5"/><path d="M12 8v5M12 16h.01"/>)"},
     // 输入密码浮层的原因、连接失败浮层头上的图标（MainPassword.dc.html、MainConnectFailed.dc.html）
     {"warning", R"(<path d="M12 4 2.8 20h18.4Z"/><path d="M12 10v4.5M12 17.5h.01"/>)"},
+    {"file", R"(<path d="M6 3h8l4 4v14H6Z"/><path d="M14 3v4h4"/>)"},
 };
 
 // NavButton 的两种样子（glass.css 的 .rail-btn、.subnav > button）。字号设计稿是 11.5 px，取整到 12

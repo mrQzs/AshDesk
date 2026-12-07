@@ -6,6 +6,7 @@
 #include "driver_install.h"
 #include "firewall.h"
 #include "liquid_glass.h"
+#include "security_dialogs.h"
 
 #include <QApplication>
 #include <QAction>
@@ -153,6 +154,36 @@ void settingsRow(QVBoxLayout *section, const QString &text, QWidget *control) {
     line->addWidget(name, 1);
     line->addWidget(control);
     section->addLayout(line);
+}
+
+// 设置里带副文案的一行：左边标题与小号说明，右边控件组
+void settingsSubRow(QVBoxLayout *section, const QString &text, QLabel *subtitle, QWidget *control) {
+    auto *line = new QHBoxLayout;
+    line->setSpacing(16);
+    auto *left = new QVBoxLayout;
+    left->setContentsMargins(0, 4, 0, 4);
+    left->setSpacing(2);
+    auto *name = label(text);
+    name->setBuddy(control);
+    if (control->accessibleName().isEmpty()) control->setAccessibleName(text);
+    left->addWidget(name);
+    if (subtitle) left->addWidget(subtitle);
+    line->addLayout(left, 1);
+    line->addWidget(control, 0, Qt::AlignVCenter);
+    section->addLayout(line);
+}
+
+// 安全等子栏的分组容器：组标题 + 内部行，与权限栏风格一致
+QVBoxLayout *settingsGroup(QVBoxLayout *section, const QString &name, const QString &title, QWidget **containerOut = nullptr) {
+    auto *box = new QWidget;
+    box->setObjectName(name);
+    auto *rows = new QVBoxLayout(box);
+    rows->setContentsMargins(0, 0, 0, 0);
+    rows->setSpacing(6);
+    rows->addWidget(label(title, "groupTitle"));
+    section->addWidget(box);
+    if (containerOut) *containerOut = box;
+    return rows;
 }
 
 QSpinBox *spinBox(const QString &name, int min, int max, int value, const QString &suffix) {
@@ -314,10 +345,8 @@ constexpr int kRecentStatusRole = Qt::UserRole + 1;
 constexpr int kProbeLimit = 16;               // adrd_client --probe 一次最多问这么多个地址
 constexpr int kLocalNumberSpacing = 6;        // “本设备”卡片里号码、密码、按钮之间的间距
 constexpr int kLocalPasswordGap = 8;          // 号码和密码之间再多留的一点
-constexpr int kPasswordPromptWidth = 320;
 constexpr int kPassphraseMin = 8;              // 身份导出的口令至少几个字节，同 proto/common/adp_identity.h 的 ADP_ID_PASS_MIN
 constexpr int kButtonIcon = 18;               // 图标按钮里图标的边长
-constexpr int kFixedPasswordWidth = 120;      // 高级设置 → 安全里固定密码输入框的最小宽度
 constexpr int kRailWidth = 80;
 constexpr int kSubnavWidth = 172;             // 设置页左边的子导航
 constexpr int kAccountCardWidth = 400;
@@ -413,7 +442,8 @@ QMainWindow, QDialog, QMessageBox { background: @window; }
 QWidget { color: @text; font-size: 14px; }
 QScrollArea#pageScroll, QScrollArea#pageScroll > QWidget, QScrollArea#pageScroll > QWidget > QWidget { background: transparent; border: 0; }
 QLabel { background: transparent; }
-QLabel#muted, QLabel#hostDetail, QLabel#pairingTime, QLabel#fixedState, QLabel#emptyState { color: @muted; }
+QLabel#muted, QLabel#hostDetail, QLabel#pairingTime, QLabel#fixedState, QLabel#emptyState, QLabel[role=subtitle] { color: @muted; }
+QLabel[role=subtitle] { font-size: 12px; }
 QLabel#pageTitle { font-size: 22px; font-weight: 600; padding: 0 0 8px 10px; }
 QLabel#sectionTitle { font-size: 15px; font-weight: 600; padding: 0 0 2px 10px; }
 QLabel#cardTitle { font-size: 15px; font-weight: 600; }
@@ -434,19 +464,20 @@ QPushButton[role=danger] { background: @danger; color: #FFFFFF; border-color: @d
 QPushButton[role=primary]:disabled, QPushButton[role=danger]:disabled { background: @button; color: @muted; border-color: @strong; }
 QPushButton#connect { min-height: 46px; max-height: 46px; border-radius: 12px; padding: 0 28px; font-size: 15px; }
 QPushButton[role=link] { background: transparent; border: 0; padding: 0 4px; min-height: 26px; color: @accentText; font-size: 13px; }
-QPushButton#copyNumber, QPushButton#showPassword, QPushButton#newPassword, QPushButton#showFixed, QPushButton#showPasswordCode { background: transparent; border: 0; padding: 0 6px; }
+QPushButton#copyNumber, QPushButton#showPassword, QPushButton#newPassword, QPushButton#showPasswordCode { background: transparent; border: 0; padding: 0 6px; }
 QPushButton#copyNumber { font-size: 18px; }
 QPushButton#copyNumber[offline=true] { color: @muted; }
-QPushButton#copyNumber:hover, QPushButton#showPassword:hover, QPushButton#newPassword:hover, QPushButton#showFixed:hover,
+QPushButton#copyNumber:hover, QPushButton#showPassword:hover, QPushButton#newPassword:hover,
 QPushButton#showPasswordCode:hover { background: @hover; }
-QPushButton#showPassword:checked, QPushButton#showFixed:checked, QPushButton#showPasswordCode:checked { background: @selected; }
+QPushButton#showPassword:checked, QPushButton#showPasswordCode:checked { background: @selected; }
 QLabel#localPassword { font-size: 16px; font-weight: 600; }
 QPushButton[focusVisible=true], QPushButton#copyNumber[focusVisible=true], QPushButton#showPassword[focusVisible=true],
-QPushButton#newPassword[focusVisible=true], QPushButton#showFixed[focusVisible=true],
+QPushButton#newPassword[focusVisible=true],
 QPushButton#showPasswordCode[focusVisible=true] { border: 2px solid @ring; }
 QPushButton#connect[focusVisible=true] { min-height: 44px; max-height: 44px; padding: 0 27px; }
 QLineEdit, QComboBox, QSpinBox { background: @field; border: 1px solid @strong; border-radius: 8px; padding: 0 9px; min-height: 30px; }
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border: 2px solid @ring; padding: 0 8px; }
+QLineEdit[invalid=true] { border: 2px solid @danger; padding: 0 8px; }
 QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled { color: @muted; }
 QSpinBox::up-button, QSpinBox::down-button { subcontrol-origin: border; width: 26px; border: 0; background: transparent; }
 QSpinBox::up-button { subcontrol-position: top right; border-top-right-radius: 8px; }
@@ -463,12 +494,12 @@ QPushButton#addressHistory:hover, QPushButton#addressHistory:checked { backgroun
 QPushButton#addressHistory[focusVisible=true] { border: 2px solid @ring; min-width: 28px; max-width: 28px; min-height: 28px; max-height: 28px; }
 QLabel#addressError { color: @dangerText; font-size: 12px; font-weight: 500; }
 QLabel#optionLabel { color: @muted; font-size: 13px; }
-QFrame#route { background: @hover; border-radius: 12px; }
-QFrame#route QPushButton { background: transparent; border: 0; border-radius: 9px; padding: 0 14px; min-height: 30px; max-height: 30px; color: @muted; }
-QFrame#route QPushButton:hover { color: @text; }
-QFrame#route QPushButton:checked { background: @segment; color: @text; }
-QFrame#route QPushButton:disabled { color: @faint; }
-QFrame#route QPushButton[focusVisible=true] { border: 2px solid @ring; padding: 0 12px; min-height: 26px; max-height: 26px; }
+QFrame#route, QFrame#authentication { background: @hover; border-radius: 12px; }
+QFrame#route QPushButton, QFrame#authentication QPushButton { background: transparent; border: 0; border-radius: 9px; padding: 0 14px; min-height: 30px; max-height: 30px; color: @muted; }
+QFrame#route QPushButton:hover, QFrame#authentication QPushButton:hover { color: @text; }
+QFrame#route QPushButton:checked, QFrame#authentication QPushButton:checked { background: @segment; color: @text; }
+QFrame#route QPushButton:disabled, QFrame#authentication QPushButton:disabled { color: @faint; }
+QFrame#route QPushButton[focusVisible=true], QFrame#authentication QPushButton[focusVisible=true] { border: 2px solid @ring; padding: 0 12px; min-height: 26px; max-height: 26px; }
 QFrame#historyPopup { background: @solidPop; border: 1px solid @strong; border-radius: 14px; }
 QLabel#historyCaption { color: @muted; font-size: 12px; padding: 4px 10px 2px 10px; }
 QPushButton#historyItem { background: transparent; border: 0; border-radius: 9px; padding: 0; min-height: 44px; max-height: 44px; }
@@ -484,8 +515,14 @@ QLabel#stepText[step=done] { color: @text; }
 QLabel#stepText[step=active] { color: @text; font-weight: 600; }
 QWidget#dialogIcon[tone=warn] { background: @warnSoft; }
 QWidget#dialogIcon[tone=error] { background: @dangerSoft; }
-QFrame#passwordReason { background: @warnNote; border-radius: 10px; }
-QLabel#passwordReasonText { color: @warnText; font-size: 13px; font-weight: 500; }
+QFrame#passwordReason, QFrame#importWarning { background: @warnNote; border-radius: 10px; }
+QLabel#passwordReasonText, QLabel#importWarningText { color: @warnText; font-size: 13px; font-weight: 500; }
+QLabel#sheetTitle { font-size: 16px; font-weight: 600; }
+QLabel#sheetBody { color: @muted; font-size: 13px; }
+QLabel#totpSecret { font-size: 14px; font-weight: 600; }
+QLabel[role=fieldError] { color: @dangerText; font-size: 12px; font-weight: 500; }
+QFrame#importFileBadge { background: @hover; border-radius: 10px; }
+QLabel#importFileLabel { font-weight: 600; font-size: 13px; }
 QLabel#fieldLabel { color: @muted; font-size: 13px; }
 QLabel#codeLabel, QLabel#codeHint { color: @muted; font-size: 12px; }
 QLineEdit#passwordEdit { background: @content; border-radius: 10px; padding: 0 44px 0 12px; min-height: 40px; max-height: 40px; }
@@ -623,6 +660,10 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     buildConnecting();
     buildPasswordSheet();
     buildFailureSheet();
+    buildSecuritySheets();
+    totpCopyTimer_.setSingleShot(true);
+    totpCopyTimer_.setInterval(2000);
+    connect(&totpCopyTimer_, &QTimer::timeout, this, [this] { copyTotp_->setText(tr("复制密钥")); });
 
     connect(group, &QButtonGroup::idClicked, this, &MainWindow::showPage);
     connect(&client_, &CoreProcess::changed, this, &MainWindow::updateProcesses);
@@ -677,6 +718,18 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     restoreGeometry(settings_.value("window/geometry").toByteArray());
     if (!QFileInfo(coreProgram(false)).isExecutable())
         message(tr("此安装没有远程核心；界面、设备收藏与设置可用。"));
+}
+
+MainWindow::~MainWindow() {
+    if (totpProcess_) {
+        totpProcess_->disconnect(this);
+        if (totpProcess_->state() != QProcess::NotRunning) {
+            totpProcess_->kill();
+            totpProcess_->waitForFinished(1000);
+        }
+    }
+    if (!totpPendingPath_.isEmpty()) QFile::remove(totpPendingPath_);
+    wipe(totpRawSecret_);
 }
 
 QPushButton *MainWindow::iconButton(const QString &text, const QString &name, const char *role, const QString &symbol) {
@@ -1140,24 +1193,32 @@ QWidget *MainWindow::buildAdvancedSettings() {
     settingsRow(forwarding, tr("主机允许转发到"), forwardAllow_);
     forwarding->addWidget(label(tr("留空则不允许对方转发到任何目标；按主机名和端口精确匹配。"), "muted"));
 
+    // 高级设置 → 安全：按第 48 版设计稿 DS-06 分五组（有人来连时 / 系统服务 / 密码 / 共享密钥 / 身份）
     QVBoxLayout *security = sections[int(AdvancedSection::Security)];
+
+    QVBoxLayout *incoming = settingsGroup(security, "secIncomingGroup", tr("有人来连时"));
     confirm_ = choiceBox("confirm", {tr("密码对了就直接连"), tr("电脑前有人时询问"), tr("每次都询问")}, options_.confirm);
-    settingsRow(security, tr("有人来连时"), confirm_);
-    security->addWidget(label(tr("仅接受加密连接。接管确认由现有核心弹窗处理，超时拒绝。"), "muted"));
+    settingsRow(incoming, tr("确认方式"), confirm_);
     auto *totpRow = new QWidget;
     auto *totpLayout = new QHBoxLayout(totpRow);
     totpLayout->setContentsMargins(0, 0, 0, 0);
+    totpLayout->setSpacing(8);
     totp_ = choiceBox("totp", {tr("关"), tr("配对时"), tr("配对和每次会话")}, options_.totp);
-    totp_->setMinimumWidth(120);
+    totp_->setMinimumWidth(150);
     totp_->setAccessibleName(tr("主机要求二次验证的时机"));
-    totpSetup_ = button(tr("生成密钥"), "totpSetup");
-    totpLayout->addWidget(totp_, 1);
+    totpSetup_ = button(tr("生成密钥…"), "totpSetup");
+    totpLayout->addWidget(totp_);
     totpLayout->addWidget(totpSetup_);
-    settingsRow(security, tr("二次验证 (TOTP)"), totpRow);
+    auto *totpSub = label(tr("用验证器 App 的 6 位动态码"));
+    totpSub->setProperty("role", "subtitle");
+    settingsSubRow(incoming, tr("二次验证"), totpSub, totpRow);
     connect(totpSetup_, &QPushButton::clicked, this, &MainWindow::setupTotp);
+    updateTotpButton();
+
+    serviceLayout_ = settingsGroup(security, "secServiceGroup", tr("系统服务"), &serviceSection_);
     if (!installDirectory().isEmpty()) {
         service_ = button({}, "service");
-        settingsRow(security, tr("系统服务"), service_);
+        settingsRow(serviceLayout_, tr("系统服务"), service_);
         connect(service_, &QPushButton::clicked, this, [this] {
             const QString line = serviceCommandLine(serviceName_);
             if (line.isEmpty()) {
@@ -1168,12 +1229,33 @@ QWidget *MainWindow::buildAdvancedSettings() {
                 switchService(line);
             }
         });
+    } else {
+        serviceSection_->hide();
     }
-    // 临时密码（号码连接设计 §4.3）：两项都存在主机上，界面只把改动发给在跑的主机，开关的样子照主机报回来的（showTemp）
+
+    passwordGroupLayout_ = settingsGroup(security, "secPasswordsGroup", tr("密码"));
+    // 固定密码：页内只展示状态与弹窗入口，双输入校验与清除二次确认均走液态玻璃弹窗
+    fixedState_ = label({}, "fixedState");
+    fixedState_->setProperty("role", "subtitle");
+    fixedState_->setWordWrap(false);
+    auto *fixedRow = new QWidget;
+    auto *fixedLayout = new QHBoxLayout(fixedRow);
+    fixedLayout->setContentsMargins(0, 0, 0, 0);
+    fixedLayout->setSpacing(8);
+    setFixed_ = button(tr("设置…"), "setFixed");
+    setFixed_->setAccessibleName(tr("设置固定密码"));
+    clearFixed_ = button(tr("清除…"), "clearFixed");
+    clearFixed_->setAccessibleName(tr("清除固定密码"));
+    fixedLayout->addWidget(setFixed_);
+    fixedLayout->addWidget(clearFixed_);
+    settingsSubRow(passwordGroupLayout_, tr("固定密码"), fixedState_, fixedRow);
+    connect(setFixed_, &QPushButton::clicked, this, &MainWindow::openFixedPasswordSheet);
+    connect(clearFixed_, &QPushButton::clicked, this, &MainWindow::openClearFixedSheet);
+    // 临时密码（号码连接设计 §4.3）：存在主机上，界面只把改动发给在跑的主机，开关照主机报回来的摆（showTemp）
     tempPassword_ = toggleSwitch("tempPassword", tr("临时密码"), false);
     tempKeep_ = toggleSwitch("tempKeep", tr("临时密码用过以后不换"), false);
-    security->addWidget(tempPassword_);
-    security->addWidget(tempKeep_);
+    passwordGroupLayout_->addWidget(tempPassword_);
+    passwordGroupLayout_->addWidget(tempKeep_);
     connect(tempPassword_, &QCheckBox::clicked, this, [this](bool on) {
         tempAsked_ = true;
         host_.send(on ? QStringLiteral("password temp on") : QStringLiteral("password temp off"));
@@ -1182,73 +1264,61 @@ QWidget *MainWindow::buildAdvancedSettings() {
         tempAsked_ = true;
         host_.send(keep ? QStringLiteral("password temp keep") : QStringLiteral("password temp rotate"));
     });
-    // 固定密码（号码连接设计 §4.3）：主机只存派生值，界面这里只管把新密码交给在跑的主机，自己不存
-    auto *fixedRow = new QWidget;
-    auto *fixedLayout = new QHBoxLayout(fixedRow);
-    fixedLayout->setContentsMargins(0, 0, 0, 0);
-    fixedState_ = label({}, "fixedState");
-    fixedState_->setWordWrap(false);
-    fixedPassword_ = new QLineEdit;
-    fixedPassword_->setObjectName("fixedPassword");
-    fixedPassword_->setAccessibleName(tr("新的固定密码"));
-    fixedPassword_->setEchoMode(QLineEdit::Password);
-    fixedPassword_->setMinimumWidth(kFixedPasswordWidth);
-    showFixed_ = iconButton({}, "showFixed", "", "eye");
-    showFixed_->setCheckable(true);
-    showFixed_->setAccessibleName(tr("显示固定密码"));
-    showFixed_->setToolTip(showFixed_->accessibleName());
-    setFixed_ = button(tr("设置", "固定密码"), "setFixed");
-    setFixed_->setAccessibleName(tr("设置固定密码"));
-    clearFixed_ = button(tr("清除"), "clearFixed");
-    clearFixed_->setAccessibleName(tr("清除固定密码"));
-    fixedLayout->addWidget(fixedState_);
-    fixedLayout->addWidget(fixedPassword_, 1);
-    fixedLayout->addWidget(showFixed_);
-    fixedLayout->addWidget(setFixed_);
-    fixedLayout->addWidget(clearFixed_);
-    settingsRow(security, tr("固定密码"), fixedRow);
-    connect(fixedPassword_, &QLineEdit::textChanged, this, [this] { showFixed(); });
-    connect(fixedPassword_, &QLineEdit::returnPressed, setFixed_, &QPushButton::click);
-    connect(showFixed_, &QPushButton::toggled, this, [this](bool shown) {
-        fixedPassword_->setEchoMode(shown ? QLineEdit::Normal : QLineEdit::Password);
-    });
-    connect(setFixed_, &QPushButton::clicked, this, [this] {
-        fixedAsked_ = true;
-        host_.send(QStringLiteral("password fixed ") + fixedPassword_->text().trimmed());
-        // 不用 clear()：它留着撤销记录，密码正显示着的时候按 Ctrl+Z 能把刚设的密码找回来
-        fixedPassword_->setText({});
-    });
-    connect(clearFixed_, &QPushButton::clicked, this, [this] {
-        fixedAsked_ = true;
-        host_.send(QStringLiteral("password fixed-clear"));
-    });
-    authentication_ = choiceBox("authentication", {tr("系统已存密钥"), tr("密钥文件")}, options_.authentication);
-    settingsRow(security, tr("连接凭据"), authentication_);
+
+    QVBoxLayout *sharedKey = settingsGroup(security, "secSharedKeyGroup", tr("共享密钥"));
+    auto *credFrame = new QFrame;
+    credFrame->setObjectName("authentication");
+    auto *credLayout = new QHBoxLayout(credFrame);
+    credLayout->setContentsMargins(3, 3, 3, 3);
+    credLayout->setSpacing(2);
+    credGroup_ = new QButtonGroup(this);
+    credStored_ = button(tr("系统已存密钥"), "credStored");
+    credFile_ = button(tr("密钥文件"), "credFile");
+    credStored_->setCheckable(true);
+    credFile_->setCheckable(true);
+    credGroup_->addButton(credStored_, 0);
+    credGroup_->addButton(credFile_, 1);
+    (options_.authentication == 1 ? credFile_ : credStored_)->setChecked(true);
+    credLayout->addWidget(credStored_);
+    credLayout->addWidget(credFile_);
+    settingsRow(sharedKey, tr("来源"), credFrame);
     auto *keyRow = new QWidget;
     auto *keyLayout = new QHBoxLayout(keyRow);
     keyLayout->setContentsMargins(0, 0, 0, 0);
+    keyLayout->setSpacing(8);
     keyFile_ = new QLineEdit(options_.keyFile);
     keyFile_->setObjectName("keyFile");
+    keyFile_->setPlaceholderText(tr("十六进制密钥文件路径"));
     keyFile_->setAccessibleName(tr("十六进制密钥文件路径"));
-    keyFile_->setMinimumWidth(160);
-    auto *browse = iconButton(tr("选择"), "browseKey", "", "folder");
+    keyFile_->setMinimumWidth(180);
+    browseKey_ = iconButton(tr("选择…"), "browseKey", "", "folder");
     keyLayout->addWidget(keyFile_, 1);
-    keyLayout->addWidget(browse);
-    settingsRow(security, tr("密钥文件"), keyRow);
-    connect(browse, &QPushButton::clicked, this, [this] {
+    keyLayout->addWidget(browseKey_);
+    settingsRow(sharedKey, tr("密钥文件"), keyRow);
+    connect(browseKey_, &QPushButton::clicked, this, [this] {
         const QString file = QFileDialog::getOpenFileName(this, tr("选择密钥文件"));
         if (file.isEmpty()) return;
         keyFile_->setText(file);
         syncHostSettings();                      // 选文件不经过输入框的编辑完成
     });
-    security->addWidget(label(tr("系统密钥沿用核心的 --psk-import 导入结果；UI 不保存密钥正文。"), "muted"));
-    // 身份（CD13）：号码、设备表、密钥、记住的主机用口令加密导出 / 导入，换电脑、重装系统时带走
+    sharedKey->addWidget(label(tr("系统密钥沿用核心的 --psk-import 导入结果；UI 不保存密钥正文。"), "muted"));
+
+    QVBoxLayout *identity = settingsGroup(security, "secIdentityGroup", tr("身份"));
+    auto *idRow = new QWidget;
+    auto *idLayout = new QHBoxLayout(idRow);
+    idLayout->setContentsMargins(0, 0, 0, 0);
+    idLayout->setSpacing(8);
     auto *exportIdentity = button(tr("导出…"), "identityExport");
+    exportIdentity->setAccessibleName(tr("导出身份"));
     auto *importIdentity = button(tr("导入…"), "identityImport");
-    settingsRow(security, tr("导出身份"), exportIdentity);
-    settingsRow(security, tr("导入身份"), importIdentity);
-    connect(exportIdentity, &QPushButton::clicked, this, [this] { transferIdentity(true); });
-    connect(importIdentity, &QPushButton::clicked, this, [this] { transferIdentity(false); });
+    importIdentity->setAccessibleName(tr("导入身份"));
+    idLayout->addWidget(exportIdentity);
+    idLayout->addWidget(importIdentity);
+    auto *idSub = label(tr("设备代码、设备表和密钥，用口令加密"));
+    idSub->setProperty("role", "subtitle");
+    settingsSubRow(identity, tr("换电脑或重装系统时带走"), idSub, idRow);
+    connect(exportIdentity, &QPushButton::clicked, this, &MainWindow::openExportIdentity);
+    connect(importIdentity, &QPushButton::clicked, this, &MainWindow::startImportIdentity);
 
     // 权限分两组，照设计稿：被控时（别人连我）、控制别人时
     QVBoxLayout *permissions = sections[int(AdvancedSection::Permissions)];
@@ -1386,8 +1456,12 @@ void MainWindow::restoreFromTray() {
 }
 
 void MainWindow::bindSettings() {
-    for (auto *control : {theme_, material_, authentication_, language_, totp_, confirm_})
+    for (auto *control : {theme_, material_, language_, totp_, confirm_})
         connect(control, &QComboBox::currentIndexChanged, this, [this] { saveOptions(); });
+    connect(credGroup_, &QButtonGroup::idClicked, this, [this] {
+        saveOptions();
+        syncHostSettings();
+    });
     for (auto *control : {fps_, bitrate_, port_, socks5_})
         connect(control, &QSpinBox::valueChanged, this, [this] { saveOptions(); });
     for (auto *control : {reduceTransparency_, reduceMotion_, audio_, microphone_, clipboard_, files_, viewOnly_, metered_, textTiles_,
@@ -1397,7 +1471,7 @@ void MainWindow::bindSettings() {
         connect(control, &QLineEdit::textChanged, this, [this] { saveOptions(); });
     // 被控端设置（hostArguments 用到的那些）：选项和开关一改就让主机生效；输入框和数字框等编辑完（回车或移开焦点），
     // 不在打字途中一下一下地重启。主机加了参数，对应的控件也要加进来
-    for (auto *control : {authentication_, totp_, confirm_})
+    for (auto *control : {totp_, confirm_})
         connect(control, &QComboBox::currentIndexChanged, this, &MainWindow::syncHostSettings);
     for (auto *control : {audio_, clipboard_, files_, textTiles_, hostControl_, numberHost_, virtualDisplay_})
         connect(control, &QCheckBox::toggled, this, &MainWindow::syncHostSettings);
@@ -1411,7 +1485,9 @@ void MainWindow::bindSettings() {
         if (validForwardAllow(withoutSpaces(forwardAllow_->text()), &problem)) syncHostSettings();
         else message(problem);
     });
-    keyFile_->setEnabled(options_.authentication == 1);
+    const bool isFile = options_.authentication == 1;
+    keyFile_->setEnabled(isFile);
+    browseKey_->setEnabled(isFile);
 }
 
 void MainWindow::saveOptions() {
@@ -1421,7 +1497,7 @@ void MainWindow::saveOptions() {
     options_.reduceTransparency = reduceTransparency_->isChecked();
     options_.reduceMotion = reduceMotion_->isChecked();
     options_.language = language_->currentIndex();
-    options_.authentication = authentication_->currentIndex();
+    options_.authentication = credFile_->isChecked() ? 1 : 0;
     options_.keyFile = keyFile_->text().trimmed();
     options_.port = port_->value();
     options_.fps = fps_->value();
@@ -1447,7 +1523,9 @@ void MainWindow::saveOptions() {
     options_.forward = withoutSpaces(forward_->text());
     options_.socks5 = socks5_->value();
     options_.save(settings_);
-    keyFile_->setEnabled(options_.authentication == 1);
+    const bool isFile = options_.authentication == 1;
+    keyFile_->setEnabled(isFile);
+    browseKey_->setEnabled(isFile);
     applyTheme();
     if (settings_.status() != QSettings::NoError) message(tr("设置保存失败，请检查配置目录权限"));
     else if (languageChanged) message(tr("重新打开 AshDesk 后切换语言"));
@@ -1579,12 +1657,17 @@ void MainWindow::applyTheme() {
     logo_->setIcon(brandIcon(dark));
     historyButton_->setIcon(lineIcon("clock", muted, text));
     addressErrorIcon_->setIcon(lineIcon("alert", dangerText));
+    fixedPassErrorIcon_->setIcon(lineIcon("alert", dangerText));
+    exportErrorIcon_->setIcon(lineIcon("alert", dangerText));
+    importErrorIcon_->setIcon(lineIcon("alert", dangerText));
+    importFileIcon_->setIcon(lineIcon("file", muted));
     connectingIcon_->setIcon(lineIcon("monitor", accentText));
     passwordIcon_->setIcon(lineIcon("lock", accentText));
     revealPassword_->setIcon(lineIcon("eye", muted, text));
     warnIcon_ = lineIcon("warning", warnText);
     errorIcon_ = lineIcon("warning", dangerText);
     passwordNoteIcon_->setIcon(warnIcon_);
+    importWarnIcon_->setIcon(warnIcon_);
     failureIcon_->setIcon(failureBadge_->property("tone").toString() == QLatin1String("warn") ? warnIcon_ : errorIcon_);
     for (StepSpinner *mark : findChildren<StepSpinner *>()) {
         mark->setLineColor(strong);
@@ -1645,10 +1728,20 @@ void MainWindow::changeEvent(QEvent *event) {
 
 void MainWindow::keyPressEvent(QKeyEvent *event) {
     if (event->matches(QKeySequence::Cancel) && modalOverlay_->isVisible()) {
-        if (connectingDialog_->isHidden()) {
-            dismissSheet();
-        } else {
+        if (!connectingDialog_->isHidden()) {
             cancelConnecting();
+        } else if (!passwordSheet_->isHidden() || !failureSheet_->isHidden()) {
+            dismissSheet();
+        } else if (!totpKeySheet_->isHidden()) {
+            cancelTotpKey();
+        } else if (!fixedPasswordSheet_->isHidden()) {
+            closeFixedPasswordSheet();
+        } else if (!exportIdentitySheet_->isHidden()) {
+            closeExportIdentity();
+        } else if (!importIdentitySheet_->isHidden()) {
+            closeImportIdentity();
+        } else {
+            closeOverlay();
         }
         return;
     }
@@ -1659,7 +1752,7 @@ bool MainWindow::focusNextPrevChild(bool next) {
     if (!modalOverlay_->isVisible()) return QMainWindow::focusNextPrevChild(next);
     // 只在露着的那张浮层里转：照 Tab 顺序挑出它里面看得见、点得了、Tab 能到的控件
     QList<QWidget *> stops;
-    for (GlassPanel *sheet : {connectingDialog_, passwordSheet_, failureSheet_}) {
+    for (GlassPanel *sheet : std::as_const(allSheets_)) {
         if (sheet->isHidden()) continue;
         for (QWidget *each = sheet->nextInFocusChain(); each != sheet; each = each->nextInFocusChain()) {
             if (sheet->isAncestorOf(each) && each->isVisible() && each->isEnabled() && (each->focusPolicy() & Qt::TabFocus)) {
@@ -1921,7 +2014,7 @@ void MainWindow::launchClient(const QStringList &arguments) {
 void MainWindow::showSheet(GlassPanel *sheet) {
     // 焦点在要藏起来的那张上时先拿掉：不然 Qt 藏它时把焦点挪去下一个控件，会落到遮罩下面
     if (QWidget *focus = focusWidget(); focus && modalOverlay_->isAncestorOf(focus)) focus->clearFocus();
-    for (GlassPanel *each : {connectingDialog_, passwordSheet_, failureSheet_}) each->setVisible(each == sheet);
+    for (GlassPanel *each : std::as_const(allSheets_)) each->setVisible(each == sheet);
     if (!modalOverlay_->isHidden()) return;
     focusBeforeModal_ = focusWidget();
     modalOverlay_->setGeometry(surface_->rect());
@@ -1929,11 +2022,16 @@ void MainWindow::showSheet(GlassPanel *sheet) {
     modalOverlay_->raise();
 }
 
+bool MainWindow::isConnectionSheetVisible() const {
+    return !connectingDialog_->isHidden() || !passwordSheet_->isHidden() || !failureSheet_->isHidden();
+}
+
 void MainWindow::closeOverlay() {
     if (modalOverlay_->isHidden()) return;
     // 先把焦点还回去再收起：焦点还在浮层里时收起，Qt 会把它挪到别处
     if (focusBeforeModal_ && focusBeforeModal_->isVisible()) focusBeforeModal_->setFocus(Qt::OtherFocusReason);
     modalOverlay_->hide();
+    for (GlassPanel *each : std::as_const(allSheets_)) each->hide();
 }
 
 QString MainWindow::pendingName() const {
@@ -1952,6 +2050,7 @@ void MainWindow::buildConnecting() {
     modalOverlay_->hide();
     modalOverlay_->setLayout(new QVBoxLayout);
     connectingDialog_ = addSheet(modalOverlay_, "connectingDialog");
+    allSheets_.append(connectingDialog_);
     auto *layout = static_cast<QVBoxLayout *>(connectingDialog_->layout());
     // 头上：浅蓝底的显示器图标，名字，有名字时下面一行是地址
     const SheetHead head = addSheetHead(connectingDialog_);
@@ -2042,6 +2141,7 @@ void MainWindow::cancelConnecting() {
 
 void MainWindow::buildPasswordSheet() {
     passwordSheet_ = addSheet(modalOverlay_, "passwordDialog");
+    allSheets_.append(passwordSheet_);
     auto *layout = static_cast<QVBoxLayout *>(passwordSheet_->layout());
     const SheetHead head = addSheetHead(passwordSheet_);
     passwordIcon_ = head.icon;
@@ -2176,6 +2276,7 @@ void MainWindow::submitPassword() {
 
 void MainWindow::buildFailureSheet() {
     failureSheet_ = addSheet(modalOverlay_, "connectFailedDialog");
+    allSheets_.append(failureSheet_);
     auto *layout = static_cast<QVBoxLayout *>(failureSheet_->layout());
     const SheetHead head = addSheetHead(failureSheet_);
     failureBadge_ = head.badge;
@@ -2204,6 +2305,293 @@ void MainWindow::buildFailureSheet() {
         forgetCredentials();
         openAdvancedSection(AdvancedSection::Diagnostics);
     });
+}
+
+void MainWindow::buildSecuritySheets() {
+    const auto makeField = [](QVBoxLayout *parent, const QString &caption, const QString &name) {
+        auto *wrap = new QVBoxLayout;
+        wrap->setSpacing(6);
+        auto *lbl = label(caption, "fieldLabel");
+        auto *edit = new QLineEdit;
+        edit->setObjectName(name);
+        edit->setEchoMode(QLineEdit::Password);
+        edit->setAccessibleName(caption);
+        lbl->setBuddy(edit);
+        wrap->addWidget(lbl);
+        wrap->addWidget(edit);
+        parent->addLayout(wrap);
+        return edit;
+    };
+    const auto makeErrorRow = [](QVBoxLayout *parent, const QString &labelName, IconView **iconOut, QLabel **textOut) {
+        auto *row = new QWidget;
+        auto *hl = new QHBoxLayout(row);
+        hl->setContentsMargins(0, 0, 0, 0);
+        hl->setSpacing(6);
+        auto *icon = new IconView(14);
+        auto *text = label({}, labelName);
+        text->setProperty("role", "fieldError");
+        hl->addWidget(icon, 0, Qt::AlignTop);
+        hl->addWidget(text, 1);
+        row->hide();
+        parent->addWidget(row);
+        *iconOut = icon;
+        *textOut = text;
+        return row;
+    };
+
+    // 1. 更换二次验证密钥确认
+    totpReplaceSheet_ = addSheet(modalOverlay_, "totpReplaceConfirm");
+    allSheets_.append(totpReplaceSheet_);
+    {
+        auto *layout = static_cast<QVBoxLayout *>(totpReplaceSheet_->layout());
+        layout->addWidget(label(tr("换成新密钥？"), "sheetTitle"));
+        layout->addWidget(label(tr("验证器里的旧条目会失效。"), "sheetBody"));
+        auto *actions = new QHBoxLayout;
+        actions->setSpacing(8);
+        actions->addStretch();
+        cancelTotpReplace_ = button(tr("取消"), "cancelTotpReplace");
+        auto *confirmBtn = button(tr("换新密钥"), "confirmTotpReplace", "primary");
+        actions->addWidget(cancelTotpReplace_);
+        actions->addWidget(confirmBtn);
+        layout->addLayout(actions);
+        connect(cancelTotpReplace_, &QPushButton::clicked, this, &MainWindow::closeOverlay);
+        connect(confirmBtn, &QPushButton::clicked, this, [this] {
+            closeOverlay();
+            startTotpSetup();
+        });
+    }
+
+    // 2. 二次验证密钥（离线二维码 + 分组密钥 + 复制 + 点完成原子落盘）
+    totpKeySheet_ = addSheet(modalOverlay_, "totpDialog");
+    allSheets_.append(totpKeySheet_);
+    {
+        auto *layout = static_cast<QVBoxLayout *>(totpKeySheet_->layout());
+        layout->addWidget(label(tr("二次验证密钥"), "sheetTitle"));
+        layout->addWidget(label(tr("用验证器 App 扫码，或者手动输入密钥。"), "sheetBody"));
+        auto *body = new QHBoxLayout;
+        body->setSpacing(16);
+        totpQr_ = new QrCodeWidget;
+        totpQr_->setObjectName("totpQr");
+        body->addWidget(totpQr_, 0, Qt::AlignTop);
+        auto *right = new QVBoxLayout;
+        right->setSpacing(8);
+        right->addWidget(label(tr("密钥"), "fieldLabel"));
+        totpSecretLabel_ = label({}, "totpSecret");
+        totpSecretLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        QFont mono = totpSecretLabel_->font();
+        mono.setFamilies({QStringLiteral("Cascadia Mono"), QStringLiteral("SF Mono"), QStringLiteral("Consolas")});
+        mono.setStyleHint(QFont::Monospace);
+        totpSecretLabel_->setFont(mono);
+        right->addWidget(totpSecretLabel_);
+        copyTotp_ = iconButton(tr("复制密钥"), "copyTotp", "", "copy");
+        right->addWidget(copyTotp_, 0, Qt::AlignLeft);
+        right->addStretch();
+        body->addLayout(right, 1);
+        layout->addLayout(body);
+        totpError_ = label({}, "totpError");
+        totpError_->setProperty("role", "fieldError");
+        totpError_->hide();
+        layout->addWidget(totpError_);
+        auto *actions = new QHBoxLayout;
+        actions->setSpacing(8);
+        actions->addStretch();
+        auto *cancelBtn = button(tr("取消"), "cancelTotpKey");
+        finishTotpKey_ = button(tr("完成"), "finishTotpKey", "primary");
+        actions->addWidget(cancelBtn);
+        actions->addWidget(finishTotpKey_);
+        layout->addLayout(actions);
+        connect(copyTotp_, &QPushButton::clicked, this, [this] {
+            if (totpRawSecret_.isEmpty()) return;
+            QGuiApplication::clipboard()->setText(totpRawSecret_);
+            copyTotp_->setText(tr("已复制"));
+            totpCopyTimer_.start();
+        });
+        connect(cancelBtn, &QPushButton::clicked, this, &MainWindow::cancelTotpKey);
+        connect(finishTotpKey_, &QPushButton::clicked, this, &MainWindow::finishTotpKey);
+    }
+
+    // 3. 设置 / 修改固定密码（双输入实时校验）
+    fixedPasswordSheet_ = addSheet(modalOverlay_, "fixedPasswordDialog");
+    allSheets_.append(fixedPasswordSheet_);
+    {
+        auto *layout = static_cast<QVBoxLayout *>(fixedPasswordSheet_->layout());
+        fixedSheetTitle_ = label(tr("设置固定密码"), "sheetTitle");
+        layout->addWidget(fixedSheetTitle_);
+        fixedPass1_ = makeField(layout, tr("新的固定密码"), "fixedPass1");
+        fixedPass2_ = makeField(layout, tr("再输一次"), "fixedPass2");
+        fixedPassErrorRow_ = makeErrorRow(layout, "fixedPassError", &fixedPassErrorIcon_, &fixedPassError_);
+        layout->addWidget(label(tr("8～64 个可打印的英文字符，不能只有数字、空格和连字符"), "codeHint"));
+        auto *actions = new QHBoxLayout;
+        actions->setSpacing(8);
+        actions->addStretch();
+        auto *cancelBtn = button(tr("取消"), "cancelFixed");
+        saveFixed_ = button(tr("保存"), "saveFixed", "primary");
+        saveFixed_->setEnabled(false);
+        actions->addWidget(cancelBtn);
+        actions->addWidget(saveFixed_);
+        layout->addLayout(actions);
+        connect(fixedPass1_, &QLineEdit::textChanged, this, &MainWindow::updateFixedPasswordSheet);
+        connect(fixedPass2_, &QLineEdit::textChanged, this, &MainWindow::updateFixedPasswordSheet);
+        connect(fixedPass1_, &QLineEdit::returnPressed, this, &MainWindow::submitFixedPassword);
+        connect(fixedPass2_, &QLineEdit::returnPressed, this, &MainWindow::submitFixedPassword);
+        connect(cancelBtn, &QPushButton::clicked, this, &MainWindow::closeFixedPasswordSheet);
+        connect(saveFixed_, &QPushButton::clicked, this, &MainWindow::submitFixedPassword);
+    }
+
+    // 4. 清除固定密码确认（按临时密码开关切换正文）
+    clearFixedSheet_ = addSheet(modalOverlay_, "clearFixedConfirm");
+    allSheets_.append(clearFixedSheet_);
+    {
+        auto *layout = static_cast<QVBoxLayout *>(clearFixedSheet_->layout());
+        layout->addWidget(label(tr("清除固定密码？"), "sheetTitle"));
+        clearFixedBody_ = label({}, "sheetBody");
+        layout->addWidget(clearFixedBody_);
+        auto *actions = new QHBoxLayout;
+        actions->setSpacing(8);
+        actions->addStretch();
+        cancelClearFixed_ = button(tr("取消"), "cancelClearFixed");
+        auto *confirmBtn = button(tr("清除"), "confirmClearFixed", "danger");
+        actions->addWidget(cancelClearFixed_);
+        actions->addWidget(confirmBtn);
+        layout->addLayout(actions);
+        connect(cancelClearFixed_, &QPushButton::clicked, this, &MainWindow::closeOverlay);
+        connect(confirmBtn, &QPushButton::clicked, this, [this] {
+            closeOverlay();
+            fixedAsked_ = true;
+            host_.send(QStringLiteral("password fixed-clear"));
+        });
+    }
+
+    // 5. 导出身份（双输口令校验）
+    exportIdentitySheet_ = addSheet(modalOverlay_, "exportIdentityDialog");
+    allSheets_.append(exportIdentitySheet_);
+    {
+        auto *layout = static_cast<QVBoxLayout *>(exportIdentitySheet_->layout());
+        layout->addWidget(label(tr("导出身份"), "sheetTitle"));
+        layout->addWidget(label(tr("设备代码、设备表和密钥会用口令加密，存成一个文件。"), "sheetBody"));
+        exportPass1_ = makeField(layout, tr("口令"), "passphrase");
+        exportPass2_ = makeField(layout, tr("再输一次"), "passphraseAgain");
+        exportErrorRow_ = makeErrorRow(layout, "passphraseError", &exportErrorIcon_, &exportError_);
+        auto *actions = new QHBoxLayout;
+        actions->setSpacing(8);
+        actions->addStretch();
+        auto *cancelBtn = button(tr("取消"), "cancelExportIdentity");
+        confirmExport_ = button(tr("导出…"), "confirmExport", "primary");
+        confirmExport_->setEnabled(false);
+        actions->addWidget(cancelBtn);
+        actions->addWidget(confirmExport_);
+        layout->addLayout(actions);
+        connect(exportPass1_, &QLineEdit::textChanged, this, &MainWindow::updateExportIdentityReady);
+        connect(exportPass2_, &QLineEdit::textChanged, this, &MainWindow::updateExportIdentityReady);
+        connect(exportPass1_, &QLineEdit::returnPressed, this, &MainWindow::submitExportIdentity);
+        connect(exportPass2_, &QLineEdit::returnPressed, this, &MainWindow::submitExportIdentity);
+        connect(cancelBtn, &QPushButton::clicked, this, &MainWindow::closeExportIdentity);
+        connect(confirmExport_, &QPushButton::clicked, this, &MainWindow::submitExportIdentity);
+    }
+
+    // 6. 导入身份（文件名徽章 + 口令 + 警告条 + 原位错密重试）
+    importIdentitySheet_ = addSheet(modalOverlay_, "importIdentityDialog");
+    allSheets_.append(importIdentitySheet_);
+    {
+        auto *layout = static_cast<QVBoxLayout *>(importIdentitySheet_->layout());
+        layout->addWidget(label(tr("导入身份"), "sheetTitle"));
+        auto *badge = new QFrame;
+        badge->setObjectName("importFileBadge");
+        auto *bl = new QHBoxLayout(badge);
+        bl->setContentsMargins(10, 6, 10, 6);
+        bl->setSpacing(8);
+        importFileIcon_ = new IconView(16);
+        importFileLabel_ = label({}, "importFileLabel");
+        bl->addWidget(importFileIcon_);
+        bl->addWidget(importFileLabel_, 1);
+        layout->addWidget(badge);
+        importPass_ = makeField(layout, tr("口令"), "passphrase");
+        importErrorRow_ = makeErrorRow(layout, "importError", &importErrorIcon_, &importError_);
+        auto *warn = new QFrame;
+        warn->setObjectName("importWarning");
+        auto *wl = new QHBoxLayout(warn);
+        wl->setContentsMargins(12, 8, 12, 8);
+        wl->setSpacing(8);
+        importWarnIcon_ = new IconView(16);
+        auto *warnText = label(tr("导入以后，这台电脑用导进来的设备代码、设备和密钥，原来的改名留底。两台电脑别同时用这份身份。"),
+                               "importWarningText");
+        wl->addWidget(importWarnIcon_, 0, Qt::AlignTop);
+        wl->addWidget(warnText, 1);
+        layout->addWidget(warn);
+        auto *actions = new QHBoxLayout;
+        actions->setSpacing(8);
+        actions->addStretch();
+        cancelImport_ = button(tr("取消"), "cancelImportIdentity");
+        confirmImport_ = button(tr("导入"), "confirmImport", "primary");
+        confirmImport_->setEnabled(false);
+        actions->addWidget(cancelImport_);
+        actions->addWidget(confirmImport_);
+        layout->addLayout(actions);
+        connect(importPass_, &QLineEdit::textChanged, this, [this] {
+            if (importPass_->property("invalid").toBool()) setStyleFlag(importPass_, "invalid", false);
+            confirmImport_->setEnabled(!importRunning_ && !importPass_->text().isEmpty());
+        });
+        connect(importPass_, &QLineEdit::returnPressed, this, &MainWindow::submitImportIdentity);
+        connect(cancelImport_, &QPushButton::clicked, this, &MainWindow::closeImportIdentity);
+        connect(confirmImport_, &QPushButton::clicked, this, &MainWindow::submitImportIdentity);
+    }
+}
+
+void MainWindow::openFixedPasswordSheet() {
+    if (!hostFixed_.has_value()) return;
+    const bool set = *hostFixed_;
+    fixedSheetTitle_->setText(set ? tr("修改固定密码") : tr("设置固定密码"));
+    fixedPasswordSheet_->setAccessibleName(fixedSheetTitle_->text());
+    fixedPass1_->setText({});
+    fixedPass2_->setText({});
+    updateFixedPasswordSheet();
+    showSheet(fixedPasswordSheet_);
+    fixedPass1_->setFocus(Qt::OtherFocusReason);
+}
+
+void MainWindow::closeFixedPasswordSheet() {
+    fixedPass1_->setText({});
+    fixedPass2_->setText({});
+    fixedPassErrorRow_->hide();
+    setStyleFlag(fixedPass1_, "invalid", false);
+    setStyleFlag(fixedPass2_, "invalid", false);
+    closeOverlay();
+}
+
+void MainWindow::updateFixedPasswordSheet() {
+    const QString fp1 = fixedPass1_->text();
+    const QString fp2 = fixedPass2_->text();
+    bool onSecond = false;
+    const QString err = fixedPasswordError(fp1, fp2, &onSecond);
+    fixedPassError_->setText(err);
+    fixedPassErrorRow_->setVisible(!err.isEmpty());
+    setStyleFlag(fixedPass1_, "invalid", !err.isEmpty() && !onSecond);
+    setStyleFlag(fixedPass2_, "invalid", !err.isEmpty() && onSecond);
+    saveFixed_->setEnabled(hostFixed_.has_value() && validFixedPassword(fp1) && fp1 == fp2);
+}
+
+void MainWindow::submitFixedPassword() {
+    if (!saveFixed_->isEnabled()) return;
+    if (!hostFixed_.has_value()) {
+        closeFixedPasswordSheet();
+        message(tr("主机在运行时才能设置固定密码"));
+        return;
+    }
+    fixedAsked_ = true;
+    host_.send(QStringLiteral("password fixed ") + fixedPass1_->text());
+    // 不用 clear()：它留着撤销记录，setText({}) 清空内部撤销栈
+    fixedPass1_->setText({});
+    fixedPass2_->setText({});
+    closeOverlay();
+}
+
+void MainWindow::openClearFixedSheet() {
+    if (!hostFixed_.value_or(false)) return;
+    clearFixedBody_->setText(hostTempOn_.value_or(false)
+                                 ? tr("清除以后，别人要用临时密码，或者从已信任的设备连进来。")
+                                 : tr("清除以后，只有已信任的设备能连进来。"));
+    showSheet(clearFixedSheet_);
+    cancelClearFixed_->setFocus(Qt::OtherFocusReason);
 }
 
 void MainWindow::showFailure(FailureReason reason) {
@@ -2362,7 +2750,7 @@ void MainWindow::clientMessage(const CoreMessage &message) {
         if (clientPhase_ == QLatin1String("stream")) {
             streamed_ = true;
             forgetCredentials();
-            closeOverlay();
+            if (isConnectionSheetVisible()) closeOverlay();
         } else {
             // 用户一按键、点鼠标，提到前台的准许就可能作废：第一帧以前每到一步都再给一次
             client_.allowForeground();
@@ -2745,13 +3133,17 @@ void MainWindow::showFixed() {
                         : host_.busy() ? tr("这个主机没开密码连接，用不了固定密码")
                                        : tr("主机在运行时才能设置固定密码");
     fixedState_->setText(!known ? QString() : set ? tr("已设置") : tr("未设置"));
-    fixedPassword_->setEnabled(known);
-    showFixed_->setEnabled(known);
-    setFixed_->setEnabled(known && validFixedPassword(fixedPassword_->text().trimmed()));
+    setFixed_->setText(set ? tr("修改…") : tr("设置…"));
+    setFixed_->setAccessibleName(set ? tr("修改固定密码") : tr("设置固定密码"));
+    setFixed_->setEnabled(known);
+    clearFixed_->setVisible(set);
     clearFixed_->setEnabled(set);
-    fixedPassword_->setToolTip(tip);
     setFixed_->setToolTip(tip);
     clearFixed_->setToolTip(tip);
+    if (!known && fixedPasswordSheet_ && !fixedPasswordSheet_->isHidden()) {
+        closeFixedPasswordSheet();
+        message(tip.isEmpty() ? tr("主机在运行时才能设置固定密码") : tip);
+    }
 }
 
 void MainWindow::clientFinished(int code) {
@@ -2770,7 +3162,7 @@ void MainWindow::clientFinished(int code) {
     wipe(lastCode_);
     if (std::holds_alternative<std::monostate>(failure)) {
         forgetCredentials();
-        closeOverlay();
+        if (isConnectionSheetVisible()) closeOverlay();
         if (cancelled) {
             // 状态栏空着，不算连接失败
             clientError_.clear();
@@ -2868,65 +3260,107 @@ void MainWindow::runCoreTool(const QString &program, const QStringList &argument
     if (!tool->start(program, arguments)) finish(-1);
 }
 
-// 导出问两遍（对不上不让过）、至少 8 个字符；导入问一遍。取消返回空
-QString MainWindow::askPassphrase(bool twice) {
-    // 子控件都在栈上、声明在对话框之后：先于对话框析构，析构时自己从对话框里摘掉
-    QDialog dialog(this);
-    dialog.setObjectName("passphrasePrompt");
-    dialog.setWindowTitle(twice ? tr("导出身份") : tr("导入身份"));
-    dialog.setMinimumWidth(kPasswordPromptWidth);
-    QVBoxLayout layout(&dialog);
-    QLineEdit first;
-    QLineEdit again;
-    QDialogButtonBox actions(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    const auto field = [&layout](QLineEdit &edit, const QString &accessible) {
-        edit.setEchoMode(QLineEdit::Password);
-        edit.setAccessibleName(accessible);
-        edit.setPlaceholderText(accessible);
-        layout.addWidget(&edit);
-    };
-    first.setObjectName("passphrase");
-    field(first, twice ? tr("给导出文件设一个口令（至少 8 个字符）") : tr("导出时设的口令"));
-    if (twice) {
-        again.setObjectName("passphraseAgain");
-        field(again, tr("再输一遍口令"));
-    }
-    QPushButton *accept = actions.button(QDialogButtonBox::Ok);
-    accept->setText(twice ? tr("导出") : tr("导入"));
-    accept->setEnabled(false);
-    actions.button(QDialogButtonBox::Cancel)->setText(tr("取消"));
-    layout.addWidget(&actions);
-    const auto check = [&first, &again, accept, twice] {
-        accept->setEnabled(first.text().toUtf8().size() >= kPassphraseMin && (!twice || again.text() == first.text()));
-    };
-    connect(&first, &QLineEdit::textChanged, accept, check);
-    connect(&again, &QLineEdit::textChanged, accept, check);
-    connect(&actions, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(&actions, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    return dialog.exec() == QDialog::Accepted ? first.text() : QString();
+void MainWindow::openExportIdentity() {
+    exportPass1_->setText({});
+    exportPass2_->setText({});
+    updateExportIdentityReady();
+    showSheet(exportIdentitySheet_);
+    exportPass1_->setFocus(Qt::OtherFocusReason);
 }
 
-// 导入要主机停着：它跑着会拿内存里的旧设备表、旧密码设置盖回去。导入前说清楚两台电脑别同时用这份身份
-void MainWindow::transferIdentity(bool out) {
-    if (!out && host_.busy()) {
-        message(tr("先停掉主机再导入身份"));
-        return;
+void MainWindow::closeExportIdentity() {
+    exportPass1_->setText({});
+    exportPass2_->setText({});
+    exportErrorRow_->hide();
+    setStyleFlag(exportPass1_, "invalid", false);
+    setStyleFlag(exportPass2_, "invalid", false);
+    closeOverlay();
+}
+
+void MainWindow::updateExportIdentityReady() {
+    const QString p1 = exportPass1_->text();
+    const QString p2 = exportPass2_->text();
+    QString err;
+    bool onSecond = false;
+    if (!p1.isEmpty() && p1.toUtf8().size() < kPassphraseMin) {
+        err = tr("口令至少 8 个字符");
+    } else if (!p2.isEmpty() && p1 != p2) {
+        err = tr("两次输入不一致");
+        onSecond = true;
     }
-    const QString filter = tr("AshDesk 身份 (*.ashid)");
-    const QString file = out ? QFileDialog::getSaveFileName(this, tr("导出身份"), QString(), filter)
-                             : QFileDialog::getOpenFileName(this, tr("导入身份"), QString(), filter);
+    exportError_->setText(err);
+    exportErrorRow_->setVisible(!err.isEmpty());
+    setStyleFlag(exportPass1_, "invalid", !err.isEmpty() && !onSecond);
+    setStyleFlag(exportPass2_, "invalid", !err.isEmpty() && onSecond);
+    confirmExport_->setEnabled(p1.toUtf8().size() >= kPassphraseMin && p1 == p2);
+}
+
+void MainWindow::submitExportIdentity() {
+    if (!confirmExport_->isEnabled()) return;
+    QString passphrase = exportPass1_->text();
+    closeExportIdentity();
+    const QString file = identityFilePicker_
+                             ? identityFilePicker_(true)
+                             : QFileDialog::getSaveFileName(this, tr("导出身份"), QString(), tr("AshDesk 身份 (*.ashid)"));
     if (file.isEmpty()) {
+        wipe(passphrase);
         return;
     }
-    if (!out && QMessageBox::question(this, tr("导入身份"),
-                                      tr("导入以后这台电脑用导进来的设备代码、设备和密钥，原来的改名留底。两台电脑别同时用这份身份：同一个设备代码会在信令上互相抢。继续？")) !=
-                    QMessageBox::Yes) {
+    runIdentityTransfer(true, file, passphrase);
+    wipe(passphrase);
+}
+
+// 导入要主机停着：它跑着会拿内存里的旧设备表、旧密码设置盖回去
+void MainWindow::startImportIdentity() {
+    if (host_.busy()) {
+        message(host_.attached() ? tr("先停用系统服务再导入身份") : tr("先停掉主机再导入身份"));
         return;
     }
-    const QString passphrase = askPassphrase(out);
-    if (passphrase.isEmpty()) {
-        return;
-    }
+    const QString file = identityFilePicker_
+                             ? identityFilePicker_(false)
+                             : QFileDialog::getOpenFileName(this, tr("导入身份"), QString(), tr("AshDesk 身份 (*.ashid *.adid)"));
+    if (file.isEmpty()) return;
+    openImportIdentity(file);
+}
+
+void MainWindow::openImportIdentity(const QString &file) {
+    importFilePath_ = file;
+    importFileLabel_->setText(QFileInfo(file).fileName());
+    importPass_->setText({});
+    importError_->clear();
+    importErrorRow_->hide();
+    setStyleFlag(importPass_, "invalid", false);
+    importRunning_ = false;
+    importPass_->setEnabled(true);
+    cancelImport_->setEnabled(true);
+    confirmImport_->setEnabled(false);
+    showSheet(importIdentitySheet_);
+    importPass_->setFocus(Qt::OtherFocusReason);
+}
+
+void MainWindow::closeImportIdentity() {
+    if (importRunning_) return;
+    importPass_->setText({});
+    importFilePath_.clear();
+    importErrorRow_->hide();
+    setStyleFlag(importPass_, "invalid", false);
+    closeOverlay();
+}
+
+void MainWindow::submitImportIdentity() {
+    if (!confirmImport_->isEnabled() || importRunning_ || importFilePath_.isEmpty()) return;
+    QString passphrase = importPass_->text();
+    importRunning_ = true;
+    importPass_->setEnabled(false);
+    cancelImport_->setEnabled(false);
+    confirmImport_->setEnabled(false);
+    importErrorRow_->hide();
+    setStyleFlag(importPass_, "invalid", false);
+    runIdentityTransfer(false, importFilePath_, passphrase);
+    wipe(passphrase);
+}
+
+void MainWindow::runIdentityTransfer(bool out, const QString &file, const QString &passphrase) {
     auto result = std::make_shared<CoreMessage>();
     runCoreTool(
         coreProgram(false), identityArguments(out, file, dataDirectory_),
@@ -2937,11 +3371,33 @@ void MainWindow::transferIdentity(bool out) {
         },
         [this, out, result](int) {
             const QString why = result->value("text");
+            if (out) {
+                if (result->value("ok") == "1") {
+                    message(tr("身份已导出（%1 个文件）。拿到这个文件和口令的人就能用这台电脑的设备代码和设备，收好")
+                                .arg(result->value("n")));
+                } else {
+                    message(tr("身份没能导出：%1").arg(why.isEmpty() ? tr("核心没起来") : why));
+                }
+                return;
+            }
+            importRunning_ = false;
+            importPass_->setEnabled(true);
+            cancelImport_->setEnabled(true);
+            confirmImport_->setEnabled(!importPass_->text().isEmpty());
             if (result->value("ok") == "1") {
-                message(out ? tr("身份已导出（%1 个文件）。拿到这个文件和口令的人就能用这台电脑的设备代码和设备，收好").arg(result->value("n"))
-                            : tr("身份已导入（%1 个文件），原来的改名留底").arg(result->value("n")));
+                importPass_->setText({});
+                importFilePath_.clear();
+                closeOverlay();
+                updateTotpButton();
+                message(tr("身份已导入（%1 个文件），原来的改名留底").arg(result->value("n")));
             } else {
-                message((out ? tr("身份没能导出：%1") : tr("身份没能导入：%1")).arg(why.isEmpty() ? tr("核心没起来") : why));
+                // 导入失败不关卡片，口令框标红并原位报错供直接重试
+                const QString text = tr("身份没能导入：%1").arg(why.isEmpty() ? tr("核心没起来") : why);
+                importError_->setText(text);
+                importErrorRow_->show();
+                setStyleFlag(importPass_, "invalid", true);
+                importPass_->selectAll();
+                importPass_->setFocus(Qt::OtherFocusReason);
             }
         },
         passphrase);
@@ -3438,74 +3894,117 @@ void MainWindow::exportDiagnostics() {
                             : error);
 }
 
-// 种子由核心生成并用 DPAPI 存在设备表旁边；界面只转述核心打印的 TOTP-URI 一行，不保存
+QString MainWindow::totpStorePath() const { return QDir(dataDirectory_).filePath(QStringLiteral("totp.dpapi")); }
+
+void MainWindow::updateTotpButton() {
+    if (!totpSetup_) return;
+    totpSetup_->setText(QFileInfo::exists(totpStorePath()) ? tr("换新密钥…") : tr("生成密钥…"));
+}
+
+// 种子由核心生成并用 DPAPI 写进 totp.pending.dpapi；用户扫完码点「完成」才原子替换正式 totp.dpapi，点取消则原密钥不变
 void MainWindow::setupTotp() {
     const QString program = coreProgram(true);
     if (!QFileInfo(program).isExecutable()) {
         message(tr("未安装此平台的主机核心"));
         return;
     }
-    const QString store = QDir(dataDirectory_).filePath("totp.dpapi");
-    if (QFileInfo::exists(store) && !confirm(this, tr("二次验证 (TOTP)"), tr("换成新密钥？验证器里的旧条目会失效。")))
+    if (QFileInfo::exists(totpStorePath())) {
+        showSheet(totpReplaceSheet_);
+        cancelTotpReplace_->setFocus(Qt::OtherFocusReason);
         return;
+    }
+    startTotpSetup();
+}
+
+void MainWindow::startTotpSetup() {
+    if (totpProcess_) return;
+    const QString program = coreProgram(true);
+    if (!QFileInfo(program).isExecutable()) {
+        message(tr("未安装此平台的主机核心"));
+        return;
+    }
+    QDir().mkpath(dataDirectory_);
+    const QString pending = QDir(dataDirectory_).filePath(QStringLiteral("totp.pending.dpapi"));
+    QFile::remove(pending);
     auto *process = new QProcess(this);
+    totpProcess_ = process;
     totpSetup_->setEnabled(false);
-    connect(process, &QProcess::finished, this, [this, process](int code, QProcess::ExitStatus status) {
+    connect(process, &QProcess::finished, this, [this, process, pending](int code, QProcess::ExitStatus status) {
+        if (totpProcess_ == process) totpProcess_.clear();
         process->deleteLater();
         totpSetup_->setEnabled(true);
         QString uri;
         for (const QByteArray &line : process->readAllStandardOutput().split('\n'))
             if (line.startsWith("TOTP-URI ")) uri = QString::fromUtf8(line.mid(9).trimmed());
-        if (status == QProcess::NormalExit && code == 0 && uri.startsWith("otpauth://")) {
-            showTotp(uri);
-            syncHostSettings();                  // 先选了二次验证、后生成的密钥：主机这时才起得来
+        if (status == QProcess::NormalExit && code == 0 && uri.startsWith("otpauth://") && QFileInfo::exists(pending)) {
+            showTotp(uri, pending);
         } else {
+            QFile::remove(pending);
             message(tr("二次验证密钥生成失败"));
         }
     });
-    connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
+    connect(process, &QProcess::errorOccurred, this, [this, process, pending](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart) return;
+        if (totpProcess_ == process) totpProcess_.clear();
         process->deleteLater();
         totpSetup_->setEnabled(true);
+        QFile::remove(pending);
         message(tr("二次验证密钥生成失败"));
     });
     process->setWorkingDirectory(coreDirectory_);
-    process->start(program, {QStringLiteral("--totp-setup")});
+    process->start(program, {QStringLiteral("--totp-setup"), QStringLiteral("--totp-store"), QDir::toNativeSeparators(pending)});
 }
 
-void MainWindow::showTotp(const QString &uri) {
-    QString secret = QUrlQuery(QUrl(uri)).queryItemValue("secret");
-    for (qsizetype i = 4; i < secret.size(); i += 5) secret.insert(i, ' ');
-    QDialog dialog(this);
-    dialog.setObjectName("totpDialog");
-    dialog.setWindowTitle(tr("二次验证 (TOTP)"));
-    dialog.setMinimumWidth(460);
-    auto *layout = new QVBoxLayout(&dialog);
-    auto *form = new QFormLayout;
-    const auto field = [](const QString &text, const QString &name) {
-        auto *edit = new QLineEdit(text);
-        edit->setReadOnly(true);
-        edit->setCursorPosition(0);
-        edit->setAccessibleName(name);
-        return edit;
-    };
-    auto *key = field(secret, tr("密钥"));
-    key->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    auto *link = field(uri, tr("链接"));
-    auto *copy = button(tr("复制"), "copyTotp");
-    copy->setAccessibleName(tr("复制链接"));
-    auto *linkRow = new QHBoxLayout;
-    linkRow->addWidget(link, 1);
-    linkRow->addWidget(copy);
-    form->addRow(tr("密钥"), key);
-    form->addRow(tr("链接"), linkRow);
-    layout->addLayout(form);
-    auto *actions = new QDialogButtonBox(QDialogButtonBox::Close);
-    actions->button(QDialogButtonBox::Close)->setText(tr("关闭"));
-    layout->addWidget(actions);
-    connect(copy, &QPushButton::clicked, &dialog, [uri] { QGuiApplication::clipboard()->setText(uri); });
-    connect(actions, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    dialog.exec();
+void MainWindow::showTotp(const QString &uri, const QString &pendingPath) {
+    totpPendingPath_ = pendingPath;
+    totpRawSecret_ = totpSecretFromUri(uri);
+    totpQr_->setText(uri);
+    totpSecretLabel_->setText(groupTotpSecret(totpRawSecret_));
+    totpCopyTimer_.stop();
+    copyTotp_->setText(tr("复制密钥"));
+    totpError_->clear();
+    totpError_->hide();
+    showSheet(totpKeySheet_);
+    finishTotpKey_->setFocus(Qt::OtherFocusReason);
+}
+
+void MainWindow::cancelTotpKey() {
+    if (!totpPendingPath_.isEmpty()) {
+        QFile::remove(totpPendingPath_);
+        totpPendingPath_.clear();
+    }
+    wipe(totpRawSecret_);
+    totpQr_->setText({});
+    totpSecretLabel_->clear();
+    totpCopyTimer_.stop();
+    copyTotp_->setText(tr("复制密钥"));
+    totpError_->clear();
+    totpError_->hide();
+    closeOverlay();
+}
+
+void MainWindow::finishTotpKey() {
+    QString err;
+    if (totpPendingPath_.isEmpty() || !replaceFileAtomically(totpPendingPath_, totpStorePath(), &err)) {
+        appendUiLog(hostLogLines_, QStringLiteral("totp replace failed: %1").arg(err.isEmpty() ? QStringLiteral("missing pending file") : err));
+        const QString tip = tr("二次验证密钥没能保存，原因见日志");
+        totpError_->setText(tip);
+        totpError_->show();
+        message(tip);
+        return;
+    }
+    totpPendingPath_.clear();
+    wipe(totpRawSecret_);
+    totpQr_->setText({});
+    totpSecretLabel_->clear();
+    totpCopyTimer_.stop();
+    copyTotp_->setText(tr("复制密钥"));
+    totpError_->clear();
+    totpError_->hide();
+    closeOverlay();
+    updateTotpButton();
+    message(tr("二次验证密钥已更新"));
+    syncHostSettings();                          // 先选了二次验证、后生成的密钥：主机这时才起得来
 }
 
 void MainWindow::message(const QString &text) {
@@ -3532,6 +4031,16 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         return;
     }
     // 服务拉起的主机不归界面停：断开管道就走
+    if (!totpPendingPath_.isEmpty()) {
+        QFile::remove(totpPendingPath_);
+        totpPendingPath_.clear();
+    }
+    wipe(totpRawSecret_);
+    fixedPass1_->setText({});
+    fixedPass2_->setText({});
+    exportPass1_->setText({});
+    exportPass2_->setText({});
+    importPass_->setText({});
     serviceTimer_.stop();
     host_.stop();
     settings_.setValue("window/geometry", saveGeometry());

@@ -15,6 +15,7 @@
 class QAbstractButton;
 class QAction;
 class QBoxLayout;
+class QButtonGroup;
 class QCheckBox;
 class QComboBox;
 class QFrame;
@@ -22,6 +23,7 @@ class QLabel;
 class QLineEdit;
 class QListWidget;
 class QMenu;
+class QProcess;
 class QPushButton;
 class QSpinBox;
 class QStackedWidget;
@@ -33,6 +35,8 @@ namespace ashdesk {
 
 class GlassPanel;
 class GlassSurface;
+class QrCodeWidget;
+struct MainWindowTestAccess;
 
 // 「取消」以后等客户端核心自己退出多久，过了就强行终止（fail-closed：不能界面上取消了，核心还在后台接着连）。
 // 核心在 --ui-control 下每 100 ms 看一次 stdin，看到 stop 或 stdin 关了就关窗口收尾，好好的客户端 1 s 内就退了；
@@ -41,11 +45,13 @@ constexpr std::chrono::milliseconds kCancelGrace{3000};
 
 class MainWindow final : public QMainWindow {
     Q_OBJECT
+    friend struct MainWindowTestAccess;
 public:
     // dataDirectory：核心的数据目录（设备表、二次验证密钥；界面在它的 logs 子目录里放核心日志），默认和核心的 adp_store_path 一致
     // （Windows %LOCALAPPDATA%\AshDesk、macOS ~/Library/Application Support/AshDesk）；coreDirectory 默认见 main_window.cpp 的 defaultCoreDirectory
     explicit MainWindow(QSettings &settings, const QString &coreDirectory = {}, const QString &dataDirectory = {},
                         QWidget *parent = nullptr);
+    ~MainWindow() override;
     void message(const QString &text);
     // 程序一打开就调：号码连接开着时让本机上线，主页马上有号码和密码（RustDesk、ToDesk 都是打开就有）。
     // 主机归系统服务管时接上服务的那一个，不另起；关了“允许用本机号码连接”就什么都不做
@@ -191,9 +197,29 @@ private:
     // input 非空时核心一起来就把它当一行写进 stdin（口令这类不进命令行的）
     void runCoreTool(const QString &program, const QStringList &arguments, const std::function<void(const CoreMessage &)> &report,
                      const std::function<void(int)> &done, const QString &input = {});
-    // 身份的加密导出、导入（docs/CrossDesk借鉴设计.md CD13）：选文件、问口令，交给客户端核心做
-    void transferIdentity(bool out);
-    QString askPassphrase(bool twice);
+    // 身份的加密导出、导入（docs/CrossDesk借鉴设计.md CD13）：用液态玻璃弹窗问口令，经 stdin 交给客户端核心做
+    void openExportIdentity();
+    void closeExportIdentity();
+    void updateExportIdentityReady();
+    void submitExportIdentity();
+    void startImportIdentity();
+    void openImportIdentity(const QString &file);
+    void closeImportIdentity();
+    void submitImportIdentity();
+    void runIdentityTransfer(bool out, const QString &file, const QString &passphrase);
+    // 6 个安全弹窗（UI-A4）：二次验证确认与二维码、设置/修改固定密码、清除固定密码确认、导出/导入身份
+    void buildSecuritySheets();
+    void openFixedPasswordSheet();
+    void closeFixedPasswordSheet();
+    void updateFixedPasswordSheet();
+    void submitFixedPassword();
+    void openClearFixedSheet();
+    void startTotpSetup();
+    void cancelTotpKey();
+    void finishTotpKey();
+    void updateTotpButton();
+    QString totpStorePath() const;
+    bool isConnectionSheetVisible() const;
     // “最近”列表每个地址的在线状态，存在条目的 kRecentStatusRole 里；换主题重画图标时照它来
     enum class RecentStatus { Unknown, Online, Busy, Offline };
     void probeRecent();
@@ -219,7 +245,7 @@ private:
     void editRecent(bool regroup);
     void exportDiagnostics();
     void setupTotp();
-    void showTotp(const QString &uri);
+    void showTotp(const QString &uri, const QString &pendingPath);
 
     QSettings &settings_;
     DesktopOptions options_;
@@ -331,11 +357,16 @@ private:
     QLineEdit *rendezvous_ = nullptr;
     QLineEdit *forwardAllow_ = nullptr;
     QLineEdit *forward_ = nullptr;
-    QLineEdit *fixedPassword_ = nullptr;
     QComboBox *theme_ = nullptr;
     QComboBox *material_ = nullptr;
     QComboBox *language_ = nullptr;
-    QComboBox *authentication_ = nullptr;
+    QButtonGroup *credGroup_ = nullptr;
+    QPushButton *credStored_ = nullptr;
+    QPushButton *credFile_ = nullptr;
+    QPushButton *browseKey_ = nullptr;
+    QWidget *serviceSection_ = nullptr;
+    QVBoxLayout *serviceLayout_ = nullptr;
+    QVBoxLayout *passwordGroupLayout_ = nullptr;
     QComboBox *totp_ = nullptr;
     QComboBox *confirm_ = nullptr;
     QSpinBox *port_ = nullptr;
@@ -362,8 +393,9 @@ private:
     QPushButton *historyButton_ = nullptr;
     QFrame *historyPopup_ = nullptr;
     QCheckBox *connectViewOnly_ = nullptr;
-    // 盖住整个窗口的遮罩，连接中、输入密码、连接失败三张浮层在它正中，一次只露一张
+    // 盖住整个窗口的遮罩，所有玻璃浮层都在它正中，一次只露一张
     QWidget *modalOverlay_ = nullptr;
+    QList<GlassPanel *> allSheets_;
     GlassPanel *connectingDialog_ = nullptr;
     IconView *connectingIcon_ = nullptr;
     QLabel *connectingTitle_ = nullptr;
@@ -393,6 +425,51 @@ private:
     QPushButton *closeFailure_ = nullptr;
     QPushButton *retryConnect_ = nullptr;
     QPushButton *openDiagnostics_ = nullptr;
+    // 安全栏 6 个液态玻璃弹窗（DS-06）
+    GlassPanel *totpReplaceSheet_ = nullptr;
+    QPushButton *cancelTotpReplace_ = nullptr;
+    GlassPanel *totpKeySheet_ = nullptr;
+    QrCodeWidget *totpQr_ = nullptr;
+    QLabel *totpSecretLabel_ = nullptr;
+    QPushButton *copyTotp_ = nullptr;
+    QLabel *totpError_ = nullptr;
+    QPushButton *finishTotpKey_ = nullptr;
+    QTimer totpCopyTimer_;
+    QPointer<QProcess> totpProcess_;
+    QString totpPendingPath_;
+    QString totpRawSecret_;
+    GlassPanel *fixedPasswordSheet_ = nullptr;
+    QLabel *fixedSheetTitle_ = nullptr;
+    QLineEdit *fixedPass1_ = nullptr;
+    QLineEdit *fixedPass2_ = nullptr;
+    QWidget *fixedPassErrorRow_ = nullptr;
+    IconView *fixedPassErrorIcon_ = nullptr;
+    QLabel *fixedPassError_ = nullptr;
+    QPushButton *saveFixed_ = nullptr;
+    GlassPanel *clearFixedSheet_ = nullptr;
+    QLabel *clearFixedBody_ = nullptr;
+    QPushButton *cancelClearFixed_ = nullptr;
+    GlassPanel *exportIdentitySheet_ = nullptr;
+    QLineEdit *exportPass1_ = nullptr;
+    QLineEdit *exportPass2_ = nullptr;
+    QWidget *exportErrorRow_ = nullptr;
+    IconView *exportErrorIcon_ = nullptr;
+    QLabel *exportError_ = nullptr;
+    QPushButton *confirmExport_ = nullptr;
+    GlassPanel *importIdentitySheet_ = nullptr;
+    IconView *importFileIcon_ = nullptr;
+    QLabel *importFileLabel_ = nullptr;
+    QLineEdit *importPass_ = nullptr;
+    IconView *importWarnIcon_ = nullptr;
+    QWidget *importErrorRow_ = nullptr;
+    IconView *importErrorIcon_ = nullptr;
+    QLabel *importError_ = nullptr;
+    QPushButton *cancelImport_ = nullptr;
+    QPushButton *confirmImport_ = nullptr;
+    QString importFilePath_;
+    bool importRunning_ = false;
+    // 仅供测试注入的非阻塞文件选择器（空时走系统 QFileDialog）
+    std::function<QString(bool out)> identityFilePicker_;
     // 琥珀、红两种警示图标（原因那一行、连接失败头上），跟着主题换色
     QIcon warnIcon_, errorIcon_;
     // 遮罩打开前焦点在哪，关上时还回去
@@ -423,7 +500,6 @@ private:
     QPushButton *pairDevice_ = nullptr;
     QPushButton *pairTemporary_ = nullptr;
     QPushButton *trustDevice_ = nullptr;
-    QPushButton *showFixed_ = nullptr;
     QPushButton *setFixed_ = nullptr;
     QPushButton *clearFixed_ = nullptr;
     QPushButton *connectDevice_ = nullptr;
