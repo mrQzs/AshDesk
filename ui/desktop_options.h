@@ -123,6 +123,9 @@ struct DesktopOptions {
     // 按被控设备记住是否交换 Control 和 Command（[swapCtrlCmd]，上限 256 条）
     QMap<QString, bool> swapCtrlCmdByPeer;
     QStringList swapCtrlCmdOrder;
+    // 自动更新（H6-01：默认关闭自动检查，默认开启会话结束后自动更新）
+    bool autoCheckUpdate = false;
+    bool autoUpdateAfterSession = true;
 
     const QMap<QString, QString> &shortcuts(ShortcutPlatform platform = currentShortcutPlatform()) const {
         return platform == ShortcutPlatform::Mac ? shortcutsMac : shortcutsWin;

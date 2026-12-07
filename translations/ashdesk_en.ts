@@ -2612,6 +2612,122 @@
         <source>未安装此平台的核心程序</source>
         <translation>The core components are not installed for this platform</translation>
     </message>
+    <message>
+        <source>看看改了什么</source>
+        <translation>See what&apos;s new</translation>
+    </message>
+    <message>
+        <source>现在更新会断开 %1 个会话</source>
+        <translation>Updating now will end %1 session(s)</translation>
+    </message>
+    <message>
+        <source>断开并更新</source>
+        <translation>Disconnect and update</translation>
+    </message>
+    <message>
+        <source>会话结束后更新</source>
+        <translation>Update after sessions end</translation>
+    </message>
+    <message>
+        <source>没有安装新版本</source>
+        <translation>The update wasn&apos;t installed</translation>
+    </message>
+    <message>
+        <source>下载的安装包签名不对，可能被改过，已经删掉。</source>
+        <translation>The downloaded installer&apos;s signature didn&apos;t match. It may have been altered, so it was deleted.</translation>
+    </message>
+    <message>
+        <source>重新下载</source>
+        <translation>Download again</translation>
+    </message>
+    <message>
+        <source>检查更新</source>
+        <translation>Check for updates</translation>
+    </message>
+    <message>
+        <source>自动检查更新</source>
+        <translation>Check for updates automatically</translation>
+    </message>
+    <message>
+        <source>关着时，只有点「检查更新」才会联网</source>
+        <translation>When off, AshDesk goes online only when you click Check for updates</translation>
+    </message>
+    <message>
+        <source>会话结束后自动更新</source>
+        <translation>Update automatically after sessions end</translation>
+    </message>
+    <message>
+        <source>更新不会在会话中途安装</source>
+        <translation>Updates never install during a session</translation>
+    </message>
+    <message>
+        <source>正在检查…</source>
+        <translation>Checking…</translation>
+    </message>
+    <message>
+        <source>打开下载页</source>
+        <translation>Open download page</translation>
+    </message>
+    <message>
+        <source>正在下载新版本 %1%</source>
+        <translation>Downloading update %1%</translation>
+    </message>
+    <message>
+        <source>有新版本 · 重启并更新</source>
+        <translation>Update available · Restart to update</translation>
+    </message>
+    <message>
+        <source>点击重启并安装新版本</source>
+        <translation>Click to restart and install the update</translation>
+    </message>
+    <message>
+        <source>更新会在下次没有会话时自动安装</source>
+        <translation>The update installs automatically when no sessions are active</translation>
+    </message>
+    <message>
+        <source>会话结束后将自动重启并更新</source>
+        <translation>AshDesk will restart and update after sessions end</translation>
+    </message>
+    <message>
+        <source>新版本下载失败 · 重试</source>
+        <translation>Update download failed · Retry</translation>
+    </message>
+    <message>
+        <source>连不上更新服务器</source>
+        <translation>Can&apos;t reach the update server</translation>
+    </message>
+    <message>
+        <source>有新版本，重启并更新</source>
+        <translation>Update available, restart to update</translation>
+    </message>
+    <message>
+        <source>新版本下载失败，重试</source>
+        <translation>Update download failed, retry</translation>
+    </message>
+    <message>
+        <source>远程设备</source>
+        <translation>Remote device</translation>
+    </message>
+    <message>
+        <source>%1（你在控制它）</source>
+        <translation>%1 (you&apos;re controlling it)</translation>
+    </message>
+    <message>
+        <source>来访设备</source>
+        <translation>Incoming peer</translation>
+    </message>
+    <message>
+        <source>%1（在控制这台电脑）</source>
+        <translation>%1 (controlling this computer)</translation>
+    </message>
+    <message>
+        <source>新版本自检未通过，已自动恢复到当前版本</source>
+        <translation>The new version failed self-check and rolled back to the current version</translation>
+    </message>
+    <message>
+        <source>已更新到 %1</source>
+        <translation>Updated to %1</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::PairingDialog</name>
@@ -2888,6 +3004,37 @@
     <message>
         <source>主机由系统服务运行，锁屏和重启后也能连</source>
         <translation>The host runs as a system service and stays reachable when locked or after a restart.</translation>
+    </message>
+</context>
+<context>
+    <name>ashdesk::UpdateController</name>
+    <message>
+        <source>正在联网检查</source>
+        <translation>Checking online</translation>
+    </message>
+    <message>
+        <source>连不上更新服务器</source>
+        <translation>Can&apos;t reach the update server</translation>
+    </message>
+    <message>
+        <source>下载的更新清单签名不对，可能被改过。</source>
+        <translation>The downloaded manifest&apos;s signature didn&apos;t match. It may have been altered.</translation>
+    </message>
+    <message>
+        <source>下载的安装包签名不对，可能被改过，已经删掉。</source>
+        <translation>The downloaded installer&apos;s signature didn&apos;t match. It may have been altered, so it was deleted.</translation>
+    </message>
+    <message>
+        <source>已经是最新版本</source>
+        <translation>Up to date</translation>
+    </message>
+    <message>
+        <source>有新版本 %1，当前版本较旧，请前往发布页手动下载安装包</source>
+        <translation>Update %1 is available, but this version is too old to auto-update. Please download it manually from the releases page.</translation>
+    </message>
+    <message>
+        <source>有新版本：%1</source>
+        <translation>Update available: %1</translation>
     </message>
 </context>
 </TS>

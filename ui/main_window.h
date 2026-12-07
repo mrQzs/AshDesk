@@ -5,6 +5,7 @@
 #include "core_process.h"
 #include "desktop_options.h"
 #include "driver_install.h"
+#include "update_controller.h"
 #include <QDateTime>
 #include <QHash>
 #include <QIcon>
@@ -12,6 +13,7 @@
 #include <QPointer>
 #include <QSet>
 #include <QTimer>
+#include <QUrl>
 #include <functional>
 #include <optional>
 
@@ -27,6 +29,7 @@ class QLineEdit;
 class QListWidget;
 class QMenu;
 class QProcess;
+class QProgressBar;
 class QPushButton;
 class QScrollArea;
 class QSlider;
@@ -95,6 +98,21 @@ private:
                                            const QString &prefix, const QList<QPair<QString, QString>> &sections);
     void openBasicSection(BasicSection section);
     void openAdvancedSection(AdvancedSection section);
+    void buildAboutSection(QVBoxLayout *about);
+    QString updaterProgram() const;
+    void syncUpdateUi();
+    void onUpdateStagedReady();
+    void onUpdateActionTriggered();
+    QStringList activeUpdateSessions() const;
+    void showUpdateConflictSheet(const QStringList &sessions);
+    void showUpdateVerifyAlert(const QString &detail);
+    void triggerApplyUpdate(bool disconnectSessions);
+    void checkDeferredUpdateOnSessionEnd();
+    void checkPostUpdateStatus();
+    void showPostUpdateToast(const QString &version);
+    void hidePostUpdateToast();
+    void repositionFloatingUpdateWidgets();
+    void openExternalUrl(const QUrl &url);
     void buildShortcutsSection(QVBoxLayout *shortcuts);
     void refreshShortcutsUi();
     void refreshVirtualDisplayNote();
@@ -441,6 +459,8 @@ private:
     QString serviceInstallDirOverride_;
     std::function<ServiceInspection(const QString &)> serviceInspector_;
     std::function<bool(const ElevatedCommand &, bool, const std::function<void(int)> &)> serviceElevatedRunner_;
+    std::function<void(const QUrl &)> externalUrlOpener_;
+    std::function<bool(const QString &, const QStringList &, bool)> updateApplyLauncher_;
 #endif
     bool netdiagRunning_ = false;
     bool netdiagCompleted_ = false;
@@ -457,6 +477,7 @@ private:
     QAction *trayDisconnect_ = nullptr;
     QAction *trayTrust_ = nullptr;
     QMenu *trayPermissions_ = nullptr;
+    QAction *trayUpdate_ = nullptr;
     int appearance_ = -1;
     GlassSurface *surface_ = nullptr;
     GlassPanel *status_ = nullptr;
@@ -731,6 +752,35 @@ private:
     QVBoxLayout *historyRowsLayout_ = nullptr;
     QLabel *historyEmpty_ = nullptr;
     QPushButton *loadMoreHistory_ = nullptr;
+    UpdateController updateController_;
+    QLabel *aboutVersionLabel_ = nullptr;
+    QLabel *aboutCheckNote_ = nullptr;
+    QPushButton *checkUpdateBtn_ = nullptr;
+    QWidget *autoCheckUpdateRow_ = nullptr;
+    QCheckBox *autoCheckUpdateToggle_ = nullptr;
+    QWidget *autoAfterSessionRow_ = nullptr;
+    QCheckBox *autoAfterSessionToggle_ = nullptr;
+    QPushButton *updatePill_ = nullptr;
+    QProgressBar *updatePillBar_ = nullptr;
+    GlassPanel *updateToast_ = nullptr;
+    IconView *updateToastIcon_ = nullptr;
+    QLabel *updateToastText_ = nullptr;
+    QPushButton *updateToastNotes_ = nullptr;
+    QPushButton *updateToastClose_ = nullptr;
+    QTimer updateToastTimer_;
+    int updateToastRemainingMs_ = 8000;
+    GlassPanel *updateConflictSheet_ = nullptr;
+    IconView *updateConflictIcon_ = nullptr;
+    QLabel *updateConflictTitle_ = nullptr;
+    QLabel *updateConflictList_ = nullptr;
+    QPushButton *cancelUpdateConflict_ = nullptr;
+    QPushButton *disconnectUpdateBtn_ = nullptr;
+    QPushButton *deferUpdateBtn_ = nullptr;
+    GlassPanel *updateVerifySheet_ = nullptr;
+    IconView *updateVerifyIcon_ = nullptr;
+    QLabel *updateVerifyBody_ = nullptr;
+    QPushButton *closeVerifyFailedBtn_ = nullptr;
+    QPushButton *retryVerifyFailedBtn_ = nullptr;
     // 仅供测试注入的非阻塞文件选择器（空时走系统 QFileDialog）
     std::function<QString(bool out)> identityFilePicker_;
     std::function<QString(const QString &suggestedName)> historyCsvPathPicker_;

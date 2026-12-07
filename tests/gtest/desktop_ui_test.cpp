@@ -1,3 +1,4 @@
+#include "ashdesk_version.h"
 #include "audio_devices.h"
 #include "connection_history.h"
 #include "controls.h"
@@ -10,6 +11,7 @@
 #include "main_window.h"
 #include "pairing_dialog.h"
 #include "security_dialogs.h"
+#include "update_controller.h"
 
 #include <gtest/gtest.h>
 #include <QAccessible>
@@ -109,6 +111,16 @@ struct MainWindowTestAccess {
     static QString hostLogText(const MainWindow &window) {
         return window.hostLogLines_.join(u'\n');
     }
+    static UpdateController &updateController(MainWindow &w) { return w.updateController_; }
+    static void setInTray(MainWindow &w, bool v) { w.inTray_ = v; }
+    static void setExternalUrlOpener(MainWindow &w, std::function<void(const QUrl &)> fn) {
+        w.externalUrlOpener_ = std::move(fn);
+    }
+    static void setUpdateApplyLauncher(MainWindow &w, std::function<bool(const QString &, const QStringList &, bool)> fn) {
+        w.updateApplyLauncher_ = std::move(fn);
+    }
+    static bool updateToastTimerActive(const MainWindow &w) { return w.updateToastTimer_.isActive(); }
+    static int updateToastTimerInterval(const MainWindow &w) { return w.updateToastTimer_.interval(); }
 };
 } // namespace ashdesk
 
@@ -135,7 +147,7 @@ struct FakeCores {
     FakeCores() {
         const QFileInfo self(QCoreApplication::applicationFilePath());
         const QString suffix = self.suffix().isEmpty() ? QString() : '.' + self.suffix();
-        for (const char *name : {"adrd_host", "adrd_client"})
+        for (const char *name : {"adrd_host", "adrd_client", "ashdesk_update"})
             EXPECT_TRUE(QFile::copy(self.dir().filePath("ashdesk_fake_core" + suffix), directory.filePath(name + suffix)));
     }
 
@@ -10798,6 +10810,374 @@ TEST(DesktopPairingModal, EnterTabOtpNavigationPasteTwoStepTotpAndErrorRecovery)
         ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
     }
     window.close();
+}
+
+TEST(DesktopUpdate, DefaultOffMakesZeroUpdateCalls) {
+    // 严格 key=value 清单校验：拒绝 JSON、CRLF 与超大清单，接收纯 ASCII 5 键清单
+    const QByteArray validManifest =
+        "version=1.5.0\nurl=https://github.com/mrQzs/AshDesk/releases/download/v1.5.0/AshDesk-1.5.0-win64.zip\n"
+        "size=123456\nsha256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\nmin_version=0.1.0\n";
+    ashdesk::ManifestMetadata parsed;
+    EXPECT_TRUE(ashdesk::parseKeyValueManifest(validManifest, &parsed));
+    EXPECT_EQ(parsed.version, QStringLiteral("1.5.0"));
+    EXPECT_EQ(parsed.minVersion, QStringLiteral("0.1.0"));
+    EXPECT_FALSE(ashdesk::parseKeyValueManifest("{\"version\":\"1.5.0\"}\n", &parsed));
+    EXPECT_FALSE(ashdesk::parseKeyValueManifest(validManifest.trimmed() + "\r\n", &parsed));
+    EXPECT_FALSE(ashdesk::parseKeyValueManifest(validManifest + "\xE9", &parsed));
+    EXPECT_FALSE(ashdesk::parseKeyValueManifest(QByteArray(ashdesk::kManifestMaxBytes + 1, 'a'), &parsed));
+
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    QTest::qWait(30);
+
+    control<QPushButton>(window, "nav2")->click();
+    control<QPushButton>(window, "basicNav4")->click();
+    auto *autoCheck = control<QCheckBox>(window, "autoCheckUpdateToggle");
+    auto *autoAfter = control<QCheckBox>(window, "autoAfterSessionToggle");
+    EXPECT_FALSE(autoCheck->isChecked());
+    EXPECT_TRUE(autoAfter->isChecked());
+    EXPECT_FALSE(autoCheck->isHidden());
+    EXPECT_FALSE(autoAfter->isHidden());
+    EXPECT_TRUE(control<QWidget>(window, "updatePill")->isHidden());
+
+    auto &ctrl = ashdesk::MainWindowTestAccess::updateController(window);
+    EXPECT_EQ(ctrl.initialDelayIntervalMs(), ashdesk::kInitialCheckDelayMs);
+    EXPECT_EQ(ctrl.periodicIntervalMs(), ashdesk::kPeriodicCheckMs);
+    EXPECT_EQ(ctrl.retryIntervalMs(), ashdesk::kRetryBackoffMs);
+    EXPECT_FALSE(ctrl.initialTimerActive());
+    EXPECT_TRUE(cores.calls().filter(QRegularExpression(QStringLiteral("^(check|stage|apply) "))).isEmpty());
+    window.close();
+}
+
+TEST(DesktopUpdate, ManualCheckDownloadsShowsProgressAndReadyPill) {
+    const FakeCores cores;
+    cores.write("update-check.txt", "available 1.5.0 0.1.0\n");
+    cores.write("update-stage.txt", "progress 42 420 1000\n");
+    cores.write("update-stage.hold", "1");
+
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav2")->click();
+    control<QPushButton>(window, "basicNav4")->click();
+
+    control<QPushButton>(window, "checkUpdateBtn")->click();
+    auto *pill = control<QPushButton>(window, "updatePill");
+    ASSERT_TRUE(waitUntil([&] { return pill->isVisible() && pill->text() == QStringLiteral("正在下载新版本 42%"); }));
+    EXPECT_FALSE(pill->isEnabled());
+    if (auto *trayAct = window.findChild<QAction *>("trayUpdate")) {
+        EXPECT_TRUE(trayAct->isVisible());
+        EXPECT_FALSE(trayAct->isEnabled());
+        EXPECT_EQ(trayAct->text(), QStringLiteral("正在下载新版本 42%"));
+    }
+
+    cores.remove("update-stage.hold");
+    ASSERT_TRUE(waitUntil([&] { return pill->text() == QStringLiteral("有新版本 · 重启并更新"); }));
+    EXPECT_TRUE(pill->isEnabled());
+    EXPECT_EQ(control<QLabel>(window, "aboutCheckNote")->text(), QStringLiteral("有新版本：1.5.0"));
+    if (auto *trayAct = window.findChild<QAction *>("trayUpdate")) {
+        EXPECT_TRUE(trayAct->isVisible());
+        EXPECT_TRUE(trayAct->isEnabled());
+        EXPECT_EQ(trayAct->text(), QStringLiteral("有新版本，重启并更新"));
+    }
+    window.close();
+}
+
+TEST(DesktopUpdate, NetworkFailureShowsRetryPillWithTooltip) {
+    const FakeCores cores;
+    cores.write("update-check.txt", "available 1.5.0 0.1.0\n");
+    cores.write("update-stage-exit.txt", "1");
+
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav2")->click();
+    control<QPushButton>(window, "basicNav4")->click();
+
+    control<QPushButton>(window, "checkUpdateBtn")->click();
+    auto *pill = control<QPushButton>(window, "updatePill");
+    ASSERT_TRUE(waitUntil([&] { return pill->isVisible() && pill->text() == QStringLiteral("新版本下载失败 · 重试"); }));
+    EXPECT_FALSE(pill->toolTip().isEmpty());
+    if (auto *trayAct = window.findChild<QAction *>("trayUpdate")) {
+        EXPECT_TRUE(trayAct->isVisible());
+        EXPECT_EQ(trayAct->text(), QStringLiteral("新版本下载失败，重试"));
+    }
+
+    cores.remove("update-stage-exit.txt");
+    pill->click();
+    ASSERT_TRUE(waitUntil([&] { return pill->text() == QStringLiteral("有新版本 · 重启并更新"); }));
+    window.close();
+}
+
+TEST(DesktopUpdate, SignatureMismatchDeletesPackageAndShowsAlertModal) {
+    const FakeCores cores;
+    cores.write("update-check.txt", "available 1.5.0 0.1.0\n");
+    cores.write("update-stage-exit.txt", "3");
+    cores.write("data/updates/package.zip", "tampered");
+
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav2")->click();
+    control<QPushButton>(window, "basicNav4")->click();
+
+    control<QPushButton>(window, "checkUpdateBtn")->click();
+    auto *verifyDlg = control<QWidget>(window, "updateVerifyDialog");
+    ASSERT_TRUE(waitUntil([&] { return !verifyDlg->isHidden(); }));
+    EXPECT_EQ(control<QLabel>(*verifyDlg, "dialogTitle")->text(), QStringLiteral("没有安装新版本"));
+    EXPECT_FALSE(QFileInfo::exists(cores.directory.filePath("data/updates/package.zip")));
+
+    control<QPushButton>(*verifyDlg, "closeVerifyFailedBtn")->click();
+    EXPECT_TRUE(verifyDlg->isHidden());
+    EXPECT_TRUE(control<QPushButton>(window, "updatePill")->isHidden());
+
+    control<QPushButton>(window, "checkUpdateBtn")->click();
+    ASSERT_TRUE(waitUntil([&] { return !verifyDlg->isHidden(); }));
+    cores.remove("update-stage-exit.txt");
+    control<QPushButton>(*verifyDlg, "retryVerifyFailedBtn")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QPushButton>(window, "updatePill")->text() == QStringLiteral("有新版本 · 重启并更新"); }));
+    window.close();
+}
+
+TEST(DesktopUpdate, ActiveSessionsPromptListsBothDirectionsAndDefersUntilEnd) {
+    const FakeCores cores;
+    cores.storeKey();
+    cores.write("hold.txt", "1");
+    cores.write("update-check.txt", "available 1.5.0 0.1.0\n");
+
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::saveRecent(settings, {{QStringLiteral("192.0.2.9:44100"), QStringLiteral("设计部-工作站"), {}}});
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    host->consume("@ui phase=stream peer=192.0.2.7:50000 name=MacBook-Pro perms=control\n");
+
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("192.0.2.9:44100"));
+    control<QPushButton>(window, "connect")->click();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    ASSERT_TRUE(waitUntil([&] { return client->busy(); }));
+
+    control<QPushButton>(window, "nav2")->click();
+    control<QPushButton>(window, "basicNav4")->click();
+    control<QPushButton>(window, "checkUpdateBtn")->click();
+    auto *pill = control<QPushButton>(window, "updatePill");
+    ASSERT_TRUE(waitUntil([&] { return pill->text() == QStringLiteral("会话结束后更新"); }));
+
+    // 取消挂起或点击正在等待的胶囊会弹出双会话冲突提示
+    pill->click();
+    auto *conflictDlg = control<QWidget>(window, "updateConflictDialog");
+    ASSERT_FALSE(conflictDlg->isHidden());
+    EXPECT_EQ(control<QLabel>(*conflictDlg, "dialogTitle")->text(), QStringLiteral("现在更新会断开 2 个会话"));
+    const QString listText = control<QLabel>(*conflictDlg, "sheetBody")->text();
+    EXPECT_TRUE(listText.contains(QStringLiteral("设计部-工作站（你在控制它）"))) << listText.toStdString();
+    EXPECT_TRUE(listText.contains(QStringLiteral("MacBook-Pro（在控制这台电脑）"))) << listText.toStdString();
+
+    control<QPushButton>(*conflictDlg, "deferUpdateBtn")->click();
+    EXPECT_TRUE(conflictDlg->isHidden());
+    EXPECT_EQ(pill->text(), QStringLiteral("会话结束后更新"));
+    EXPECT_TRUE(host->busy());
+    EXPECT_TRUE(client->busy());
+
+    QStringList launchedArgs;
+    ashdesk::MainWindowTestAccess::setUpdateApplyLauncher(window, [&](const QString &, const QStringList &args, bool) {
+        launchedArgs = args;
+        return true;
+    });
+
+    // 先结束被控端会话：还有 1 条控制端会话，不触发更新
+    host->consume("@ui phase=listening\n");
+    QTest::qWait(30);
+    EXPECT_TRUE(launchedArgs.isEmpty());
+
+    // 再结束控制端会话：全部归零瞬间自动触发 apply 并记录 pendingTargetVersion
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy() && !launchedArgs.isEmpty(); }));
+    EXPECT_EQ(launchedArgs.first(), QStringLiteral("apply"));
+    EXPECT_TRUE(launchedArgs.contains(QStringLiteral("--relaunch")));
+    EXPECT_EQ(settings.value(QStringLiteral("update/pendingTargetVersion")).toString(), QStringLiteral("1.5.0"));
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+}
+
+TEST(DesktopUpdate, DisconnectAndUpdateSendsHostDisconnectAndStopsClient) {
+    const FakeCores cores;
+    cores.storeKey();
+    cores.write("hold.txt", "1");
+    cores.write("update-check.txt", "available 1.5.0 0.1.0\n");
+
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    const CoreOutput hostOutput(host);
+    host->consume("@ui phase=negotiate peer=192.0.2.7:50000 name=PeerNeg\n");
+
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("192.0.2.9:44100"));
+    control<QPushButton>(window, "connect")->click();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    ASSERT_TRUE(waitUntil([&] { return client->busy(); }));
+
+    control<QPushButton>(window, "nav2")->click();
+    control<QPushButton>(window, "basicNav4")->click();
+    control<QPushButton>(window, "checkUpdateBtn")->click();
+    auto *pill = control<QPushButton>(window, "updatePill");
+    ASSERT_TRUE(waitUntil([&] { return pill->text() == QStringLiteral("会话结束后更新"); }));
+
+    // UAC 点「否」取消时不杀会话、不退进程
+    ashdesk::MainWindowTestAccess::setUpdateApplyLauncher(window, [](const QString &, const QStringList &, bool) {
+        return false;
+    });
+    pill->click();
+    auto *conflictDlg = control<QWidget>(window, "updateConflictDialog");
+    ASSERT_FALSE(conflictDlg->isHidden());
+    control<QPushButton>(*conflictDlg, "disconnectUpdateBtn")->click();
+    EXPECT_TRUE(client->busy());
+    EXPECT_TRUE(host->busy());
+    EXPECT_FALSE(hostOutput.text().contains("command disconnect"));
+
+    // 允许启动后：向主机发 disconnect、停客户端并记录 apply
+    QStringList appliedArgs;
+    ashdesk::MainWindowTestAccess::setUpdateApplyLauncher(window, [&](const QString &, const QStringList &args, bool) {
+        appliedArgs = args;
+        return true;
+    });
+    control<QPushButton>(*conflictDlg, "disconnectUpdateBtn")->click();
+    ASSERT_TRUE(waitUntil([&] { return hostOutput.text().contains("command disconnect") && !client->busy(); }));
+    EXPECT_FALSE(appliedArgs.isEmpty());
+    EXPECT_EQ(settings.value(QStringLiteral("update/pendingTargetVersion")).toString(), QStringLiteral("1.5.0"));
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+}
+
+TEST(DesktopUpdate, TrayMinimizedAutoAppliesWithoutPromptAndServiceDisconnectFlushesPipe) {
+    // 1. P-H601-1 = B：两个开关均开且 0 会话时，主窗口可见停留胶囊等待点击；最小化托盘则直接触发 apply
+    {
+        const FakeCores cores;
+        cores.write("update-check.txt", "available 1.5.0 0.1.0\n");
+        QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+        settings.setValue(QStringLiteral("update/autoCheck"), true);
+        settings.setValue(QStringLiteral("update/autoAfterSession"), true);
+        ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+        QStringList launched;
+        ashdesk::MainWindowTestAccess::setUpdateApplyLauncher(window, [&](const QString &, const QStringList &args, bool) {
+            launched = args;
+            return true;
+        });
+        window.show();
+        control<QPushButton>(window, "nav2")->click();
+        control<QPushButton>(window, "basicNav4")->click();
+        control<QPushButton>(window, "checkUpdateBtn")->click();
+        auto *pill = control<QPushButton>(window, "updatePill");
+        ASSERT_TRUE(waitUntil([&] { return pill->text() == QStringLiteral("有新版本 · 重启并更新"); }));
+        EXPECT_TRUE(launched.isEmpty());
+
+        ashdesk::MainWindowTestAccess::setInTray(window, true);
+        window.hide();
+        control<QPushButton>(window, "checkUpdateBtn")->click();
+        ASSERT_TRUE(waitUntil([&] { return !launched.isEmpty(); }));
+        EXPECT_EQ(launched.first(), QStringLiteral("apply"));
+        window.close();
+    }
+
+    // 2. 系统服务运行态下点「断开并更新」：runElevated 路径为本地反斜杠且不因 host_.attached() 卡死退出，并刷新管道发出 disconnect
+#ifdef Q_OS_WIN
+    const QString svcName = QStringLiteral("AshDeskSvcUpdateTest");
+    QLocalServer server;
+    ASSERT_TRUE(server.listen(svcName + QStringLiteral(".ui")));
+    const FakeCores cores;
+    cores.storeKey();
+    cores.write("hold.txt", "1");
+    cores.write("update-check.txt", "available 1.5.0 0.1.0\n");
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    settings.setValue("serviceName", svcName);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    ASSERT_TRUE(waitUntil([&] { return server.hasPendingConnections(); }));
+    QLocalSocket *pipe = server.nextPendingConnection();
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    ASSERT_TRUE(waitUntil([&] { return host->attached(); }));
+    pipe->write("@ui service agent=4242\n@ui phase=stream peer=192.0.2.7:50000 name=Laptop perms=control\n");
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text().contains(QStringLiteral("Laptop")); }));
+
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("192.0.2.9:44100"));
+    control<QPushButton>(window, "connect")->click();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    ASSERT_TRUE(waitUntil([&] { return client->busy(); }));
+
+    control<QPushButton>(window, "nav2")->click();
+    control<QPushButton>(window, "basicNav4")->click();
+    control<QPushButton>(window, "checkUpdateBtn")->click();
+    auto *pill = control<QPushButton>(window, "updatePill");
+    ASSERT_TRUE(waitUntil([&] { return pill->text() == QStringLiteral("会话结束后更新"); }));
+
+    QString appliedUpdater;
+    ashdesk::MainWindowTestAccess::setUpdateApplyLauncher(window, [&](const QString &prog, const QStringList &, bool) {
+        appliedUpdater = prog;
+        return true;
+    });
+    pill->click();
+    auto *conflictDlg = control<QWidget>(window, "updateConflictDialog");
+    ASSERT_FALSE(conflictDlg->isHidden());
+    control<QPushButton>(*conflictDlg, "disconnectUpdateBtn")->click();
+
+    QByteArray pipeBytes;
+    ASSERT_TRUE(waitUntil([&] {
+        pipeBytes += pipe->readAll();
+        return pipeBytes.contains("disconnect\n") && !client->busy() && !window.isVisible();
+    }));
+    EXPECT_TRUE(appliedUpdater.contains(u'\\')) << appliedUpdater.toStdString();
+#endif
+}
+
+TEST(DesktopUpdate, PostUpdateToastShowsForEightSecondsAndOpensReleaseTag) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("update/pendingFromVersion"), QStringLiteral("0.0.9"));
+    settings.setValue(QStringLiteral("update/pendingTargetVersion"), QStringLiteral(ASHDESK_VERSION_STRING));
+
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    QUrl openedUrl;
+    ashdesk::MainWindowTestAccess::setExternalUrlOpener(window, [&](const QUrl &url) { openedUrl = url; });
+    window.show();
+    QTest::qWait(20);
+
+    auto *toast = control<QWidget>(window, "updateToast");
+    EXPECT_FALSE(toast->isHidden());
+    EXPECT_EQ(control<QLabel>(*toast, "updateToastText")->text(),
+              QStringLiteral("已更新到 %1").arg(QStringLiteral(ASHDESK_VERSION_STRING)));
+    EXPECT_TRUE(ashdesk::MainWindowTestAccess::updateToastTimerActive(window));
+    EXPECT_EQ(ashdesk::MainWindowTestAccess::updateToastTimerInterval(window), 8000);
+
+    control<QPushButton>(*toast, "updateToastNotes")->click();
+    EXPECT_EQ(openedUrl.toString(),
+              QStringLiteral("https://github.com/mrQzs/AshDesk/releases/tag/v%1").arg(QStringLiteral(ASHDESK_VERSION_STRING)));
+
+    control<QPushButton>(*toast, "updateToastClose")->click();
+    EXPECT_TRUE(toast->isHidden());
+    EXPECT_FALSE(ashdesk::MainWindowTestAccess::updateToastTimerActive(window));
+    window.close();
+
+    // P-H601-1 = B：未随包提供更新器（macOS/Linux 或无核心环境）时隐藏自动更新开关并跳转发布页
+    QTemporaryDir emptyDir;
+    QSettings noUpdaterSettings(emptyDir.filePath("empty.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow noUpdaterWindow(noUpdaterSettings, emptyDir.path(), emptyDir.filePath("data"));
+    QUrl fallbackUrl;
+    ashdesk::MainWindowTestAccess::setExternalUrlOpener(noUpdaterWindow, [&](const QUrl &url) { fallbackUrl = url; });
+    noUpdaterWindow.show();
+    control<QPushButton>(noUpdaterWindow, "nav2")->click();
+    control<QPushButton>(noUpdaterWindow, "basicNav4")->click();
+    EXPECT_TRUE(control<QCheckBox>(noUpdaterWindow, "autoCheckUpdateToggle")->isHidden());
+    EXPECT_TRUE(control<QCheckBox>(noUpdaterWindow, "autoAfterSessionToggle")->isHidden());
+    control<QPushButton>(noUpdaterWindow, "checkUpdateBtn")->click();
+    EXPECT_EQ(fallbackUrl.toString(), QStringLiteral("https://github.com/mrQzs/AshDesk/releases/latest"));
+    noUpdaterWindow.close();
 }
 
 int main(int argc, char **argv) {

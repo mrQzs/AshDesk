@@ -19,6 +19,7 @@
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -42,6 +43,7 @@
 #include <QNetworkInterface>
 #include <QPainter>
 #include <QProcess>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QRegularExpressionValidator>
@@ -63,6 +65,7 @@
 #include <QUrl>
 #include <QUrlQuery>
 #include <QVBoxLayout>
+#include <QVersionNumber>
 #if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
 #include <QAccessibilityHints>
 #endif
@@ -650,6 +653,18 @@ QPushButton#closePairing:hover { background: @hover; }
 QPushButton[role=lanChip] { background: @hover; border: 1px solid @strong; border-radius: 14px; padding: 2px 10px; min-height: 26px; font-size: 12px; font-weight: 500; }
 QPushButton[role=lanChip]:hover { background: @accentSoft; border-color: @infoLine; color: @accentText; }
 QFrame#pairSuccessPermRow { background: @hover; border: 1px solid @line; border-radius: 10px; }
+QPushButton#updatePill { background: @accentSoft; color: @accentText; border: 1px solid @infoLine; border-radius: 15px; padding: 0 14px; min-height: 30px; max-height: 30px; font-size: 12px; font-weight: 600; }
+QPushButton#updatePill[tone=wait] { background: @warnNote; color: @warnText; border-color: @warnLine; }
+QPushButton#updatePill[tone=err] { background: @dangerSoft; color: @dangerText; border-color: @dangerLine; }
+QProgressBar#updatePillProgress { background: transparent; border: 0; border-radius: 2px; max-height: 3px; min-height: 3px; }
+QProgressBar#updatePillProgress::chunk { background: @accent; border-radius: 2px; }
+QLabel#updateToastText { font-size: 13px; font-weight: 600; }
+QPushButton#updateToastClose { background: transparent; border: 0; border-radius: 8px; padding: 0; min-width: 26px; max-width: 26px; min-height: 26px; max-height: 26px; }
+QPushButton#updateToastClose:hover { background: @hover; }
+QLabel#aboutCheckNote[tone=err] { color: @dangerText; }
+QLabel#aboutCheckNote[tone=warn] { color: @warnText; }
+QLabel#aboutCheckNote[tone=ok] { color: @goodText; }
+QLabel#aboutCheckNote[tone=info] { color: @accentText; }
 QLabel#totpSecret { font-size: 14px; font-weight: 600; }
 QLabel[role=fieldError] { color: @dangerText; font-size: 12px; font-weight: 500; }
 QLabel[role=subGroup] { color: @muted; font-size: 12px; font-weight: 500; padding-top: 8px; }
@@ -892,7 +907,58 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     }
     incomingHistory_ = loadHistoryTsv(incomingHistoryPath(), HistoryDirection::In);
     rebuildHistoryView(true);
+
+    updatePill_ = new QPushButton(surface_);
+    updatePill_->setObjectName("updatePill");
+    updatePill_->setCursor(Qt::PointingHandCursor);
+    updatePill_->hide();
+    updatePillBar_ = new QProgressBar(updatePill_);
+    updatePillBar_->setObjectName("updatePillProgress");
+    updatePillBar_->setRange(0, 100);
+    updatePillBar_->setTextVisible(false);
+    updatePillBar_->setAttribute(Qt::WA_TransparentForMouseEvents);
+    updatePillBar_->hide();
+    connect(updatePill_, &QPushButton::clicked, this, &MainWindow::onUpdateActionTriggered);
+
+    updateToast_ = new GlassPanel(GlassRole::Popup, 16, surface_);
+    updateToast_->setObjectName("updateToast");
+    updateToast_->installEventFilter(this);
+    updateToast_->hide();
+    {
+        auto *toastLayout = new QHBoxLayout(updateToast_);
+        toastLayout->setContentsMargins(14, 10, 10, 10);
+        toastLayout->setSpacing(10);
+        updateToastIcon_ = new IconView(18);
+        updateToastText_ = label({}, "updateToastText");
+        updateToastNotes_ = button(tr("看看改了什么"), "updateToastNotes");
+        updateToastClose_ = button({}, "updateToastClose");
+        updateToastClose_->setAccessibleName(tr("关闭"));
+        updateToastClose_->setToolTip(tr("关闭"));
+        toastLayout->addWidget(updateToastIcon_, 0, Qt::AlignVCenter);
+        toastLayout->addWidget(updateToastText_, 1);
+        toastLayout->addWidget(updateToastNotes_);
+        toastLayout->addWidget(updateToastClose_);
+        connect(updateToastNotes_, &QPushButton::clicked, this, [this] {
+            const QString url = releaseNotesTagUrl(QStringLiteral(ASHDESK_VERSION_STRING));
+            if (!url.isEmpty()) openExternalUrl(QUrl(url));
+        });
+        connect(updateToastClose_, &QPushButton::clicked, this, &MainWindow::hidePostUpdateToast);
+    }
+    updateToastTimer_.setSingleShot(true);
+    updateToastTimer_.setInterval(8000);
+    connect(&updateToastTimer_, &QTimer::timeout, this, &MainWindow::hidePostUpdateToast);
+
+    updateController_.configure(updaterProgram(), QDir(dataDirectory_).filePath(QStringLiteral("updates")),
+                                effectiveInstallDirectory(), serviceName_);
+    connect(&updateController_, &UpdateController::stateChanged, this, &MainWindow::syncUpdateUi);
+    connect(&updateController_, &UpdateController::checkNoteChanged, this, &MainWindow::syncUpdateUi);
+    connect(&updateController_, &UpdateController::verifyFailed, this, &MainWindow::showUpdateVerifyAlert);
+    connect(&updateController_, &UpdateController::stagedReady, this, &MainWindow::onUpdateStagedReady);
+    updateController_.setInitialPreferences(options_.autoCheckUpdate, options_.autoUpdateAfterSession);
+
     applyTheme();
+    syncUpdateUi();
+    checkPostUpdateStatus();
     refreshRecent();
     updateProcesses();
     showPage(kHomePage);
@@ -1443,7 +1509,7 @@ QWidget *MainWindow::buildBasicSettings() {
     appearance->addWidget(reduceMotion_);
 
     buildShortcutsSection(sections[int(BasicSection::Shortcuts)]);
-    sections[int(BasicSection::About)]->addWidget(label(QStringLiteral("AshDesk %1").arg(QStringLiteral(ASHDESK_VERSION_STRING))));
+    buildAboutSection(sections[int(BasicSection::About)]);
     for (QVBoxLayout *section : sections) {
         section->addStretch();
     }
@@ -1949,6 +2015,13 @@ void MainWindow::buildTray() {
     trayPermissions_->setObjectName("trayPermissions");
     trayPermissions_->setAccessibleName(tr("收回权限"));
     menu->addSeparator();
+    trayUpdate_ = menu->addAction(tr("有新版本，重启并更新"));
+    trayUpdate_->setObjectName("trayUpdate");
+    trayUpdate_->setVisible(false);
+    connect(trayUpdate_, &QAction::triggered, this, [this] {
+        restoreFromTray();
+        onUpdateActionTriggered();
+    });
     QAction *quit = menu->addAction(tr("退出"));
     quit->setObjectName("trayQuit");
     tray_->setContextMenu(menu);
@@ -2062,6 +2135,14 @@ void MainWindow::bindSettings() {
         connect(control, &QLineEdit::editingFinished, this, &MainWindow::syncHostSettings);
     // 会话结束后锁定这台电脑：不经过 syncHostSettings()，免重启实时下发（V6-03 M1）
     connect(lockAfterSession_, &QCheckBox::toggled, this, &MainWindow::toggleLockAfterSession);
+    connect(autoCheckUpdateToggle_, &QCheckBox::toggled, this, [this](bool on) {
+        saveOptions();
+        updateController_.setAutoCheck(on);
+    });
+    connect(autoAfterSessionToggle_, &QCheckBox::toggled, this, [this](bool on) {
+        saveOptions();
+        updateController_.setAutoAfterSession(on);
+    });
     const bool isFile = options_.authentication == 1;
     keyFile_->setEnabled(isFile);
     browseKey_->setEnabled(isFile);
@@ -2794,6 +2875,8 @@ void MainWindow::saveOptions() {
     options_.confirm = confirm_->currentIndex();
     options_.rendezvous = rendezvous_->text().trimmed();
     options_.whitelistOn = whitelistToggle_->isChecked();
+    if (autoCheckUpdateToggle_) options_.autoCheckUpdate = autoCheckUpdateToggle_->isChecked();
+    if (autoAfterSessionToggle_) options_.autoUpdateAfterSession = autoAfterSessionToggle_->isChecked();
     options_.save(settings_);
     if (netdiagCompleted_ && !netdiagRunning_ && currentNetdiagInputs() != lastNetdiagInputs_) {
         netdiagNote_->setText(tr("网络或传输设置已更改，请重新诊断"));
@@ -3033,6 +3116,10 @@ void MainWindow::applyTheme() {
     if (pairingDialog_) {
         pairingDialog_->applyTheme(line, accent, text, text, muted, warnText, dangerText, goodText);
     }
+    if (updateToastIcon_) updateToastIcon_->setIcon(lineIcon("check", goodText));
+    if (updateToastClose_) updateToastClose_->setIcon(lineIcon("close", muted, text));
+    if (updateConflictIcon_) updateConflictIcon_->setIcon(warnIcon_);
+    if (updateVerifyIcon_) updateVerifyIcon_->setIcon(errorIcon_);
     serviceInstallInfoIcon_->setIcon(infoIcon_);
     if (qualityServiceIcon_) qualityServiceIcon_->setIcon(infoIcon_);
     serviceNoteIcon_->setIcon(serviceNote_->property("tone").toString() == QLatin1String("err") ? alertIcon_ : infoIcon_);
@@ -3122,6 +3209,7 @@ void MainWindow::applyResponsiveLayout() {
         }
     }
     clampModalSheets();
+    repositionFloatingUpdateWidgets();
 }
 
 void MainWindow::setNarrowMode(bool narrow) {
@@ -3172,6 +3260,14 @@ void MainWindow::keyPressEvent(QKeyEvent *event) {
             closeImportIdentity();
         } else if (pairingSheet_ && !pairingSheet_->isHidden()) {
             closePairingSheet();
+        } else if (updateConflictSheet_ && !updateConflictSheet_->isHidden()) {
+            closeOverlay();
+            if (updateController_.state() == UpdateController::State::WaitingForSessionEnd) {
+                updateController_.setWaitingForSessionEnd(false);
+            }
+        } else if (updateVerifySheet_ && !updateVerifySheet_->isHidden()) {
+            closeOverlay();
+            updateController_.resetAfterVerifyDismiss();
         } else {
             closeOverlay();
         }
@@ -3204,6 +3300,17 @@ bool MainWindow::focusNextPrevChild(bool next) {
 }
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
+    if (watched && watched == updateToast_) {
+        if ((event->type() == QEvent::Enter || event->type() == QEvent::FocusIn) && updateToastTimer_.isActive()) {
+            const int rem = updateToastTimer_.remainingTime();
+            if (rem > 0) updateToastRemainingMs_ = rem;
+            updateToastTimer_.stop();
+        } else if ((event->type() == QEvent::Leave || event->type() == QEvent::FocusOut) && !updateToast_->isHidden() &&
+                   !updateToastTimer_.isActive()) {
+            updateToastTimer_.start(qMax(1000, updateToastRemainingMs_));
+        }
+        return QMainWindow::eventFilter(watched, event);
+    }
     if (watched == bitrateSlider_) {
         switch (event->type()) {
         case QEvent::MouseButtonRelease:
@@ -4369,6 +4476,73 @@ void MainWindow::buildSecuritySheets() {
         connect(cancelClearHistory_, &QPushButton::clicked, this, &MainWindow::closeOverlay);
         connect(confirmClearHistory_, &QPushButton::clicked, this, &MainWindow::confirmClearHistory);
     }
+
+    // 16. 更新中断活跃会话确认弹窗（DS-17）
+    updateConflictSheet_ = addSheet(modalOverlay_, "updateConflictDialog");
+    allSheets_.append(updateConflictSheet_);
+    {
+        auto *layout = sheetLayout(updateConflictSheet_);
+        const SheetHead head = addSheetHead(updateConflictSheet_);
+        head.badge->setProperty("tone", "warn");
+        updateConflictIcon_ = head.icon;
+        updateConflictTitle_ = head.title;
+        head.detail->hide();
+        updateConflictList_ = label({}, "sheetBody");
+        layout->addWidget(updateConflictList_);
+        auto *actions = new QHBoxLayout;
+        actions->setSpacing(8);
+        actions->addStretch();
+        cancelUpdateConflict_ = button(tr("取消"), "cancelUpdateConflict");
+        disconnectUpdateBtn_ = button(tr("断开并更新"), "disconnectUpdateBtn", "danger");
+        deferUpdateBtn_ = button(tr("会话结束后更新"), "deferUpdateBtn", "primary");
+        actions->addWidget(cancelUpdateConflict_);
+        actions->addWidget(disconnectUpdateBtn_);
+        actions->addWidget(deferUpdateBtn_);
+        layout->addLayout(actions);
+        connect(cancelUpdateConflict_, &QPushButton::clicked, this, [this] {
+            closeOverlay();
+            if (updateController_.state() == UpdateController::State::WaitingForSessionEnd) {
+                updateController_.setWaitingForSessionEnd(false);
+            }
+        });
+        connect(disconnectUpdateBtn_, &QPushButton::clicked, this, [this] { triggerApplyUpdate(true); });
+        connect(deferUpdateBtn_, &QPushButton::clicked, this, [this] {
+            closeOverlay();
+            updateController_.setWaitingForSessionEnd(true);
+        });
+    }
+
+    // 17. 更新安装包校验失败弹窗（DS-17）
+    updateVerifySheet_ = addSheet(modalOverlay_, "updateVerifyDialog");
+    allSheets_.append(updateVerifySheet_);
+    {
+        auto *layout = sheetLayout(updateVerifySheet_);
+        const SheetHead head = addSheetHead(updateVerifySheet_);
+        head.badge->setProperty("tone", "error");
+        updateVerifyIcon_ = head.icon;
+        head.title->setText(tr("没有安装新版本"));
+        head.detail->hide();
+        updateVerifyBody_ = label(tr("下载的安装包签名不对，可能被改过，已经删掉。"), "sheetBody");
+        layout->addWidget(updateVerifyBody_);
+        auto *actions = new QHBoxLayout;
+        actions->setSpacing(8);
+        actions->addStretch();
+        closeVerifyFailedBtn_ = button(tr("关闭"), "closeVerifyFailedBtn");
+        retryVerifyFailedBtn_ = button(tr("重新下载"), "retryVerifyFailedBtn", "primary");
+        actions->addWidget(closeVerifyFailedBtn_);
+        actions->addWidget(retryVerifyFailedBtn_);
+        layout->addLayout(actions);
+        updateVerifySheet_->setAccessibleName(head.title->text());
+        updateVerifySheet_->setAccessibleDescription(updateVerifyBody_->text());
+        connect(closeVerifyFailedBtn_, &QPushButton::clicked, this, [this] {
+            closeOverlay();
+            updateController_.resetAfterVerifyDismiss();
+        });
+        connect(retryVerifyFailedBtn_, &QPushButton::clicked, this, [this] {
+            closeOverlay();
+            updateController_.retryDownload();
+        });
+    }
 }
 
 void MainWindow::buildShortcutsSection(QVBoxLayout *shortcuts) {
@@ -5001,6 +5175,9 @@ void MainWindow::hostMessage(const CoreMessage &message) {
             (!host_.attached() || isHistorySectionVisible())) {
             hostHistorySynced_ = true;
             requestIncomingHistory(0);
+        }
+        if (hostPhase_ != QLatin1String("stream") && hostPhase_ != QLatin1String("negotiate")) {
+            checkDeferredUpdateOnSessionEnd();
         }
     } else if (message.topic == "fixed") {
         fixedReported(message);
@@ -5743,6 +5920,7 @@ void MainWindow::clientFinished(int code) {
         }
         clientExit_ = cancelled ? 0 : code;
         showStatus();
+        checkDeferredUpdateOnSessionEnd();
         return;
     }
     // 浮层上说了为什么，状态栏不再说一遍
@@ -5750,6 +5928,7 @@ void MainWindow::clientFinished(int code) {
     clientErrorCode_ = 0;
     clientExit_ = 0;
     showStatus();
+    checkDeferredUpdateOnSessionEnd();
     if (const auto *asked = std::get_if<PasswordReason>(&failure)) {
         // 密码不对这一类，刚才的密码作废；要动态码时密码已经对了，留着
         if (*asked != PasswordReason::CodeNeeded && *asked != PasswordReason::CodeWrong) wipe(lastPassword_);
@@ -5787,6 +5966,7 @@ void MainWindow::hostFinished() {
     showTemp();
     showStatus();
     updateQualityServiceNote();
+    checkDeferredUpdateOnSessionEnd();
     if (const std::optional<Pairing> pairing = std::exchange(hostRestart_, std::nullopt); pairing && !closing_) {
         startHost(*pairing);
         return;
@@ -5799,7 +5979,7 @@ void MainWindow::hostFinished() {
         goOnline();
     }
     // 托盘图标随主机核心消失：窗口还收着的话就没有入口了
-    if (inTray_) restoreFromTray();
+    if (inTray_ && !closing_) restoreFromTray();
 }
 
 QString MainWindow::outgoingHistoryPath() const {
@@ -6793,6 +6973,399 @@ QString MainWindow::coreProgram(bool host) const {
     return QDir(coreDirectory_).filePath(name);
 }
 
+QString MainWindow::updaterProgram() const {
+    QString name = QStringLiteral("ashdesk_update");
+#ifdef Q_OS_WIN
+    name += QLatin1String(".exe");
+#endif
+    return QDir(coreDirectory_).filePath(name);
+}
+
+void MainWindow::buildAboutSection(QVBoxLayout *about) {
+    auto *verRow = new QHBoxLayout;
+    verRow->setSpacing(16);
+    auto *left = new QVBoxLayout;
+    left->setContentsMargins(0, 4, 0, 4);
+    left->setSpacing(2);
+    aboutVersionLabel_ = label(QStringLiteral("AshDesk %1").arg(QStringLiteral(ASHDESK_VERSION_STRING)), "aboutVersionLabel");
+    aboutCheckNote_ = label({}, "aboutCheckNote");
+    aboutCheckNote_->setProperty("role", "subtitle");
+    aboutCheckNote_->hide();
+    checkUpdateBtn_ = button(tr("检查更新"), "checkUpdateBtn");
+    aboutVersionLabel_->setBuddy(checkUpdateBtn_);
+    left->addWidget(aboutVersionLabel_);
+    left->addWidget(aboutCheckNote_);
+    verRow->addLayout(left, 1);
+    verRow->addWidget(checkUpdateBtn_, 0, Qt::AlignVCenter);
+    about->addLayout(verRow);
+
+    auto buildToggleRow = [](QVBoxLayout *parent, const QString &objName, const QString &title, const QString &subtitle,
+                             bool checked, QWidget *&rowOut, QCheckBox *&toggleOut) {
+        rowOut = new QWidget;
+        auto *layout = new QHBoxLayout(rowOut);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(16);
+        auto *textCol = new QVBoxLayout;
+        textCol->setContentsMargins(0, 4, 0, 4);
+        textCol->setSpacing(2);
+        auto *titleLabel = label(title);
+        auto *subLabel = label(subtitle);
+        subLabel->setProperty("role", "subtitle");
+        textCol->addWidget(titleLabel);
+        textCol->addWidget(subLabel);
+        toggleOut = toggleSwitch(objName, QString(), checked);
+        toggleOut->setAccessibleName(title);
+        toggleOut->setAccessibleDescription(subtitle);
+        titleLabel->setBuddy(toggleOut);
+        layout->addLayout(textCol, 1);
+        layout->addWidget(toggleOut, 0, Qt::AlignVCenter);
+        parent->addWidget(rowOut);
+    };
+
+    buildToggleRow(about, "autoCheckUpdateToggle", tr("自动检查更新"), tr("关着时，只有点「检查更新」才会联网"),
+                   options_.autoCheckUpdate, autoCheckUpdateRow_, autoCheckUpdateToggle_);
+    buildToggleRow(about, "autoAfterSessionToggle", tr("会话结束后自动更新"), tr("更新不会在会话中途安装"),
+                   options_.autoUpdateAfterSession, autoAfterSessionRow_, autoAfterSessionToggle_);
+
+    connect(checkUpdateBtn_, &QPushButton::clicked, this, [this] {
+        if (!updateController_.hasUpdater() || !updateController_.unsupportedMinVersion().isEmpty()) {
+            openExternalUrl(QUrl(QStringLiteral("https://github.com/mrQzs/AshDesk/releases/latest")));
+            return;
+        }
+        updateController_.checkManually();
+    });
+}
+
+void MainWindow::syncUpdateUi() {
+    const bool hasUpdater = updateController_.hasUpdater();
+    if (autoCheckUpdateRow_) autoCheckUpdateRow_->setVisible(hasUpdater);
+    if (autoAfterSessionRow_) autoAfterSessionRow_->setVisible(hasUpdater);
+
+    const UpdateController::State st = updateController_.state();
+    if (checkUpdateBtn_) {
+        const bool checking = (st == UpdateController::State::Checking);
+        const bool busy = (checking || st == UpdateController::State::Downloading || st == UpdateController::State::Applying);
+        checkUpdateBtn_->setEnabled(!busy);
+        if (checking) {
+            checkUpdateBtn_->setText(tr("正在检查…"));
+        } else if (!updateController_.unsupportedMinVersion().isEmpty()) {
+            checkUpdateBtn_->setText(tr("打开下载页"));
+        } else {
+            checkUpdateBtn_->setText(tr("检查更新"));
+        }
+    }
+    if (aboutCheckNote_) {
+        const QString note = updateController_.checkNote();
+        aboutCheckNote_->setText(note);
+        aboutCheckNote_->setVisible(!note.isEmpty());
+        setStyleProperty(aboutCheckNote_, "tone", updateController_.checkNoteTone());
+    }
+
+    if (updatePill_) {
+        QString pillText;
+        QString pillTone;
+        QString pillTip;
+        bool pillVisible = false;
+        bool pillEnabled = false;
+        bool showBar = false;
+        switch (st) {
+        case UpdateController::State::Downloading: {
+            const int pct = updateController_.progressPercent();
+            pillText = tr("正在下载新版本 %1%").arg(pct);
+            pillTone = QStringLiteral("downloading");
+            pillVisible = true;
+            showBar = true;
+            if (updatePillBar_) updatePillBar_->setValue(pct);
+            break;
+        }
+        case UpdateController::State::ReadyToInstall:
+            pillText = tr("有新版本 · 重启并更新");
+            pillTone = QStringLiteral("ready");
+            pillTip = tr("更新会在下次没有会话时自动安装");
+            pillVisible = true;
+            pillEnabled = true;
+            break;
+        case UpdateController::State::WaitingForSessionEnd:
+            pillText = tr("会话结束后更新");
+            pillTone = QStringLiteral("wait");
+            pillTip = tr("会话结束后将自动重启并更新");
+            pillVisible = true;
+            pillEnabled = true;
+            break;
+        case UpdateController::State::DownloadError:
+            pillText = tr("新版本下载失败 · 重试");
+            pillTone = QStringLiteral("err");
+            pillTip = updateController_.errorDetail().isEmpty() ? tr("连不上更新服务器") : updateController_.errorDetail();
+            pillVisible = true;
+            pillEnabled = true;
+            break;
+        case UpdateController::State::Idle:
+        case UpdateController::State::Checking:
+        case UpdateController::State::VerifyFailed:
+        case UpdateController::State::Applying:
+            break;
+        }
+        updatePill_->setText(pillText);
+        updatePill_->setAccessibleName(pillText);
+        updatePill_->setToolTip(pillTip);
+        updatePill_->setEnabled(pillEnabled);
+        setStyleProperty(updatePill_, "tone", pillTone);
+        if (updatePillBar_) updatePillBar_->setVisible(showBar);
+        updatePill_->setVisible(pillVisible);
+        if (pillVisible) repositionFloatingUpdateWidgets();
+    }
+
+    if (trayUpdate_) {
+        switch (st) {
+        case UpdateController::State::Downloading:
+            trayUpdate_->setText(tr("正在下载新版本 %1%").arg(updateController_.progressPercent()));
+            trayUpdate_->setEnabled(false);
+            trayUpdate_->setVisible(true);
+            break;
+        case UpdateController::State::ReadyToInstall:
+            trayUpdate_->setText(tr("有新版本，重启并更新"));
+            trayUpdate_->setEnabled(true);
+            trayUpdate_->setVisible(true);
+            break;
+        case UpdateController::State::WaitingForSessionEnd:
+            trayUpdate_->setText(tr("会话结束后更新"));
+            trayUpdate_->setEnabled(true);
+            trayUpdate_->setVisible(true);
+            break;
+        case UpdateController::State::DownloadError:
+            trayUpdate_->setText(tr("新版本下载失败，重试"));
+            trayUpdate_->setEnabled(true);
+            trayUpdate_->setVisible(true);
+            break;
+        case UpdateController::State::Idle:
+        case UpdateController::State::Checking:
+        case UpdateController::State::VerifyFailed:
+        case UpdateController::State::Applying:
+            trayUpdate_->setVisible(false);
+            break;
+        }
+    }
+}
+
+QStringList MainWindow::activeUpdateSessions() const {
+    QStringList list;
+    if (client_.busy()) {
+        QString target = pendingName();
+        if (target.isEmpty()) {
+            target = !pendingNumber_.isEmpty() ? groupDigits(pendingNumber_) : pendingAddress_;
+        }
+        if (target.isEmpty()) target = tr("远程设备");
+        list << tr("%1（你在控制它）").arg(target);
+    }
+    if (host_.busy() && (hostPhase_ == QLatin1String("stream") || hostPhase_ == QLatin1String("negotiate"))) {
+        QString peer = !hostPeerName_.isEmpty() ? hostPeerName_ : hostPeer_;
+        if (peer.isEmpty()) peer = tr("来访设备");
+        list << tr("%1（在控制这台电脑）").arg(peer);
+    }
+    return list;
+}
+
+void MainWindow::onUpdateStagedReady() {
+    const QStringList sessions = activeUpdateSessions();
+    if (!sessions.isEmpty() && options_.autoUpdateAfterSession) {
+        updateController_.setWaitingForSessionEnd(true);
+        return;
+    }
+    // P-H601-1 = B: 主窗口最小化托盘且自动检查与会话结束后自动更新均开启、且无活跃会话时静默完成重启更新
+    if (sessions.isEmpty() && inTray_ && options_.autoCheckUpdate && options_.autoUpdateAfterSession) {
+        triggerApplyUpdate(false);
+    }
+}
+
+void MainWindow::onUpdateActionTriggered() {
+    const UpdateController::State st = updateController_.state();
+    if (st == UpdateController::State::DownloadError) {
+        updateController_.retryDownload();
+        return;
+    }
+    if (st != UpdateController::State::ReadyToInstall && st != UpdateController::State::WaitingForSessionEnd) {
+        return;
+    }
+    const QStringList sessions = activeUpdateSessions();
+    if (sessions.isEmpty()) {
+        triggerApplyUpdate(false);
+    } else {
+        showUpdateConflictSheet(sessions);
+    }
+}
+
+void MainWindow::showUpdateConflictSheet(const QStringList &sessions) {
+    if (!updateConflictSheet_) return;
+    updateConflictTitle_->setText(tr("现在更新会断开 %1 个会话").arg(sessions.size()));
+    QStringList bulletLines;
+    for (const QString &s : sessions) {
+        bulletLines << QStringLiteral("• ") + s;
+    }
+    updateConflictList_->setText(bulletLines.join(u'\n'));
+    updateConflictSheet_->setAccessibleName(updateConflictTitle_->text());
+    updateConflictSheet_->setAccessibleDescription(updateConflictList_->text());
+    showSheet(updateConflictSheet_);
+    deferUpdateBtn_->setFocus(Qt::OtherFocusReason);
+}
+
+void MainWindow::showUpdateVerifyAlert(const QString &detail) {
+    if (!updateVerifySheet_) return;
+    updateVerifyBody_->setText(detail.isEmpty() ? tr("下载的安装包签名不对，可能被改过，已经删掉。") : detail);
+    updateVerifySheet_->setAccessibleDescription(updateVerifyBody_->text());
+    showSheet(updateVerifySheet_);
+    closeVerifyFailedBtn_->setFocus(Qt::OtherFocusReason);
+}
+
+void MainWindow::triggerApplyUpdate(bool disconnectSessions) {
+    const QString updater = QDir::toNativeSeparators(updaterProgram());
+    if (updater.isEmpty() || !QFileInfo(updater).isExecutable()) return;
+
+    const QString installDir = effectiveInstallDirectory();
+    QStringList args{QStringLiteral("apply"),
+                     QStringLiteral("--staged"),
+                     QDir::toNativeSeparators(updateController_.stageDir()),
+                     QStringLiteral("--wait-pid"),
+                     QString::number(QCoreApplication::applicationPid()),
+                     QStringLiteral("--relaunch")};
+    if (!installDir.isEmpty()) {
+        args << QStringLiteral("--install-dir") << QDir::toNativeSeparators(installDir);
+    }
+    if (!serviceName_.isEmpty() && serviceInstalled(serviceName_)) {
+        args << QStringLiteral("--service") << serviceName_;
+    }
+
+    const bool elevated = installDirNeedsElevation(installDir, serviceName_);
+    bool started = false;
+#ifdef ASHDESK_BUILD_TESTS
+    if (updateApplyLauncher_) {
+        started = updateApplyLauncher_(updater, args, elevated);
+    } else
+#endif
+    {
+        if (elevated) {
+            QStringList quoted;
+            for (const QString &arg : std::as_const(args)) quoted << quotedArgument(arg);
+            started = runElevated({updater, quoted.join(u' ')}, this, [](int) {});
+        } else {
+            started = QProcess::startDetached(updater, args, QFileInfo(updater).absolutePath());
+        }
+    }
+    if (!started) {
+        updateController_.markApplying(false);
+        return;
+    }
+
+    settings_.setValue(QStringLiteral("update/pendingFromVersion"), QStringLiteral(ASHDESK_VERSION_STRING));
+    settings_.setValue(QStringLiteral("update/pendingTargetVersion"), updateController_.latestVersion());
+    settings_.sync();
+    updateController_.markApplying(true);
+    if (updateConflictSheet_ && !updateConflictSheet_->isHidden()) closeOverlay();
+
+    if (disconnectSessions && host_.busy() &&
+        (hostPhase_ == QLatin1String("stream") || hostPhase_ == QLatin1String("negotiate"))) {
+        host_.send(QStringLiteral("disconnect"));
+    }
+    hostRestart_.reset();
+    if (client_.busy()) client_.stop();
+    if (host_.busy() && !host_.attached()) host_.stop();
+    exiting_ = true;
+    closing_ = true;
+    QTimer::singleShot(0, this, [this] { close(); });
+}
+
+void MainWindow::checkDeferredUpdateOnSessionEnd() {
+    if (closing_) return;
+    if (updateController_.state() == UpdateController::State::WaitingForSessionEnd && activeUpdateSessions().isEmpty()) {
+        triggerApplyUpdate(false);
+    }
+}
+
+void MainWindow::checkPostUpdateStatus() {
+    const QString currentVer = QStringLiteral(ASHDESK_VERSION_STRING);
+    const QString pendingFrom = settings_.value(QStringLiteral("update/pendingFromVersion")).toString();
+    const QString pendingTarget = settings_.value(QStringLiteral("update/pendingTargetVersion")).toString();
+    const QString lastSeen = settings_.value(QStringLiteral("update/lastSeenVersion")).toString();
+
+    if (!pendingFrom.isEmpty()) {
+        settings_.remove(QStringLiteral("update/pendingFromVersion"));
+        settings_.remove(QStringLiteral("update/pendingTargetVersion"));
+        settings_.setValue(QStringLiteral("update/lastSeenVersion"), currentVer);
+        settings_.sync();
+        if (currentVer != pendingFrom && (!pendingTarget.isEmpty() || !lastSeen.isEmpty())) {
+            showPostUpdateToast(currentVer);
+        } else {
+            message(tr("新版本自检未通过，已自动恢复到当前版本"));
+        }
+        return;
+    }
+
+    if (!lastSeen.isEmpty() && lastSeen != currentVer) {
+        const QVersionNumber prevNum = QVersionNumber::fromString(lastSeen);
+        const QVersionNumber curNum = QVersionNumber::fromString(currentVer);
+        settings_.setValue(QStringLiteral("update/lastSeenVersion"), currentVer);
+        settings_.sync();
+        if (curNum > prevNum) {
+            showPostUpdateToast(currentVer);
+        }
+        return;
+    }
+
+    if (lastSeen.isEmpty()) {
+        settings_.setValue(QStringLiteral("update/lastSeenVersion"), currentVer);
+    }
+}
+
+void MainWindow::showPostUpdateToast(const QString &version) {
+    if (!updateToast_) return;
+    updateToastText_->setText(tr("已更新到 %1").arg(version));
+    updateToast_->setAccessibleName(updateToastText_->text());
+    updateToastRemainingMs_ = 8000;
+    updateToast_->show();
+    updateToast_->raise();
+    repositionFloatingUpdateWidgets();
+    updateToastTimer_.start(updateToastRemainingMs_);
+}
+
+void MainWindow::hidePostUpdateToast() {
+    updateToastTimer_.stop();
+    if (updateToast_) updateToast_->hide();
+}
+
+void MainWindow::repositionFloatingUpdateWidgets() {
+    if (!surface_) return;
+    const QSize sz = surface_->size().isEmpty() ? size() : surface_->size();
+    if (updatePill_ && updatePill_->isVisible()) {
+        updatePill_->adjustSize();
+        const int pw = qMax(140, updatePill_->sizeHint().width());
+        const int ph = qMax(30, updatePill_->sizeHint().height());
+        updatePill_->setGeometry(qMax(12, sz.width() - pw - 16), 12, pw, ph);
+        if (updatePillBar_) {
+            updatePillBar_->setGeometry(10, ph - 4, qMax(10, pw - 20), 3);
+        }
+        updatePill_->raise();
+    }
+    if (updateToast_ && updateToast_->isVisible()) {
+        updateToast_->adjustSize();
+        const int tw = qMin(qMax(240, sz.width() - 32), qMax(260, updateToast_->sizeHint().width()));
+        const int th = qMax(38, updateToast_->sizeHint().height());
+        updateToast_->setGeometry((sz.width() - tw) / 2, qMax(12, sz.height() - th - 16), tw, th);
+        updateToast_->raise();
+    }
+    if (modalOverlay_ && !modalOverlay_->isHidden()) {
+        modalOverlay_->raise();
+    }
+}
+
+void MainWindow::openExternalUrl(const QUrl &url) {
+#ifdef ASHDESK_BUILD_TESTS
+    if (externalUrlOpener_) {
+        externalUrlOpener_(url);
+        return;
+    }
+#endif
+    QDesktopServices::openUrl(url);
+}
+
 void MainWindow::updateProcesses() {
     const bool clientAvailable = QFileInfo(coreProgram(false)).isExecutable();
     const bool hostAvailable = QFileInfo(coreProgram(true)).isExecutable();
@@ -6818,7 +7391,7 @@ void MainWindow::updateProcesses() {
     showFixed();
     showTemp();
     showService();
-    if (closing_ && !client_.busy() && !host_.busy())
+    if (closing_ && !client_.busy() && (!host_.busy() || host_.attached()))
         QTimer::singleShot(0, this, [this] { close(); });
 }
 

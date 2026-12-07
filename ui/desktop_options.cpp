@@ -118,6 +118,8 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
         }
         mutableSettings.endGroup();
     }
+    options.autoCheckUpdate = settings.value("update/autoCheck", false).toBool();
+    options.autoUpdateAfterSession = settings.value("update/autoAfterSession", true).toBool();
     return options;
 }
 
@@ -178,6 +180,8 @@ void DesktopOptions::save(QSettings &settings) const {
         settings.setValue(encoded, it.value());
     }
     settings.endGroup();
+    settings.setValue("update/autoCheck", autoCheckUpdate);
+    settings.setValue("update/autoAfterSession", autoUpdateAfterSession);
     settings.sync();
 }
 

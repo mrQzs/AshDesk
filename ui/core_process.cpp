@@ -156,6 +156,10 @@ void CoreProcess::detach(const QString &status, int code) {
         return;
     }
     attached_ = false;
+    if (service_.bytesToWrite() > 0) {
+        service_.flush();
+        service_.waitForBytesWritten(200);
+    }
     service_.abort();
     setStatus(status);
     emit finished(code);
@@ -200,6 +204,7 @@ void CoreProcess::stopWithin(std::chrono::milliseconds timeout) {
 void CoreProcess::send(const QString &command) {
     if (attached_) {
         service_.write(command.toUtf8() + '\n');
+        service_.flush();
     } else if (process_.state() == QProcess::Running && !stopping_) process_.write(command.toUtf8() + '\n');
 }
 

@@ -86,6 +86,7 @@ constexpr Symbol kSymbols[] = {
     {"file", R"(<path d="M6 3h8l4 4v14H6Z"/><path d="M14 3v4h4"/>)"},
     {"minus", R"(<path d="M5 12h14"/>)"},
     {"reset", R"(<path d="M4 12a8 8 0 1 0 2.34-5.66L4 8.5"/><path d="M4 3.5v5h5"/>)"},
+    {"check", R"(<path d="M5 12.5 9.5 17 19 7.5"/>)"},
     {"close", R"(<path d="M6 6l12 12M18 6 6 18"/>)"},
 };
 

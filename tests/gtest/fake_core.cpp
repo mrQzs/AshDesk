@@ -374,6 +374,51 @@ void recordCall(int argc, char **argv) {
 
 int run(int argc, char **argv) {
     recordCall(argc, argv);
+    if (argc >= 2 && std::strcmp(argv[1], "check") == 0) {
+        std::ifstream input("update-check.txt");
+        if (input.good()) {
+            std::string entry;
+            while (std::getline(input, entry)) {
+                if (!entry.empty()) line(entry);
+            }
+        } else {
+            line("latest 0.1.0");
+        }
+        int code = 0;
+        std::ifstream exitFile("update-check-exit.txt");
+        if (exitFile.good()) exitFile >> code;
+        return code;
+    }
+    if (argc >= 2 && std::strcmp(argv[1], "stage") == 0) {
+        std::ifstream input("update-stage.txt");
+        if (input.good()) {
+            std::string entry;
+            while (std::getline(input, entry)) {
+                if (!entry.empty()) line(entry);
+            }
+        }
+        std::error_code ignored;
+        for (int poll = 0; poll < 1000 && std::filesystem::exists("update-stage.hold", ignored); ++poll) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        int code = 0;
+        std::ifstream exitFile("update-stage-exit.txt");
+        if (exitFile.good()) exitFile >> code;
+        if (code != 0) return code;
+        std::string ver;
+        std::ifstream verFile("update-stage-version.txt");
+        if (verFile.good()) std::getline(verFile, ver);
+        if (ver.empty()) ver = "1.5.0";
+        line("progress 100 1000 1000");
+        line("staged " + ver);
+        return 0;
+    }
+    if (argc >= 2 && std::strcmp(argv[1], "apply") == 0) {
+        int code = 0;
+        std::ifstream exitFile("update-apply-exit.txt");
+        if (exitFile.good()) exitFile >> code;
+        return code;
+    }
     if (has(argc, argv, "--devices")) return print("devices.txt");
     if (has(argc, argv, "--netdiag")) return print("netdiag.txt");
     if (has(argc, argv, "--totp-reset")) {

@@ -161,8 +161,8 @@ target_compile_features(ashdesk_qrcodegen PUBLIC cxx_std_17)
 target_include_directories(ashdesk_qrcodegen SYSTEM PUBLIC third_party/qrcodegen)
 
 add_library(ashdesk_widgets STATIC ui/audio_devices.cpp ui/connection_history.cpp ui/desktop_options.cpp ui/core_process.cpp
-  ui/liquid_glass.cpp ui/controls.cpp ui/pairing_dialog.cpp ui/security_dialogs.cpp ui/main_window.cpp ui/diagnostics.cpp
-  ui/firewall.cpp ui/driver_install.cpp)
+  ui/liquid_glass.cpp ui/controls.cpp ui/pairing_dialog.cpp ui/security_dialogs.cpp ui/update_controller.cpp
+  ui/main_window.cpp ui/diagnostics.cpp ui/firewall.cpp ui/driver_install.cpp)
 set_target_properties(ashdesk_widgets PROPERTIES AUTOMOC ON)
 target_compile_features(ashdesk_widgets PUBLIC cxx_std_17)
 target_include_directories(ashdesk_widgets PUBLIC ui PRIVATE ${PROJECT_BINARY_DIR}/version)
@@ -246,6 +246,7 @@ if(ASHDESK_HAVE_GTEST)
   include(GoogleTest)
   find_package(Qt6 REQUIRED COMPONENTS Test)
   add_executable(ashdesk_ui_tests tests/gtest/desktop_ui_test.cpp tests/gtest/glass_benchmark_test.cpp)
+  target_include_directories(ashdesk_ui_tests PRIVATE ${PROJECT_BINARY_DIR}/version)
   target_link_libraries(ashdesk_ui_tests PRIVATE ashdesk_widgets GTest::gtest Qt6::Test)
   target_compile_options(ashdesk_ui_tests PRIVATE ${ASHDESK_WARN} $<$<CXX_COMPILER_ID:MSVC>:/bigobj>)
   # 假核心：界面测试把它复制成 adrd_host / adrd_client，由真实的 MainWindow 拉起（见 tests/gtest/fake_core.cpp）
