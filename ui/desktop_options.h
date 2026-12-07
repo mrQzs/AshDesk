@@ -67,6 +67,8 @@ struct DesktopOptions {
     int port = 44100;
     int fps = 60;
     int bitrate = 30;
+    // 控制别人时画质预设（quality/preset）：0 = 清晰，1 = 均衡（默认），2 = 流畅
+    int qualityPreset = 1;
     bool audio = true;
     bool microphone = false;
     bool clipboard = true;

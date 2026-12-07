@@ -9,6 +9,9 @@
 #include <array>
 #include <cstdint>
 
+class QButtonGroup;
+class QFrame;
+class QLabel;
 class QLineEdit;
 class QVariantAnimation;
 
@@ -300,5 +303,32 @@ private:
     QString pendingRightMod_;
     bool otherKeyPressed_ = false;
 };
+
+// 扁平分段单选组（对应设计稿 .seg.flat / .seg）：由宿主提供选项与对象名，返回外框、互斥按钮组及各按钮指针
+struct SegmentedOption {
+    int id = 0;
+    QString text;
+    QString objectName;
+    QString accessibleName;
+};
+
+struct SegmentedControl {
+    QFrame *frame = nullptr;
+    QButtonGroup *group = nullptr;
+    QList<QPushButton *> buttons;
+};
+
+SegmentedControl makeSegmentedControl(const QString &objectName, const QString &accessibleName,
+                                      const QList<SegmentedOption> &options, int checkedId, bool flat = true);
+
+// 双行设置行（对应设计稿 .srow-l）：左侧主标题 + 副标题，右侧控件垂直居中，自动补齐可读名称与说明
+struct TwoLineSettingRow {
+    QWidget *row = nullptr;
+    QLabel *title = nullptr;
+    QLabel *subtitle = nullptr;
+};
+
+TwoLineSettingRow makeTwoLineSettingRow(const QString &titleText, const QString &subtitleText, QWidget *control,
+                                        const QString &subtitleObjectName = {});
 
 } // namespace ashdesk

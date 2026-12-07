@@ -1398,8 +1398,9 @@ TEST(DesktopSettings, HostSettingsChangesRestartRunningHostUniformly) {
     EXPECT_EQ(value("--takeover-confirm"), "always");
     control<QPushButton>(window, "nav2")->click();
     control<QPushButton>(window, "basicNav0")->click();
-    auto *fps = control<QSpinBox>(window, "fps");
-    fps->setValue(120);
+    control<QPushButton>(window, "fpsCustom")->click();
+    auto *fps = control<QLineEdit>(window, "fpsCustomInput");
+    fps->setText(QStringLiteral("120"));
     EXPECT_TRUE(stays(4));
     QTest::keyClick(fps, Qt::Key_Return);
     ASSERT_TRUE(restarted(5));
@@ -1501,7 +1502,7 @@ TEST(DesktopWidgets, PreferencesSurviveReopeningAndThemeAppliesImmediately) {
         ashdesk::MainWindow window(settings, directory.path());
         control<QComboBox>(window, "theme")->setCurrentIndex(2);
         control<QSpinBox>(window, "port")->setValue(44202);
-        control<QSpinBox>(window, "fps")->setValue(120);
+        control<QPushButton>(window, "fps120")->click();
         control<QCheckBox>(window, "hostControl")->setChecked(true);
         control<QCheckBox>(window, "files")->setChecked(true);
         EXPECT_TRUE(control<QCheckBox>(window, "textTiles")->isChecked());   /* 默认开 */
@@ -1530,7 +1531,8 @@ TEST(DesktopWidgets, PreferencesSurviveReopeningAndThemeAppliesImmediately) {
     EXPECT_EQ(control<QLineEdit>(reopened, "socks5Edit")->text(), "1080");
     EXPECT_EQ(reopened.findChild<QWidget *>("fwdRule-0"), nullptr);
     EXPECT_EQ(control<QSpinBox>(reopened, "port")->value(), 44202);
-    EXPECT_EQ(control<QSpinBox>(reopened, "fps")->value(), 120);
+    EXPECT_TRUE(control<QPushButton>(reopened, "fps120")->isChecked());
+    EXPECT_EQ(ashdesk::DesktopOptions::load(restored).fps, 120);
     EXPECT_TRUE(control<QCheckBox>(reopened, "hostControl")->isChecked());
     EXPECT_TRUE(control<QCheckBox>(reopened, "files")->isChecked());
     EXPECT_FALSE(control<QCheckBox>(reopened, "textTiles")->isChecked());
@@ -9961,6 +9963,236 @@ TEST(DesktopNarrowLayout, ModalSheetClampsWithin640x480Viewport) {
     host->stop();
     ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
     window.close();
+}
+
+TEST(DesktopQuality, FrameRatePresetsAndCustomValidationGuardHostRestart) {
+    const FakeCores cores;
+    const QString ini = cores.directory.filePath("desktop.ini");
+    {
+        QSettings settings(ini, QSettings::IniFormat);
+        ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+        window.show();
+        control<QPushButton>(window, "nav2")->click();
+        control<QPushButton>(window, "basicNav0")->click();
+        control<QPushButton>(window, "startHost")->click();
+        ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+        auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+        const auto hostArgs = [&] {
+            for (qsizetype i = cores.calls().size() - 1; i >= 0; --i) {
+                if (cores.calls()[i].contains("--host")) return cores.calls()[i];
+            }
+            return QString{};
+        };
+        const auto hostCount = [&] {
+            qsizetype n = 0;
+            for (const QString &call : cores.calls()) {
+                if (call.contains("--host")) ++n;
+            }
+            return n;
+        };
+
+        // 点击 120 / 144 立即写盘并重启主机
+        control<QPushButton>(window, "fps120")->click();
+        ASSERT_TRUE(waitUntil([&] { return hostCount() >= 2 && host->busy() && hostArgs().contains("--fps 120"); }));
+        EXPECT_EQ(ashdesk::DesktopOptions::load(settings).fps, 120);
+
+        control<QPushButton>(window, "fps144")->click();
+        ASSERT_TRUE(waitUntil([&] { return hostCount() >= 3 && host->busy() && hostArgs().contains("--fps 144"); }));
+        EXPECT_EQ(ashdesk::DesktopOptions::load(settings).fps, 144);
+
+        const qsizetype beforeCustom = hostCount();
+        control<QPushButton>(window, "fpsCustom")->click();
+        auto *input = control<QLineEdit>(window, "fpsCustomInput");
+        auto *error = control<QLabel>(window, "fpsError");
+        EXPECT_TRUE(input->isVisible());
+        EXPECT_EQ(input->text(), QStringLiteral("144"));
+        EXPECT_FALSE(error->isVisible());
+        EXPECT_EQ(hostCount(), beforeCustom);
+
+        // 非法输入（空串、29、145）标红并显示错误，绝不覆盖配置、不重启主机
+        for (const QString &bad : {QString(), QStringLiteral("29"), QStringLiteral("145")}) {
+            input->setText(bad);
+            QTest::keyClick(input, Qt::Key_Return);
+            EXPECT_TRUE(error->isVisible());
+            EXPECT_EQ(error->text(), QStringLiteral("帧率要在 30～144 之间"));
+            EXPECT_TRUE(input->property("invalid").toBool());
+            EXPECT_EQ(ashdesk::DesktopOptions::load(settings).fps, 144);
+            EXPECT_EQ(hostCount(), beforeCustom);
+        }
+
+        // 输入 90 打字途中不重启；回车后消除错误并重启一次带上 --fps 90
+        input->setText(QStringLiteral("90"));
+        EXPECT_FALSE(error->isVisible());
+        EXPECT_FALSE(input->property("invalid").toBool());
+        EXPECT_EQ(hostCount(), beforeCustom);
+        QTest::keyClick(input, Qt::Key_Return);
+        ASSERT_TRUE(waitUntil([&] { return hostCount() == beforeCustom + 1 && host->busy() && hostArgs().contains("--fps 90"); }));
+        EXPECT_EQ(ashdesk::DesktopOptions::load(settings).fps, 90);
+        host->stop();
+        ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+        window.close();
+    }
+
+    // 重开窗口自动选中自定义并回显 90
+    QSettings reopenedSettings(ini, QSettings::IniFormat);
+    ashdesk::MainWindow reopened(reopenedSettings, cores.directory.path(), cores.directory.filePath("data"));
+    EXPECT_TRUE(control<QPushButton>(reopened, "fpsCustom")->isChecked());
+    EXPECT_FALSE(control<QLineEdit>(reopened, "fpsCustomInput")->isHidden());
+    EXPECT_EQ(control<QLineEdit>(reopened, "fpsCustomInput")->text(), QStringLiteral("90"));
+    reopened.close();
+}
+
+TEST(DesktopQuality, BitrateSliderUpdatesLabelLiveAndRestartsOnlyOnCommit) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav2")->click();
+    control<QPushButton>(window, "basicNav0")->click();
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    const auto hostArgs = [&] {
+        for (qsizetype i = cores.calls().size() - 1; i >= 0; --i) {
+            if (cores.calls()[i].contains("--host")) return cores.calls()[i];
+        }
+        return QString{};
+    };
+    const auto hostCount = [&] {
+        qsizetype n = 0;
+        for (const QString &call : cores.calls()) {
+            if (call.contains("--host")) ++n;
+        }
+        return n;
+    };
+
+    auto *slider = control<QSlider>(window, "bitrate");
+    auto *valLabel = control<QLabel>(window, "bitrateValue");
+    EXPECT_EQ(slider->value(), 30);
+    EXPECT_EQ(valLabel->text(), QStringLiteral("30 Mb/s"));
+
+    // 鼠标拖拽途中仅更新数值与存盘，松手后重启一次
+    const qsizetype baseCount = hostCount();
+    slider->setSliderDown(true);
+    slider->setValue(65);
+    EXPECT_EQ(valLabel->text(), QStringLiteral("65 Mb/s"));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).bitrate, 65);
+    EXPECT_EQ(hostCount(), baseCount);
+
+    slider->setSliderDown(false);
+    emit slider->sliderReleased();
+    ASSERT_TRUE(waitUntil([&] { return hostCount() == baseCount + 1 && host->busy() && hostArgs().contains("--bitrate 65"); }));
+
+    // 键盘方向键连按 5 次：实时刷新至 70 Mb/s 且不重启；按回车后仅重启一次带 --bitrate 70
+    slider->setFocus(Qt::OtherFocusReason);
+    for (int i = 0; i < 5; ++i) QTest::keyClick(slider, Qt::Key_Right);
+    EXPECT_EQ(slider->value(), 70);
+    EXPECT_EQ(valLabel->text(), QStringLiteral("70 Mb/s"));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).bitrate, 70);
+    EXPECT_EQ(hostCount(), baseCount + 1);
+
+    QTest::keyClick(slider, Qt::Key_Return);
+    ASSERT_TRUE(waitUntil([&] { return hostCount() == baseCount + 2 && host->busy() && hostArgs().contains("--bitrate 70"); }));
+
+    // 会话中（phase=stream）提交码率修改弹确认框；点取消保持会话
+    host->consume("@ui phase=stream peer=192.0.2.7:50000 name=Laptop perms=control\n");
+    QTimer::singleShot(0, &window, [] {
+        auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        ASSERT_NE(dialog, nullptr);
+        dialog->button(QMessageBox::Cancel)->click();
+    });
+    slider->setFocus(Qt::OtherFocusReason);
+    QTest::keyClick(slider, Qt::Key_Right);
+    QTest::keyClick(slider, Qt::Key_Return);
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).bitrate, 71);
+    EXPECT_TRUE(host->busy());
+    EXPECT_EQ(hostCount(), baseCount + 2);
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
+TEST(DesktopQuality, ServiceBannerAndClientPresetsPersistWithoutRestartingHost) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    settings.setValue("security/serviceName", QStringLiteral("AshDeskSvcQualityBannerTest"));
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav2")->click();
+    control<QPushButton>(window, "basicNav0")->click();
+
+    auto *svcNote = control<QWidget>(window, "qualityServiceNote");
+    auto *plainNote = control<QLabel>(window, "qualityPlainNote");
+    auto *presetNote = control<QLabel>(window, "qualityPresetNote");
+    EXPECT_TRUE(svcNote->isHidden());
+    EXPECT_TRUE(plainNote->isVisible());
+    EXPECT_TRUE(control<QPushButton>(window, "presetBalanced")->isChecked());
+    EXPECT_EQ(presetNote->text(), QStringLiteral("画质和帧率兼顾"));
+
+    // 起自启主机并记录调用数；切换画质预设与省流绝不重启主机
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+    const qsizetype callsBefore = cores.calls().size();
+
+    control<QPushButton>(window, "presetClear")->click();
+    EXPECT_EQ(presetNote->text(), QStringLiteral("画质优先，网速不够时帧率先降"));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).qualityPreset, 0);
+    EXPECT_FALSE(ashdesk::clientArguments(ashdesk::Endpoint{"192.0.2.1", 44100}, ashdesk::DesktopOptions::load(settings))
+                     .contains("--preset"));
+
+    control<QPushButton>(window, "presetSmooth")->click();
+    EXPECT_EQ(presetNote->text(), QStringLiteral("帧率优先，网速不够时画质先降"));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).qualityPreset, 2);
+
+    control<QPushButton>(window, "presetBalanced")->click();
+    EXPECT_EQ(presetNote->text(), QStringLiteral("画质和帧率兼顾"));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).qualityPreset, 1);
+
+    control<QCheckBox>(window, "metered")->click();
+    EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).metered);
+    EXPECT_EQ(cores.calls().size(), callsBefore);
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !control<ashdesk::CoreProcess>(window, "hostCore")->busy(); }));
+
+    // 通过系统服务检查器模拟指向本目录的运行中服务：显示蓝色服务横幅并隐藏普通提示（跨平台 Windows/Linux）
+    const QString fakeServiceExe = QDir(cores.directory.path()).filePath(QStringLiteral("bin/adrd_svc"));
+    ashdesk::MainWindowTestAccess::setServiceTestHooks(
+        window, cores.directory.path(), [&](const QString &) {
+            ashdesk::ServiceInspection info;
+            info.installed = true;
+            info.running = true;
+            info.commandLine = QStringLiteral("\"%1\" --service").arg(QDir::toNativeSeparators(fakeServiceExe));
+            return info;
+        });
+    EXPECT_TRUE(svcNote->isVisible());
+    EXPECT_TRUE(plainNote->isHidden());
+
+    ashdesk::MainWindowTestAccess::setServiceTestHooks(
+        window, cores.directory.path(), [](const QString &) { return ashdesk::ServiceInspection{}; });
+    EXPECT_TRUE(svcNote->isHidden());
+    EXPECT_TRUE(plainNote->isVisible());
+    window.close();
+
+#ifdef Q_OS_WIN
+    // Windows 下真实管道附着（host_.attached() == true）同样切为蓝色服务横幅
+    const QString service = QStringLiteral("AshDeskSvcQualityTest%1").arg(QCoreApplication::applicationPid());
+    settings.setValue("serviceName", service);
+    QLocalServer server;
+    ASSERT_TRUE(server.listen(service + ".ui"));
+    ashdesk::MainWindow svcWindow(settings, cores.directory.path(), cores.directory.filePath("data"));
+    svcWindow.show();
+    ASSERT_TRUE(waitUntil([&] { return server.hasPendingConnections(); }));
+    QLocalSocket *pipe = server.nextPendingConnection();
+    pipe->write("@ui service agent=777\n@ui phase=listening\n");
+    pipe->flush();
+    auto *svcHost = control<ashdesk::CoreProcess>(svcWindow, "hostCore");
+    ASSERT_TRUE(waitUntil([&] { return svcHost->attached(); }));
+    control<QPushButton>(svcWindow, "nav2")->click();
+    control<QPushButton>(svcWindow, "basicNav0")->click();
+    EXPECT_TRUE(control<QWidget>(svcWindow, "qualityServiceNote")->isVisible());
+    EXPECT_TRUE(control<QLabel>(svcWindow, "qualityPlainNote")->isHidden());
+    svcWindow.close();
+#endif
 }
 
 int main(int argc, char **argv) {

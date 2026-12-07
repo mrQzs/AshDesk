@@ -48,6 +48,7 @@
 #include <QScrollBar>
 #include <QShowEvent>
 #include <QSignalBlocker>
+#include <QSlider>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QStandardPaths>
@@ -580,12 +581,19 @@ QPushButton#addressHistory:hover, QPushButton#addressHistory:checked { backgroun
 QPushButton#addressHistory[focusVisible=true] { border: 2px solid @ring; min-width: 28px; max-width: 28px; min-height: 28px; max-height: 28px; }
 QLabel#addressError { color: @dangerText; font-size: 12px; font-weight: 500; }
 QLabel#optionLabel { color: @muted; font-size: 13px; }
-QFrame#route, QFrame#authentication, QFrame[role=segmented] { background: @hover; border-radius: 12px; }
-QFrame#route QPushButton, QFrame#authentication QPushButton, QFrame[role=segmented] QPushButton { background: transparent; border: 0; border-radius: 9px; padding: 0 12px; min-height: 30px; max-height: 30px; color: @muted; }
-QFrame#route QPushButton:hover, QFrame#authentication QPushButton:hover, QFrame[role=segmented] QPushButton:hover { color: @text; }
-QFrame#route QPushButton:checked, QFrame#authentication QPushButton:checked, QFrame[role=segmented] QPushButton:checked { background: @segment; color: @text; }
-QFrame#route QPushButton:disabled, QFrame#authentication QPushButton:disabled, QFrame[role=segmented] QPushButton:disabled { color: @faint; }
-QFrame#route QPushButton[focusVisible=true], QFrame#authentication QPushButton[focusVisible=true], QFrame[role=segmented] QPushButton[focusVisible=true] { border: 2px solid @ring; padding: 0 10px; min-height: 26px; max-height: 26px; }
+QFrame#route, QFrame#authentication, QFrame[role=segmented], QFrame[role=segmentedFlat] { background: @hover; border-radius: 12px; }
+QFrame[role=segmentedFlat] { border-radius: 10px; }
+QFrame#route QPushButton, QFrame#authentication QPushButton, QFrame[role=segmented] QPushButton, QFrame[role=segmentedFlat] QPushButton { background: transparent; border: 0; border-radius: 9px; padding: 0 12px; min-height: 30px; max-height: 30px; color: @muted; }
+QFrame[role=segmentedFlat] QPushButton { border-radius: 7px; padding: 0 11px; min-height: 28px; max-height: 28px; }
+QFrame#route QPushButton:hover, QFrame#authentication QPushButton:hover, QFrame[role=segmented] QPushButton:hover, QFrame[role=segmentedFlat] QPushButton:hover { color: @text; }
+QFrame#route QPushButton:checked, QFrame#authentication QPushButton:checked, QFrame[role=segmented] QPushButton:checked, QFrame[role=segmentedFlat] QPushButton:checked { background: @segment; color: @text; }
+QFrame#route QPushButton:disabled, QFrame#authentication QPushButton:disabled, QFrame[role=segmented] QPushButton:disabled, QFrame[role=segmentedFlat] QPushButton:disabled { color: @faint; }
+QFrame#route QPushButton[focusVisible=true], QFrame#authentication QPushButton[focusVisible=true], QFrame[role=segmented] QPushButton[focusVisible=true], QFrame[role=segmentedFlat] QPushButton[focusVisible=true] { border: 2px solid @ring; padding: 0 10px; min-height: 26px; max-height: 26px; }
+QFrame[role=segmentedFlat] QPushButton[focusVisible=true] { padding: 0 9px; min-height: 24px; max-height: 24px; }
+QSlider#bitrate::groove:horizontal { height: 4px; border-radius: 2px; background: @strong; }
+QSlider#bitrate::sub-page:horizontal { height: 4px; border-radius: 2px; background: @accent; }
+QSlider#bitrate::handle:horizontal { width: 16px; height: 16px; margin: -6px 0; border-radius: 8px; background: @segment; border: 2px solid @accent; }
+QLabel#bitrateValue { font-weight: 600; }
 QWidget#defaultPermsPicker QCheckBox { font-size: 13px; }
 QPushButton[role=permSummary] { border-radius: 8px; padding: 0 10px; min-height: 28px; font-size: 13px; font-weight: 500; }
 QPushButton[role=rowMore] { background: transparent; border: 0; border-radius: 8px; padding: 0; min-width: 32px; max-width: 32px; min-height: 28px; max-height: 28px; }
@@ -645,10 +653,10 @@ QLabel#serviceChip { background: @hover; color: @muted; border-radius: 9px; padd
 QLabel#serviceChip[tone=ok] { background: @goodSoft; color: @goodText; }
 QLabel#serviceChip[tone=warn] { background: @warnSoft; color: @warnText; }
 QFrame#serviceNote { border-radius: 10px; border: 1px solid @line; background: @warnNote; }
-QFrame#serviceNote[tone=info], QFrame#serviceInstallInfo { background: @accentSoft; border-radius: 10px; border: 1px solid @infoLine; }
+QFrame#serviceNote[tone=info], QFrame#serviceInstallInfo, QFrame#qualityServiceNote { background: @accentSoft; border-radius: 10px; border: 1px solid @infoLine; }
 QFrame#serviceNote[tone=err] { background: @dangerSoft; border-color: @dangerLine; }
 QLabel#serviceNoteText { font-size: 13px; font-weight: 500; color: @warnText; }
-QLabel#serviceNoteText[tone=info], QLabel#serviceInstallInfoText { font-size: 13px; font-weight: 500; color: @accentText; }
+QLabel#serviceNoteText[tone=info], QLabel#serviceInstallInfoText, QLabel#qualityServiceNoteText { font-size: 13px; font-weight: 500; color: @accentText; }
 QLabel#serviceNoteText[tone=err] { color: @dangerText; }
 QLabel#fieldLabel { color: @muted; font-size: 13px; }
 QLabel#codeLabel, QLabel#codeHint { color: @muted; font-size: 12px; }
@@ -704,6 +712,7 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     : QMainWindow(parent), settings_(settings), options_(DesktopOptions::load(settings)),
       coreDirectory_(coreDirectory.isEmpty() ? defaultCoreDirectory() : coreDirectory),
       dataDirectory_(dataDirectory.isEmpty() ? defaultDataDirectory() : dataDirectory),
+      lastSyncedBitrate_(options_.bitrate),
       sessionViewOnly_(options_.viewOnly), client_(this), host_(this) {
     setWindowTitle(tr("AshDesk · 极帧"));
     setObjectName("desktopWindow");
@@ -1272,22 +1281,108 @@ QWidget *MainWindow::buildBasicSettings() {
         page, tr("基础设置"), tr("基础设置分类"), "basic",
         {{tr("画质"), "gauge"}, {tr("音频"), "volume"}, {tr("外观"), "palette"}, {tr("快捷键"), "keyboard"}, {tr("关于"), "info"}});
     QVBoxLayout *quality = sections[int(BasicSection::Quality)];
-    fps_ = spinBox("fps", 30, 144, options_.fps, " fps");
-    bitrate_ = spinBox("bitrate", 5, 100, options_.bitrate, " Mb/s");
-    settingsRow(quality, tr("主机帧率"), fps_);
-    settingsRow(quality, tr("主机码率上限"), bitrate_);
+    quality->setSpacing(12);
+    QVBoxLayout *hostGroup = settingsGroup(quality, "qualityHostGroup", tr("被控时（别人连我）"), &qualityHostGroup_);
+    qualityHostGroup_->setVisible(QFileInfo(coreProgram(true)).isExecutable());
+
+    const bool presetFps = (options_.fps == 60 || options_.fps == 120 || options_.fps == 144);
+    const int initialFpsId = presetFps ? options_.fps : 0;
+    const SegmentedControl fpsSeg = makeSegmentedControl(
+        QStringLiteral("fps"), tr("帧率上限"),
+        {{60, QStringLiteral("60"), QStringLiteral("fps60"), {}},
+         {120, QStringLiteral("120"), QStringLiteral("fps120"), {}},
+         {144, QStringLiteral("144"), QStringLiteral("fps144"), {}},
+         {0, tr("自定义"), QStringLiteral("fpsCustom"), {}}},
+        initialFpsId, true);
+    fpsGroup_ = fpsSeg.group;
+
+    fpsCustomInput_ = new QLineEdit(QString::number(options_.fps));
+    fpsCustomInput_->setObjectName("fpsCustomInput");
+    fpsCustomInput_->setFixedWidth(72);
+    fpsCustomInput_->setAlignment(Qt::AlignCenter);
+    fpsCustomInput_->setAccessibleName(tr("自定义帧率，30 到 144"));
+    fpsCustomInput_->setValidator(new QRegularExpressionValidator(QRegularExpression(QStringLiteral("^[0-9]{0,3}$")), fpsCustomInput_));
+    fpsCustomInput_->setVisible(!presetFps);
+
+    auto *fpsControl = new QWidget;
+    auto *fpsControlLayout = new QHBoxLayout(fpsControl);
+    fpsControlLayout->setContentsMargins(0, 0, 0, 0);
+    fpsControlLayout->setSpacing(8);
+    fpsControlLayout->addWidget(fpsSeg.frame);
+    fpsControlLayout->addWidget(fpsCustomInput_);
+    settingsRow(hostGroup, tr("帧率上限"), fpsControl);
+
+    fpsError_ = label(tr("帧率要在 30～144 之间"), "fpsError");
+    fpsError_->setProperty("role", "fieldError");
+    fpsError_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    fpsError_->hide();
+    hostGroup->addWidget(fpsError_);
+
+    bitrateSlider_ = new QSlider(Qt::Horizontal);
+    bitrateSlider_->setObjectName("bitrate");
+    bitrateSlider_->setRange(5, 100);
+    bitrateSlider_->setSingleStep(1);
+    bitrateSlider_->setPageStep(5);
+    bitrateSlider_->setValue(options_.bitrate);
+    bitrateSlider_->setMinimumWidth(140);
+    bitrateSlider_->setMaximumWidth(240);
+    bitrateSlider_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    bitrateSlider_->setAccessibleName(tr("码率上限"));
+    bitrateValue_ = label(tr("%1 Mb/s").arg(options_.bitrate), "bitrateValue");
+    bitrateValue_->setMinimumWidth(64);
+    bitrateValue_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    auto *bitrateControl = new QWidget;
+    auto *bitrateControlLayout = new QHBoxLayout(bitrateControl);
+    bitrateControlLayout->setContentsMargins(0, 0, 0, 0);
+    bitrateControlLayout->setSpacing(12);
+    bitrateControlLayout->addWidget(bitrateSlider_, 1);
+    bitrateControlLayout->addWidget(bitrateValue_);
+    settingsRow(hostGroup, tr("码率上限"), bitrateControl);
+
+    textTiles_ = toggleSwitch("textTiles", {}, options_.textTiles);
+    hostGroup->addWidget(
+        makeTwoLineSettingRow(tr("文字无损清晰"), tr("文字单独走无损编码，代码、表格、网页上的字不发虚"), textTiles_).row);
+
     virtualDisplay_ = toggleSwitch("virtualDisplay", tr("主机使用虚拟屏"), options_.virtualDisplay);
     virtualDisplayNote_ = label({}, "muted");
     virtualDisplayNote_->setObjectName("virtualDisplayNote");
     refreshVirtualDisplayNote();
     virtualDisplay_->setAccessibleDescription(virtualDisplayNote_->text());
-    metered_ = toggleSwitch("metered", tr("客户端省流"), options_.metered);
-    textTiles_ = toggleSwitch("textTiles", tr("文字无损清晰"), options_.textTiles);
-    textTiles_->setToolTip(tr("画面照旧用视频编码，看着像文字的小块再用无损编码随帧发一份，文字边缘不发虚"));
-    quality->addWidget(virtualDisplay_);
-    quality->addWidget(virtualDisplayNote_);
-    quality->addWidget(metered_);
-    quality->addWidget(textTiles_);
+    hostGroup->addWidget(virtualDisplay_);
+    hostGroup->addWidget(virtualDisplayNote_);
+
+    qualityServiceNote_ = new QFrame;
+    qualityServiceNote_->setObjectName("qualityServiceNote");
+    auto *qsnLayout = new QHBoxLayout(qualityServiceNote_);
+    qsnLayout->setContentsMargins(12, 8, 12, 8);
+    qsnLayout->setSpacing(8);
+    qualityServiceIcon_ = new IconView(16);
+    auto *qsnText = label(tr("主机由系统服务运行，被控时的设置重装系统服务后才生效"), "qualityServiceNoteText");
+    qsnLayout->addWidget(qualityServiceIcon_, 0, Qt::AlignTop);
+    qsnLayout->addWidget(qsnText, 1);
+    hostGroup->addWidget(qualityServiceNote_);
+
+    qualityPlainNote_ = label(tr("被控时的设置在下次启动主机时生效；有人连着时修改会先询问"), "qualityPlainNote");
+    qualityPlainNote_->setProperty("role", "subtitle");
+    hostGroup->addWidget(qualityPlainNote_);
+    updateQualityServiceNote();
+
+    QVBoxLayout *clientGroup = settingsGroup(quality, "qualityClientGroup", tr("控制别人时"), &qualityClientGroup_);
+    const SegmentedControl presetSeg = makeSegmentedControl(
+        QStringLiteral("qualityPreset"), tr("画质预设"),
+        {{0, tr("清晰"), QStringLiteral("presetClear"), {}},
+         {1, tr("均衡"), QStringLiteral("presetBalanced"), {}},
+         {2, tr("流畅"), QStringLiteral("presetSmooth"), {}}},
+        options_.qualityPreset, true);
+    qualityPresetGroup_ = presetSeg.group;
+    settingsRow(clientGroup, tr("画质预设"), presetSeg.frame);
+
+    qualityPresetNote_ = label(qualityPresetDescription(options_.qualityPreset), "qualityPresetNote");
+    qualityPresetNote_->setProperty("role", "subtitle");
+    clientGroup->addWidget(qualityPresetNote_);
+
+    metered_ = toggleSwitch("metered", {}, options_.metered);
+    clientGroup->addWidget(makeTwoLineSettingRow(tr("省流"), tr("用手机热点时降低码率"), metered_).row);
 
     QVBoxLayout *audio = sections[int(BasicSection::Audio)];
     audio_ = toggleSwitch("audio", tr("传输系统声音"), options_.audio);
@@ -1771,13 +1866,66 @@ void MainWindow::bindSettings() {
         saveOptions();
         syncHostSettings();
     });
-    for (auto *control : {fps_, bitrate_, port_})
+    for (auto *control : {port_})
         connect(control, &QSpinBox::valueChanged, this, [this] { saveOptions(); });
     for (auto *control : {reduceTransparency_, reduceMotion_, audio_, microphone_, clipboard_, files_, allowCurtain_,
                           viewOnly_, metered_, textTiles_, hostControl_, numberHost_, virtualDisplay_})
         connect(control, &QCheckBox::toggled, this, [this] { saveOptions(); });
     for (auto *control : {keyFile_, rendezvous_})
         connect(control, &QLineEdit::textChanged, this, [this] { saveOptions(); });
+
+    connect(fpsGroup_, &QButtonGroup::idClicked, this, [this](int id) {
+        if (id == 0) {
+            if (fpsCustomInput_->isHidden()) {
+                const QSignalBlocker blocker(fpsCustomInput_);
+                fpsCustomInput_->setText(QString::number(options_.fps));
+                setStyleFlag(fpsCustomInput_, "invalid", false);
+                fpsCustomInput_->setAccessibleDescription({});
+                fpsError_->hide();
+                fpsCustomInput_->show();
+            }
+            fpsCustomInput_->setFocus(Qt::OtherFocusReason);
+            fpsCustomInput_->selectAll();
+            return;
+        }
+        fpsCustomInput_->hide();
+        fpsError_->hide();
+        setStyleFlag(fpsCustomInput_, "invalid", false);
+        fpsCustomInput_->setAccessibleDescription({});
+        saveOptions();
+        syncHostSettings();
+    });
+    connect(fpsCustomInput_, &QLineEdit::textChanged, this, [this](const QString &text) {
+        bool ok = false;
+        const int val = text.trimmed().toInt(&ok);
+        const bool valid = ok && val >= 30 && val <= 144;
+        setStyleFlag(fpsCustomInput_, "invalid", !valid);
+        fpsCustomInput_->setAccessibleDescription(valid ? QString() : fpsError_->text());
+        fpsError_->setVisible(!valid);
+        if (valid) saveOptions();
+    });
+    connect(fpsCustomInput_, &QLineEdit::editingFinished, this, [this] {
+        if (fpsCustomInput_->isHidden()) return;
+        bool ok = false;
+        const int val = fpsCustomInput_->text().trimmed().toInt(&ok);
+        if (ok && val >= 30 && val <= 144) {
+            saveOptions();
+            syncHostSettings();
+        }
+    });
+
+    connect(bitrateSlider_, &QSlider::valueChanged, this, [this](int val) {
+        bitrateValue_->setText(tr("%1 Mb/s").arg(val));
+        saveOptions();
+    });
+    connect(bitrateSlider_, &QSlider::sliderReleased, this, &MainWindow::commitBitrateIfChanged);
+    bitrateSlider_->installEventFilter(this);
+
+    connect(qualityPresetGroup_, &QButtonGroup::idClicked, this, [this](int id) {
+        qualityPresetNote_->setText(qualityPresetDescription(id));
+        saveOptions();
+    });
+
     // 被控端设置（hostArguments 用到的那些）：选项和开关一改就让主机生效；输入框和数字框等编辑完（回车或移开焦点），
     // 不在打字途中一下一下地重启。主机加了参数，对应的控件也要加进来
     for (auto *control : {totp_, confirm_})
@@ -1788,7 +1936,7 @@ void MainWindow::bindSettings() {
         saveOptions();
         syncHostSettings();
     });
-    for (auto *control : {port_, fps_, bitrate_})
+    for (auto *control : {port_})
         connect(control, &QSpinBox::editingFinished, this, &MainWindow::syncHostSettings);
     for (auto *control : {keyFile_, rendezvous_})
         connect(control, &QLineEdit::editingFinished, this, &MainWindow::syncHostSettings);
@@ -2484,8 +2632,17 @@ void MainWindow::saveOptions() {
     options_.authentication = credFile_->isChecked() ? 1 : 0;
     options_.keyFile = keyFile_->text().trimmed();
     options_.port = port_->value();
-    options_.fps = fps_->value();
-    options_.bitrate = bitrate_->value();
+    if (const int fpsId = fpsGroup_->checkedId(); fpsId > 0) {
+        options_.fps = fpsId;
+    } else {
+        bool ok = false;
+        const int customFps = fpsCustomInput_->text().trimmed().toInt(&ok);
+        if (ok && customFps >= 30 && customFps <= 144) options_.fps = customFps;
+    }
+    options_.bitrate = bitrateSlider_->value();
+    if (const int presetId = qualityPresetGroup_->checkedId(); presetId >= 0 && presetId <= 2) {
+        options_.qualityPreset = presetId;
+    }
     options_.audio = audio_->isChecked();
     options_.microphone = microphone_->isChecked();
     options_.clipboard = clipboard_->isChecked();
@@ -2519,6 +2676,28 @@ void MainWindow::saveOptions() {
     if (settings_.status() != QSettings::NoError) message(tr("设置保存失败，请检查配置目录权限"));
     else if (languageChanged) message(tr("重新打开 AshDesk 后切换语言"));
     else message(tr("设置已保存"));
+}
+
+void MainWindow::commitBitrateIfChanged() {
+    if (!bitrateSlider_) return;
+    const int current = bitrateSlider_->value();
+    if (current == lastSyncedBitrate_) return;
+    lastSyncedBitrate_ = current;
+    syncHostSettings();
+}
+
+void MainWindow::updateQualityServiceNote() {
+    if (!qualityServiceNote_ || !qualityPlainNote_) return;
+    const ServiceInspection info = inspectCurrentService();
+    const bool byService = host_.attached() || (info.installed && info.running && isServiceFromHere(info.commandLine));
+    qualityServiceNote_->setVisible(byService);
+    qualityPlainNote_->setVisible(!byService);
+}
+
+QString MainWindow::qualityPresetDescription(int preset) const {
+    if (preset == 0) return tr("画质优先，网速不够时帧率先降");
+    if (preset == 2) return tr("帧率优先，网速不够时画质先降");
+    return tr("画质和帧率兼顾");
 }
 
 void MainWindow::syncHostSettings() {
@@ -2685,6 +2864,7 @@ void MainWindow::applyTheme() {
     whitelistEmptyIcon_->setIcon(warnIcon_);
     trustedFullIcon_->setIcon(warnIcon_);
     serviceInstallInfoIcon_->setIcon(infoIcon_);
+    if (qualityServiceIcon_) qualityServiceIcon_->setIcon(infoIcon_);
     serviceNoteIcon_->setIcon(serviceNote_->property("tone").toString() == QLatin1String("err") ? alertIcon_ : infoIcon_);
     failureIcon_->setIcon(failureBadge_->property("tone").toString() == QLatin1String("warn") ? warnIcon_ : errorIcon_);
     for (StepSpinner *mark : findChildren<StepSpinner *>()) {
@@ -2841,6 +3021,25 @@ bool MainWindow::focusNextPrevChild(bool next) {
 }
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
+    if (watched == bitrateSlider_) {
+        switch (event->type()) {
+        case QEvent::MouseButtonRelease:
+        case QEvent::FocusOut:
+            commitBitrateIfChanged();
+            break;
+        case QEvent::KeyPress: {
+            const auto *key = static_cast<QKeyEvent *>(event);
+            if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) {
+                commitBitrateIfChanged();
+                return true;
+            }
+            break;
+        }
+        default:
+            break;
+        }
+        return QMainWindow::eventFilter(watched, event);
+    }
     if (watched != address_) return QMainWindow::eventFilter(watched, event);
     switch (event->type()) {
     case QEvent::FocusIn:
@@ -4401,6 +4600,7 @@ bool MainWindow::attachHost() {
         queryHostWhitelist();
     }
     syncHotkeysToHost();
+    updateQualityServiceNote();
     return true;
 }
 
@@ -4878,6 +5078,7 @@ void MainWindow::showService() {
         serviceNoteText_->setText(noteText);
         serviceNote_->show();
     }
+    updateQualityServiceNote();
 }
 
 QString MainWindow::effectiveInstallDirectory() const {
@@ -5217,6 +5418,7 @@ void MainWindow::hostFinished() {
     showFixed();
     showTemp();
     showStatus();
+    updateQualityServiceNote();
     if (const std::optional<Pairing> pairing = std::exchange(hostRestart_, std::nullopt); pairing && !closing_) {
         startHost(*pairing);
         return;

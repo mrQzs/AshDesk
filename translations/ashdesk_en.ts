@@ -736,20 +736,8 @@
         <translation>Quality</translation>
     </message>
     <message>
-        <source>主机帧率</source>
-        <translation>Host frame rate</translation>
-    </message>
-    <message>
-        <source>主机码率上限</source>
-        <translation>Host bitrate limit</translation>
-    </message>
-    <message>
         <source>主机使用虚拟屏</source>
         <translation>Host uses a virtual display</translation>
-    </message>
-    <message>
-        <source>客户端省流</source>
-        <translation>Client data saver</translation>
     </message>
     <message>
         <source>设置已保存；系统服务的主机按安装时的设置运行，被控端设置要重装系统服务后才对它生效</source>
@@ -773,11 +761,7 @@
     </message>
     <message>
         <source>文字无损清晰</source>
-        <translation>Lossless text clarity</translation>
-    </message>
-    <message>
-        <source>画面照旧用视频编码，看着像文字的小块再用无损编码随帧发一份，文字边缘不发虚</source>
-        <translation>The picture is still video-encoded; small blocks that look like text are also sent losslessly with each frame, so text edges stay sharp</translation>
+        <translation>Lossless sharp text</translation>
     </message>
     <message>
         <source>音频</source>
@@ -2291,6 +2275,78 @@
     <message>
         <source>用虚拟屏时，这台电脑的屏幕会关掉，会话结束后恢复。按 %1 随时恢复</source>
         <translation>With the virtual screen, this computer&apos;s display turns off and comes back after the session. Press %1 to restore it any time.</translation>
+    </message>
+    <message>
+        <source>帧率上限</source>
+        <translation>Max frame rate</translation>
+    </message>
+    <message>
+        <source>自定义</source>
+        <translation>Custom</translation>
+    </message>
+    <message>
+        <source>自定义帧率，30 到 144</source>
+        <translation>Custom frame rate, 30 to 144</translation>
+    </message>
+    <message>
+        <source>帧率要在 30～144 之间</source>
+        <translation>Frame rate must be between 30 and 144</translation>
+    </message>
+    <message>
+        <source>码率上限</source>
+        <translation>Max bitrate</translation>
+    </message>
+    <message>
+        <source>%1 Mb/s</source>
+        <translation>%1 Mb/s</translation>
+    </message>
+    <message>
+        <source>文字单独走无损编码，代码、表格、网页上的字不发虚</source>
+        <translation>Encodes text losslessly so code, tables, and web pages stay crisp</translation>
+    </message>
+    <message>
+        <source>主机由系统服务运行，被控时的设置重装系统服务后才生效</source>
+        <translation>The host runs as a system service. These settings apply after you reinstall the service.</translation>
+    </message>
+    <message>
+        <source>被控时的设置在下次启动主机时生效；有人连着时修改会先询问</source>
+        <translation>Host settings apply the next time the host starts. If someone is connected, AshDesk asks first.</translation>
+    </message>
+    <message>
+        <source>画质预设</source>
+        <translation>Quality preset</translation>
+    </message>
+    <message>
+        <source>清晰</source>
+        <translation>Clear</translation>
+    </message>
+    <message>
+        <source>均衡</source>
+        <translation>Balanced</translation>
+    </message>
+    <message>
+        <source>流畅</source>
+        <translation>Smooth</translation>
+    </message>
+    <message>
+        <source>画质优先，网速不够时帧率先降</source>
+        <translation>Quality first. On a slow network the frame rate drops first.</translation>
+    </message>
+    <message>
+        <source>画质和帧率兼顾</source>
+        <translation>Balances quality and frame rate</translation>
+    </message>
+    <message>
+        <source>帧率优先，网速不够时画质先降</source>
+        <translation>Frame rate first. On a slow network the quality drops first.</translation>
+    </message>
+    <message>
+        <source>省流</source>
+        <translation>Data saver</translation>
+    </message>
+    <message>
+        <source>用手机热点时降低码率</source>
+        <translation>Lowers bitrate on mobile hotspots</translation>
     </message>
 </context>
 <context>

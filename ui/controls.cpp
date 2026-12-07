@@ -8,6 +8,7 @@
 #include <QHBoxLayout>
 #include <QIconEngine>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QPainter>
@@ -1296,6 +1297,72 @@ void ShortcutCaptureButton::focusOutEvent(QFocusEvent *event) {
     if (capturing_) {
         cancelCapture();
     }
+}
+
+SegmentedControl makeSegmentedControl(const QString &objectName, const QString &accessibleName,
+                                      const QList<SegmentedOption> &options, int checkedId, bool flat) {
+    SegmentedControl result;
+    result.frame = new QFrame;
+    result.frame->setObjectName(objectName);
+    result.frame->setProperty("role", flat ? QStringLiteral("segmentedFlat") : QStringLiteral("segmented"));
+    if (!accessibleName.isEmpty()) result.frame->setAccessibleName(accessibleName);
+
+    auto *layout = new QHBoxLayout(result.frame);
+    layout->setContentsMargins(3, 3, 3, 3);
+    layout->setSpacing(2);
+
+    result.group = new QButtonGroup(result.frame);
+    result.group->setExclusive(true);
+
+    for (const SegmentedOption &opt : options) {
+        auto *btn = new QPushButton(opt.text);
+        btn->setObjectName(opt.objectName);
+        btn->setCheckable(true);
+        btn->setFocusPolicy(Qt::TabFocus);
+        btn->setCursor(Qt::PointingHandCursor);
+        if (!opt.accessibleName.isEmpty()) btn->setAccessibleName(opt.accessibleName);
+        result.group->addButton(btn, opt.id);
+        layout->addWidget(btn);
+        result.buttons.append(btn);
+    }
+    if (QAbstractButton *selected = result.group->button(checkedId)) {
+        selected->setChecked(true);
+    }
+    return result;
+}
+
+TwoLineSettingRow makeTwoLineSettingRow(const QString &titleText, const QString &subtitleText, QWidget *control,
+                                        const QString &subtitleObjectName) {
+    TwoLineSettingRow result;
+    result.row = new QWidget;
+    auto *line = new QHBoxLayout(result.row);
+    line->setContentsMargins(0, 2, 0, 2);
+    line->setSpacing(16);
+
+    auto *left = new QVBoxLayout;
+    left->setContentsMargins(0, 4, 0, 4);
+    left->setSpacing(2);
+
+    result.title = new QLabel(titleText);
+    result.title->setTextFormat(Qt::PlainText);
+    result.title->setWordWrap(true);
+    result.title->setBuddy(control);
+    if (control->accessibleName().isEmpty()) control->setAccessibleName(titleText);
+    left->addWidget(result.title);
+
+    result.subtitle = new QLabel(subtitleText);
+    result.subtitle->setTextFormat(Qt::PlainText);
+    result.subtitle->setWordWrap(true);
+    result.subtitle->setProperty("role", QStringLiteral("subtitle"));
+    if (!subtitleObjectName.isEmpty()) result.subtitle->setObjectName(subtitleObjectName);
+    if (control->accessibleDescription().isEmpty() && !subtitleText.isEmpty()) {
+        control->setAccessibleDescription(subtitleText);
+    }
+    left->addWidget(result.subtitle);
+
+    line->addLayout(left, 1);
+    line->addWidget(control, 0, Qt::AlignVCenter);
+    return result;
 }
 
 } // namespace ashdesk

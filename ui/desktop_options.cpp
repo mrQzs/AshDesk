@@ -58,6 +58,7 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     options.port = std::clamp(settings.value("network/port", 44100).toInt(), 1, 65535);
     options.fps = std::clamp(settings.value("quality/fps", 60).toInt(), 30, 144);
     options.bitrate = std::clamp(settings.value("quality/bitrate", 30).toInt(), 5, 100);
+    options.qualityPreset = std::clamp(settings.value("quality/preset", 1).toInt(), 0, 2);
     options.audio = settings.value("audio/enabled", true).toBool();
     options.microphone = settings.value("audio/microphone", false).toBool();
     options.clipboard = settings.value("security/clipboard", true).toBool();
@@ -128,6 +129,7 @@ void DesktopOptions::save(QSettings &settings) const {
     settings.setValue("network/port", port);
     settings.setValue("quality/fps", fps);
     settings.setValue("quality/bitrate", bitrate);
+    settings.setValue("quality/preset", qualityPreset);
     settings.setValue("audio/enabled", audio);
     settings.setValue("audio/microphone", microphone);
     settings.setValue("security/clipboard", clipboard);
