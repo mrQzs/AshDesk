@@ -1,7 +1,10 @@
 #pragma once
 
+#include <QList>
+#include <QSet>
 #include <QSettings>
 #include <QStringList>
+#include <QtGlobal>
 #include <optional>
 #include <variant>
 
@@ -74,6 +77,31 @@ QStringList clientArguments(const Endpoint &endpoint, const DesktopOptions &opti
 // 主机名是可见 ASCII，不能有 *；不能是未指定地址、组播、广播、链路本地（169.254.169.254 这类云主机元数据也在里面）、fd00:ec2::254。
 // 空串合规，就是不允许对方转发到任何目标。list 里不能有空白（设置页存之前去掉）。不合规时 error 拿到给用户看的原因
 bool validForwardAllow(const QString &list, QString *error = nullptr);
+
+// 客户端转发规则和主机允许目标各自的条数上限（见 docs/核心接口.md §3）
+constexpr int kMaxForwardRules = 16;
+
+// 一条客户端端口转发规则（本地监听端口 → 对方 主机:端口）
+struct ForwardRule {
+    QString localPort;
+    QString remoteTarget;
+    bool operator==(const ForwardRule &other) const {
+        return localPort == other.localPort && remoteTarget == other.remoteTarget;
+    }
+    bool operator!=(const ForwardRule &other) const { return !(*this == other); }
+};
+
+// 拆开 / 拼回逗号分隔的客户端转发规则串（"本地端口=主机:端口,..."），不改动底层配置键和参数格式
+QList<ForwardRule> splitForwardRules(const QString &serialized);
+QString joinForwardRules(const QList<ForwardRule> &rules);
+// 用 QTcpServer 试探 127.0.0.1:port 此时能不能监听（立即关闭）；port 为 0 时返回 false
+bool isLocalTcpPortAvailable(quint16 port);
+// 校验一条客户端转发规则，合规返回空串；不合规时返回给用户看的原因，并把 errorOnTarget 标成是否错在目标框。
+// exemptOccupiedPorts 用于豁免本程序当前正在监听转发的端口，避免会话期间误报已被占用
+QString validateClientRule(const ForwardRule &rule, const QSet<quint16> &usedPorts, bool *errorOnTarget = nullptr,
+                             const QSet<quint16> &exemptOccupiedPorts = {});
+// 校验一条主机允许转发的目标（主机:端口）；合规返回空串，否则返回给用户看的原因
+QString validateForwardAllowTarget(const QString &target);
 
 // 主机启动参数还要知道的两件事：数据目录里有没有存过共享密钥、号码存在哪个文件
 struct HostStore {

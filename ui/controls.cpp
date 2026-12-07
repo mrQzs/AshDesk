@@ -46,6 +46,7 @@ constexpr Symbol kSymbols[] = {
     {"power", R"(<path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/>)"},
     {"plus", R"(<path d="M12 5v14M5 12h14"/>)"},
     {"trash", R"(<path d="M4 7h16M10 7V4.5h4V7M6.5 7l1 13h9l1-13"/>)"},
+    {"arrow-right", R"(<path d="M5 12h14M13 6l6 6-6 6"/>)"},
     {"folder", R"(<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>)"},
     {"archive", R"(<rect x="3" y="4" width="18" height="4.5" rx="1"/><path d="M5 8.5V18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5M10 12.5h4"/>)"},
     {"pulse", R"(<path d="M3 12h4l3-7 4 14 3-7h4"/>)"},

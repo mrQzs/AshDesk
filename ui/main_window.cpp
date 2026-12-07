@@ -40,6 +40,8 @@
 #include <QPainter>
 #include <QProcess>
 #include <QPushButton>
+#include <QRegularExpression>
+#include <QRegularExpressionValidator>
 #include <QResizeEvent>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -77,8 +79,9 @@ QLabel *label(const QString &text, const QString &name = {}) {
     return widget;
 }
 
-// 端口转发的两栏：核心按逗号拆、逐字匹配，规则里不能带空白
-QString withoutSpaces(const QString &text) { return text.simplified().remove(' '); }
+bool isAsciiDigits(const QString &text) {
+    return !text.isEmpty() && std::all_of(text.cbegin(), text.cend(), [](QChar c) { return c >= u'0' && c <= u'9'; });
+}
 
 QPushButton *button(const QString &text, const QString &name, const char *role = "") {
     auto *widget = new QPushButton(text);
@@ -352,6 +355,7 @@ constexpr int kLocalNumberSpacing = 6;        // “本设备”卡片里号码�
 constexpr int kLocalPasswordGap = 8;          // 号码和密码之间再多留的一点
 constexpr int kPassphraseMin = 8;              // 身份导出的口令至少几个字节，同 proto/common/adp_identity.h 的 ADP_ID_PASS_MIN
 constexpr int kButtonIcon = 18;               // 图标按钮里图标的边长
+constexpr int kForwardPortWidth = 96;         // 端口转发本机端口与 SOCKS5 输入框宽度（glass.css .field.port）
 constexpr int kRailWidth = 80;
 constexpr int kSubnavWidth = 172;             // 设置页左边的子导航
 constexpr int kAccountCardWidth = 400;
@@ -526,6 +530,9 @@ QLabel#sheetTitle { font-size: 16px; font-weight: 600; }
 QLabel#sheetBody { color: @muted; font-size: 13px; }
 QLabel#totpSecret { font-size: 14px; font-weight: 600; }
 QLabel[role=fieldError] { color: @dangerText; font-size: 12px; font-weight: 500; }
+QPushButton[role=rowDelete] { background: transparent; border: 0; border-radius: 8px; padding: 0; min-width: 32px; max-width: 32px; min-height: 32px; max-height: 32px; }
+QPushButton[role=rowDelete]:hover { background: @hover; }
+QPushButton[role=rowDelete][focusVisible=true] { border: 2px solid @ring; min-width: 28px; max-width: 28px; min-height: 28px; max-height: 28px; }
 QFrame#importFileBadge { background: @hover; border-radius: 10px; }
 QLabel#importFileLabel { font-weight: 600; font-size: 13px; }
 QFrame#netdiagResults { background: @hover; border: 1px solid @line; border-radius: 12px; }
@@ -1201,15 +1208,7 @@ QWidget *MainWindow::buildAdvancedSettings() {
     settingsRow(sections[int(AdvancedSection::Transport)], tr("默认 UDP 端口"), port_);
 
     QVBoxLayout *forwarding = sections[int(AdvancedSection::PortForwarding)];
-    forward_ = textField("forward", options_.forward, tr("本地端口=主机:端口"));
-    socks5_ = spinBox("socks5", 0, 65535, options_.socks5, {});
-    socks5_->setSpecialValueText(tr("关"));
-    forwardAllow_ = textField("forwardAllow", options_.forwardAllow, tr("主机:端口，逗号分隔"));
-    settingsRow(forwarding, tr("客户端端口转发"), forward_);
-    settingsRow(forwarding, tr("客户端经对方转发的 SOCKS5 端口"), socks5_);
-    forwarding->addWidget(label(tr("给本机别的程序用，连向对方允许转发的目标；不是 AshDesk 自己的联网代理。"), "muted"));
-    settingsRow(forwarding, tr("主机允许转发到"), forwardAllow_);
-    forwarding->addWidget(label(tr("留空则不允许对方转发到任何目标；按主机名和端口精确匹配。"), "muted"));
+    buildPortForwardingSection(forwarding);
 
     // 高级设置 → 安全：按第 48 版设计稿 DS-06 分五组（有人来连时 / 系统服务 / 密码 / 共享密钥 / 身份）
     QVBoxLayout *security = sections[int(AdvancedSection::Security)];
@@ -1522,12 +1521,12 @@ void MainWindow::bindSettings() {
         saveOptions();
         syncHostSettings();
     });
-    for (auto *control : {fps_, bitrate_, port_, socks5_})
+    for (auto *control : {fps_, bitrate_, port_})
         connect(control, &QSpinBox::valueChanged, this, [this] { saveOptions(); });
     for (auto *control : {reduceTransparency_, reduceMotion_, audio_, microphone_, clipboard_, files_, viewOnly_, metered_, textTiles_,
                           hostControl_, numberHost_, virtualDisplay_})
         connect(control, &QCheckBox::toggled, this, [this] { saveOptions(); });
-    for (auto *control : {keyFile_, rendezvous_, forwardAllow_, forward_})
+    for (auto *control : {keyFile_, rendezvous_})
         connect(control, &QLineEdit::textChanged, this, [this] { saveOptions(); });
     // 被控端设置（hostArguments 用到的那些）：选项和开关一改就让主机生效；输入框和数字框等编辑完（回车或移开焦点），
     // 不在打字途中一下一下地重启。主机加了参数，对应的控件也要加进来
@@ -1539,17 +1538,474 @@ void MainWindow::bindSettings() {
         connect(control, &QSpinBox::editingFinished, this, &MainWindow::syncHostSettings);
     for (auto *control : {keyFile_, rendezvous_})
         connect(control, &QLineEdit::editingFinished, this, &MainWindow::syncHostSettings);
-    // 允许转发到：打字途中不合规的不存也不报（存着的还是上一次合规的），编辑完了还不合规才说哪里不对
-    connect(forwardAllow_, &QLineEdit::editingFinished, this, [this] {
-        QString problem;
-        if (validForwardAllow(withoutSpaces(forwardAllow_->text()), &problem)) syncHostSettings();
-        else message(problem);
-    });
     // 会话结束后锁定这台电脑：不经过 syncHostSettings()，免重启实时下发（V6-03 M1）
     connect(lockAfterSession_, &QCheckBox::toggled, this, &MainWindow::toggleLockAfterSession);
     const bool isFile = options_.authentication == 1;
     keyFile_->setEnabled(isFile);
     browseKey_->setEnabled(isFile);
+}
+
+void MainWindow::buildPortForwardingSection(QVBoxLayout *forwarding) {
+    QVBoxLayout *clientGroup = settingsGroup(forwarding, "fwdClientGroup", tr("控制别人时：把对方的端口接到本机"));
+    clientGroup->setSpacing(8);
+    clientRulesLayout_ = new QVBoxLayout;
+    clientRulesLayout_->setContentsMargins(0, 0, 0, 0);
+    clientRulesLayout_->setSpacing(8);
+    clientGroup->addLayout(clientRulesLayout_);
+
+    addForwardRule_ = iconButton(tr("添加规则"), "addForwardRule", "", "plus");
+    clientGroup->addWidget(addForwardRule_, 0, Qt::AlignLeft);
+    connect(addForwardRule_, &QPushButton::clicked, this, [this] {
+        if (clientForwardRows_.size() < kMaxForwardRules) {
+            addClientForwardRow({}, true);
+        }
+    });
+
+    socks5Edit_ = new QLineEdit(options_.socks5 > 0 ? QString::number(options_.socks5) : QString());
+    socks5Edit_->setObjectName("socks5Edit");
+    socks5Edit_->setPlaceholderText(tr("关"));
+    socks5Edit_->setFixedWidth(kForwardPortWidth);
+    socks5Edit_->setValidator(new QRegularExpressionValidator(QRegularExpression(QStringLiteral("^[0-9]*$")), socks5Edit_));
+    auto *socks5Sub = label(tr("给本机别的程序用，访问对方允许转发的目标；不是 AshDesk 自己的联网代理"));
+    socks5Sub->setProperty("role", "subtitle");
+    settingsSubRow(clientGroup, tr("经对方转发的 SOCKS5 端口"), socks5Sub, socks5Edit_);
+    socks5Error_ = label({}, "socks5Error");
+    socks5Error_->setProperty("role", "fieldError");
+    socks5Error_->hide();
+    clientGroup->addWidget(socks5Error_);
+
+    connect(socks5Edit_, &QLineEdit::editingFinished, this, [this] {
+        socks5Touched_ = true;
+        revalidateClientForwarding(true);
+    });
+    connect(socks5Edit_, &QLineEdit::textChanged, this, [this] {
+        if (socks5HasError_) {
+            revalidateClientForwarding(true);
+        }
+    });
+
+    const QList<ForwardRule> savedRules = splitForwardRules(options_.forward);
+    for (qsizetype i = 0; i < savedRules.size() && i < kMaxForwardRules; ++i) {
+        addClientForwardRow(savedRules[i], false);
+    }
+    updateClientForwardButtons();
+
+    QVBoxLayout *allowGroup = settingsGroup(forwarding, "fwdAllowGroup", tr("被控时：允许对方转发到"));
+    allowGroup->setSpacing(8);
+    allowEmptyLabel_ = label(tr("没有允许的目标，对方不能转发"), "allowEmptyLabel");
+    allowEmptyLabel_->setProperty("role", "subtitle");
+    allowGroup->addWidget(allowEmptyLabel_);
+
+    allowRulesLayout_ = new QVBoxLayout;
+    allowRulesLayout_->setContentsMargins(0, 0, 0, 0);
+    allowRulesLayout_->setSpacing(8);
+    allowGroup->addLayout(allowRulesLayout_);
+
+    addAllowTarget_ = iconButton(tr("添加目标"), "addAllowTarget", "", "plus");
+    allowGroup->addWidget(addAllowTarget_, 0, Qt::AlignLeft);
+    connect(addAllowTarget_, &QPushButton::clicked, this, [this] {
+        if (allowForwardRows_.size() < kMaxForwardRules) {
+            addAllowForwardRow({}, true);
+        }
+    });
+
+    if (!options_.forwardAllow.isEmpty()) {
+        const QStringList items = options_.forwardAllow.split(u',');
+        for (const QString &raw : items) {
+            const QString target = raw.trimmed();
+            if (!target.isEmpty() && allowForwardRows_.size() < kMaxForwardRules) {
+                addAllowForwardRow(target, false);
+            }
+        }
+    }
+    updateAllowForwardState();
+}
+
+void MainWindow::addClientForwardRow(const ForwardRule &rule, bool focusLocal) {
+    ClientForwardRow row;
+    row.container = new QWidget;
+    auto *outer = new QVBoxLayout(row.container);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(4);
+
+    auto *line = new QHBoxLayout;
+    line->setContentsMargins(0, 0, 0, 0);
+    line->setSpacing(6);
+
+    row.local = new QLineEdit(rule.localPort);
+    row.local->setFixedWidth(kForwardPortWidth);
+    row.local->setPlaceholderText(tr("本机端口"));
+    row.local->setAccessibleName(tr("本机端口"));
+    row.local->setValidator(new QRegularExpressionValidator(QRegularExpression(QStringLiteral("^[0-9]*$")), row.local));
+
+    row.arrow = new IconView(16);
+    const QColor muted = forwardMutedColor_.isValid() ? forwardMutedColor_ : palette().color(QPalette::PlaceholderText);
+    row.arrow->setIcon(lineIcon("arrow-right", muted));
+
+    row.target = new QLineEdit(rule.remoteTarget);
+    row.target->setMinimumWidth(0);
+    row.target->setPlaceholderText(tr("对方的主机:端口"));
+    row.target->setAccessibleName(tr("对方的主机:端口"));
+
+    row.remove = button({}, {}, "rowDelete");
+    row.remove->setIconSize(QSize(kButtonIcon, kButtonIcon));
+    const QColor text = forwardTextColor_.isValid() ? forwardTextColor_ : palette().color(QPalette::WindowText);
+    row.remove->setIcon(lineIcon("trash", text, {}, muted));
+
+    line->addWidget(row.local);
+    line->addWidget(row.arrow);
+    line->addWidget(row.target, 1);
+    line->addWidget(row.remove);
+    outer->addLayout(line);
+
+    row.error = label({}, {});
+    row.error->setProperty("role", "fieldError");
+    row.error->hide();
+    outer->addWidget(row.error);
+
+    QWidget *container = row.container;
+    QLineEdit *localEdit = row.local;
+    QLineEdit *targetEdit = row.target;
+    QPushButton *removeButton = row.remove;
+
+    const auto syncAccessible = [localEdit, targetEdit, removeButton] {
+        const QString lp = localEdit->text().trimmed();
+        const QString rt = targetEdit->text().trimmed();
+        removeButton->setAccessibleName(
+            tr("删除规则 %1 到 %2").arg(lp.isEmpty() ? tr("空") : lp, rt.isEmpty() ? tr("空") : rt));
+    };
+    syncAccessible();
+
+    connect(localEdit, &QLineEdit::editingFinished, this, [this, container, targetEdit] {
+        for (ClientForwardRow &item : clientForwardRows_) {
+            if (item.container == container) {
+                item.localTouched = true;
+                if (!targetEdit->hasFocus()) {
+                    item.targetTouched = true;
+                }
+                break;
+            }
+        }
+        revalidateClientForwarding(true);
+    });
+    connect(targetEdit, &QLineEdit::editingFinished, this, [this, container] {
+        for (ClientForwardRow &item : clientForwardRows_) {
+            if (item.container == container) {
+                item.localTouched = true;
+                item.targetTouched = true;
+                break;
+            }
+        }
+        revalidateClientForwarding(true);
+    });
+    connect(localEdit, &QLineEdit::textChanged, this, [this, container, syncAccessible] {
+        syncAccessible();
+        for (const ClientForwardRow &item : std::as_const(clientForwardRows_)) {
+            if (item.container == container && item.hasError) {
+                revalidateClientForwarding(true);
+                break;
+            }
+        }
+    });
+    connect(targetEdit, &QLineEdit::textChanged, this, [this, container, syncAccessible] {
+        syncAccessible();
+        for (const ClientForwardRow &item : std::as_const(clientForwardRows_)) {
+            if (item.container == container && item.hasError) {
+                revalidateClientForwarding(true);
+                break;
+            }
+        }
+    });
+    connect(removeButton, &QPushButton::clicked, this, [this, container] { removeClientForwardRow(container); });
+
+    clientForwardRows_.append(row);
+    clientRulesLayout_->addWidget(container);
+    reindexClientForwardRows();
+    updateClientForwardButtons();
+    if (focusLocal) {
+        localEdit->setFocus(Qt::OtherFocusReason);
+    }
+}
+
+void MainWindow::removeClientForwardRow(QWidget *container) {
+    for (qsizetype i = 0; i < clientForwardRows_.size(); ++i) {
+        if (clientForwardRows_[i].container == container) {
+            ClientForwardRow &row = clientForwardRows_[i];
+            clientRulesLayout_->removeWidget(container);
+            container->hide();
+            container->setObjectName({});
+            row.local->setObjectName({});
+            row.target->setObjectName({});
+            row.remove->setObjectName({});
+            row.error->setObjectName({});
+            container->setParent(nullptr);
+            container->deleteLater();
+            clientForwardRows_.removeAt(i);
+            break;
+        }
+    }
+    reindexClientForwardRows();
+    updateClientForwardButtons();
+    revalidateClientForwarding(true);
+}
+
+void MainWindow::reindexClientForwardRows() {
+    for (qsizetype i = 0; i < clientForwardRows_.size(); ++i) {
+        ClientForwardRow &row = clientForwardRows_[i];
+        row.container->setObjectName(QStringLiteral("fwdRule-%1").arg(i));
+        row.local->setObjectName(QStringLiteral("fwdLocal-%1").arg(i));
+        row.target->setObjectName(QStringLiteral("fwdTarget-%1").arg(i));
+        row.remove->setObjectName(QStringLiteral("fwdDelete-%1").arg(i));
+        row.error->setObjectName(QStringLiteral("fwdError-%1").arg(i));
+    }
+}
+
+void MainWindow::updateClientForwardButtons() {
+    const bool atLimit = clientForwardRows_.size() >= kMaxForwardRules;
+    addForwardRule_->setEnabled(!atLimit);
+    addForwardRule_->setToolTip(atLimit ? tr("最多添加 16 条规则") : QString());
+}
+
+void MainWindow::revalidateClientForwarding(bool saveChanges) {
+    const QString s5Text = socks5Edit_->text().trimmed();
+    bool s5Ok = false;
+    const uint s5Raw = isAsciiDigits(s5Text) ? s5Text.toUInt(&s5Ok) : 0;
+    const bool s5ValidNumber = s5Ok && s5Raw >= 1 && s5Raw <= 65535;
+    const quint16 s5Port = s5ValidNumber ? static_cast<quint16>(s5Raw) : 0;
+    const bool socks5OwnsPort = s5ValidNumber && options_.socks5 == int(s5Port);
+
+    QSet<quint16> usedByRules;
+    QList<ForwardRule> validRules;
+
+    for (ClientForwardRow &row : clientForwardRows_) {
+        const QString local = row.local->text().trimmed();
+        const QString target = row.target->text().trimmed();
+        bool localOk = false;
+        const uint localRaw = isAsciiDigits(local) ? local.toUInt(&localOk) : 0;
+        const bool localInRange = localOk && localRaw >= 1 && localRaw <= 65535;
+        const quint16 localPort = localInRange ? static_cast<quint16>(localRaw) : 0;
+
+        QSet<quint16> usedForRow = usedByRules;
+        if (socks5OwnsPort) {
+            usedForRow.insert(s5Port);
+        }
+
+        QString err;
+        bool onTarget = false;
+        if (row.localTouched) {
+            if (row.targetTouched || !target.isEmpty()) {
+                err = validateClientRule({local, target}, usedForRow, &onTarget, activeClientForwardPorts_);
+            } else {
+                // 用户刚离开本机端口并把焦点移到尚空着的目标框：先只查本机端口，不提前把目标框标红
+                err = validateClientRule({local, QStringLiteral("127.0.0.1:1")}, usedForRow, &onTarget,
+                                         activeClientForwardPorts_);
+                onTarget = false;
+            }
+        }
+
+        setStyleFlag(row.local, "invalid", !err.isEmpty() && !onTarget);
+        setStyleFlag(row.target, "invalid", !err.isEmpty() && onTarget);
+        row.error->setText(err);
+        row.error->setVisible(!err.isEmpty());
+        row.hasError = !err.isEmpty();
+
+        if (localInRange && !usedForRow.contains(localPort)) {
+            usedByRules.insert(localPort);
+        }
+        if (err.isEmpty() && !local.isEmpty() && !target.isEmpty()) {
+            bool syntaxOk = row.localTouched && (row.targetTouched || !target.isEmpty());
+            if (!syntaxOk) {
+                QSet<quint16> exempt = activeClientForwardPorts_;
+                if (localInRange) {
+                    exempt.insert(localPort);
+                }
+                syntaxOk = validateClientRule({local, target}, usedForRow, &onTarget, exempt).isEmpty();
+            }
+            if (syntaxOk) {
+                validRules.append({local, target});
+            }
+        }
+    }
+
+    QString s5Err;
+    if (socks5Touched_) {
+        if (!s5Text.isEmpty()) {
+            if (!s5ValidNumber) {
+                s5Err = QCoreApplication::translate("ashdesk", "端口要在 1～65535 之间");
+            } else if (usedByRules.contains(s5Port)) {
+                s5Err = QCoreApplication::translate("ashdesk", "本机端口重复");
+            } else if (!activeClientForwardPorts_.contains(s5Port) && !isLocalTcpPortAvailable(s5Port)) {
+                s5Err = QCoreApplication::translate("ashdesk", "本机端口已被占用");
+            }
+        }
+        setStyleFlag(socks5Edit_, "invalid", !s5Err.isEmpty());
+        socks5Error_->setText(s5Err);
+        socks5Error_->setVisible(!s5Err.isEmpty());
+        socks5HasError_ = !s5Err.isEmpty();
+    }
+
+    if (!saveChanges) {
+        return;
+    }
+
+    bool changed = false;
+    const QString nextForward = joinForwardRules(validRules);
+    if (options_.forward != nextForward) {
+        options_.forward = nextForward;
+        changed = true;
+    }
+    if (socks5Touched_ && s5Err.isEmpty()) {
+        const int nextSocks5 = s5Text.isEmpty() ? 0 : int(s5Port);
+        if (options_.socks5 != nextSocks5) {
+            options_.socks5 = nextSocks5;
+            changed = true;
+        }
+    }
+    if (changed) {
+        saveOptions();
+    }
+}
+
+void MainWindow::addAllowForwardRow(const QString &target, bool focusInput) {
+    AllowForwardRow row;
+    row.container = new QWidget;
+    auto *outer = new QVBoxLayout(row.container);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(4);
+
+    auto *line = new QHBoxLayout;
+    line->setContentsMargins(0, 0, 0, 0);
+    line->setSpacing(6);
+
+    row.target = new QLineEdit(target);
+    row.target->setMinimumWidth(0);
+    row.target->setPlaceholderText(tr("主机:端口"));
+    row.target->setAccessibleName(tr("主机:端口"));
+
+    row.remove = button({}, {}, "rowDelete");
+    row.remove->setIconSize(QSize(kButtonIcon, kButtonIcon));
+    const QColor muted = forwardMutedColor_.isValid() ? forwardMutedColor_ : palette().color(QPalette::PlaceholderText);
+    const QColor text = forwardTextColor_.isValid() ? forwardTextColor_ : palette().color(QPalette::WindowText);
+    row.remove->setIcon(lineIcon("trash", text, {}, muted));
+
+    line->addWidget(row.target, 1);
+    line->addWidget(row.remove);
+    outer->addLayout(line);
+
+    row.error = label({}, {});
+    row.error->setProperty("role", "fieldError");
+    row.error->hide();
+    outer->addWidget(row.error);
+
+    QWidget *container = row.container;
+    QLineEdit *targetEdit = row.target;
+    QPushButton *removeButton = row.remove;
+
+    const auto syncAccessible = [targetEdit, removeButton] {
+        const QString val = targetEdit->text().trimmed();
+        removeButton->setAccessibleName(tr("删除目标 %1").arg(val.isEmpty() ? tr("空") : val));
+    };
+    syncAccessible();
+
+    connect(targetEdit, &QLineEdit::editingFinished, this, [this, container] {
+        for (AllowForwardRow &item : allowForwardRows_) {
+            if (item.container == container) {
+                item.touched = true;
+                break;
+            }
+        }
+        revalidateAllowForwarding(true);
+    });
+    connect(targetEdit, &QLineEdit::textChanged, this, [this, container, syncAccessible] {
+        syncAccessible();
+        for (const AllowForwardRow &item : std::as_const(allowForwardRows_)) {
+            if (item.container == container && item.hasError) {
+                revalidateAllowForwarding(true);
+                break;
+            }
+        }
+    });
+    connect(removeButton, &QPushButton::clicked, this, [this, container] { removeAllowForwardRow(container); });
+
+    allowForwardRows_.append(row);
+    allowRulesLayout_->addWidget(container);
+    reindexAllowForwardRows();
+    updateAllowForwardState();
+    if (focusInput) {
+        targetEdit->setFocus(Qt::OtherFocusReason);
+    }
+}
+
+void MainWindow::removeAllowForwardRow(QWidget *container) {
+    for (qsizetype i = 0; i < allowForwardRows_.size(); ++i) {
+        if (allowForwardRows_[i].container == container) {
+            AllowForwardRow &row = allowForwardRows_[i];
+            allowRulesLayout_->removeWidget(container);
+            container->hide();
+            container->setObjectName({});
+            row.target->setObjectName({});
+            row.remove->setObjectName({});
+            row.error->setObjectName({});
+            container->setParent(nullptr);
+            container->deleteLater();
+            allowForwardRows_.removeAt(i);
+            break;
+        }
+    }
+    reindexAllowForwardRows();
+    updateAllowForwardState();
+    revalidateAllowForwarding(true);
+}
+
+void MainWindow::reindexAllowForwardRows() {
+    for (qsizetype i = 0; i < allowForwardRows_.size(); ++i) {
+        AllowForwardRow &row = allowForwardRows_[i];
+        row.container->setObjectName(QStringLiteral("allowRule-%1").arg(i));
+        row.target->setObjectName(QStringLiteral("allowTarget-%1").arg(i));
+        row.remove->setObjectName(QStringLiteral("allowDelete-%1").arg(i));
+        row.error->setObjectName(QStringLiteral("allowError-%1").arg(i));
+    }
+}
+
+void MainWindow::updateAllowForwardState() {
+    allowEmptyLabel_->setVisible(allowForwardRows_.isEmpty());
+    const bool atLimit = allowForwardRows_.size() >= kMaxForwardRules;
+    addAllowTarget_->setEnabled(!atLimit);
+    addAllowTarget_->setToolTip(atLimit ? tr("最多添加 16 条规则") : QString());
+}
+
+void MainWindow::revalidateAllowForwarding(bool syncHost) {
+    QStringList validTargets;
+    bool anyError = false;
+    for (AllowForwardRow &row : allowForwardRows_) {
+        const QString text = row.target->text().trimmed();
+        QString err;
+        if (row.touched) {
+            err = validateForwardAllowTarget(text);
+        } else if (!text.isEmpty()) {
+            err = validateForwardAllowTarget(text);
+        }
+        setStyleFlag(row.target, "invalid", !err.isEmpty());
+        row.error->setText(err);
+        row.error->setVisible(!err.isEmpty());
+        row.hasError = !err.isEmpty();
+        if (!err.isEmpty()) {
+            anyError = true;
+        } else if (!text.isEmpty()) {
+            validTargets.append(text);
+        }
+    }
+    if (anyError) {
+        return;
+    }
+    const QString nextAllow = validTargets.join(u',');
+    if (options_.forwardAllow != nextAllow) {
+        options_.forwardAllow = nextAllow;
+        saveOptions();
+        if (syncHost) {
+            syncHostSettings();
+        }
+    }
 }
 
 void MainWindow::saveOptions() {
@@ -1579,12 +2035,6 @@ void MainWindow::saveOptions() {
     options_.totp = totp_->currentIndex();
     options_.confirm = confirm_->currentIndex();
     options_.rendezvous = rendezvous_->text().trimmed();
-    // 核心按逗号拆、逐字匹配，规则里不能带空白。允许转发到只存合规的：不合规的带给主机，主机起不来
-    const QString forwardAllow = withoutSpaces(forwardAllow_->text());
-    const bool forwardAllowValid = validForwardAllow(forwardAllow);
-    if (forwardAllowValid) options_.forwardAllow = forwardAllow;
-    options_.forward = withoutSpaces(forward_->text());
-    options_.socks5 = socks5_->value();
     options_.save(settings_);
     if (netdiagCompleted_ && !netdiagRunning_ && currentNetdiagInputs() != lastNetdiagInputs_) {
         netdiagNote_->setText(tr("网络或传输设置已更改，请重新诊断"));
@@ -1595,7 +2045,7 @@ void MainWindow::saveOptions() {
     applyTheme();
     if (settings_.status() != QSettings::NoError) message(tr("设置保存失败，请检查配置目录权限"));
     else if (languageChanged) message(tr("重新打开 AshDesk 后切换语言"));
-    else if (forwardAllowValid) message(tr("设置已保存"));
+    else message(tr("设置已保存"));
 }
 
 void MainWindow::syncHostSettings() {
@@ -1714,10 +2164,20 @@ void MainWindow::applyTheme() {
     for (const auto &[key, color] : tokens) sheet.replace(key, css(color));
     setStyleSheet(sheet);
 
+    forwardTextColor_ = text;
+    forwardMutedColor_ = muted;
     for (const auto &[target, symbol] : icons_) {
+        if (!target) continue;
         const QString role = target->property("role").toString();
         if (role == "primary" || role == "danger") target->setIcon(lineIcon(symbol, Qt::white, {}, muted));
         else target->setIcon(lineIcon(symbol, text, {}, muted));
+    }
+    for (const ClientForwardRow &row : std::as_const(clientForwardRows_)) {
+        if (row.arrow) row.arrow->setIcon(lineIcon("arrow-right", muted));
+        if (row.remove) row.remove->setIcon(lineIcon("trash", text, {}, muted));
+    }
+    for (const AllowForwardRow &row : std::as_const(allowForwardRows_)) {
+        if (row.remove) row.remove->setIcon(lineIcon("trash", text, {}, muted));
     }
     // 侧栏和子导航：平常次要文字色，悬停正文色，选中强调色、铺选中底色；玻璃材质下选中的再描一圈细边
     const NavButton::Colors navigation{muted, text, accentText, selected,
@@ -2076,12 +2536,32 @@ void MainWindow::launchClient(const QStringList &arguments) {
     clientErrorWait_ = 0;
     clientExit_ = 0;
     streamed_ = false;
+    activeClientForwardPorts_.clear();
     if (!client_.start(coreProgram(false), arguments + QStringList{"--log", coreLog("client")})) {
         wipe(pendingPassword_);
         numberTrial_ = false;
         showStatus();
         message(client_.status());
         return;
+    }
+    const qsizetype forwardIndex = arguments.indexOf(QLatin1String("--forward"));
+    if (forwardIndex >= 0 && forwardIndex + 1 < arguments.size()) {
+        for (const ForwardRule &rule : splitForwardRules(arguments[forwardIndex + 1])) {
+            bool ok = false;
+            const uint port = isAsciiDigits(rule.localPort) ? rule.localPort.toUInt(&ok) : 0;
+            if (ok && port >= 1 && port <= 65535) {
+                activeClientForwardPorts_.insert(static_cast<quint16>(port));
+            }
+        }
+    }
+    const qsizetype socks5Index = arguments.indexOf(QLatin1String("--socks5"));
+    if (socks5Index >= 0 && socks5Index + 1 < arguments.size()) {
+        const QString &value = arguments[socks5Index + 1];
+        bool ok = false;
+        const uint port = isAsciiDigits(value) ? value.toUInt(&ok) : 0;
+        if (ok && port >= 1 && port <= 65535) {
+            activeClientForwardPorts_.insert(static_cast<quint16>(port));
+        }
     }
     showStatus();
     message({});
@@ -2844,6 +3324,8 @@ void MainWindow::clientMessage(const CoreMessage &message) {
         clientPath_ = message.value("path");
     } else if (message.topic == "fwd" && message.value("ok") == "0") {
         // 本机的转发入口没开起来（端口多半被别的程序占着）：画面照常，只是这次会话不转发
+        activeClientForwardPorts_.clear();
+        revalidateClientForwarding(false);
         const int port = message.value("port").toInt();
         this->message(port > 0 ? tr("本机转发端口 %1 已被占用，本次会话未开启端口转发").arg(port)
                                : tr("本机端口转发启动失败，本次会话未开启端口转发"));
@@ -3261,6 +3743,8 @@ void MainWindow::showFixed() {
 
 void MainWindow::clientFinished(int code) {
     const bool cancelled = std::exchange(userCancelled_, false);
+    activeClientForwardPorts_.clear();
+    revalidateClientForwarding(false);
     numberTrial_ = false;
     wipe(pendingPassword_);
     clientPhase_.clear();

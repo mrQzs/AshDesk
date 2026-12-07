@@ -9,6 +9,7 @@
 #include <QLibraryInfo>
 #include <QLocale>
 #include <QRegularExpression>
+#include <QTcpServer>
 #include <QTranslator>
 #include <QUrl>
 #include <algorithm>
@@ -370,11 +371,14 @@ QStringList identityArguments(bool out, const QString &file, const QString &data
 
 namespace {
 
-constexpr int kForwardMaxRules = 16;              // 同核心的 ADP_FWD_MAX_RULES
 constexpr qsizetype kForwardItemMax = 299;        // 核心一条规则的缓冲是 300 字节（含结尾的 0）
 constexpr qsizetype kForwardHostMax = 255;        // 主机名的缓冲是 256 字节
 constexpr char16_t kVisibleFirst = 0x21;          // 主机名只收可见 ASCII
 constexpr char16_t kVisibleLast = 0x7E;
+
+bool allAsciiDigits(const QString &text) {
+    return !text.isEmpty() && std::all_of(text.cbegin(), text.cend(), [](QChar c) { return c >= u'0' && c <= u'9'; });
+}
 
 // 同核心的 fw_addr_safe（填的是 IP 字面量时）：未指定（0.0.0.0/8、::）、组播、广播、链路本地（169.254/16、fe80::/10）、
 // fd00:ec2::254 不让填。::ffff:a.b.c.d 按里面的 IPv4 判
@@ -423,13 +427,91 @@ bool validForwardAllow(const QString &list, QString *error) {
     QString problem;
     if (!list.isEmpty()) {
         const QStringList items = list.split(u',');   // 空的一项（多余的逗号）也算一条，不合规
-        if (items.size() > kForwardMaxRules) {
-            problem = QCoreApplication::translate("ashdesk", "最多填写 %1 个允许转发的目标").arg(kForwardMaxRules);
+        if (items.size() > kMaxForwardRules) {
+            problem = QCoreApplication::translate("ashdesk", "最多填写 %1 个允许转发的目标").arg(kMaxForwardRules);
         }
         for (qsizetype i = 0; i < items.size() && problem.isEmpty(); ++i) problem = forwardRuleProblem(items[i]);
     }
     if (error) *error = problem;
     return problem.isEmpty();
+}
+
+QList<ForwardRule> splitForwardRules(const QString &serialized) {
+    QList<ForwardRule> rules;
+    const QStringList items = serialized.split(u',');
+    for (const QString &raw : items) {
+        const QString item = raw.trimmed();
+        if (item.isEmpty()) {
+            continue;
+        }
+        const qsizetype eq = item.indexOf(u'=');
+        if (eq >= 0) {
+            rules.append({item.left(eq).trimmed(), item.mid(eq + 1).trimmed()});
+        } else if (item.contains(u':')) {
+            rules.append({QString(), item});
+        } else {
+            rules.append({item, QString()});
+        }
+    }
+    return rules;
+}
+
+QString joinForwardRules(const QList<ForwardRule> &rules) {
+    QStringList parts;
+    parts.reserve(rules.size());
+    for (const ForwardRule &rule : rules) {
+        const QString local = rule.localPort.trimmed();
+        const QString target = rule.remoteTarget.trimmed();
+        if (local.isEmpty() || target.isEmpty()) {
+            continue;
+        }
+        parts.append(local + u'=' + target);
+    }
+    return parts.join(u',');
+}
+
+bool isLocalTcpPortAvailable(quint16 port) {
+    if (port == 0) {
+        return false;
+    }
+    QTcpServer probe;
+    if (!probe.listen(QHostAddress::LocalHost, port)) {
+        return false;
+    }
+    probe.close();
+    return true;
+}
+
+QString validateClientRule(const ForwardRule &rule, const QSet<quint16> &usedPorts, bool *errorOnTarget,
+                             const QSet<quint16> &exemptOccupiedPorts) {
+    if (errorOnTarget) {
+        *errorOnTarget = false;
+    }
+    const QString local = rule.localPort.trimmed();
+    bool ok = false;
+    const uint port = allAsciiDigits(local) ? local.toUInt(&ok) : 0;
+    if (!ok || port < 1 || port > 65535) {
+        return QCoreApplication::translate("ashdesk", "端口要在 1～65535 之间");
+    }
+    const auto localPort = static_cast<quint16>(port);
+    if (usedPorts.contains(localPort)) {
+        return QCoreApplication::translate("ashdesk", "本机端口重复");
+    }
+    if (!exemptOccupiedPorts.contains(localPort) && !isLocalTcpPortAvailable(localPort)) {
+        return QCoreApplication::translate("ashdesk", "本机端口已被占用");
+    }
+    const QString targetProblem = forwardRuleProblem(rule.remoteTarget.trimmed());
+    if (!targetProblem.isEmpty()) {
+        if (errorOnTarget) {
+            *errorOnTarget = true;
+        }
+        return targetProblem;
+    }
+    return {};
+}
+
+QString validateForwardAllowTarget(const QString &target) {
+    return forwardRuleProblem(target.trimmed());
 }
 
 QStringList hostArguments(const DesktopOptions &options, Pairing pairing, const HostStore &store) {
