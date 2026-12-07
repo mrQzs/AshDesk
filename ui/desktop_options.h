@@ -59,6 +59,9 @@ struct DesktopOptions {
     QString forwardAllow;
     QString forward;
     int socks5 = 0;
+    // 访问白名单（「只允许这些来源连接」）：默认关，关掉时保留已保存的规则列表
+    bool whitelistOn = false;
+    QStringList whitelist;
 
     static DesktopOptions load(const QSettings &settings);
     void save(QSettings &settings) const;
@@ -69,8 +72,10 @@ enum class Pairing { None, Device, Temporary };
 
 // 认 主机[:端口]。认不出时 error 说是端口不在 1～65535，还是写法不对
 bool parseEndpoint(const QString &text, int defaultPort, Endpoint &endpoint, QString &error);
-// totp：主机要二次验证时用户输入的验证码，空 = 不带。options.language 定下的界面语言不是中文时带 --lang en（判定同 useLanguage）
-QStringList clientArguments(const Endpoint &endpoint, const DesktopOptions &options, const QString &totp = {});
+// totp：主机要二次验证时用户输入的验证码，空 = 不带；myNumber：本机 9 位设备代码（可选，供对方访问白名单校验）。
+// options.language 定下的界面语言不是中文时带 --lang en（判定同 useLanguage）
+QStringList clientArguments(const Endpoint &endpoint, const DesktopOptions &options, const QString &totp = {},
+                            const QString &myNumber = {});
 
 // 「主机允许转发到」（主机的 --forward-allow）合不合规则，同核心的 proto/common/adp_fwd.c（fw_parse_one、fw_addr_safe），
 // 两边的单测用同一张样本表：逗号分隔的 主机:端口，最多 16 条；端口 1–65535；IPv6 写在方括号里、不带 %作用域；
@@ -102,6 +107,14 @@ QString validateClientRule(const ForwardRule &rule, const QSet<quint16> &usedPor
                              const QSet<quint16> &exemptOccupiedPorts = {});
 // 校验一条主机允许转发的目标（主机:端口）；合规返回空串，否则返回给用户看的原因
 QString validateForwardAllowTarget(const QString &target);
+
+// 访问白名单条数与单条长度上限（对齐引擎 ADP_WL_MAX_RULES / ADP_WL_RULE_MAX）
+constexpr int kMaxWhitelistRules = 64;
+constexpr qsizetype kMaxWhitelistRuleLength = 47;
+// 去首尾空白并把全角数字规整为半角数字
+QString normalizeWhitelistRule(const QString &text);
+// 校验一条访问白名单规则（IPv4/IPv6 单地址或 CIDR、含 * 的 9 位设备代码）；合规返回空串，否则返回设计稿定稿的三句错误提示之一
+QString whitelistSourceError(const QString &text);
 
 // 主机启动参数还要知道的两件事：数据目录里有没有存过共享密钥、号码存在哪个文件
 struct HostStore {
@@ -148,11 +161,13 @@ QString validateConnectInput(const QString &text, int defaultPort);
 // 按号码连：--connect 号码@信令服务器，不带地址和共享密钥；别的选项同 clientArguments。
 // 有密码时再带 --password -：密码本身不进命令行，核心起来以后从 stdin 读一行（界面写给它）。
 // 没密码时不带 --password：对方信任过这台设备才连得上，否则核心报 error=30 马上退出。totp 同 clientArguments
-QStringList numberArguments(const NumberTarget &target, const DesktopOptions &options, const QString &totp = {});
+QStringList numberArguments(const NumberTarget &target, const DesktopOptions &options, const QString &totp = {},
+                            const QString &myNumber = {});
 // 按地址连、按号码认（docs/CrossDesk借鉴设计.md CD10）：没存过共享密钥、也没选密钥文件时按地址连走这条。
 // --host 地址 --port 端口 --by-number：核心从对方的局域网发现应答里拿号码，对方信任过这台设备就直接连，没有就报要密码（error=30）；
-// 有密码时再带 --password -（同 numberArguments）。totp 同 clientArguments
-QStringList directArguments(const Endpoint &endpoint, bool password, const DesktopOptions &options, const QString &totp = {});
+// 有密码时再带 --password -（同 numberArguments）。totp / myNumber 同 clientArguments
+QStringList directArguments(const Endpoint &endpoint, bool password, const DesktopOptions &options, const QString &totp = {},
+                            const QString &myNumber = {});
 // 只留数字，全角数字换成半角
 QString asciiDigits(const QString &text);
 
@@ -160,7 +175,7 @@ QString asciiDigits(const QString &text);
 // 问到密码或动态码就能再连：「输入密码」浮层上说的原因
 enum class PasswordReason { Needed, Wrong, Replaced, Spent, Untrusted, Format, KindOff, CodeNeeded, CodeWrong };
 // 再问密码也没用：「连接失败」浮层上说的原因
-enum class FailureReason { OnlyTrusted, RateLimited, Rejected, Offline, AddressSilent, SignalSilent, PeerSilent, Handshake, Display };
+enum class FailureReason { OnlyTrusted, NotAllowed, RateLimited, Rejected, Offline, AddressSilent, SignalSilent, PeerSilent, Handshake, Display };
 // 客户端核心退出以后接着做什么：问密码、说明为什么连不上，或者什么都不做（std::monostate，好好退出的）
 using ClientFailure = std::variant<std::monostate, PasswordReason, FailureReason>;
 // exitCode：核心的退出码（3 = 被拒，要人改了再连；没起来是 -1）；errorCode：它最后报的 @ui error=，没报过是 0；

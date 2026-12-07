@@ -33,6 +33,8 @@
 //   trust [设备号] / revoke 设备号 / device-perm 设备号 权限：工作目录里有 trusted.txt / revoked.txt / device-perm.txt 就原样打印它
 //   （测试用它安排答复，比如会话换了人时的 trusted ok=0 error=changed），没有就报 trusted ok=0 error=none（假主机没有会话）/
 //   revoked ok=1 id=设备号前 8 位 / device-perm ok=1。
+//   whitelist query / clear / add <规则> / apply on|off：照真主机双缓冲暂存规则表与应答 @ui whitelist-item / @ui whitelist
+//   （有 whitelist-query.txt 时照它报，有 whitelist-store.txt 时 apply 报 ok=0）。
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -42,6 +44,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -111,6 +114,18 @@ void reply(const char *file, const std::string &fallback) {
 
 bool startsWith(const std::string &text, const char *prefix) { return text.rfind(prefix, 0) == 0; }
 
+std::string escapeUiValue(const std::string &value) {
+    std::string out;
+    out.reserve(value.size());
+    for (const char ch : value) {
+        if (ch == ' ') out += "\\s";
+        else if (ch == '\n') out += "\\n";
+        else if (ch == '\\') out += "\\\\";
+        else out += ch;
+    }
+    return out;
+}
+
 // 假主机的连接密码：带没带 --password 起的，临时密码开不开、用过以后换不换、位数（真主机的 PR.pw、PR.temp_off、PR.temp_keep、PR.temp_len）
 struct Passwords {
     bool on;
@@ -165,8 +180,13 @@ void setTemp(Passwords &passwords, const std::string &what) {
 // 客户端也在这里等命令：它不会收到密码的命令，passwords 给个“没开”就行
 int serve(Passwords passwords = {false, true, false}) {
     constexpr std::size_t kShortId = 8;          // 真主机在 revoked 里只报设备号的前 8 位
+    constexpr std::size_t kMaxWhitelist = 64;
     const std::string revoke = "revoke ";
     const std::string temp = "password temp ";
+    const std::string wlAdd = "whitelist add ";
+    bool wlOn = false;
+    bool wlHasStaging = false;
+    std::vector<std::string> wlCur, wlStaging;
     std::string command;
     while (std::getline(std::cin, command) && command != "stop") {
         line("command " + command);
@@ -192,6 +212,31 @@ int serve(Passwords passwords = {false, true, false}) {
             line("@ui lock_on_end on=1");
         } else if (command == "lock-on-end off") {
             line("@ui lock_on_end on=0");
+        } else if (command == "whitelist query") {
+            if (printLines("whitelist-query.txt", "@ui ") == 0) {
+                for (const std::string &rule : wlCur) {
+                    line("@ui whitelist-item rule=" + escapeUiValue(rule));
+                }
+                line(std::string("@ui whitelist on=") + (wlOn ? "1" : "0") + " n=" + std::to_string(wlCur.size()) + " ok=1");
+            }
+        } else if (command == "whitelist clear") {
+            wlStaging.clear();
+            wlHasStaging = true;
+        } else if (startsWith(command, wlAdd.c_str())) {
+            if (wlStaging.size() < kMaxWhitelist) {
+                wlStaging.push_back(command.substr(wlAdd.size()));
+            }
+        } else if (command == "whitelist apply on" || command == "whitelist apply off") {
+            if (std::ifstream("whitelist-store.txt").good()) {
+                line(std::string("@ui whitelist on=") + (wlOn ? "1" : "0") + " n=" + std::to_string(wlCur.size()) + " ok=0");
+            } else {
+                wlOn = (command == "whitelist apply on");
+                if (wlHasStaging) {
+                    wlCur = wlStaging;
+                    wlHasStaging = false;
+                }
+                line(std::string("@ui whitelist on=") + (wlOn ? "1" : "0") + " n=" + std::to_string(wlCur.size()) + " ok=1");
+            }
         }
     }
     if (std::ifstream("nostop.txt").good()) {
