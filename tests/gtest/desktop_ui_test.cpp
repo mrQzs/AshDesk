@@ -14588,6 +14588,116 @@ TEST(DesktopProxy, ProxyDownAndAuthErrorStates) {
     window.close();
 }
 
+TEST(DesktopTransport, SwitchesNotesAndPersistence) {
+    ashdesk::DesktopOptions def;
+    EXPECT_FALSE(def.useWebSocket);
+    EXPECT_FALSE(def.disableUdp);
+    EXPECT_FALSE(def.allowInsecureTls);
+    EXPECT_TRUE(def.lanDiscovery);
+    EXPECT_FALSE(ashdesk::hostArguments(def).contains(QStringLiteral("--ws")));
+    EXPECT_FALSE(ashdesk::hostArguments(def).contains(QStringLiteral("--disable-udp")));
+    EXPECT_FALSE(ashdesk::hostArguments(def).contains(QStringLiteral("--insecure-tls")));
+    EXPECT_FALSE(ashdesk::hostArguments(def).contains(QStringLiteral("--no-lan-disc")));
+    EXPECT_FALSE(ashdesk::numberArguments({QStringLiteral("482113905"), {}}, def).contains(QStringLiteral("--ws")));
+
+    const FakeCores cores;
+    const QString iniPath = cores.directory.filePath(QStringLiteral("desktop.ini"));
+    {
+        QSettings settings(iniPath, QSettings::IniFormat);
+        ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+        window.show();
+
+        auto *routeAuto = control<QPushButton>(window, "routeAuto");
+        auto *routeRelay = control<QPushButton>(window, "routeRelay");
+        EXPECT_TRUE(routeAuto->isChecked());
+        EXPECT_TRUE(routeAuto->isEnabled());
+
+        control<QPushButton>(window, "nav3")->click();
+        control<QPushButton>(window, "advNav1")->click();
+
+        auto *ws = control<QCheckBox>(window, "useWebSocket");
+        auto *noUdp = control<QCheckBox>(window, "disableUdp");
+        auto *insecure = control<QCheckBox>(window, "allowInsecureTls");
+        auto *lanDisc = control<QCheckBox>(window, "lanDiscovery");
+        auto *tcpNote = control<QFrame>(window, "tcpOnlyNote");
+        auto *tcpNoteText = control<QLabel>(window, "tcpOnlyNoteText");
+        auto *tlsNote = control<QFrame>(window, "insecureTlsNote");
+
+        EXPECT_TRUE(tcpNote->isHidden());
+        EXPECT_TRUE(tlsNote->isHidden());
+        EXPECT_TRUE(lanDisc->isChecked());
+
+        noUdp->click();
+        EXPECT_FALSE(tcpNote->isHidden());
+        EXPECT_EQ(tcpNoteText->text(), QStringLiteral("无法 UDP 打洞，直连成功率下降，更多连接会走中转"));
+        EXPECT_TRUE(routeRelay->isChecked());
+        EXPECT_FALSE(routeAuto->isEnabled());
+
+        ws->click();
+        EXPECT_FALSE(tcpNote->isHidden());
+        EXPECT_EQ(tcpNoteText->text(), QStringLiteral("经 WebSocket 走中继，无法建立 P2P 直连，延迟可能升高"));
+
+        insecure->click();
+        EXPECT_FALSE(tlsNote->isHidden());
+
+        lanDisc->click();
+        EXPECT_FALSE(lanDisc->isChecked());
+        window.close();
+    }
+
+    QSettings reopenedSettings(iniPath, QSettings::IniFormat);
+    const ashdesk::DesktopOptions loaded = ashdesk::DesktopOptions::load(reopenedSettings);
+    EXPECT_TRUE(loaded.useWebSocket);
+    EXPECT_TRUE(loaded.disableUdp);
+    EXPECT_TRUE(loaded.allowInsecureTls);
+    EXPECT_FALSE(loaded.lanDiscovery);
+    EXPECT_TRUE(ashdesk::hostArguments(loaded).contains(QStringLiteral("--ws")));
+    EXPECT_FALSE(ashdesk::hostArguments(loaded).contains(QStringLiteral("--disable-udp")));
+    EXPECT_TRUE(ashdesk::hostArguments(loaded).contains(QStringLiteral("--insecure-tls")));
+    EXPECT_TRUE(ashdesk::hostArguments(loaded).contains(QStringLiteral("--no-lan-disc")));
+    EXPECT_TRUE(ashdesk::numberArguments({QStringLiteral("482113905"), {}}, loaded).contains(QStringLiteral("--ws")));
+    EXPECT_TRUE(ashdesk::numberArguments({QStringLiteral("482113905"), {}}, loaded).contains(QStringLiteral("--insecure-tls")));
+
+    // Fake client WS stream reports "已连接 · WebSocket 中转" & tls-fallback toast
+    cores.write("known.txt", "trusted\n");
+    cores.write("tls-fallback.txt", "1\n");
+    ashdesk::MainWindow reopened(reopenedSettings, cores.directory.path(), cores.directory.filePath("data"));
+    reopened.show();
+    control<QLineEdit>(reopened, "address")->setText(QStringLiteral("482 113 905"));
+    control<QPushButton>(reopened, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] {
+        return control<QLabel>(reopened, "clientStatus")->text() == QStringLiteral("已连接 · WebSocket 中转");
+    }));
+    auto *client = control<ashdesk::CoreProcess>(reopened, "clientCore");
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    reopened.close();
+}
+
+TEST(DesktopTransport, UntrustedTlsErrorNavigatesToTransportSettings) {
+    const FakeCores cores;
+    cores.write("presence.txt", "@ui error=39 text=certificate\\suntrusted\n");
+
+    QSettings settings(cores.directory.filePath(QStringLiteral("desktop.ini")), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("network/useWebSocket"), true);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("482 113 905"));
+    control<QPushButton>(window, "connect")->click();
+
+    auto *failed = control<QWidget>(window, "connectFailedDialog");
+    ASSERT_TRUE(waitUntil([&] { return failed->isVisible(); }));
+    EXPECT_EQ(control<QLabel>(*failed, "dialogTitle")->text(), QStringLiteral("服务器的证书无法验证"));
+    auto *openBtn = control<QPushButton>(*failed, "openKeySettings");
+    ASSERT_TRUE(openBtn->isVisible());
+    openBtn->click();
+    EXPECT_FALSE(failed->isVisible());
+    EXPECT_EQ(control<QStackedWidget>(window, "pages")->currentIndex(), 3);
+    EXPECT_EQ(control<QStackedWidget>(window, "advStack")->currentIndex(), 1);
+    window.close();
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && std::strcmp(argv[1], "--process-fixture") == 0) {
         std::puts("ready");

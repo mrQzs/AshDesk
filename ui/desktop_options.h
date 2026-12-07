@@ -116,6 +116,11 @@ struct DesktopOptions {
     QString proxyAddress;
     QString proxyUsername;
     bool proxyPasswordSaved = false;
+    // 传输选项（A2-01）：默认均为现有行为（false/false/false/true），不加额外命令行参数
+    bool useWebSocket = false;
+    bool disableUdp = false;
+    bool allowInsecureTls = false;
+    bool lanDiscovery = true;
     // 号码连接（号码连接设计 N3）：启动主机时向信令服务器登记本机号码，并开连接密码
     bool numberHost = true;
     // 有人来连时：0 凭据（连接密码、固定密码、已配对的设备、共享密钥）对了就直接连，不在本机问（默认，用户 11-26 定的）；
@@ -174,6 +179,7 @@ std::optional<int> stripProxySchemePrefix(QString &addressText);
 bool isProxyActive(const DesktopOptions &options);
 bool isLoopbackHost(const QString &host);
 void appendProxyArguments(QStringList &arguments, const DesktopOptions &options, const QString &proxyStorePath = {});
+void appendTransportArguments(QStringList &arguments, const DesktopOptions &options);
 // totp：主机要二次验证时用户输入的验证码，空 = 不带；myNumber：本机 9 位设备代码（可选，供对方访问白名单校验）。
 // options.language 定下的界面语言不是中文时带 --lang en（判定同 useLanguage）
 QStringList clientArguments(const Endpoint &endpoint, const DesktopOptions &options, const QString &totp = {},
@@ -346,7 +352,7 @@ QString asciiDigits(const QString &text);
 // 问到密码或动态码就能再连：「输入密码」浮层上说的原因
 enum class PasswordReason { Needed, Wrong, Replaced, Spent, Untrusted, Format, KindOff, CodeNeeded, CodeWrong };
 // 再问密码也没用：「连接失败」浮层上说的原因
-enum class FailureReason { OnlyTrusted, NotAllowed, PeerOff, RateLimited, Rejected, Offline, AddressSilent, SignalSilent, PeerSilent, Handshake, KeyWrong, ProxyDown, ProxyAuth, Display };
+enum class FailureReason { OnlyTrusted, NotAllowed, PeerOff, RateLimited, Rejected, Offline, AddressSilent, SignalSilent, PeerSilent, Handshake, KeyWrong, ProxyDown, ProxyAuth, TlsUntrusted, Display };
 // 客户端核心退出以后接着做什么：问密码、说明为什么连不上，或者什么都不做（std::monostate，好好退出的）
 using ClientFailure = std::variant<std::monostate, PasswordReason, FailureReason>;
 // exitCode：核心的退出码（3 = 被拒，要人改了再连；没起来是 -1）；errorCode：它最后报的 @ui error=，没报过是 0；

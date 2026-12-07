@@ -97,6 +97,10 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     options.proxyAddress = settings.value("network/proxyAddress").toString().trimmed();
     options.proxyUsername = settings.value("network/proxyUsername").toString().trimmed();
     options.proxyPasswordSaved = settings.value("network/proxyPasswordSaved", false).toBool();
+    options.useWebSocket = settings.value("network/useWebSocket", false).toBool();
+    options.disableUdp = settings.value("network/disableUdp", false).toBool();
+    options.allowInsecureTls = settings.value("network/allowInsecureTls", false).toBool();
+    options.lanDiscovery = settings.value("network/lanDiscovery", true).toBool();
     options.numberHost = settings.value("host/number", true).toBool();
     // 11-26 起三档，存在 security/confirmMode。以前的 security/confirm 只有两档（0 电脑前有人时询问、1 每次都询问）：
     // 选过“每次都询问”的照旧，其余按新的默认（不问）
@@ -176,6 +180,10 @@ void DesktopOptions::save(QSettings &settings) const {
     settings.setValue("network/proxyAddress", proxyAddress.trimmed());
     settings.setValue("network/proxyUsername", proxyUsername.trimmed());
     settings.setValue("network/proxyPasswordSaved", proxyPasswordSaved);
+    settings.setValue("network/useWebSocket", useWebSocket);
+    settings.setValue("network/disableUdp", disableUdp);
+    settings.setValue("network/allowInsecureTls", allowInsecureTls);
+    settings.setValue("network/lanDiscovery", lanDiscovery);
     settings.setValue("host/number", numberHost);
     settings.setValue("security/confirmMode", confirm);
     settings.remove("security/confirm");
@@ -310,6 +318,7 @@ void addClientOptions(QStringList &arguments, const DesktopOptions &options, con
     arguments << "--kbd-mode" << (options.kbdMode == 0 ? "scancode" : "unicode");
     if (options.localIme) arguments << "--local-ime";
     appendProxyArguments(arguments, options);
+    appendTransportArguments(arguments, options);
 }
 
 void addSwapCtrlCmdOption(QStringList &arguments, const DesktopOptions &options, const QString &peerTarget) {
@@ -506,7 +515,7 @@ constexpr std::pair<int, FailureReason> kFailureReasons[] = {
     {33, FailureReason::AddressSilent}, {27, FailureReason::SignalSilent},   {24, FailureReason::PeerSilent},
     {3, FailureReason::PeerSilent},     {1, FailureReason::Handshake},       {10, FailureReason::Handshake},
     {28, FailureReason::Handshake},     {36, FailureReason::KeyWrong},        {37, FailureReason::ProxyDown},
-    {38, FailureReason::ProxyAuth}};
+    {38, FailureReason::ProxyAuth},     {39, FailureReason::TlsUntrusted}};
 constexpr int kSecondsPerMinute = 60;
 
 } // namespace
@@ -888,6 +897,8 @@ QStringList hostArguments(const DesktopOptions &options, Pairing pairing, const 
     const QString hostHotkeys = serializeHotkeysArg(options.shortcutsWin, ShortcutPlatform::Windows, true);
     if (!hostHotkeys.isEmpty()) arguments << "--hotkeys" << hostHotkeys;
     appendProxyArguments(arguments, options);
+    appendTransportArguments(arguments, options);
+    if (!options.lanDiscovery) arguments << QStringLiteral("--no-lan-disc");
     return arguments;
 }
 
@@ -2312,6 +2323,17 @@ void appendProxyArguments(QStringList &arguments, const DesktopOptions &options,
         if (!proxyStorePath.trimmed().isEmpty()) {
             arguments << QStringLiteral("--proxy-store") << proxyStorePath.trimmed();
         }
+    }
+}
+
+void appendTransportArguments(QStringList &arguments, const DesktopOptions &options) {
+    if (options.useWebSocket) {
+        arguments << QStringLiteral("--ws");
+    } else if (options.disableUdp) {
+        arguments << QStringLiteral("--disable-udp");
+    }
+    if (options.allowInsecureTls) {
+        arguments << QStringLiteral("--insecure-tls");
     }
 }
 

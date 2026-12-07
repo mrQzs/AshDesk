@@ -1173,6 +1173,18 @@
         <source>代理不接受这组用户名和密码。</source>
         <translation>The proxy didn&apos;t accept this username and password.</translation>
     </message>
+    <message>
+        <source>已连接 · WebSocket 中转</source>
+        <translation>Connected · WebSocket relay</translation>
+    </message>
+    <message>
+        <source>服务器的证书无法验证</source>
+        <translation>Couldn&apos;t verify the server&apos;s certificate</translation>
+    </message>
+    <message>
+        <source>服务器提供的 TLS 证书无效或不受系统信任，已停止连接。核对服务器地址，或在高级设置里检查传输设置。</source>
+        <translation>The server&apos;s TLS certificate isn&apos;t valid or trusted by this computer, so the connection stopped. Check the server address or review Transport settings.</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::CodeInput</name>
@@ -3685,6 +3697,50 @@
     <message>
         <source>代理密码保存失败</source>
         <translation>Couldn&apos;t save proxy password</translation>
+    </message>
+    <message>
+        <source>连接方式</source>
+        <translation>Connection</translation>
+    </message>
+    <message>
+        <source>使用 WebSocket</source>
+        <translation>Use WebSocket</translation>
+    </message>
+    <message>
+        <source>禁用 UDP</source>
+        <translation>Disable UDP</translation>
+    </message>
+    <message>
+        <source>允许回退到不安全的 TLS 连接</source>
+        <translation>Allow fallback to insecure TLS</translation>
+    </message>
+    <message>
+        <source>经 WebSocket 走中继，无法建立 P2P 直连，延迟可能升高</source>
+        <translation>Traffic relays over WebSocket. Direct P2P won&apos;t be available, and latency may be higher.</translation>
+    </message>
+    <message>
+        <source>无法 UDP 打洞，直连成功率下降，更多连接会走中转</source>
+        <translation>UDP hole-punching is turned off, so fewer direct connections will succeed and more will use a relay.</translation>
+    </message>
+    <message>
+        <source>证书校验失败时仍会连接，连接可能被窃听或篡改</source>
+        <translation>Connections still go through when certificate checks fail, so traffic could be intercepted or altered.</translation>
+    </message>
+    <message>
+        <source>局域网发现</source>
+        <translation>LAN discovery</translation>
+    </message>
+    <message>
+        <source>已开启 WebSocket，连接固定走中转</source>
+        <translation>WebSocket is on, so connections always use a relay</translation>
+    </message>
+    <message>
+        <source>已禁用 UDP，连接固定走中转</source>
+        <translation>UDP is turned off, so connections always use a relay</translation>
+    </message>
+    <message>
+        <source>证书校验未通过，本次连接已按设置回退</source>
+        <translation>Certificate check failed; fell back for this connection per your settings</translation>
     </message>
 </context>
 <context>

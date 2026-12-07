@@ -304,14 +304,15 @@ QString permissionSummary(const QStringList &keys) {
 }
 
 // 核心还没报阶段，或报了界面不认识的阶段时返回空串。文案同设计稿文案表 DS-03
-QString clientPhaseText(const QString &phase, const QString &path) {
+QString clientPhaseText(const QString &phase, const QString &path, bool ws) {
     if (phase == QLatin1String("lookup")) return QCoreApplication::translate("ashdesk", "正在查找对方");
     if (phase == QLatin1String("handshake")) return QCoreApplication::translate("ashdesk", "正在握手");
     if (phase == QLatin1String("accept")) return QCoreApplication::translate("ashdesk", "等待对方接受");
     if (phase == QLatin1String("negotiate")) return QCoreApplication::translate("ashdesk", "正在协商");
     if (phase == QLatin1String("configure")) return QCoreApplication::translate("ashdesk", "等待第一帧画面");
     if (phase != QLatin1String("stream")) return {};
-    return path == QLatin1String("relay") ? QCoreApplication::translate("ashdesk", "已连接 · 中转")
+    return ws                             ? QCoreApplication::translate("ashdesk", "已连接 · WebSocket 中转")
+         : path == QLatin1String("relay") ? QCoreApplication::translate("ashdesk", "已连接 · 中转")
          : path == QLatin1String("tcp")   ? QCoreApplication::translate("ashdesk", "已连接 · TCP 中转")
                                           : QCoreApplication::translate("ashdesk", "已连接 · 直连");
 }
@@ -365,6 +366,9 @@ constexpr Failure kFailures[] = {
     {FailureReason::ProxyDown, QT_TRANSLATE_NOOP("ashdesk", "连不上代理"), nullptr, false, false, false},
     {FailureReason::ProxyAuth, QT_TRANSLATE_NOOP("ashdesk", "代理认证失败"),
      QT_TRANSLATE_NOOP("ashdesk", "代理不接受这组用户名和密码。"), false, false, false},
+    {FailureReason::TlsUntrusted, QT_TRANSLATE_NOOP("ashdesk", "服务器的证书无法验证"),
+     QT_TRANSLATE_NOOP("ashdesk", "服务器提供的 TLS 证书无效或不受系统信任，已停止连接。核对服务器地址，或在高级设置里检查传输设置。"),
+     false, false, false},
     {FailureReason::Display, QT_TRANSLATE_NOOP("ashdesk", "本机没法显示画面"),
      QT_TRANSLATE_NOOP("ashdesk", "解码或显示出错，诊断里能看到原因。"), false, false, true}};
 
@@ -643,8 +647,10 @@ QLabel#stepText[step=active] { color: @text; font-weight: 600; }
 QWidget#dialogIcon[tone=warn] { background: @warnSoft; }
 QWidget#dialogIcon[tone=error] { background: @dangerSoft; }
 QLineEdit#serverKey { font-family: "Cascadia Mono", "SF Mono", Consolas, monospace; }
-QFrame#passwordReason, QFrame#importWarning, QFrame#wolPowerNote, QFrame#serverKeyMissingNote { background: @warnNote; border-radius: 10px; }
-QLabel#passwordReasonText, QLabel#importWarningText, QLabel#wolPowerNoteText, QLabel#serverKeyMissingNoteText { color: @warnText; font-size: 13px; font-weight: 500; }
+QFrame#passwordReason, QFrame#importWarning, QFrame#wolPowerNote, QFrame#serverKeyMissingNote, QFrame#insecureTlsNote { background: @warnNote; border-radius: 10px; }
+QLabel#passwordReasonText, QLabel#importWarningText, QLabel#wolPowerNoteText, QLabel#serverKeyMissingNoteText, QLabel#insecureTlsNoteText { color: @warnText; font-size: 13px; font-weight: 500; }
+QFrame#tcpOnlyNote { background: @accentSoft; border: 1px solid @infoLine; border-radius: 10px; }
+QLabel#tcpOnlyNoteText { color: @accentText; font-size: 13px; font-weight: 500; }
 QFrame#serverKeyErrorNote, QFrame#proxyDownNote, QFrame#proxyAuthNote { background: @dangerSoft; border: 1px solid @dangerLine; border-radius: 10px; }
 QLabel#serverKeyErrorNoteText, QLabel#proxyDownNoteText, QLabel#proxyAuthNoteText { color: @dangerText; font-size: 13px; font-weight: 500; }
 QFrame#whitelistEmptyBanner { background: @warnNote; border: 1px solid @warnLine; border-radius: 10px; }
@@ -1096,6 +1102,7 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
             }
             appendProxyArguments(args, probeSelf->options_,
                                  QDir::toNativeSeparators(QDir(probeSelf->dataDirectory_).filePath(QStringLiteral("proxy.dpapi"))));
+            appendTransportArguments(args, probeSelf->options_);
             args << QStringLiteral("--ui-control");
             probeSelf->runCoreTool(
                 probeSelf->coreProgram(false), args,
@@ -2154,8 +2161,60 @@ QWidget *MainWindow::buildAdvancedSettings() {
         updateProxyUiState();
     }
     connect(allowWakeOnLan_, &QCheckBox::toggled, this, &MainWindow::toggleAllowWakeOnLan);
+
+    QVBoxLayout *transportPage = sections[int(AdvancedSection::Transport)];
+    QVBoxLayout *connGroup = settingsGroup(transportPage, "transConnectionGroup", tr("连接方式"));
+    wsSwitch_ = toggleSwitch("useWebSocket", {}, options_.useWebSocket);
+    wsSwitch_->setAccessibleName(tr("使用 WebSocket"));
+    settingsRow(connGroup, tr("使用 WebSocket"), wsSwitch_);
+
+    disableUdpSwitch_ = toggleSwitch("disableUdp", {}, options_.disableUdp);
+    disableUdpSwitch_->setAccessibleName(tr("禁用 UDP"));
+    settingsRow(connGroup, tr("禁用 UDP"), disableUdpSwitch_);
+
+    tcpOnlyNote_ = new QFrame;
+    tcpOnlyNote_->setObjectName("tcpOnlyNote");
+    {
+        auto *noteLayout = new QHBoxLayout(tcpOnlyNote_);
+        noteLayout->setContentsMargins(12, 8, 12, 8);
+        noteLayout->setSpacing(8);
+        tcpOnlyNoteIcon_ = new IconView(16);
+        tcpOnlyNoteText_ = label({}, "tcpOnlyNoteText");
+        tcpOnlyNoteText_->setWordWrap(true);
+        noteLayout->addWidget(tcpOnlyNoteIcon_, 0, Qt::AlignTop);
+        noteLayout->addWidget(tcpOnlyNoteText_, 1);
+    }
+    tcpOnlyNote_->hide();
+    connGroup->addWidget(tcpOnlyNote_);
+
+    insecureTlsSwitch_ = toggleSwitch("allowInsecureTls", {}, options_.allowInsecureTls);
+    insecureTlsSwitch_->setAccessibleName(tr("允许回退到不安全的 TLS 连接"));
+    settingsRow(connGroup, tr("允许回退到不安全的 TLS 连接"), insecureTlsSwitch_);
+
+    insecureTlsNote_ = new QFrame;
+    insecureTlsNote_->setObjectName("insecureTlsNote");
+    {
+        auto *noteLayout = new QHBoxLayout(insecureTlsNote_);
+        noteLayout->setContentsMargins(12, 8, 12, 8);
+        noteLayout->setSpacing(8);
+        insecureTlsNoteIcon_ = new IconView(16);
+        insecureTlsNoteText_ = label(tr("证书校验失败时仍会连接，连接可能被窃听或篡改"), "insecureTlsNoteText");
+        insecureTlsNoteText_->setWordWrap(true);
+        noteLayout->addWidget(insecureTlsNoteIcon_, 0, Qt::AlignTop);
+        noteLayout->addWidget(insecureTlsNoteText_, 1);
+    }
+    insecureTlsNote_->hide();
+    connGroup->addWidget(insecureTlsNote_);
+
     port_ = spinBox("port", 1, 65535, options_.port, {});
-    settingsRow(sections[int(AdvancedSection::Transport)], tr("默认 UDP 端口"), port_);
+    settingsRow(connGroup, tr("默认 UDP 端口"), port_);
+
+    QVBoxLayout *transLanGroup = settingsGroup(transportPage, "transLanGroup", tr("局域网"));
+    lanDiscSwitch_ = toggleSwitch("lanDiscovery", {}, options_.lanDiscovery);
+    lanDiscSwitch_->setAccessibleName(tr("局域网发现"));
+    settingsRow(transLanGroup, tr("局域网发现"), lanDiscSwitch_);
+    updateTransportNotes();
+    updateRouteLockState();
 
     QVBoxLayout *forwarding = sections[int(AdvancedSection::PortForwarding)];
     buildPortForwardingSection(forwarding);
@@ -2832,8 +2891,13 @@ void MainWindow::bindSettings() {
     for (auto *control : {port_})
         connect(control, &QSpinBox::valueChanged, this, [this] { saveOptions(); });
     for (auto *control : {reduceTransparency_, reduceMotion_, audio_, microphone_, clipboard_, files_, allowCurtain_,
-                          viewOnly_, metered_, textTiles_, hostControl_, numberHost_, virtualDisplay_})
-        connect(control, &QCheckBox::toggled, this, [this] { saveOptions(); });
+                          viewOnly_, metered_, textTiles_, hostControl_, numberHost_, virtualDisplay_,
+                          wsSwitch_, disableUdpSwitch_, insecureTlsSwitch_, lanDiscSwitch_}) {
+        if (control) connect(control, &QCheckBox::toggled, this, [this] { saveOptions(); });
+    }
+    for (auto *control : {wsSwitch_, disableUdpSwitch_, insecureTlsSwitch_, lanDiscSwitch_}) {
+        if (control) connect(control, &QCheckBox::toggled, this, &MainWindow::syncHostSettings);
+    }
     for (auto *control : {keyFile_})
         connect(control, &QLineEdit::textChanged, this, [this] { saveOptions(); });
     for (auto *control : {rendezvous_, relayServer_, serverKey_}) {
@@ -3732,12 +3796,18 @@ void MainWindow::saveOptions() {
     }
     if (proxyAddressEdit_) options_.proxyAddress = proxyAddressEdit_->text().trimmed();
     if (proxyUserEdit_) options_.proxyUsername = proxyUserEdit_->text().trimmed();
+    if (wsSwitch_) options_.useWebSocket = wsSwitch_->isChecked();
+    if (disableUdpSwitch_) options_.disableUdp = disableUdpSwitch_->isChecked();
+    if (insecureTlsSwitch_) options_.allowInsecureTls = insecureTlsSwitch_->isChecked();
+    if (lanDiscSwitch_) options_.lanDiscovery = lanDiscSwitch_->isChecked();
     probeController_.setCustomRendezvousServer(!isBuiltInServer(options_.rendezvous));
     options_.whitelistOn = whitelistToggle_->isChecked();
     if (allowWakeOnLan_) options_.wakeOnLan = allowWakeOnLan_->isChecked();
     if (autoCheckUpdateToggle_) options_.autoCheckUpdate = autoCheckUpdateToggle_->isChecked();
     if (autoAfterSessionToggle_) options_.autoUpdateAfterSession = autoAfterSessionToggle_->isChecked();
     options_.save(settings_);
+    updateTransportNotes();
+    updateRouteLockState();
     updateLanDiscoveryState();
     if (netdiagCompleted_ && !netdiagRunning_ && currentNetdiagInputs() != lastNetdiagInputs_) {
         netdiagNote_->setText(tr("网络或传输设置已更改，请重新诊断"));
@@ -3992,6 +4062,8 @@ void MainWindow::applyTheme() {
     if (serverKeyErrorIcon_) serverKeyErrorIcon_->setIcon(alertIcon_);
     if (proxyDownIcon_) proxyDownIcon_->setIcon(alertIcon_);
     if (proxyAuthIcon_) proxyAuthIcon_->setIcon(alertIcon_);
+    if (tcpOnlyNoteIcon_) tcpOnlyNoteIcon_->setIcon(infoIcon_);
+    if (insecureTlsNoteIcon_) insecureTlsNoteIcon_->setIcon(warnIcon_);
     if (wakeFailedDialog_) wakeFailedDialog_->setColors(warnText, text, muted);
     if (pairingDialog_) {
         pairingDialog_->applyTheme(line, accent, text, text, muted, warnText, dangerText, goodText);
@@ -4791,7 +4863,7 @@ void MainWindow::buildConnecting() {
         words->setSpacing(0);
         words->addStretch();
         // 最后一步连上以前不知道走的哪条路
-        words->addWidget(label(phase == QLatin1String("stream") ? tr("已连接") : clientPhaseText(phase, {}), "stepText"));
+        words->addWidget(label(phase == QLatin1String("stream") ? tr("已连接") : clientPhaseText(phase, {}, false), "stepText"));
         if (phase == QLatin1String("accept")) {
             words->addWidget(label(tr("对方电脑上会弹出确认"), "stepNote"));
         }
@@ -4845,7 +4917,7 @@ void MainWindow::showConnectingPhase() {
         text->style()->polish(text);
         if (auto *note = row->findChild<QLabel *>("stepNote")) note->setVisible(active);
     }
-    connectSteps_.constLast()->findChild<QLabel *>("stepText")->setText(connected ? clientPhaseText(clientPhase_, clientPath_)
+    connectSteps_.constLast()->findChild<QLabel *>("stepText")->setText(connected ? clientPhaseText(clientPhase_, clientPath_, clientWs_)
                                                                                   : tr("已连接"));
 }
 
@@ -4862,6 +4934,7 @@ void MainWindow::cancelConnecting() {
     userCancelled_ = true;
     // 状态栏不再停在取消前的那一步：核心退出以前说“正在停止”
     clientPhase_.clear();
+    clientWs_ = false;
     client_.stopWithin(kCancelGrace);
 }
 
@@ -5037,6 +5110,11 @@ void MainWindow::buildFailureSheet() {
     connect(openKeySettings_, &QPushButton::clicked, this, [this] {
         closeOverlay();
         forgetCredentials();
+        if (lastFailureReason_ == FailureReason::TlsUntrusted) {
+            openAdvancedSection(AdvancedSection::Transport);
+            if (insecureTlsSwitch_) insecureTlsSwitch_->setFocus(Qt::OtherFocusReason);
+            return;
+        }
         openAdvancedSection(AdvancedSection::Network);
         if (lastFailureReason_ == FailureReason::ProxyDown && proxyAddressEdit_) {
             proxyAddressEdit_->setFocus(Qt::OtherFocusReason);
@@ -6138,6 +6216,7 @@ void MainWindow::showFailure(FailureReason reason) {
     const bool isGlobalKeyWrong = reason == FailureReason::KeyWrong && pendingCrossTarget_.server.isEmpty();
     const bool isProxyDown = reason == FailureReason::ProxyDown;
     const bool isProxyAuth = reason == FailureReason::ProxyAuth;
+    const bool isTlsUntrusted = reason == FailureReason::TlsUntrusted;
     lastFailureReason_ = reason;
     if (isGlobalKeyWrong) {
         serverKeyWrong_ = true;
@@ -6150,9 +6229,11 @@ void MainWindow::showFailure(FailureReason reason) {
     if (isProxyDown) {
         const QString addr = !proxyDownAddr_.isEmpty() ? proxyDownAddr_ : options_.proxyAddress.trimmed();
         bodyText = tr("代理 %1 没有回应。检查代理地址，或者先不用代理。").arg(addr);
+    } else if (isTlsUntrusted && !clientError_.trimmed().isEmpty()) {
+        bodyText = clientError_.trimmed();
     }
     failureBody_->setText(bodyText);
-    const bool openNetSettings = isGlobalKeyWrong || isProxyDown || isProxyAuth;
+    const bool openNetSettings = isGlobalKeyWrong || isProxyDown || isProxyAuth || isTlsUntrusted;
     failureSheet_->setAccessibleName(failureTitle_->text());
     failureSheet_->setAccessibleDescription(failureBody_->text());
     retryConnect_->setVisible(failure.retry);
@@ -6335,6 +6416,7 @@ void MainWindow::clientMessage(const CoreMessage &message) {
         const bool wasEnded = clientErrorCode_ == kSessionEnded;
         clientPhase_ = message.value("phase");
         clientPath_ = message.value("path");
+        clientWs_ = (message.value("ws") == QLatin1String("1") || clientPath_ == QLatin1String("ws"));
         // 报过的问题过去了（握手 3 s 没完成的提醒之类），核心再退出时不按它算
         clientError_.clear();
         clientErrorCode_ = 0;
@@ -6407,6 +6489,11 @@ void MainWindow::clientMessage(const CoreMessage &message) {
     } else if (message.topic == "stats") {
         // 每秒的统计在会话窗口里看，主窗口只跟着它报的线路
         clientPath_ = message.value("path");
+        if (message.value("ws") == QLatin1String("1") || clientPath_ == QLatin1String("ws")) clientWs_ = true;
+    } else if (message.topic == "tls-fallback") {
+        if (message.value("used") == QLatin1String("1")) {
+            this->message(tr("证书校验未通过，本次连接已按设置回退"));
+        }
     } else if (message.topic == "fwd" && message.value("ok") == "0") {
         // 本机的转发入口没开起来（端口多半被别的程序占着）：画面照常，只是这次会话不转发
         activeClientForwardPorts_.clear();
@@ -7443,6 +7530,7 @@ void MainWindow::clientFinished(int code) {
         wipe(pendingClientPassword_);
         userCancelled_ = false;
         clientPhase_.clear();
+        clientWs_ = false;
         launchClient(*nextLaunch);
         return;
     }
@@ -7453,6 +7541,7 @@ void MainWindow::clientFinished(int code) {
     numberTrial_ = false;
     wipe(pendingPassword_);
     clientPhase_.clear();
+    clientWs_ = false;
     refreshDeviceViews();
     updatePresencePolling();
     // 自己点了「取消」、正在关窗口：核心怎么退出的都不算没连上。连上过的会话结束了也不算，
@@ -8328,7 +8417,7 @@ MainWindow::NetdiagInputs MainWindow::currentNetdiagInputs() const {
     return {options_.port, options_.numberHost ? signalServer(options_) : options_.rendezvous.trimmed(),
             options_.relayServer.trimmed(), effectiveServerKey(options_),
             options_.proxyType, options_.proxyAddress.trimmed(), options_.proxyUsername.trimmed(),
-            options_.proxyPasswordSaved};
+            options_.proxyPasswordSaved, options_.useWebSocket, options_.disableUdp, options_.allowInsecureTls};
 }
 
 void MainWindow::setNetdiagVerdict(const QString &level, const QString &text) {
@@ -8394,6 +8483,7 @@ void MainWindow::runNetdiag() {
     }
     appendProxyArguments(arguments, options_,
                          QDir::toNativeSeparators(QDir(dataDirectory_).filePath(QStringLiteral("proxy.dpapi"))));
+    appendTransportArguments(arguments, options_);
     runHostTool(
         arguments,
         [this, server](const CoreMessage &diag) {
@@ -8491,7 +8581,7 @@ void MainWindow::showDiagItem(const QString &item, bool ok, const QString &value
 }
 
 void MainWindow::showStatus() {
-    const QString phase = clientPhaseText(clientPhase_, clientPath_);
+    const QString phase = clientPhaseText(clientPhase_, clientPath_, clientWs_);
     const bool ended = clientErrorCode_ == kSessionEnded;
     // 没在连、上回也是好好退出的，这一行就空着。没带密码的试连那一会儿也空着：对方不认得这台设备的话，
     // 核心问一下信令服务（几十毫秒，信令服务不回话时一秒多）就退出、弹密码框，还不算在连
@@ -9327,11 +9417,31 @@ void MainWindow::updateProxyUiState() {
     }
 }
 
+void MainWindow::updateTransportNotes() {
+    if (tcpOnlyNote_ && tcpOnlyNoteText_) {
+        if (options_.useWebSocket) {
+            tcpOnlyNoteText_->setText(tr("经 WebSocket 走中继，无法建立 P2P 直连，延迟可能升高"));
+            tcpOnlyNote_->show();
+        } else if (options_.disableUdp) {
+            tcpOnlyNoteText_->setText(tr("无法 UDP 打洞，直连成功率下降，更多连接会走中转"));
+            tcpOnlyNote_->show();
+        } else {
+            tcpOnlyNote_->hide();
+        }
+    }
+    if (insecureTlsNote_) {
+        insecureTlsNote_->setVisible(options_.allowInsecureTls);
+    }
+}
+
 void MainWindow::updateRouteLockState() {
     if (!routeAuto_ || !routeDirect_ || !routeRelay_) return;
-    if (isProxyActive(options_)) {
+    const bool forcedRelay = isProxyActive(options_) || options_.useWebSocket || options_.disableUdp;
+    if (forcedRelay) {
         routeRelay_->setChecked(true);
-        const QString tip = tr("已开启联网代理，连接固定走中转");
+        const QString tip = options_.useWebSocket ? tr("已开启 WebSocket，连接固定走中转")
+                          : options_.disableUdp   ? tr("已禁用 UDP，连接固定走中转")
+                                                  : tr("已开启联网代理，连接固定走中转");
         for (QPushButton *btn : {routeAuto_, routeDirect_, routeRelay_}) {
             btn->setEnabled(false);
             btn->setToolTip(tip);
@@ -9543,7 +9653,7 @@ QString MainWindow::currentDevicesEmptyMessage() const {
 void MainWindow::updateLanDiscoveryState() {
     lanDiscovery_.configure(coreProgram(false), options_.port);
     lanDiscovery_.setLocalIdentity(hostNumber_, options_.port);
-    const bool active = !closing_ && isVisible() && !inTray_ && !isMinimized() &&
+    const bool active = options_.lanDiscovery && !closing_ && isVisible() && !inTray_ && !isMinimized() &&
                         pages_ && pages_->currentIndex() == kDevicesPage && devTab_ == 3 && !client_.busy();
     lanDiscovery_.setActive(active);
 }

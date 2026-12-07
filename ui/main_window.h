@@ -383,11 +383,15 @@ private:
         QString proxyAddress;
         QString proxyUsername;
         bool proxyPasswordSaved = false;
+        bool useWebSocket = false;
+        bool disableUdp = false;
+        bool allowInsecureTls = false;
         bool operator==(const NetdiagInputs &other) const {
             return port == other.port && server == other.server && relay == other.relay &&
                    serverKey == other.serverKey && proxyType == other.proxyType &&
                    proxyAddress == other.proxyAddress && proxyUsername == other.proxyUsername &&
-                   proxyPasswordSaved == other.proxyPasswordSaved;
+                   proxyPasswordSaved == other.proxyPasswordSaved && useWebSocket == other.useWebSocket &&
+                   disableUdp == other.disableUdp && allowInsecureTls == other.allowInsecureTls;
         }
         bool operator!=(const NetdiagInputs &other) const { return !(*this == other); }
     };
@@ -403,6 +407,7 @@ private:
     void applyImportedServerConfig(const ServerConfigPatch &patch, bool fromServicePreset, const QString &presetDigest);
     void dismissImportPresetDigest(const QString &presetDigest);
     void updateProxyUiState();
+    void updateTransportNotes();
     void updateRouteLockState();
     void refreshProxySecretStatus();
     void commitProxyPassword(const QString &secret);
@@ -441,6 +446,7 @@ private:
     QString proxyDownAddr_;
     bool proxyAuthFailed_ = false;
     bool proxySecretPending_ = false;
+    bool clientWs_ = false;
     // 点了「取消」、客户端核心还没退出
     bool userCancelled_ = false;
     // 主机核心报来的本机号码、当前的连接密码；主机停了就清空
@@ -633,6 +639,16 @@ private:
     QPushButton *routeAuto_ = nullptr;
     QPushButton *routeDirect_ = nullptr;
     QPushButton *routeRelay_ = nullptr;
+    QCheckBox *wsSwitch_ = nullptr;
+    QCheckBox *disableUdpSwitch_ = nullptr;
+    QFrame *tcpOnlyNote_ = nullptr;
+    IconView *tcpOnlyNoteIcon_ = nullptr;
+    QLabel *tcpOnlyNoteText_ = nullptr;
+    QCheckBox *insecureTlsSwitch_ = nullptr;
+    QFrame *insecureTlsNote_ = nullptr;
+    IconView *insecureTlsNoteIcon_ = nullptr;
+    QLabel *insecureTlsNoteText_ = nullptr;
+    QCheckBox *lanDiscSwitch_ = nullptr;
     struct ShortcutUiRow {
         QString id;
         bool host = false;

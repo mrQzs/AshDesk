@@ -360,7 +360,14 @@ int connectByNumber(int argc, char **argv) {
         line("@ui error=5 text=totp\\srequired");
         return 3;
     }
-    line("@ui phase=stream path=relay secure=1 reconnects=0");
+    if (has(argc, argv, "--insecure-tls") && std::ifstream("tls-fallback.txt").good()) {
+        line("@ui tls-fallback used=1 host=rv.example");
+    }
+    if (has(argc, argv, "--ws")) {
+        line("@ui phase=stream path=tcp ws=1 secure=1 reconnects=0");
+    } else {
+        line("@ui phase=stream path=relay secure=1 reconnects=0");
+    }
     if (printLines("ended.txt", "@ui ") > 0) return 3;
     return serve({false, true, false}, false);
 }
