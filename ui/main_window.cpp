@@ -1587,6 +1587,9 @@ QWidget *MainWindow::buildDevices() {
         if (devTab_ == 2 && (QFileInfo(coreProgram(true)).isExecutable() || host_.attached())) {
             refreshPaired();
         }
+        if (devTab_ == 3 && devicesView_) {
+            devicesView_->setLoading(false);
+        }
         updateLanDiscoveryState();
         refreshDeviceViews();
         syncProbeTargets(false);
@@ -7380,7 +7383,7 @@ void MainWindow::persistLastSeenIfNeeded(bool forceImmediate) {
 
 void MainWindow::refreshPaired() {
     const quint64 generation = ++pairedGeneration_;
-    if (deviceBook_.records().isEmpty() && devicesView_) {
+    if (deviceBook_.records().isEmpty() && devicesView_ && devTab_ != 3) {
         pairedLoading_ = true;
         devicesView_->setLoading(true);
     }
@@ -7430,6 +7433,7 @@ void MainWindow::showPaired(const QList<CoreMessage> &devices) {
     permanentPairedCount_ = permanentCount;
     deviceBook_.applyEnginePaired(states);
     refreshDeviceViews();
+    syncProbeTargets(false);
 }
 
 void MainWindow::refreshPairedTrustStates() {

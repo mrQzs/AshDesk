@@ -580,11 +580,11 @@ QWidget *DeviceCollectionView::buildListRow(const DeviceItem &item, const QStrin
     hl->setSpacing(narrow_ ? 8 : 14);
 
     if (!narrow_) {
-        const bool isOfflineThumb =
-            item.onlineState == OnlineState::Offline || item.onlineState == OnlineState::Unknown || item.closedByPeer;
+        const bool isOfflineThumb = item.onlineState == OnlineState::Offline || item.closedByPeer;
         auto *thumb = new DeviceThumbnail(rec.gradientSlot(), isOfflineThumb, true, item.lanEntry,
                                           item.closedByPeer ? mutedColor_ : textColor_);
         thumb->setObjectName(QStringLiteral("deviceThumb-") + suffix);
+        thumb->setProperty("offlineThumb", isOfflineThumb);
         hl->addWidget(thumb, 0, Qt::AlignVCenter);
     }
 
@@ -719,6 +719,7 @@ QWidget *DeviceCollectionView::buildListRow(const DeviceItem &item, const QStrin
             connBtn->setText(item.connecting ? QCoreApplication::translate("ashdesk", "连接中")
                                              : QCoreApplication::translate("ashdesk", "连接"));
             connBtn->setProperty("connecting", item.connecting);
+            connBtn->setProperty("aria-busy", item.connecting);
             if (item.connecting) {
                 connBtn->setIcon(makeSpinnerIcon(textColor_));
                 connBtn->setIconSize(QSize(14, 14));
@@ -779,11 +780,11 @@ QWidget *DeviceCollectionView::buildCardTile(const DeviceItem &item, const QStri
     vl->setContentsMargins(8, 8, 8, 8);
     vl->setSpacing(8);
 
-    const bool isOfflineThumb =
-        item.onlineState == OnlineState::Offline || item.onlineState == OnlineState::Unknown || item.closedByPeer;
+    const bool isOfflineThumb = item.onlineState == OnlineState::Offline || item.closedByPeer;
     auto *thumb = new DeviceThumbnail(rec.gradientSlot(), isOfflineThumb, false, item.lanEntry,
                                       item.closedByPeer ? mutedColor_ : textColor_);
     thumb->setObjectName(QStringLiteral("deviceCardThumb-") + suffix);
+    thumb->setProperty("offlineThumb", isOfflineThumb);
     vl->addWidget(thumb);
 
     auto *meta = new QHBoxLayout;
@@ -840,6 +841,7 @@ QWidget *DeviceCollectionView::buildCardTile(const DeviceItem &item, const QStri
                                  : (item.connecting ? QCoreApplication::translate("ashdesk", "连接中")
                                                     : QCoreApplication::translate("ashdesk", "连接")));
             connBtn->setProperty("connecting", item.connecting);
+            connBtn->setProperty("aria-busy", item.connecting);
             if (item.connecting && !(item.wakeAvailable && item.onlineState == OnlineState::Offline)) {
                 connBtn->setIcon(makeSpinnerIcon(textColor_));
                 connBtn->setIconSize(QSize(14, 14));

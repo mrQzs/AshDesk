@@ -54,6 +54,7 @@ void ProbeController::setPollingAllowed(bool allowed) {
         if (initialRoundStarted_) {
             hadBackgroundPause_ = true;
         }
+        probeAgain_ = false;
         pollTimer_.stop();
         scrollTimer_.stop();
         scheduledQueue_.clear();
@@ -75,6 +76,8 @@ void ProbeController::setPollingAllowed(bool allowed) {
     if (neverStarted || wasIdleCapped || roundStale) {
         if (!probing_) {
             enqueueScheduledRound(activeTargets_);
+        } else {
+            probeAgain_ = true;
         }
     } else if (!probing_) {
         startScheduledTimer();
@@ -114,8 +117,12 @@ void ProbeController::setActiveTargets(const QStringList &targets, bool forcePro
         pausedByIdleCap_ = false;
     }
 
-    if (pollingAllowed_ && !probing_ && (forceProbeNew || (hasNewTarget && activeTargets_ != lastScheduledTargets_))) {
-        enqueueScheduledRound(activeTargets_);
+    if (pollingAllowed_ && (forceProbeNew || (hasNewTarget && activeTargets_ != lastScheduledTargets_))) {
+        if (!probing_) {
+            enqueueScheduledRound(activeTargets_);
+        } else {
+            probeAgain_ = true;
+        }
     } else if (pollingAllowed_ && !probing_ && !pollTimer_.isActive() && !pausedByIdleCap_) {
         startScheduledTimer();
     }
@@ -144,6 +151,17 @@ void ProbeController::probeNow(const QStringList &targets, ProbeReason reason) {
         }
         if (!urgentQueue_.contains(addr)) {
             urgentQueue_.append(addr);
+        }
+    }
+
+    if (probeAgain_) {
+        const bool allCovered = std::all_of(activeTargets_.cbegin(), activeTargets_.cend(), [&](const QString &addr) {
+            return lastScheduledTargets_.contains(addr) || urgentQueue_.contains(addr) ||
+                   currentBatch_.contains(addr);
+        });
+        if (allCovered) {
+            probeAgain_ = false;
+            lastScheduledTargets_ = activeTargets_;
         }
     }
 
@@ -177,6 +195,7 @@ int ProbeController::currentPollIntervalMs() const {
 
 void ProbeController::stop() {
     pollingAllowed_ = false;
+    probeAgain_ = false;
     pollTimer_.stop();
     scrollTimer_.stop();
     urgentQueue_.clear();
@@ -320,6 +339,17 @@ void ProbeController::finishBatch() {
         emit targetsUpdated(updated);
     }
 
+    if (probeAgain_) {
+        if (pollingAllowed_ && !activeTargets_.isEmpty()) {
+            scheduledQueue_ = activeTargets_;
+            lastScheduledTargets_ = activeTargets_;
+            lastRoundStartMs_ = nowMs;
+            roundSignalTotal_ = 0;
+            roundSignalKnown_ = 0;
+        }
+        probeAgain_ = false;
+    }
+
     if (!urgentQueue_.isEmpty() || (!scheduledQueue_.isEmpty() && pollingAllowed_)) {
         const QPointer<ProbeController> self(this);
         QMetaObject::invokeMethod(
@@ -334,7 +364,7 @@ void ProbeController::finishBatch() {
     // 本轮定期探测已完整结束：仅当本轮是常规轮询且包含信令目标时评估退避与轮次上限
     if (!currentBatchIsUrgent_) {
         if (roundSignalTotal_ > 0 && roundSignalKnown_ == 0) {
-            backoffFactor_ = std::min(backoffFactor_ * 2, 4);
+            backoffFactor_ = std::min(backoffFactor_ * 2, 8);
         } else if (roundSignalKnown_ > 0) {
             backoffFactor_ = 1;
         }

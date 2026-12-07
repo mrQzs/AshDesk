@@ -103,6 +103,7 @@ private:
     bool pollingAllowed_ = false;
     bool initialRoundStarted_ = false;
     bool hadBackgroundPause_ = false;
+    bool probeAgain_ = false;
     bool probing_ = false;
     bool currentBatchIsUrgent_ = false;
     bool pausedByIdleCap_ = false;

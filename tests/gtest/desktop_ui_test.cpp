@@ -1749,6 +1749,9 @@ TEST(DesktopRecent, EachAddressShowsWhetherItsHostIsOnline) {
     EXPECT_EQ(statusOf("123456789"), QStringLiteral("在线"));
     EXPECT_EQ(statusOf("234567891"), QStringLiteral("状态未知"));
     EXPECT_EQ(statusTipOf("234567891"), QStringLiteral("没连上信令服务器，暂时不知道对方在不在线"));
+    if (auto *unknownThumb = home->findChild<QWidget *>(QStringLiteral("deviceThumb-234567891"))) {
+        EXPECT_FALSE(unknownThumb->property("offlineThumb").toBool());
+    }
     EXPECT_EQ(nameOf("192_0_2_1_44100"), QStringLiteral("NAS"));
     EXPECT_EQ(nameOf("192_0_2_2_44100"), QStringLiteral("Office PC"));
 
@@ -13403,6 +13406,48 @@ TEST(DesktopPresence, PausesWhenMinimizedHiddenOrBlurredCapsIdlePollsAndQueuesPr
     ASSERT_TRUE(waitUntil([&] { return roundsRun > beforeSecondMiss; }));
     EXPECT_EQ(controller.entryFor(QStringLiteral("192.0.2.10:44100")).state, ProbeController::PresenceState::Offline);
 
+    // Custom rendezvous (10s base) reaches 8x (capped at 60s) on consecutive known=0 rounds,
+    // and setActiveTargets while probing_ == true triggers immediate probeAgain_ without probeNow.
+    controller.setPollingAllowed(false);
+    controller.setCustomRendezvousServer(true);
+    controller.setPollIntervalsForTest(20000, 10000, 20);
+    forceSignalUnknown = true;
+    int heldRuns = 0;
+    std::function<void()> releaseTargetSwitch;
+    controller.setProbeRunner(
+        [&](const QStringList &batch, std::function<void(const ProbeController::ProbeReply &)> onReply,
+            std::function<void()> onDone) {
+            ++heldRuns;
+            launchedBatches.append(batch.join(','));
+            const auto finish = [&, batch, onReply, onDone] {
+                for (const QString &addr : batch) {
+                    onReply({addr, false, !forceSignalUnknown, false, {}});
+                }
+                onDone();
+            };
+            if (heldRuns == 1) {
+                releaseTargetSwitch = finish;
+                return;
+            }
+            finish();
+        });
+    controller.setActiveTargets({QStringLiteral("111222333@rdv.example:44100")});
+    controller.setPollingAllowed(true);
+    ASSERT_EQ(heldRuns, 1);
+    controller.setActiveTargets({QStringLiteral("444555666@rdv.example:44100")});
+    ASSERT_TRUE(releaseTargetSwitch);
+    releaseTargetSwitch();
+    ASSERT_TRUE(waitUntil([&] { return heldRuns >= 2; }));
+    EXPECT_EQ(launchedBatches.constLast(), QStringLiteral("444555666@rdv.example:44100"));
+
+    // Simulate 3 more all-known=0 rounds to step backoff 2 -> 4 -> 8 (capped at 60000 ms for 10s base)
+    for (int step = 0; step < 3; ++step) {
+        controller.setActiveTargets({QStringLiteral("%1@rdv.example:44100").arg(700000000 + step)}, true);
+    }
+    EXPECT_EQ(controller.backoffFactor(), 8);
+    EXPECT_EQ(controller.currentPollIntervalMs(), ProbeController::kMaxPollBackoffMs);
+    controller.stop();
+
     // UI 4-layer background pause inside MainWindow (minimize / hide / deactivate)
     QTemporaryDir dir;
     QSettings settings(dir.filePath(QStringLiteral("desktop.ini")), QSettings::IniFormat);
@@ -13463,6 +13508,7 @@ TEST(DesktopPresence, ConnectButtonShowsSpinnerImmediatelyAndResetsOnCancelOrFin
     ASSERT_NE(connectingBtn, nullptr);
     EXPECT_EQ(connectingBtn->text(), QStringLiteral("连接中"));
     EXPECT_FALSE(connectingBtn->isEnabled());
+    EXPECT_TRUE(connectingBtn->property("aria-busy").toBool());
     EXPECT_FALSE(connectingBtn->icon().isNull());
     EXPECT_TRUE(connectingBtn->accessibleName().startsWith(QStringLiteral("正在连接 ")));
     EXPECT_FALSE(ashdesk::MainWindowTestAccess::probeController(window).isPollingAllowed());
