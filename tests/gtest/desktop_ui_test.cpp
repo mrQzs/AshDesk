@@ -18567,26 +18567,42 @@ TEST(DesktopSettingsSyncCodec, EnforcesWhitelistExcludesHostPermsPreservesCrossO
     const QJsonObject injectedBasic{
         {"schema_version", 1},
         {"theme", 2},
+        {"material", 3},
         {"fps", 120},
+        {"kbdMode", 0},
+        {"localIme", true},
         {"allowInsecureTls", true},
         {"accountServer", "https://evil.example"},
         {"allowForceVirtual", true},
         {"allowForceVirtualDisplay", true},
+        {"keyFile", "C:\\secret.key"},
+        {"screenshotDir", "C:\\shots"},
+        {"recordDir", "C:\\recs"},
         {"totp", 0},
         {"confirm", 0},
         {"viewOnly", false},
         {"futureFlag", 1},
         {"shortcuts_mac", QJsonObject{{"full", "Meta+Alt+M"}}},
     };
+    opts.keyFile = QStringLiteral("D:\\local.key");
+    opts.screenshotDir = QStringLiteral("D:\\shots");
+    opts.recordDir = QStringLiteral("D:\\recs");
     QJsonObject unknownBasic;
     ASSERT_TRUE(ashdesk::SettingsSyncCodec::applyBasicJson(injectedBasic, opts, &unknownBasic,
                                                             ashdesk::ShortcutPlatform::Windows));
     EXPECT_EQ(opts.theme, 2);
+    EXPECT_EQ(opts.material, 3);
     EXPECT_EQ(opts.fps, 120);
-    // Hard-excluded security, permission, and P-X03-1=A viewOnly fields remain completely untouched
+    // kbdMode / localIme bidirectional invariant preserved (kbdMode == 0 => localIme == false)
+    EXPECT_EQ(opts.kbdMode, 0);
+    EXPECT_FALSE(opts.localIme);
+    // Hard-excluded security, permission, local path, and P-X03-1=A viewOnly fields remain completely untouched
     EXPECT_FALSE(opts.allowInsecureTls);
     EXPECT_EQ(opts.accountServer, QStringLiteral("https://acc.trusted.example"));
     EXPECT_FALSE(opts.allowForceVirtual);
+    EXPECT_EQ(opts.keyFile, QStringLiteral("D:\\local.key"));
+    EXPECT_EQ(opts.screenshotDir, QStringLiteral("D:\\shots"));
+    EXPECT_EQ(opts.recordDir, QStringLiteral("D:\\recs"));
     EXPECT_EQ(opts.totp, 2);
     EXPECT_EQ(opts.confirm, 2);
     EXPECT_TRUE(opts.viewOnly);
@@ -18596,8 +18612,10 @@ TEST(DesktopSettingsSyncCodec, EnforcesWhitelistExcludesHostPermsPreservesCrossO
     EXPECT_EQ(unknownBasic.value(QStringLiteral("futureFlag")).toInt(), 1);
     EXPECT_FALSE(unknownBasic.contains(QStringLiteral("allowInsecureTls")));
     EXPECT_FALSE(unknownBasic.contains(QStringLiteral("allowForceVirtualDisplay")));
+    EXPECT_FALSE(unknownBasic.contains(QStringLiteral("keyFile")));
 
     const QJsonObject reExportedBasic = ashdesk::SettingsSyncCodec::exportBasicJson(opts, unknownBasic);
+    EXPECT_EQ(reExportedBasic.value(QStringLiteral("material")).toInt(), 3);
     EXPECT_EQ(reExportedBasic.value(QStringLiteral("shortcuts_win")).toObject().value(QStringLiteral("full")).toString(),
               QStringLiteral("Ctrl+Alt+G"));
     EXPECT_EQ(reExportedBasic.value(QStringLiteral("shortcuts_mac")).toObject().value(QStringLiteral("full")).toString(),
@@ -18605,6 +18623,15 @@ TEST(DesktopSettingsSyncCodec, EnforcesWhitelistExcludesHostPermsPreservesCrossO
     EXPECT_EQ(reExportedBasic.value(QStringLiteral("futureFlag")).toInt(), 1);
     EXPECT_FALSE(reExportedBasic.contains(QStringLiteral("allowInsecureTls")));
     EXPECT_FALSE(reExportedBasic.contains(QStringLiteral("viewOnly")));
+
+    // Partial localIme: false without kbdMode also updates kbdMode == 0
+    {
+        ashdesk::DesktopOptions partialOpts;
+        ASSERT_TRUE(ashdesk::SettingsSyncCodec::applyBasicJson(QJsonObject{{"schema_version", 1}, {"localIme", false}},
+                                                                partialOpts));
+        EXPECT_FALSE(partialOpts.localIme);
+        EXPECT_EQ(partialOpts.kbdMode, 0);
+    }
 
     // Advanced whitelist excludes accountServer & allowInsecureTls even when present in remote JSON
     const QJsonObject injectedAdv{
@@ -18626,7 +18653,7 @@ TEST(DesktopSettingsSyncCodec, EnforcesWhitelistExcludesHostPermsPreservesCrossO
     EXPECT_FALSE(opts.allowInsecureTls);
     EXPECT_EQ(opts.accountServer, QStringLiteral("https://acc.trusted.example"));
 
-    // Cross-category swap (Basic ciphertext decrypted as Advanced) fails closed via AAD; schemaVersion > 1 fails closed
+    // Cross-category swap, wrong accountId, wrong epoch, wrong version, and ciphertext tamper all fail closed via AAD/AEAD
     const QString acctId = QStringLiteral("11111111-2222-3333-4444-555555555555");
     const QByteArray kCfg(32, '\x3a');
     const QByteArray basicCt = ashdesk::SettingsSyncCodec::sealPayload(
@@ -18635,9 +18662,26 @@ TEST(DesktopSettingsSyncCodec, EnforcesWhitelistExcludesHostPermsPreservesCrossO
     EXPECT_EQ(ashdesk::SettingsSyncCodec::openPayload(basicCt, acctId, ashdesk::SettingsCategory::Advanced, kCfg, 1, 1,
                                                       decoded),
               ashdesk::SettingsParseStatus::DecryptFailed);
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::openPayload(basicCt, QStringLiteral("22222222-2222-3333-4444-555555555555"),
+                                                      ashdesk::SettingsCategory::Basic, kCfg, 1, 1, decoded),
+              ashdesk::SettingsParseStatus::DecryptFailed);
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::openPayload(basicCt, acctId, ashdesk::SettingsCategory::Basic, kCfg, 2, 1,
+                                                      decoded),
+              ashdesk::SettingsParseStatus::DecryptFailed);
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::openPayload(basicCt, acctId, ashdesk::SettingsCategory::Basic, kCfg, 1, 2,
+                                                      decoded),
+              ashdesk::SettingsParseStatus::DecryptFailed);
+    QByteArray tamperedCt = basicCt;
+    tamperedCt[tamperedCt.size() - 1] = static_cast<char>(tamperedCt[tamperedCt.size() - 1] ^ 0xFF);
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::openPayload(tamperedCt, acctId, ashdesk::SettingsCategory::Basic, kCfg, 1, 1,
+                                                      decoded),
+              ashdesk::SettingsParseStatus::DecryptFailed);
 
+    // schemaVersion > 1 (both AAD header and inner JSON) & non-numeric schema_version fail closed
     QJsonObject futureRaw{{"schema_version", 2}, {"fps", 90}};
     EXPECT_FALSE(ashdesk::SettingsSyncCodec::applyBasicJson(futureRaw, opts));
+    EXPECT_FALSE(ashdesk::SettingsSyncCodec::applyBasicJson(QJsonObject{{"schema_version", "2"}, {"fps", 90}}, opts));
+    EXPECT_FALSE(ashdesk::SettingsSyncCodec::applyAdvancedJson(QJsonObject{{"schema_version", "bad"}}, opts));
     const QByteArray futureAad =
         ashdesk::SettingsSyncCodec::buildAad(acctId, ashdesk::SettingsCategory::Basic, 1, 1, 2);
     const QByteArray futureSealed =
@@ -18647,6 +18691,61 @@ TEST(DesktopSettingsSyncCodec, EnforcesWhitelistExcludesHostPermsPreservesCrossO
                                                       2, decoded, &svOut),
               ashdesk::SettingsParseStatus::UnsupportedFutureSchema);
     EXPECT_EQ(svOut, 2);
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::openPayload(basicCt, acctId, ashdesk::SettingsCategory::Basic, kCfg, 1, 1,
+                                                      decoded, &svOut, 2),
+              ashdesk::SettingsParseStatus::UnsupportedFutureSchema);
+    const QByteArray nonNumSealed = ashdesk::aeadSeal(
+        kCfg, QJsonDocument(QJsonObject{{"schema_version", "1"}}).toJson(QJsonDocument::Compact),
+        ashdesk::SettingsSyncCodec::buildAad(acctId, ashdesk::SettingsCategory::Basic, 1, 1, 3));
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::openPayload(nonNumSealed, acctId, ashdesk::SettingsCategory::Basic, kCfg, 1,
+                                                      3, decoded),
+              ashdesk::SettingsParseStatus::MalformedJson);
+
+    // isAllBasicDefault & isAllAdvancedDefault ignore unrelated non-synced local fields
+    ashdesk::DesktopOptions defCheck;
+    defCheck.viewOnly = true;
+    defCheck.allowInsecureTls = true;
+    EXPECT_TRUE(ashdesk::SettingsSyncCodec::isAllBasicDefault(defCheck, ashdesk::ShortcutPlatform::Windows));
+    EXPECT_TRUE(ashdesk::SettingsSyncCodec::isAllAdvancedDefault(defCheck));
+    defCheck.fps = 120;
+    defCheck.rendezvous = QStringLiteral("custom.example:44200");
+    EXPECT_FALSE(ashdesk::SettingsSyncCodec::isAllBasicDefault(defCheck, ashdesk::ShortcutPlatform::Windows));
+    EXPECT_FALSE(ashdesk::SettingsSyncCodec::isAllAdvancedDefault(defCheck));
+
+    // settingDisplayLabel & formatSettingValue (material 0..3, Undefined, kbdMode, grabKeys, deviceView)
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::settingDisplayLabel(QStringLiteral("fps")), QStringLiteral("帧率上限"));
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::formatSettingValue(QStringLiteral("material"), 0), QStringLiteral("实色"));
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::formatSettingValue(QStringLiteral("material"), 1), QStringLiteral("磨砂"));
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::formatSettingValue(QStringLiteral("material"), 2), QStringLiteral("液态玻璃"));
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::formatSettingValue(QStringLiteral("material"), 3), QStringLiteral("色散"));
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::formatSettingValue(QStringLiteral("kbdMode"), 0), QStringLiteral("按键位"));
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::formatSettingValue(QStringLiteral("kbdMode"), 1), QStringLiteral("按字符"));
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::formatSettingValue(QStringLiteral("grabKeys"), 0), QStringLiteral("仅全屏时给对方"));
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::formatSettingValue(QStringLiteral("deviceView"), 1), QStringLiteral("卡片"));
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::formatSettingValue(QStringLiteral("theme"), QJsonValue::Undefined),
+              QStringLiteral("默认"));
+
+    // mergeThreeWay: non-overlapping merge, same-key conflict, empty baseJson, hardExcludedKeys stripped
+    const QJsonObject base{{"schema_version", 1}, {"fps", 60}, {"theme", 0}, {"audio", true}};
+    const QJsonObject loc{{"schema_version", 1}, {"fps", 90}, {"theme", 0}, {"audio", true}, {"allowInsecureTls", true}};
+    const QJsonObject rem{{"schema_version", 1}, {"fps", 60}, {"theme", 2}, {"audio", true}};
+    const auto mergedClean = ashdesk::SettingsSyncCodec::mergeThreeWay(ashdesk::SettingsCategory::Basic, loc, rem, base,
+                                                                       QStringLiteral("MacMini"));
+    EXPECT_TRUE(mergedClean.conflicts.isEmpty());
+    EXPECT_EQ(mergedClean.mergedJson.value(QStringLiteral("fps")).toInt(), 90);
+    EXPECT_EQ(mergedClean.mergedJson.value(QStringLiteral("theme")).toInt(), 2);
+    EXPECT_FALSE(mergedClean.mergedJson.contains(QStringLiteral("allowInsecureTls")));
+
+    const QJsonObject remConflict{{"schema_version", 1}, {"fps", 144}, {"theme", 2}, {"audio", true}};
+    const auto mergedConflict = ashdesk::SettingsSyncCodec::mergeThreeWay(ashdesk::SettingsCategory::Basic, loc,
+                                                                          remConflict, base, QStringLiteral("MacMini"));
+    ASSERT_EQ(mergedConflict.conflicts.size(), 1);
+    EXPECT_EQ(mergedConflict.conflicts[0].key, QStringLiteral("fps"));
+    EXPECT_TRUE(mergedConflict.conflicts[0].summaryLine.contains(QStringLiteral("MacMini")));
+
+    const auto emptyBaseCmp = ashdesk::SettingsSyncCodec::mergeThreeWay(ashdesk::SettingsCategory::Basic, loc,
+                                                                        remConflict, {}, QStringLiteral("MacMini"));
+    EXPECT_GE(emptyBaseCmp.conflicts.size(), 2);
 }
 
 int main(int argc, char **argv) {

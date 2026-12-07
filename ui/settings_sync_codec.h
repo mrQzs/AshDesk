@@ -52,7 +52,8 @@ struct SettingsSyncCodec final {
     static SettingsParseStatus openPayload(QByteArrayView ciphertext, const QString &accountId,
                                            SettingsCategory category, QByteArrayView kCfg32, uint32_t cfgKeyEpoch,
                                            uint64_t targetVersion, QJsonObject &payloadOut,
-                                           uint16_t *schemaVersionOut = nullptr);
+                                           uint16_t *schemaVersionOut = nullptr,
+                                           uint16_t aadSchemaVersion = kSettingsSyncSchemaVersion);
 
     static bool isHardExcludedKey(const QString &key);
 

@@ -135,6 +135,19 @@ QString formatShortcutMapSummary(const QJsonValue &val) {
     return QCoreApplication::translate("ashdesk", "已自定义 %1 项").arg(obj.size());
 }
 
+std::optional<int> parseJsonSchemaVersion(const QJsonObject &obj) {
+    if (!obj.contains(QStringLiteral("schema_version"))) {
+        return static_cast<int>(kSettingsSyncSchemaVersion);
+    }
+    const QJsonValue val = obj.value(QStringLiteral("schema_version"));
+    if (!val.isDouble()) return std::nullopt;
+    const double d = val.toDouble();
+    if (d < 1.0 || d > 65535.0 || static_cast<double>(static_cast<int>(d)) != d) {
+        return std::nullopt;
+    }
+    return static_cast<int>(d);
+}
+
 } // namespace
 
 QByteArray SettingsSyncCodec::buildAad(const QString &accountId, SettingsCategory category, uint32_t cfgKeyEpoch,
@@ -172,15 +185,22 @@ QByteArray SettingsSyncCodec::sealPayload(const QJsonObject &payload, const QStr
 SettingsParseStatus SettingsSyncCodec::openPayload(QByteArrayView ciphertext, const QString &accountId,
                                                    SettingsCategory category, QByteArrayView kCfg32,
                                                    uint32_t cfgKeyEpoch, uint64_t targetVersion,
-                                                   QJsonObject &payloadOut, uint16_t *schemaVersionOut) {
+                                                   QJsonObject &payloadOut, uint16_t *schemaVersionOut,
+                                                   uint16_t aadSchemaVersion) {
     if (schemaVersionOut) *schemaVersionOut = kSettingsSyncSchemaVersion;
+    if (aadSchemaVersion > kSettingsSyncSchemaVersion) {
+        if (schemaVersionOut) *schemaVersionOut = aadSchemaVersion;
+        return SettingsParseStatus::UnsupportedFutureSchema;
+    }
+    if (aadSchemaVersion == 0) {
+        return SettingsParseStatus::MalformedJson;
+    }
     if (ciphertext.isEmpty() || ciphertext.size() > kSettingsMaxCiphertextBytes || kCfg32.size() != 32 ||
         cfgKeyEpoch == 0) {
         return SettingsParseStatus::DecryptFailed;
     }
 
-    const QByteArray aad =
-        buildAad(accountId, category, cfgKeyEpoch, kSettingsSyncSchemaVersion, targetVersion);
+    const QByteArray aad = buildAad(accountId, category, cfgKeyEpoch, aadSchemaVersion, targetVersion);
     const std::optional<QByteArray> plainOpt = aeadOpen(kCfg32, ciphertext, aad);
     if (!plainOpt.has_value()) {
         return SettingsParseStatus::DecryptFailed;
@@ -193,12 +213,12 @@ SettingsParseStatus SettingsSyncCodec::openPayload(QByteArrayView ciphertext, co
     }
 
     const QJsonObject obj = doc.object();
-    const int sv = obj.value(QStringLiteral("schema_version")).toInt(static_cast<int>(kSettingsSyncSchemaVersion));
-    if (sv <= 0) {
+    const std::optional<int> sv = parseJsonSchemaVersion(obj);
+    if (!sv.has_value()) {
         return SettingsParseStatus::MalformedJson;
     }
-    if (schemaVersionOut) *schemaVersionOut = static_cast<uint16_t>(std::min(sv, 65535));
-    if (sv > static_cast<int>(kSettingsSyncSchemaVersion)) {
+    if (schemaVersionOut) *schemaVersionOut = static_cast<uint16_t>(*sv);
+    if (*sv > static_cast<int>(kSettingsSyncSchemaVersion)) {
         return SettingsParseStatus::UnsupportedFutureSchema;
     }
 
@@ -222,7 +242,7 @@ QJsonObject SettingsSyncCodec::exportBasicJson(const DesktopOptions &options, co
 
     obj.insert(QStringLiteral("schema_version"), static_cast<int>(kSettingsSyncSchemaVersion));
     obj.insert(QStringLiteral("theme"), std::clamp(options.theme, 0, 2));
-    obj.insert(QStringLiteral("material"), std::clamp(options.material, 0, 2));
+    obj.insert(QStringLiteral("material"), std::clamp(options.material, 0, 3));
     obj.insert(QStringLiteral("reduceTransparency"), options.reduceTransparency);
     obj.insert(QStringLiteral("reduceMotion"), options.reduceMotion);
     obj.insert(QStringLiteral("language"), std::clamp(options.language, 0, 2));
@@ -247,8 +267,8 @@ QJsonObject SettingsSyncCodec::exportBasicJson(const DesktopOptions &options, co
 
 bool SettingsSyncCodec::applyBasicJson(const QJsonObject &json, DesktopOptions &options,
                                        QJsonObject *unknownFieldsOut, ShortcutPlatform currentOs) {
-    const int sv = json.value(QStringLiteral("schema_version")).toInt(static_cast<int>(kSettingsSyncSchemaVersion));
-    if (sv <= 0 || sv > static_cast<int>(kSettingsSyncSchemaVersion)) {
+    const std::optional<int> sv = parseJsonSchemaVersion(json);
+    if (!sv.has_value() || *sv > static_cast<int>(kSettingsSyncSchemaVersion)) {
         return false;
     }
 
@@ -276,7 +296,7 @@ bool SettingsSyncCodec::applyBasicJson(const QJsonObject &json, DesktopOptions &
     };
 
     readInt(QStringLiteral("theme"), 0, 2, options.theme);
-    readInt(QStringLiteral("material"), 0, 2, options.material);
+    readInt(QStringLiteral("material"), 0, 3, options.material);
     readBool(QStringLiteral("reduceTransparency"), options.reduceTransparency);
     readBool(QStringLiteral("reduceMotion"), options.reduceMotion);
     readInt(QStringLiteral("language"), 0, 2, options.language);
@@ -290,8 +310,15 @@ bool SettingsSyncCodec::applyBasicJson(const QJsonObject &json, DesktopOptions &
     readBool(QStringLiteral("audio"), options.audio);
     readBool(QStringLiteral("microphone"), options.microphone);
     readInt(QStringLiteral("grabKeys"), 0, 2, options.grabKeys);
-    readInt(QStringLiteral("kbdMode"), 0, 1, options.kbdMode);
-    readBool(QStringLiteral("localIme"), options.localIme);
+    const bool hasKbd = json.contains(QStringLiteral("kbdMode")) && json.value(QStringLiteral("kbdMode")).isDouble();
+    const bool hasIme = json.contains(QStringLiteral("localIme")) && json.value(QStringLiteral("localIme")).isBool();
+    if (hasKbd) {
+        options.kbdMode = std::clamp(json.value(QStringLiteral("kbdMode")).toInt(), 0, 1);
+        options.localIme = (options.kbdMode == 1);
+    } else if (hasIme) {
+        options.localIme = json.value(QStringLiteral("localIme")).toBool();
+        options.kbdMode = options.localIme ? 1 : 0;
+    }
     readBool(QStringLiteral("autoCheckUpdate"), options.autoCheckUpdate);
     readBool(QStringLiteral("autoUpdateAfterSession"), options.autoUpdateAfterSession);
 
@@ -332,8 +359,8 @@ QJsonObject SettingsSyncCodec::exportAdvancedJson(const DesktopOptions &options,
 
 bool SettingsSyncCodec::applyAdvancedJson(const QJsonObject &json, DesktopOptions &options,
                                           QJsonObject *unknownFieldsOut) {
-    const int sv = json.value(QStringLiteral("schema_version")).toInt(static_cast<int>(kSettingsSyncSchemaVersion));
-    if (sv <= 0 || sv > static_cast<int>(kSettingsSyncSchemaVersion)) {
+    const std::optional<int> sv = parseJsonSchemaVersion(json);
+    if (!sv.has_value() || *sv > static_cast<int>(kSettingsSyncSchemaVersion)) {
         return false;
     }
 
@@ -462,6 +489,9 @@ QString SettingsSyncCodec::settingDisplayLabel(const QString &key) {
 }
 
 QString SettingsSyncCodec::formatSettingValue(const QString &key, const QJsonValue &value) {
+    if (value.isUndefined() || value.isNull()) {
+        return QCoreApplication::translate("ashdesk", "默认");
+    }
     if (value.isBool()) {
         return formatBoolText(value.toBool());
     }
@@ -473,9 +503,24 @@ QString SettingsSyncCodec::formatSettingValue(const QString &key, const QJsonVal
     }
     if (key == QLatin1String("material")) {
         const int v = value.toInt();
-        if (v == 0) return QCoreApplication::translate("ashdesk", "液态");
+        if (v == 0) return QCoreApplication::translate("ashdesk", "实色");
         if (v == 1) return QCoreApplication::translate("ashdesk", "磨砂");
-        return QCoreApplication::translate("ashdesk", "实色");
+        if (v == 3) return QCoreApplication::translate("ashdesk", "色散");
+        return QCoreApplication::translate("ashdesk", "液态玻璃");
+    }
+    if (key == QLatin1String("kbdMode")) {
+        return value.toInt() == 0 ? QCoreApplication::translate("ashdesk", "按键位")
+                                  : QCoreApplication::translate("ashdesk", "按字符");
+    }
+    if (key == QLatin1String("grabKeys")) {
+        const int v = value.toInt();
+        if (v == 1) return QCoreApplication::translate("ashdesk", "对方");
+        if (v == 2) return QCoreApplication::translate("ashdesk", "本机");
+        return QCoreApplication::translate("ashdesk", "仅全屏时给对方");
+    }
+    if (key == QLatin1String("deviceView")) {
+        return value.toInt() == 1 ? QCoreApplication::translate("ashdesk", "卡片")
+                                  : QCoreApplication::translate("ashdesk", "列表");
     }
     if (key == QLatin1String("language")) {
         const int v = value.toInt();
