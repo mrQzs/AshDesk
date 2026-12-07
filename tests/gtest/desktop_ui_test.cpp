@@ -2451,7 +2451,8 @@ TEST(DesktopNavigation, SettingsSplitIntoBasicFiveAndAdvancedSevenSubsectionsAnd
                  {QStringLiteral("安全"),
                   {"confirm", "totp", "totpSetup", "tempPassword", "tempLength", "tempKeep", "fixedState", "setFixed", "clearFixed",
                    "authentication", "credStored", "credFile", "keyFile", "browseKey", "identityExport", "identityImport"}},
-                 {QStringLiteral("权限"), {"hostControl", "numberHost", "clipboard", "files", "viewOnly"}},
+                 {QStringLiteral("权限"), {"hostControl", "defaultPermsPicker", "numberHost", "clipboard", "files", "allowCurtain",
+                                         "lockAfterSession", "viewOnly"}},
                  {QStringLiteral("连接记录"), {}},
                  {QStringLiteral("诊断"), {"startNetdiag", "packDiagnostics", "netdiagResults"}}};
     const auto check = [&](const char *page, const QString &prefix, const QString &navigation, const auto &sections) {
@@ -2495,7 +2496,7 @@ TEST(DesktopNavigation, SettingsSplitIntoBasicFiveAndAdvancedSevenSubsectionsAnd
     };
     EXPECT_EQ(title(controlled), QStringLiteral("被控时（别人连我）"));
     EXPECT_EQ(title(controlling), QStringLiteral("控制别人时"));
-    for (const char *name : {"hostControl", "numberHost", "clipboard", "files"}) {
+    for (const char *name : {"hostControl", "defaultPermsPicker", "numberHost", "clipboard", "files", "allowCurtain", "lockAfterSession"}) {
         EXPECT_TRUE(controlled->isAncestorOf(control<QWidget>(window, name))) << name;
         EXPECT_FALSE(controlling->isAncestorOf(control<QWidget>(window, name))) << name;
     }
@@ -8921,6 +8922,158 @@ TEST(DesktopPermPreset, PickerSyncsPresetsAndResetsCustomMemoryOnSetPermissions)
     pickerBadFallback.setPermissions(ashdesk::kPermViewOnly);
     control<QPushButton>(pickerBadFallback, "presetCustom")->click();
     EXPECT_EQ(pickerBadFallback.permissions(), ashdesk::kPermDefaultNewDevice);
+}
+
+TEST(DesktopHostPermissions, DefaultDevicePermsAndAllowCurtainSyncWithHostAndArguments) {
+    ashdesk::DesktopOptions defaults;
+    EXPECT_EQ(defaults.defaultDevicePerms, ashdesk::kPermDefaultNewDevice);
+    EXPECT_FALSE(defaults.allowCurtain);
+    const QStringList defaultHostArgs = ashdesk::hostArguments(defaults);
+    EXPECT_FALSE(defaultHostArgs.contains("--pair-perm"));
+    EXPECT_TRUE(defaultHostArgs.contains("--no-curtain"));
+    const QTemporaryDir svcDir;
+    ashdesk::DesktopOptions svcOpts;
+    svcOpts.numberHost = true;
+    const auto svcArgs = ashdesk::serviceHostArguments(svcOpts, svcDir.path());
+    ASSERT_TRUE(svcArgs.has_value());
+    EXPECT_TRUE(svcArgs->contains("--no-curtain"));
+    EXPECT_FALSE(svcArgs->contains("--pair-perm"));
+
+    // 非法或缺失 security/defaultDevicePerms 回退 kPermDefaultNewDevice (0x0D)，合法 "view" 保留 0x00
+    const FakeCores cores;
+    const QString iniPath = cores.directory.filePath("desktop.ini");
+    {
+        QSettings s(iniPath, QSettings::IniFormat);
+        s.setValue("security/defaultDevicePerms", "bogus");
+        s.sync();
+        EXPECT_EQ(ashdesk::DesktopOptions::load(s).defaultDevicePerms, ashdesk::kPermDefaultNewDevice);
+        s.setValue("security/defaultDevicePerms", "control,bogus");
+        s.sync();
+        EXPECT_EQ(ashdesk::DesktopOptions::load(s).defaultDevicePerms, ashdesk::kPermDefaultNewDevice);
+        s.setValue("security/defaultDevicePerms", "view");
+        s.sync();
+        EXPECT_EQ(ashdesk::DesktopOptions::load(s).defaultDevicePerms, ashdesk::kPermViewOnly);
+        s.setValue("security/defaultDevicePerms", "all");
+        s.sync();
+        EXPECT_EQ(ashdesk::DesktopOptions::load(s).defaultDevicePerms, ashdesk::kPermAll);
+        s.setValue("security/defaultDevicePerms", "control,files");
+        s.sync();
+        EXPECT_EQ(ashdesk::DesktopOptions::load(s).defaultDevicePerms, 0x03u);
+        s.remove("security/defaultDevicePerms");
+        s.sync();
+        EXPECT_EQ(ashdesk::DesktopOptions::load(s).defaultDevicePerms, ashdesk::kPermDefaultNewDevice);
+    }
+
+    QSettings settings(iniPath, QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    const auto restarted = [&](int calls) { return waitUntil([&] { return cores.calls().size() >= calls; }); };
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(restarted(1));
+    EXPECT_TRUE(cores.calls().last().contains("--no-curtain"));
+    EXPECT_FALSE(cores.calls().last().contains("--pair-perm"));
+
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav4")->click();
+    auto *picker = control<ashdesk::PermissionPresetPicker>(window, "defaultPermsPicker");
+    auto *grid = picker->findChild<QGridLayout *>();
+    ASSERT_NE(grid, nullptr);
+    EXPECT_EQ(grid->columnCount(), 4);
+    EXPECT_EQ(picker->permissions(), ashdesk::kPermDefaultNewDevice);
+    EXPECT_TRUE(picker->findChild<QPushButton *>("presetCustom")->isChecked());
+    EXPECT_TRUE(picker->findChild<QCheckBox *>("permCheck-control")->isChecked());
+    EXPECT_TRUE(picker->findChild<QCheckBox *>("permCheck-clipboard")->isChecked());
+    EXPECT_TRUE(picker->findChild<QCheckBox *>("permCheck-audio")->isChecked());
+    EXPECT_FALSE(picker->findChild<QCheckBox *>("permCheck-files")->isChecked());
+    auto *allowCurtain = control<QCheckBox>(window, "allowCurtain");
+    EXPECT_FALSE(allowCurtain->isChecked());
+    EXPECT_EQ(control<QCheckBox>(window, "viewOnly")->text(), QStringLiteral("默认仅查看"));
+
+    picker->findChild<QPushButton *>("presetView")->click();
+    ASSERT_TRUE(restarted(2));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).defaultDevicePerms, ashdesk::kPermViewOnly);
+    EXPECT_TRUE(cores.calls().last().contains("--pair-perm view"));
+
+    picker->findChild<QPushButton *>("presetCustom")->click();
+    ASSERT_TRUE(restarted(3));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).defaultDevicePerms, ashdesk::kPermDefaultNewDevice);
+    EXPECT_FALSE(cores.calls().last().contains("--pair-perm"));
+
+    allowCurtain->click();
+    ASSERT_TRUE(restarted(4));
+    EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).allowCurtain);
+    EXPECT_FALSE(cores.calls().last().contains("--no-curtain"));
+    window.close();
+}
+
+TEST(DesktopHostPermissions, SessionPermissionsDialogAllowsLiveGrantRevokeAndEnforcesNoCurtain) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    const CoreOutput hostOutput(host);
+    auto *hostDetail = control<QLabel>(window, "hostDetail");
+    auto *sessionBtn = control<QPushButton>(window, "sessionPermsBtn");
+    auto *trustBtn = control<QPushButton>(window, "trustDevice");
+    auto *dlg = control<QWidget>(window, "sessionPermDialog");
+
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+    EXPECT_TRUE(sessionBtn->isHidden());
+
+    host->consume(QStringLiteral(
+        "@ui phase=stream peer=192.0.2.7:50000 name=Studio\\sMac perms=control,clipboard,audio trust=1 "
+        "dev=00112233445566778899aabbccddeeff\n")
+                      .toUtf8());
+    EXPECT_TRUE(trustBtn->isVisible());
+    EXPECT_TRUE(sessionBtn->isVisible());
+    EXPECT_EQ(hostDetail->text(), QStringLiteral("控制、剪贴板、声音"));
+
+    sessionBtn->click();
+    ASSERT_TRUE(dlg->isVisible());
+    EXPECT_EQ(dlg->accessibleName(), QStringLiteral("Studio Mac 这次会话的权限"));
+    EXPECT_TRUE(dlg->findChild<QCheckBox *>("sessionPerm-control")->isChecked());
+    EXPECT_TRUE(dlg->findChild<QCheckBox *>("sessionPerm-clipboard")->isChecked());
+    EXPECT_TRUE(dlg->findChild<QCheckBox *>("sessionPerm-audio")->isChecked());
+    EXPECT_FALSE(dlg->findChild<QCheckBox *>("sessionPerm-files")->isChecked());
+    auto *curtainToggle = dlg->findChild<QCheckBox *>("sessionPerm-curtain");
+    ASSERT_NE(curtainToggle, nullptr);
+    EXPECT_FALSE(curtainToggle->isEnabled());
+    EXPECT_EQ(curtainToggle->toolTip(), QStringLiteral("已在设置中关闭「允许对方开隐私幕布」"));
+
+    // 临时放开原本不在默认权限里的 files，并等待 @ui session-perm 即时更新
+    dlg->findChild<QCheckBox *>("sessionPerm-files")->click();
+    ASSERT_TRUE(waitUntil([&] { return hostOutput.text().contains("command perm +files"); }));
+    host->consume("@ui session-perm perms=control,files,clipboard,audio\n");
+    EXPECT_TRUE(dlg->findChild<QCheckBox *>("sessionPerm-files")->isChecked());
+    EXPECT_EQ(hostDetail->text(), QStringLiteral("控制、传文件、剪贴板、声音"));
+
+    // 收回 clipboard，同样经 @ui session-perm 同步界面与摘要
+    dlg->findChild<QCheckBox *>("sessionPerm-clipboard")->click();
+    ASSERT_TRUE(waitUntil([&] { return hostOutput.text().contains("command perm -clipboard"); }));
+    host->consume("@ui session-perm perms=control,files,audio\n");
+    EXPECT_FALSE(dlg->findChild<QCheckBox *>("sessionPerm-clipboard")->isChecked());
+    EXPECT_EQ(hostDetail->text(), QStringLiteral("控制、传文件、声音"));
+
+    dlg->findChild<QPushButton *>("closeSessionPerm")->click();
+    EXPECT_TRUE(dlg->isHidden());
+
+    // 开启「允许对方开隐私幕布」后重启主机，会中隐私幕布开关恢复可用
+    host->consume("@ui phase=listening\n");
+    EXPECT_TRUE(sessionBtn->isHidden());
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav4")->click();
+    control<QCheckBox>(window, "allowCurtain")->click();
+    ASSERT_TRUE(waitUntil([&] { return cores.calls().size() >= 2 && control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+    control<QPushButton>(window, "nav0")->click();
+    host->consume("@ui phase=stream peer=192.0.2.7:50000 name=Studio\\sMac perms=control,clipboard,audio\n");
+    sessionBtn->click();
+    ASSERT_TRUE(dlg->isVisible());
+    EXPECT_TRUE(curtainToggle->isEnabled());
+    EXPECT_TRUE(curtainToggle->toolTip().isEmpty());
+    dlg->findChild<QPushButton *>("closeSessionPerm")->click();
+    window.close();
 }
 
 int main(int argc, char **argv) {
