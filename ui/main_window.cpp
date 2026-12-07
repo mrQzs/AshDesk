@@ -740,6 +740,12 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
         // 会话窗口到第一帧才出来，那时它要自己到前台
         client_.allowForeground();
     });
+    connect(&host_, &CoreProcess::launched, this, [this] {
+        // Linux 上 QProcess::start() 刚返回时可能还在 Starting 状态，totp-reset 需等进程真正启动后再写入 stdin
+        if (std::exchange(pendingHostTotpReset_, false)) {
+            host_.send(QStringLiteral("totp-reset"));
+        }
+    });
     connect(qApp->styleHints(), &QStyleHints::colorSchemeChanged, this, [this] { applyTheme(); });
     connect(qApp, &QApplication::focusChanged, this, [](QWidget *previous, QWidget *current) {
         markFocusVisible(previous, false);
@@ -3396,6 +3402,7 @@ void MainWindow::startHost(Pairing pairing) {
                      tr("重启主机会结束当前会话，继续？")))
             return;
         hostRestart_ = pairing;
+        pendingHostTotpReset_ = false;
         host_.stop();
         return;
     }
@@ -3526,6 +3533,12 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         showPaired(std::exchange(pairedListing_, {}));
     } else if (message.topic == "revoked" || message.topic == "device-perm") {
         pairedChanged(message);
+    } else if (message.topic == "totp-reset") {
+        if (message.value("ok") == "0") {
+            this->message(tr("已换用新密钥，但旧设备的免二次验证标记没能写盘"));
+        } else if (pages_->currentIndex() == kDevicesPage && !pairedSection_->isHidden()) {
+            refreshPaired();
+        }
     } else if (message.topic == "stats") {
         hostPerms_ = permissions(message.value("perms"));
     } else if (message.topic == "pair") {
@@ -4116,6 +4129,7 @@ void MainWindow::clientFinished(int code) {
 }
 
 void MainWindow::hostFinished() {
+    pendingHostTotpReset_ = false;
     clearHostSession();
     hostNumber_.clear();
     hostPassword_.clear();
@@ -4426,6 +4440,8 @@ QWidget *MainWindow::pairedRow(const CoreMessage &device) {
     const QString name = device.value("name");
     auto *row = new QFrame;
     row->setObjectName("pairedRow");
+    row->setProperty("deviceId", id);
+    row->setProperty("skipTotp", device.value("skip_totp") == "1");
     auto *layout = new QVBoxLayout(row);
     layout->setContentsMargins(6, 8, 6, 10);
     layout->setSpacing(6);
@@ -5027,8 +5043,50 @@ void MainWindow::finishTotpKey() {
     totpError_->hide();
     closeOverlay();
     updateTotpButton();
-    message(tr("二次验证密钥已更新"));
-    syncHostSettings();                          // 先选了二次验证、后生成的密钥：主机这时才起得来
+    const bool hadHost = host_.busy();
+    if (hadHost) {
+        if (host_.ready()) {
+            pendingHostTotpReset_ = false;
+            host_.send(QStringLiteral("totp-reset"));
+        } else {
+            pendingHostTotpReset_ = true;
+        }
+        syncHostSettings();
+    } else {
+        // 首次生码或之前因缺密钥未起主机：尝试拉起本机上线；若未开设备代码连接仍未拉起，则走离线 --totp-reset 清免码位
+        // 若主机通过 QProcess::start() 启动且仍处于 Starting 状态（如 Linux），由 CoreProcess::launched 补发 totp-reset
+        pendingHostTotpReset_ = true;
+        goOnline();
+        if (host_.busy()) {
+            if (host_.ready() && std::exchange(pendingHostTotpReset_, false)) {
+                host_.send(QStringLiteral("totp-reset"));
+            }
+        } else {
+            pendingHostTotpReset_ = false;
+            const auto result = std::make_shared<CoreMessage>();
+            const QPointer<MainWindow> self(this);
+            runHostTool({QStringLiteral("--totp-reset"), QStringLiteral("--device-store"),
+                         QDir::toNativeSeparators(QDir(dataDirectory_).filePath(QStringLiteral("devices.dpapi"))),
+                         QStringLiteral("--totp-store"), QDir::toNativeSeparators(totpStorePath()),
+                         QStringLiteral("--ui-control")},
+                        [result](const CoreMessage &reply) {
+                            if (reply.topic == "totp-reset") *result = reply;
+                        },
+                        [self, result](int code) {
+                            if (!self) return;
+                            if (result->topic == "totp-reset") {
+                                self->hostMessage(*result);
+                            } else if (code != 0) {
+                                self->message(tr("已换用新密钥，但旧设备的免二次验证标记没能写盘"));
+                            }
+                        });
+        }
+    }
+    if (hadHost || host_.busy() || !options_.numberHost) {
+        message(tr("二次验证密钥已更新"));
+    } else if (message_->text().isEmpty()) {
+        message(tr("二次验证密钥已更新"));
+    }
 }
 
 void MainWindow::message(const QString &text) {
