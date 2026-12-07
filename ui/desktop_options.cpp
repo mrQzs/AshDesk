@@ -327,6 +327,7 @@ void addClientOptions(QStringList &arguments, const DesktopOptions &options, con
     if (options.reduceTransparency || options.material == 0) arguments << "--glass" << "solid";
     else if (options.material == 1) arguments << "--glass" << "frost";
     if (options.reduceMotion) arguments << "--reduce-motion";
+    arguments << "--prefs";
     appendProxyArguments(arguments, options);
     appendTransportArguments(arguments, options);
 }

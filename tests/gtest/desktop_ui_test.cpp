@@ -677,6 +677,21 @@ TEST(DesktopArguments, PassesQualityPresetToClient) {
     EXPECT_FALSE(ashdesk::hostArguments(options).contains(QStringLiteral("--preset")));
 }
 
+TEST(DesktopArguments, PassesPrefsFlagToClient) {
+    QTemporaryDir directory;
+    ashdesk::DesktopOptions options;
+    EXPECT_TRUE(ashdesk::clientArguments({"192.0.2.1", 44201}, options).contains(QStringLiteral("--prefs")));
+    EXPECT_TRUE(ashdesk::numberArguments({QStringLiteral("123456789"), {}}, options).contains(QStringLiteral("--prefs")));
+    EXPECT_TRUE(ashdesk::directArguments({"192.0.2.1", 44100}, false, options).contains(QStringLiteral("--prefs")));
+
+    EXPECT_FALSE(ashdesk::hostArguments(options).contains(QStringLiteral("--prefs")));
+    const auto svc = ashdesk::serviceHostArguments(options, directory.path());
+    ASSERT_TRUE(svc.has_value());
+    EXPECT_FALSE(svc->contains(QStringLiteral("--prefs")));
+    EXPECT_FALSE(ashdesk::identityArguments(true, directory.filePath("id.bin"), directory.path())
+                     .contains(QStringLiteral("--prefs")));
+}
+
 TEST(DesktopArguments, GrabKeysPersistenceAndUiControlSync) {
     const FakeCores cores;
     const QString ini = cores.directory.filePath("desktop.ini");
