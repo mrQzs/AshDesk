@@ -533,11 +533,14 @@ QWidget *DeviceCollectionView::buildListRow(const DeviceItem &item, const QStrin
 
     if (mode_ == Mode::FullDevices && !item.lanEntry && !narrow_) {
         if (rec.paired) {
+            const QString permTip = formatPermissionTooltip(rec.paired->permsMask);
             auto *permBtn = new QPushButton(formatPermissionButtonSummary(rec.paired->permsMask));
             permBtn->setObjectName(QStringLiteral("devicePerms-") + suffix);
             permBtn->setProperty("role", QStringLiteral("permSummary"));
             permBtn->setCursor(Qt::PointingHandCursor);
-            permBtn->setToolTip(formatPermissionTooltip(rec.paired->permsMask));
+            permBtn->setToolTip(permTip);
+            permBtn->setAccessibleName(
+                QCoreApplication::translate("ashdesk", "%1 的权限：%2").arg(rec.displayName(), permTip));
             permBtn->setEnabled(!item.actionBusy);
             connect(permBtn, &QPushButton::clicked, this, [this, key = rec.key] { emit permissionsRequested(key); });
             hl->addWidget(permBtn, 0, Qt::AlignVCenter);

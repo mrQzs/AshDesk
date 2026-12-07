@@ -126,6 +126,8 @@ struct DesktopOptions {
     // 自动更新（H6-01：默认关闭自动检查，默认开启会话结束后自动更新）
     bool autoCheckUpdate = false;
     bool autoUpdateAfterSession = true;
+    // 设备列表视图模式（ui/deviceView：0 = 列表，1 = 卡片）
+    int deviceView = 0;
 
     const QMap<QString, QString> &shortcuts(ShortcutPlatform platform = currentShortcutPlatform()) const {
         return platform == ShortcutPlatform::Mac ? shortcutsMac : shortcutsWin;
@@ -284,7 +286,8 @@ QStringList identityArguments(bool out, const QString &file, const QString &data
 
 // 界面配置的格式版本：存储结构变化时加一，并在 prepareSettings 里迁移旧版本
 // 版本 2：最近连接从一串地址改为带别名、分组的数组
-constexpr int kSettingsVersion = 2;
+// 版本 3：统一设备通讯录 deviceBook 与有序分组 deviceGroups（合并 v2 recent 与 devices）
+constexpr int kSettingsVersion = 3;
 
 // 打开界面配置之前调用：读不懂（格式错误、版本比本程序新或不是数字）的文件改名为 <文件>.bad-<时间> 留档，
 // 随后从默认值开始；能读的旧版本迁移后写上当前版本号。返回需要告诉用户的话，正常时为空

@@ -4,7 +4,10 @@
 #include "controls.h"
 #include "core_process.h"
 #include "desktop_options.h"
+#include "device_book.h"
+#include "device_collection_view.h"
 #include "driver_install.h"
+#include "manage_groups_dialog.h"
 #include "update_controller.h"
 #include <QDateTime>
 #include <QHash>
@@ -26,7 +29,6 @@ class QComboBox;
 class QFrame;
 class QLabel;
 class QLineEdit;
-class QListWidget;
 class QMenu;
 class QProcess;
 class QProgressBar;
@@ -36,7 +38,6 @@ class QSlider;
 class QSpinBox;
 class QStackedWidget;
 class QSystemTrayIcon;
-class QTableWidget;
 class QVBoxLayout;
 
 namespace ashdesk {
@@ -290,20 +291,29 @@ private:
     void updateTotpButton();
     QString totpStorePath() const;
     bool isConnectionSheetVisible() const;
-    // “最近”列表每个地址的在线状态，存在条目的 kRecentStatusRole 里；换主题重画图标时照它来
-    enum class RecentStatus { Unknown, Online, Busy, Offline };
     void probeRecent();
     void probeNextBatch();
     void showRecentStatus(const CoreMessage &probe);
-    const QIcon &recentIcon(RecentStatus status) const;
     // 已配对设备：主机在跑（自己起的或接着系统服务的）时设备表在它手里，列表、吊销、改权限都经控制管道问它
     // （devices / revoke / device-perm）；没在跑时另起一个查完 / 改完就退出的主机核心
     void refreshPaired();
     void showPaired(const QList<CoreMessage> &devices);
     void refreshPairedTrustStates();
-    QWidget *pairedRow(const CoreMessage &device);
     void openTrustPeriodDialog(const QString &id, const QString &name, qint64 expiresUnix, bool skipTotp);
     void saveFavoriteDevice(const QString &name, const QString &rawAddress);
+    void refreshDeviceViews();
+    QList<DeviceCollectionView::DeviceItem> buildCollectionItems(const QList<DeviceRecord> &records, bool showTrustLine) const;
+    QString currentHomeEmptyMessage() const;
+    QString currentDevicesEmptyMessage() const;
+    void setDeviceViewMode(int viewMode);
+    void updateGroupFilterButton();
+    void openManageGroupsDialog();
+    void openRowMoreMenu(const QString &key, const QPoint &globalPos, QWidget *anchorButton);
+    void promptRenameAndGroup(const QString &key);
+    void promptUnpairDevice(const QString &key);
+    void promptRemoveDevice(const QString &key);
+    void connectToRecordKey(const QString &key, bool fromHome);
+    QString canonicalTargetKey(const QString &raw) const;
     void commitBitrateIfChanged();
     void updateQualityServiceNote();
     void refreshAudioOutputs();
@@ -321,8 +331,6 @@ private:
     void applyResponsiveLayout();
     void setNarrowMode(bool narrow);
     void clampModalSheets();
-    void updateRecentHeight();
-    void updatePairedNarrowLayout();
     void openDevicePermissionsDialog(const QString &id, const QString &name, const QString &permsSpec);
     void openSessionPermissionsDialog();
     void refreshSessionPermDialog();
@@ -341,12 +349,8 @@ private:
     };
     NetdiagInputs currentNetdiagInputs() const;
     QString exportDiagnosticsTo(const QString &target);
-    void refreshDevices();
     void addDevice();
-    void removeDevice();
     QPushButton *iconButton(const QString &text, const QString &name, const char *role, const QString &symbol);
-    void refreshRecent();
-    void editRecent(bool regroup);
     void exportDiagnostics();
     void setupTotp();
     void showTotp(const QString &uri, const QString &pendingPath);
@@ -399,11 +403,20 @@ private:
     QString hostTrustDevice_;
     // 在跑的主机正在答复 devices：攒到 @ui devices 那一行再一起画
     QList<CoreMessage> pairedListing_;
+    QList<CoreMessage> latestEnginePaired_;
     int permanentPairedCount_ = 0;
     QTimer pairedTrustTimer_;
-    // 发给在跑的主机的 revoke / device-perm 成了、没成各说什么
+    // 发给在跑的主机的 device-perm / device-trust 成了、没成各说什么（吊销走 revokeGuard_）
     QString pairedSucceeded_;
     QString pairedFailed_;
+    struct DeviceOnlineSnapshot {
+        DeviceCollectionView::OnlineState state = DeviceCollectionView::OnlineState::Unknown;
+        QString statusText;
+    };
+    DeviceBook deviceBook_;
+    PairedRevokeGuard *revokeGuard_ = nullptr;
+    QSet<QString> revokingKeys_;
+    QHash<QString, DeviceOnlineSnapshot> deviceOnlineStates_;
     bool whitelistQueryPending_ = false;
     QStringList whitelistQueried_;
     bool hostWhitelistSynced_ = false;
@@ -485,7 +498,6 @@ private:
     IconView *logo_ = nullptr;
     IconView *addressErrorIcon_ = nullptr;
     QObject *pressWatcher_ = nullptr;
-    QIcon recentIcon_, recentOnlineIcon_, recentBusyIcon_;
     bool probing_ = false;
     bool probeAgain_ = false;              // 这一轮还没问完列表就变了：问完按新列表再问一轮
     QStringList probeRound_, probeQueue_;  // 这一轮要问的全部地址、其中还没问的
@@ -733,6 +745,8 @@ private:
     QLabel *resetShortcutsBody_ = nullptr;
     QPushButton *cancelResetShortcuts_ = nullptr;
     QPushButton *confirmResetShortcuts_ = nullptr;
+    GlassPanel *manageGroupsSheet_ = nullptr;
+    ManageGroupsDialog *manageGroupsDialog_ = nullptr;
     GlassPanel *clearHistorySheet_ = nullptr;
     QPushButton *cancelClearHistory_ = nullptr;
     QPushButton *confirmClearHistory_ = nullptr;
@@ -814,23 +828,32 @@ private:
     QLabel *netdiagVerdict_ = nullptr;
     QHash<QString, DiagStatusIcon *> netdiagIcons_;
     QHash<QString, QLabel *> netdiagValues_;
-    QWidget *pairedSection_ = nullptr;
     QWidget *netdiagResults_ = nullptr;
-    QVBoxLayout *paired_ = nullptr;
     QPushButton *connect_ = nullptr;
     QPushButton *startHost_ = nullptr;
     QPushButton *stopHost_ = nullptr;
     QPushButton *openPairing_ = nullptr;
+    QPushButton *addDeviceBtn_ = nullptr;
     QPushButton *trustDevice_ = nullptr;
     QPushButton *sessionPermsBtn_ = nullptr;
     QPushButton *setFixed_ = nullptr;
     QPushButton *clearFixed_ = nullptr;
-    QPushButton *connectDevice_ = nullptr;
-    QPushButton *removeDevice_ = nullptr;
     QPushButton *totpSetup_ = nullptr;
     QPushButton *netdiag_ = nullptr;
-    QListWidget *recent_ = nullptr;
-    QTableWidget *devices_ = nullptr;
+    int homeTab_ = 0; // 0 = Recent, 1 = Favorites
+    QButtonGroup *homeTabGroup_ = nullptr;
+    QLineEdit *homeSearch_ = nullptr;
+    QButtonGroup *homeViewGroup_ = nullptr;
+    QPushButton *allDevicesLink_ = nullptr;
+    DeviceCollectionView *homeDevicesView_ = nullptr;
+    int devTab_ = 0; // 0 = All, 1 = Favorites, 2 = Paired, 3 = Lan
+    QButtonGroup *devTabGroup_ = nullptr;
+    QPushButton *groupFilterBtn_ = nullptr;
+    GroupFilterMenu *groupFilterMenu_ = nullptr;
+    GroupFilterState groupFilter_;
+    QLineEdit *devSearch_ = nullptr;
+    QButtonGroup *devViewGroup_ = nullptr;
+    DeviceCollectionView *devicesView_ = nullptr;
 };
 
 } // namespace ashdesk

@@ -1,4 +1,5 @@
 #include "desktop_options.h"
+#include "device_book.h"
 
 #include <QCoreApplication>
 #include <QDate>
@@ -120,6 +121,7 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     }
     options.autoCheckUpdate = settings.value("update/autoCheck", false).toBool();
     options.autoUpdateAfterSession = settings.value("update/autoAfterSession", true).toBool();
+    options.deviceView = std::clamp(settings.value("ui/deviceView", 0).toInt(), 0, 1);
     return options;
 }
 
@@ -182,6 +184,7 @@ void DesktopOptions::save(QSettings &settings) const {
     settings.endGroup();
     settings.setValue("update/autoCheck", autoCheckUpdate);
     settings.setValue("update/autoAfterSession", autoUpdateAfterSession);
+    settings.setValue("ui/deviceView", deviceView);
     settings.sync();
 }
 
@@ -830,8 +833,18 @@ static bool upgradeSettings(const QString &fileName) {
         settings.remove("connections/recent");
         saveRecent(settings, recent);
     }
+    if (version < 3) {
+        DeviceBook book;
+        book.load(settings);
+        const int defaultPort = std::clamp(settings.value("network/port", 44100).toInt(), 1, 65535);
+        book.migrateFromLegacy(settings, defaultPort);
+        if (!book.save(settings)) return false;
+        settings.remove("recent");
+        settings.remove("devices");
+    }
     settings.setValue("meta/version", kSettingsVersion);
-    return true;
+    settings.sync();
+    return settings.status() == QSettings::NoError;
 }
 
 QList<RecentConnection> loadRecent(QSettings &settings) {

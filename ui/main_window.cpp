@@ -30,13 +30,10 @@
 #include <QFontDatabase>
 #include <QFormLayout>
 #include <QGraphicsDropShadowEffect>
-#include <QHeaderView>
 #include <QHostInfo>
-#include <QInputDialog>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
-#include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMouseEvent>
@@ -60,7 +57,6 @@
 #include <QStyleHints>
 #include <QSysInfo>
 #include <QSystemTrayIcon>
-#include <QTableWidget>
 #include <QTimer>
 #include <QUrl>
 #include <QUrlQuery>
@@ -373,7 +369,6 @@ void wipe(QString &secret) {
 // 主导航的五页，侧栏上从上到下
 enum Page { kHomePage, kDevicesPage, kBasicSettingsPage, kAdvancedSettingsPage, kAccountPage };
 
-constexpr int kRecentStatusRole = Qt::UserRole + 1;
 constexpr int kProbeLimit = 16;               // adrd_client --probe 一次最多问这么多个地址
 constexpr int kLocalNumberSpacing = 6;        // “本设备”卡片里号码、密码、按钮之间的间距
 constexpr int kLocalPasswordGap = 8;          // 号码和密码之间再多留的一点
@@ -384,10 +379,7 @@ constexpr int kRailWidth = 80;
 constexpr int kSubnavWidth = 172;             // 设置页左边的子导航
 constexpr int kAccountCardWidth = 400;
 constexpr int kHomeNarrowWidth = 960;         // 窗口窄于它时主页的两张卡片上下排（设计稿的注释）
-constexpr int kSettingsNarrowWidth = 760;     // 窗口窄于它时设置页的子导航放到内容上面（设计稿没画窄窗口的设置页，过渡做法）
-// 实测 / 布局测算（ZH/EN 下 640 / 700 / 760 / 800 px）：已配对行右侧含日期、.pset 权限摘要（英文最长约 250 px）、信任期限、吊销，
-// 在 800 px 以下容易挤压或撑出横向滚动条；< 800 px 时隐藏行内 .pset 摘要按钮并显示紧凑「⋯」菜单（640×480 必走窄布局，horizontalScrollBar()->maximum() == 0）
-constexpr int kPairedNarrowWidth = 800;
+constexpr int kSettingsNarrowWidth = 760;     // 窗口窄于它时设置页子导航折叠、设备列表隐藏缩略图与权限列
 constexpr int kHistoryLimit = 5;              // 地址栏的历史列最近几台（设计稿注释 n-input）；“最近”列表照旧
 constexpr int kHistoryGap = 6;                // 历史浮层和地址栏之间（glass.css 的 .hist）
 constexpr int kHistoryEdge = 8;               // 历史浮层离窗口边上至少留这么多
@@ -512,22 +504,6 @@ SheetHead addSheetHead(QWidget *sheet) {
     return head;
 }
 
-// “最近”列表里在线的主机：图标右下角叠一个圆点（绿 = 在线，琥珀 = 正在被控），白边让它在深浅底上都分得清
-QIcon dotted(const QIcon &base, const QSize &size, const QColor &color, qreal ratio) {
-    constexpr qreal kDotShare = .42;          // 圆点直径占图标边长的比例
-    constexpr qreal kRimShare = 1.0 / 16.0;   // 白边的宽度占边长的比例
-    constexpr qreal kInset = .5;              // 离右下角留半个像素，白边不被裁掉
-    QPixmap image = base.pixmap(size, ratio);
-    QPainter painter(&image);
-    painter.setRenderHint(QPainter::Antialiasing);
-    const qreal side = size.width();
-    const qreal dot = side * kDotShare;
-    painter.setPen(QPen(Qt::white, side * kRimShare));
-    painter.setBrush(color);
-    painter.drawEllipse(QRectF(side - dot - kInset, size.height() - dot - kInset, dot, dot));
-    return QIcon(image);
-}
-
 // 托盘图标：应用图标，被控时右下角叠一个琥珀色圆点（设计稿的 ctl 色），白边让它在深浅任务栏上都分得清
 QIcon trayIcon(bool controlled) {
     QIcon icon;
@@ -565,7 +541,6 @@ QLabel#hostStatus, QLabel#pairedName, QLabel#netdiagVerdict { font-weight: 600; 
 QLabel[role=trustState] { font-size: 12px; color: @muted; }
 QLabel[role=trustState][level=warn] { color: @warnText; font-weight: 500; }
 QLabel[role=trustState][level=err] { color: @dangerText; font-weight: 500; }
-QFrame#pairedRow { border: 0; border-bottom: 1px solid @line; }
 QFrame[role=content] { background: @content; border: 1px solid @line; border-radius: 16px; }
 QPushButton { background: @button; border: 1px solid @strong; border-radius: 10px; padding: 0 14px; min-height: 32px; font-weight: 600; }
 QPushButton:hover { background: @buttonHover; }
@@ -723,15 +698,16 @@ QLineEdit[role=digit] { background: @content; border-radius: 10px; padding: 0; f
 QLineEdit[role=digit]:focus { padding: 0; }
 QLineEdit[role=digit][invalid=true] { border-color: @danger; }
 QComboBox QAbstractItemView { background: @field; border: 1px solid @strong; selection-background-color: @selected; selection-color: @text; }
-QListWidget#recent, QTableWidget#devices { background: transparent; border: 0; }
-QListWidget#recent::item { padding: 8px 6px; border-radius: 10px; }
-QListWidget#recent::item:hover { background: @hover; }
-QListWidget#recent::item:selected { background: @selected; color: @text; }
-QListWidget#recent::item:disabled { background: transparent; }
-QTableWidget#devices::item { padding: 0 8px; border-bottom: 1px solid @line; }
-QTableWidget#devices::item:selected { background: @selected; color: @text; }
-QHeaderView, QHeaderView::section, QTableCornerButton::section { background: transparent; color: @muted; border: 0; }
-QHeaderView::section { padding: 6px 8px; font-weight: 600; border-bottom: 1px solid @line; }
+QScrollArea#deviceCollectionScroll, QScrollArea#deviceCollectionScroll > QWidget, QScrollArea#deviceCollectionScroll > QWidget > QWidget,
+QScrollArea#manageGroupsScroll, QScrollArea#manageGroupsScroll > QWidget, QScrollArea#manageGroupsScroll > QWidget > QWidget { background: transparent; border: 0; }
+QFrame[role=dlRow], QFrame[role=dvRow] { border-radius: 10px; }
+QFrame[role=dlRow]:hover, QFrame[role=dvRow]:hover { background: @hover; }
+QPushButton[role=star], QPushButton[role=addLan] { background: transparent; border: 0; border-radius: 8px; padding: 0; min-height: 28px; }
+QPushButton[role=star]:hover, QPushButton[role=addLan]:hover { background: @hover; }
+QPushButton[role=groupSelect] { min-height: 32px; padding: 0 12px; border-radius: 10px; }
+QPushButton[role=menuitemradio] { background: transparent; border: 0; border-radius: 8px; padding: 6px 10px; text-align: left; font-weight: 500; }
+QPushButton[role=menuitemradio]:hover { background: @hover; }
+QLineEdit#homeSearch, QLineEdit#devSearch { min-height: 32px; max-height: 32px; border-radius: 10px; min-width: 120px; }
 QToolTip { background: @field; color: @text; border: 1px solid @strong; padding: 4px 6px; }
 QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
 QScrollBar:horizontal { background: transparent; height: 10px; margin: 2px; }
@@ -905,9 +881,55 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     connect(qApp->styleHints()->accessibility(), &QAccessibilityHints::contrastPreferenceChanged, this,
             [this] { applyTheme(); });
 #endif
+    deviceBook_.load(settings_);
+    revokeGuard_ = new PairedRevokeGuard(
+        &deviceBook_,
+        PairedRevokeGuard::Transport{
+            [this] { return host_.attached(); },
+            [this] { return serviceAgent_; },
+            [this] { return host_.busy(); },
+            [this](const QString &cmd) {
+                if (!host_.busy()) return false;
+                host_.send(cmd);
+                return true;
+            },
+            [this](const QStringList &args, std::function<void(int exitCode, const QString &error)> done) {
+                const auto errorOut = std::make_shared<QString>();
+                const QPointer<MainWindow> self(this);
+                runHostTool(args,
+                            [errorOut](const CoreMessage &reply) {
+                                if (reply.topic == QLatin1String("revoked")) {
+                                    *errorOut = reply.value(QStringLiteral("error"));
+                                }
+                            },
+                            [self, errorOut, done = std::move(done)](int code) {
+                                if (!self) return;
+                                done(code, *errorOut);
+                            });
+            },
+        },
+        this);
+    connect(revokeGuard_, &PairedRevokeGuard::pendingChanged, this, [this](const QString &recordKey, bool busy) {
+        if (busy) revokingKeys_.insert(recordKey);
+        else revokingKeys_.remove(recordKey);
+        refreshDeviceViews();
+    });
+    connect(&deviceBook_, &DeviceBook::groupRenamed, this, [this](const QString &oldName, const QString &newName) {
+        groupFilter_.onGroupRenamed(oldName, newName);
+        deviceBook_.save(settings_);
+    });
+    connect(&deviceBook_, &DeviceBook::groupDeleted, this, [this](const QString &deletedName) {
+        groupFilter_.onGroupDeleted(deletedName);
+        deviceBook_.save(settings_);
+    });
+    connect(&deviceBook_, &DeviceBook::groupsChanged, this, [this] {
+        updateGroupFilterButton();
+        refreshDeviceViews();
+    });
     bindSettings();
     buildTray();
-    refreshDevices();
+    setDeviceViewMode(options_.deviceView);
+    updateGroupFilterButton();
     outgoingHistory_ = loadHistoryTsv(outgoingHistoryPath(), HistoryDirection::Out, QDateTime::currentSecsSinceEpoch(), true);
     for (const ConnectionRecord &rec : std::as_const(outgoingHistory_)) {
         nextOutgoingSeq_ = std::max(nextOutgoingSeq_, rec.seq + 1);
@@ -966,7 +988,8 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     applyTheme();
     syncUpdateUi();
     checkPostUpdateStatus();
-    refreshRecent();
+    refreshDeviceViews();
+    probeRecent();
     updateProcesses();
     showPage(kHomePage);
     restoreGeometry(settings_.value("window/geometry").toByteArray());
@@ -1207,40 +1230,59 @@ QWidget *MainWindow::buildHome() {
     });
 
     layout->addSpacing(12);
-    layout->addWidget(label(tr("最近"), "sectionTitle"));
-    auto *recentBox = panel<QVBoxLayout>(layout, 18, {6, 6, 6, 6}, 1);
-    recent_ = new QListWidget;
-    recent_->setObjectName("recent");
-    recent_->setAccessibleName(tr("最近发起的连接"));
-    recent_->setMinimumHeight(120);
-    recent_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    recent_->setIconSize(QSize(20, 20));
-    seeThrough(recent_);
-    recentBox->addWidget(recent_);
-    connect(recent_, &QListWidget::itemActivated, this, [this](QListWidgetItem *item) {
-        // 正连着的时候连不了别的，什么都不动：问到密码、验证码再连的那一次还要用这次会话的「仅查看」
-        if (!item->data(Qt::UserRole).isValid() || (client_.busy() && !canReplaceEndedClient())) return;
-        address_->setText(item->data(Qt::UserRole).toString());
-        sessionViewOnly_ = connectViewOnly_->isChecked();
-        connectToAddress(address_->text());
+    auto *quickBar = new QWidget;
+    quickBar->setObjectName("homeQuickBar");
+    auto *quickFlow = new FlowLayout(quickBar, 0, 8, 6);
+    const SegmentedControl homeTabsSeg = makeSegmentedControl(
+        QStringLiteral("homeTabs"), tr("首页设备分类"),
+        {{0, tr("最近连接"), QStringLiteral("homeTabRecent"), {}},
+         {1, tr("收藏"), QStringLiteral("homeTabFav"), {}}},
+        homeTab_, true);
+    homeTabGroup_ = homeTabsSeg.group;
+    quickFlow->addWidget(homeTabsSeg.frame);
+
+    homeSearch_ = new QLineEdit;
+    homeSearch_->setObjectName("homeSearch");
+    homeSearch_->setPlaceholderText(tr("搜索设备名或设备码…"));
+    homeSearch_->setAccessibleName(tr("搜索首页设备"));
+    homeSearch_->setClearButtonEnabled(true);
+    homeSearch_->setMinimumWidth(140);
+    quickFlow->addWidget(homeSearch_);
+
+    const SegmentedControl homeViewSeg = makeSegmentedControl(
+        QStringLiteral("homeViewSeg"), tr("视图模式"),
+        {{0, tr("列表"), QStringLiteral("homeViewList"), tr("列表视图")},
+         {1, tr("卡片"), QStringLiteral("homeViewGrid"), tr("卡片视图")}},
+        options_.deviceView, true);
+    homeViewGroup_ = homeViewSeg.group;
+    quickFlow->addWidget(homeViewSeg.frame);
+
+    allDevicesLink_ = button(tr("查看全部 →"), "allDevicesLink", "link");
+    quickFlow->addWidget(allDevicesLink_);
+    layout->addWidget(quickBar);
+
+    auto *homeBox = panel<QVBoxLayout>(layout, 18, {8, 6, 8, 6}, 1);
+    homeDevicesView_ = new DeviceCollectionView(DeviceCollectionView::Mode::HomeQuickAccess);
+    homeBox->addWidget(homeDevicesView_, 1);
+
+    connect(homeTabGroup_, &QButtonGroup::idToggled, this, [this](int id, bool checked) {
+        if (!checked || homeTab_ == id) return;
+        homeTab_ = id;
+        refreshDeviceViews();
     });
-    auto *rename = new QAction(tr("重命名"), recent_);
-    rename->setObjectName("renameRecent");
-    rename->setShortcut(Qt::Key_F2);
-    rename->setShortcutContext(Qt::WidgetShortcut);
-    auto *regroup = new QAction(tr("分组"), recent_);
-    regroup->setObjectName("groupRecent");
-    recent_->addActions({rename, regroup});
-    recent_->setContextMenuPolicy(Qt::ActionsContextMenu);
-    connect(rename, &QAction::triggered, this, [this] { editRecent(false); });
-    connect(regroup, &QAction::triggered, this, [this] { editRecent(true); });
-    connect(recent_, &QListWidget::currentItemChanged, this, [rename, regroup](QListWidgetItem *item) {
-        const bool entry = item && item->data(Qt::UserRole).isValid();
-        rename->setEnabled(entry);
-        regroup->setEnabled(entry);
+    connect(homeSearch_, &QLineEdit::textChanged, this, [this] { refreshDeviceViews(); });
+    connect(homeViewGroup_, &QButtonGroup::idToggled, this, [this](int id, bool checked) {
+        if (checked) setDeviceViewMode(id);
     });
-    rename->setEnabled(false);
-    regroup->setEnabled(false);
+    connect(allDevicesLink_, &QPushButton::clicked, this, [this] { showPage(kDevicesPage); });
+    connect(homeDevicesView_, &DeviceCollectionView::connectRequested, this,
+            [this](const QString &key) { connectToRecordKey(key, true); });
+    connect(homeDevicesView_, &DeviceCollectionView::favoriteToggled, this, [this](const QString &key, bool favorite) {
+        deviceBook_.setFavorite(key, favorite);
+        deviceBook_.save(settings_);
+        refreshDeviceViews();
+    });
+    connect(homeDevicesView_, &DeviceCollectionView::moreRequested, this, &MainWindow::openRowMoreMenu);
     return page;
 }
 
@@ -1251,60 +1293,94 @@ QWidget *MainWindow::buildDevices() {
     header->setContentsMargins(0, 0, 10, 0);
     header->setSpacing(8);
     header->addWidget(label(tr("设备列表"), "pageTitle"), 1);
-    auto *add = iconButton(tr("添加设备"), "addDevice", "", "plus");
+    addDeviceBtn_ = iconButton(tr("添加设备"), "addDevice", "", "plus");
     openPairing_ = iconButton(tr("配对"), "openPairing", "primary", "link");
-    header->addWidget(add, 0, Qt::AlignTop);
+    header->addWidget(addDeviceBtn_, 0, Qt::AlignTop);
     header->addWidget(openPairing_, 0, Qt::AlignTop);
     layout->addLayout(header);
     connect(openPairing_, &QPushButton::clicked, this, &MainWindow::openPairingDialog);
-    auto *list = panel<QVBoxLayout>(layout, 18, {10, 8, 10, 12}, 1);
-    list->setSpacing(8);
-    devices_ = new QTableWidget(0, 2);
-    devices_->setObjectName("devices");
-    devices_->setAccessibleName(tr("收藏的设备，不代表已配对或在线"));
-    devices_->setHorizontalHeaderLabels({tr("设备"), tr("地址")});
-    devices_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-    devices_->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    devices_->verticalHeader()->hide();
-    devices_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    devices_->setSelectionMode(QAbstractItemView::SingleSelection);
-    devices_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    devices_->setShowGrid(false);
-    seeThrough(devices_);
-    list->addWidget(devices_, 1);
-    auto *actions = new QHBoxLayout;
-    connectDevice_ = iconButton(tr("连接"), "connectDevice", "", "link");
-    removeDevice_ = iconButton(tr("移除收藏"), "removeDevice", "", "trash");
-    actions->addWidget(connectDevice_);
-    actions->addWidget(removeDevice_);
-    actions->addStretch();
-    list->addLayout(actions);
-    // 能连本机的设备由主机核心的设备表管；没有主机核心的安装里这一栏不出现
-    pairedSection_ = new QWidget;
-    pairedSection_->setObjectName("pairedSection");
-    layout->addWidget(pairedSection_);
-    pairedSection_->setVisible(QFileInfo(coreProgram(true)).isExecutable());
-    auto *section = new QVBoxLayout(pairedSection_);
-    section->setContentsMargins(0, 12, 0, 0);
-    section->setSpacing(0);
-    section->addWidget(label(tr("已配对设备"), "sectionTitle"));
-    paired_ = panel<QVBoxLayout>(section, 18, {10, 4, 10, 8});
-    paired_->setSpacing(0);
-    paired_->parentWidget()->setObjectName("paired");
-    connect(add, &QPushButton::clicked, this, &MainWindow::addDevice);
-    connect(removeDevice_, &QPushButton::clicked, this, &MainWindow::removeDevice);
-    connect(connectDevice_, &QPushButton::clicked, this, [this] {
-        const int row = devices_->currentRow();
-        if (row < 0) return;
-        sessionViewOnly_ = options_.viewOnly;
-        connectToAddress(devices_->item(row, 1)->text());
+    connect(addDeviceBtn_, &QPushButton::clicked, this, &MainWindow::addDevice);
+
+    auto *toolbar = new QWidget;
+    toolbar->setObjectName("devicesToolbar");
+    auto *toolFlow = new FlowLayout(toolbar, 0, 8, 6);
+    const SegmentedControl devTabsSeg = makeSegmentedControl(
+        QStringLiteral("devTabs"), tr("设备分类"),
+        {{0, tr("全部"), QStringLiteral("devTabAll"), {}},
+         {1, tr("收藏"), QStringLiteral("devTabFav"), {}},
+         {2, tr("已配对"), QStringLiteral("devTabPaired"), {}},
+         {3, tr("局域网"), QStringLiteral("devTabLan"), {}}},
+        devTab_, true);
+    devTabGroup_ = devTabsSeg.group;
+    toolFlow->addWidget(devTabsSeg.frame);
+
+    groupFilterBtn_ = button(tr("全部分组"), "groupFilterBtn");
+    groupFilterBtn_->setProperty("role", "groupSelect");
+    toolFlow->addWidget(groupFilterBtn_);
+
+    groupFilterMenu_ = new GroupFilterMenu(this);
+    groupFilterMenu_->hide();
+
+    devSearch_ = new QLineEdit;
+    devSearch_->setObjectName("devSearch");
+    devSearch_->setPlaceholderText(tr("搜索设备名、设备码、分组或地址…"));
+    devSearch_->setAccessibleName(tr("搜索设备列表"));
+    devSearch_->setClearButtonEnabled(true);
+    devSearch_->setMinimumWidth(150);
+    toolFlow->addWidget(devSearch_);
+
+    const SegmentedControl devViewSeg = makeSegmentedControl(
+        QStringLiteral("devViewSeg"), tr("视图模式"),
+        {{0, tr("列表"), QStringLiteral("devViewList"), tr("列表视图")},
+         {1, tr("卡片"), QStringLiteral("devViewGrid"), tr("卡片视图")}},
+        options_.deviceView, true);
+    devViewGroup_ = devViewSeg.group;
+    toolFlow->addWidget(devViewSeg.frame);
+    layout->addWidget(toolbar);
+
+    auto *listPanel = panel<QVBoxLayout>(layout, 18, {8, 6, 8, 6}, 1);
+    devicesView_ = new DeviceCollectionView(DeviceCollectionView::Mode::FullDevices);
+    listPanel->addWidget(devicesView_, 1);
+
+    connect(devTabGroup_, &QButtonGroup::idToggled, this, [this](int id, bool checked) {
+        if (!checked || devTab_ == id) return;
+        devTab_ = id;
+        groupFilterBtn_->setEnabled(devTab_ != 3);
+        if (devTab_ == 2 && (QFileInfo(coreProgram(true)).isExecutable() || host_.attached())) {
+            refreshPaired();
+        }
+        refreshDeviceViews();
     });
-    connect(devices_, &QTableWidget::itemSelectionChanged, this, [this] {
-        const bool selected = devices_->currentRow() >= 0;
-        connectDevice_->setEnabled(selected && (!client_.busy() || canReplaceEndedClient()) &&
-                                   QFileInfo(coreProgram(false)).isExecutable());
-        removeDevice_->setEnabled(selected);
+    connect(groupFilterBtn_, &QPushButton::clicked, this, [this] {
+        groupFilterMenu_->rebuild(deviceBook_.groups(), groupFilter_);
+        groupFilterMenu_->move(groupFilterBtn_->mapToGlobal(QPoint(0, groupFilterBtn_->height() + 4)));
+        groupFilterMenu_->show();
+        groupFilterMenu_->raise();
     });
+    connect(groupFilterMenu_, &GroupFilterMenu::filterSelected, this, [this](const GroupFilterState &state) {
+        groupFilter_ = state;
+        updateGroupFilterButton();
+        refreshDeviceViews();
+    });
+    connect(groupFilterMenu_, &GroupFilterMenu::manageGroupsRequested, this, &MainWindow::openManageGroupsDialog);
+    connect(devSearch_, &QLineEdit::textChanged, this, [this] { refreshDeviceViews(); });
+    connect(devViewGroup_, &QButtonGroup::idToggled, this, [this](int id, bool checked) {
+        if (checked) setDeviceViewMode(id);
+    });
+    connect(devicesView_, &DeviceCollectionView::connectRequested, this,
+            [this](const QString &key) { connectToRecordKey(key, false); });
+    connect(devicesView_, &DeviceCollectionView::favoriteToggled, this, [this](const QString &key, bool favorite) {
+        deviceBook_.setFavorite(key, favorite);
+        deviceBook_.save(settings_);
+        refreshDeviceViews();
+    });
+    connect(devicesView_, &DeviceCollectionView::permissionsRequested, this, [this](const QString &key) {
+        const DeviceRecord *rec = deviceBook_.findByKey(key);
+        if (!rec || !rec->paired) return;
+        returnToPairingAfterPerm_ = false;
+        openDevicePermissionsDialog(rec->paired->id, rec->displayName(), formatPermSpec(rec->paired->permsMask));
+    });
+    connect(devicesView_, &DeviceCollectionView::moreRequested, this, &MainWindow::openRowMoreMenu);
     return page;
 }
 
@@ -3170,15 +3246,11 @@ void MainWindow::applyTheme() {
         mark->setColors(muted, accent, diagOk, dangerText);
         mark->syncAnimation();
     }
-    recentIcon_ = lineIcon("monitor", muted);
-    recentOnlineIcon_ = dotted(recentIcon_, recent_->iconSize(), QColor("#2EB872"), devicePixelRatioF());
-    recentBusyIcon_ = dotted(recentIcon_, recent_->iconSize(), QColor("#F5A524"), devicePixelRatioF());
-    for (int i = 0; i < recent_->count(); ++i) {
-        QListWidgetItem *item = recent_->item(i);
-        if (item->data(Qt::UserRole).isValid()) {
-            item->setIcon(recentIcon(RecentStatus(item->data(kRecentStatusRole).toInt())));
-        }
-    }
+    const QColor starGold(QStringLiteral("#F5A524"));
+    if (homeDevicesView_) homeDevicesView_->setColors(text, muted, starGold);
+    if (devicesView_) devicesView_->setColors(text, muted, starGold);
+    if (groupFilterMenu_) groupFilterMenu_->setColors(accentText, text);
+    if (manageGroupsDialog_) manageGroupsDialog_->setColors(text, muted);
     setProperty("darkTheme", dark);
 }
 
@@ -3193,9 +3265,12 @@ void MainWindow::showPage(int index) {
     if (index == kHomePage) {
         probeRecent();
     }
-    if (index == kDevicesPage && !pairedSection_->isHidden()) {
-        refreshPairedTrustStates();
-        refreshPaired();
+    if (index == kDevicesPage) {
+        if (QFileInfo(coreProgram(true)).isExecutable() || host_.attached()) {
+            refreshPairedTrustStates();
+            refreshPaired();
+        }
+        probeRecent();
     }
     if (index == kBasicSettingsPage) {
         if (auto *stack = findChild<QStackedWidget *>(QStringLiteral("basicStack"));
@@ -3273,28 +3348,9 @@ void MainWindow::applyResponsiveLayout() {
 void MainWindow::setNarrowMode(bool narrow) {
     narrowWindow_ = narrow;
     homeTop_->setDirection(narrow ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-    updateRecentHeight();
-    updatePairedNarrowLayout();
-}
-
-void MainWindow::updateRecentHeight() {
-    if (!recent_) return;
-    if (narrowWindow_) {
-        recent_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        int contentH = 12;
-        for (int i = 0; i < recent_->count(); ++i) {
-            const int rh = recent_->sizeHintForRow(i);
-            contentH += rh > 0 ? rh : 28;
-        }
-        const int targetH = qMax(200, contentH);
-        recent_->setMinimumHeight(targetH);
-        recent_->setMaximumHeight(targetH);
-    } else {
-        recent_->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-        recent_->setMinimumHeight(120);
-        recent_->setMaximumHeight(QWIDGETSIZE_MAX);
-    }
-    recent_->updateGeometry();
+    const bool deviceNarrow = width() < kDeviceNarrowBreakpointPx;
+    if (homeDevicesView_) homeDevicesView_->setNarrowMode(deviceNarrow);
+    if (devicesView_) devicesView_->setNarrowMode(deviceNarrow);
 }
 
 void MainWindow::clampModalSheets() {
@@ -3339,6 +3395,9 @@ void MainWindow::keyPressEvent(QKeyEvent *event) {
             closeImportIdentity();
         } else if (pairingSheet_ && !pairingSheet_->isHidden()) {
             closePairingSheet();
+        } else if (manageGroupsSheet_ && !manageGroupsSheet_->isHidden()) {
+            deviceBook_.save(settings_);
+            closeOverlay();
         } else if (updateConflictSheet_ && !updateConflictSheet_->isHidden()) {
             closeOverlay();
             if (updateController_.state() == UpdateController::State::WaitingForSessionEnd) {
@@ -3476,12 +3535,13 @@ void MainWindow::submitAddress() {
 }
 
 void MainWindow::openHistoryPopup() {
-    const QList<RecentConnection> entries = loadRecent(settings_).mid(0, kHistoryLimit);
+    const QList<DeviceRecord> entries = deviceBook_.query(BookTab::HomeRecent).mid(0, kHistoryLimit);
     if (entries.isEmpty() || !historyPopup_->isHidden()) return;
     qDeleteAll(historyPopup_->findChildren<QPushButton *>("historyItem", Qt::FindDirectChildrenOnly));
     const QColor muted = palette().color(QPalette::PlaceholderText);
     QList<QPair<QLabel *, QString>> names;
-    for (const RecentConnection &entry : entries) {
+    for (const DeviceRecord &entry : entries) {
+        if (entry.connectTarget.isEmpty()) continue;
         // 行都不接受焦点：点下去时地址栏不失焦，不会先校验一次再被填进来的地址消掉
         auto *row = new QPushButton;
         row->setObjectName("historyItem");
@@ -3496,24 +3556,26 @@ void MainWindow::openHistoryPopup() {
         name->setWordWrap(false);
         line->addWidget(name, 1);
         // 没起别名的那行只写一遍地址
-        const QString title = entry.alias.isEmpty() ? entry.address : entry.alias;
+        const QString targetText = entry.displayId();
+        const QString title = entry.displayName();
         QString spoken = title;
-        if (!entry.alias.isEmpty()) {
-            auto *detail = label(entry.address, "historyDetail");
+        if (title != targetText) {
+            auto *detail = label(targetText, "historyDetail");
             detail->setWordWrap(false);
             line->addWidget(detail);
-            spoken += QStringLiteral(" · ") + entry.address;
+            spoken += QStringLiteral(" · ") + targetText;
         }
         row->setAccessibleName(spoken);
         for (QWidget *part : row->findChildren<QWidget *>()) part->setAttribute(Qt::WA_TransparentForMouseEvents);
         historyPopup_->layout()->addWidget(row);
         names.append({name, title});
-        connect(row, &QPushButton::clicked, this, [this, address = entry.address] {
+        connect(row, &QPushButton::clicked, this, [this, address = targetText] {
             address_->setText(address);
             closeHistoryPopup();
             address_->setFocus();
         });
     }
+    if (names.isEmpty()) return;
     historyPopup_->show();
     historyPopup_->raise();
     // 地址栏下面放得下就放下面，放不下而上面放得下就放上面；都放不下放在空处大的一边，从最后一行起少列几行（至少一行）
@@ -3747,11 +3809,11 @@ void MainWindow::closeOverlay() {
 }
 
 QString MainWindow::pendingName() const {
-    for (const RecentConnection &entry : loadRecent(settings_)) {
-        if (entry.address == pendingAddress_ && !entry.alias.isEmpty()) return entry.alias;
-    }
-    for (int row = 0; row < devices_->rowCount(); ++row) {
-        if (devices_->item(row, 1)->text() == pendingAddress_) return devices_->item(row, 0)->text();
+    const QString key = canonicalTargetKey(pendingAddress_);
+    if (const DeviceRecord *rec = deviceBook_.findByKey(key)) {
+        if (!rec->customName.isEmpty()) return rec->customName;
+        if (!rec->remoteName.isEmpty()) return rec->remoteName;
+        if (rec->paired && !rec->paired->engineName.isEmpty()) return rec->paired->engineName;
     }
     return {};
 }
@@ -4404,10 +4466,12 @@ void MainWindow::buildSecuritySheets() {
         });
         connect(pairingDialog_, &PairingDialog::navigateToPairedRequested, this, [this] {
             closePairingSheet();
-            showPage(kDevicesPage);
-            if (auto *scroll = qobject_cast<QScrollArea *>(pages_->currentWidget())) {
-                scroll->ensureWidgetVisible(pairedSection_);
+            devTab_ = 2;
+            if (devTabGroup_) {
+                if (QAbstractButton *btn = devTabGroup_->button(2)) btn->setChecked(true);
             }
+            showPage(kDevicesPage);
+            refreshDeviceViews();
         });
         connect(pairingDialog_, &PairingDialog::lanScanRequested, this, &MainWindow::startLanScan);
         connect(pairingDialog_, &PairingDialog::submitEnterRequested, this, &MainWindow::startClientPair);
@@ -4620,6 +4684,19 @@ void MainWindow::buildSecuritySheets() {
         connect(retryVerifyFailedBtn_, &QPushButton::clicked, this, [this] {
             closeOverlay();
             updateController_.retryDownload();
+        });
+    }
+
+    // 14. 管理分组浮层（D1-01 / DS-23）
+    manageGroupsSheet_ = addSheet(modalOverlay_, "manageGroupsSheet", 420);
+    allSheets_.append(manageGroupsSheet_);
+    {
+        auto *layout = sheetLayout(manageGroupsSheet_);
+        manageGroupsDialog_ = new ManageGroupsDialog(&deviceBook_);
+        layout->addWidget(manageGroupsDialog_);
+        connect(manageGroupsDialog_, &ManageGroupsDialog::doneRequested, this, [this] {
+            deviceBook_.save(settings_);
+            closeOverlay();
         });
     }
 }
@@ -5003,10 +5080,10 @@ void MainWindow::forgetCredentials() {
 }
 
 void MainWindow::rememberPending() {
-    QList<RecentConnection> recent = loadRecent(settings_);
-    rememberRecent(recent, pendingAddress_);
-    saveRecent(settings_, recent);
-    refreshRecent();
+    deviceBook_.rememberConnect(pendingAddress_, options_.port);
+    deviceBook_.save(settings_);
+    refreshDeviceViews();
+    probeRecent();
 }
 
 QString MainWindow::probeAddress(const QString &address) const {
@@ -5325,14 +5402,19 @@ void MainWindow::hostMessage(const CoreMessage &message) {
     } else if (message.topic == "device") {
         pairedListing_.append(message);
     } else if (message.topic == "devices") {
-        paired_->parentWidget()->setEnabled(true);
+        if (devicesView_) devicesView_->setEnabled(true);
         showPaired(std::exchange(pairedListing_, {}));
-    } else if (message.topic == "revoked" || message.topic == "device-perm" || message.topic == "device-trust") {
+    } else if (message.topic == "revoked") {
+        if (revokeGuard_) {
+            revokeGuard_->onHostRevokedReply(message.value("id"), message.value("ok") == "1", message.value("error"));
+        }
+    } else if (message.topic == "device-perm" || message.topic == "device-trust") {
         pairedChanged(message);
     } else if (message.topic == "totp-reset") {
         if (message.value("ok") == "0") {
             this->message(tr("已换用新密钥，但旧设备的免二次验证标记没能写盘"));
-        } else if (pages_->currentIndex() == kDevicesPage && !pairedSection_->isHidden()) {
+        } else if (pages_->currentIndex() == kDevicesPage &&
+                   (QFileInfo(coreProgram(true)).isExecutable() || host_.attached())) {
             refreshPaired();
         }
     } else if (message.topic == "stats") {
@@ -5704,8 +5786,13 @@ void MainWindow::showPairing(const CoreMessage &pairing) {
         const QString name = pairing.value("name");
         const bool temp = pairing.value("temp") == "1";
         if (!temp) ++permanentPairedCount_;
+        const QString addr = pairing.value("addr");
+        if (!addr.isEmpty()) {
+            deviceBook_.bindPairedId(canonicalTargetKey(addr), pairing.value("id"));
+            deviceBook_.save(settings_);
+        }
         pairingSucceededThisOpen_ = true;
-        pairingDialog_->onPairDone(name, pairing.value("addr"), pairing.value("id"), pairing.value("perms"), temp);
+        pairingDialog_->onPairDone(name, addr, pairing.value("id"), pairing.value("perms"), temp);
         message(tr("已配对：%1").arg(name));
         if (pages_->currentIndex() == kDevicesPage) refreshPaired();
         return;
@@ -6235,7 +6322,8 @@ void MainWindow::clearHostSession() {
     // 界面正等着这个主机的答复（devices / revoke / device-perm、改两种密码的设置）：不会来了。设备那一栏别一直灰着，
     // 下一个主机启动时报的密码设置也不是这次改动的结果
     pairedListing_.clear();
-    paired_->parentWidget()->setEnabled(true);
+    if (devicesView_) devicesView_->setEnabled(true);
+    if (revokeGuard_) revokeGuard_->cancelAll();
     fixedAsked_ = false;
     tempAsked_ = false;
     whitelistQueryPending_ = false;
@@ -6412,12 +6500,16 @@ void MainWindow::runIdentityTransfer(bool out, const QString &file, const QStrin
 // 一批回来了再问下一批。这一轮还没问完又要问：列表和这一轮的一样就不用再问，变了就等这轮问完按新列表再问一轮
 void MainWindow::probeRecent() {
     QStringList addresses;
-    for (int i = 0; i < recent_->count(); ++i) {
-        const QVariant address = recent_->item(i)->data(Qt::UserRole);
-        if (address.isValid()) {
-            addresses << probeAddress(address.toString());
+    const auto collectFrom = [&](BookTab tab) {
+        for (const DeviceRecord &rec : deviceBook_.query(tab)) {
+            if (!rec.connectTarget.isEmpty()) {
+                addresses << probeAddress(rec.connectTarget);
+            }
         }
-    }
+    };
+    collectFrom(BookTab::HomeRecent);
+    collectFrom(BookTab::HomeFavorites);
+    collectFrom(BookTab::DevicesAll);
     addresses.removeDuplicates();
     if (probing_) {
         probeAgain_ = probeAgain_ || addresses != probeRound_;
@@ -6440,42 +6532,49 @@ void MainWindow::probeNextBatch() {
     const QStringList batch = probeQueue_.mid(0, kProbeLimit);
     probeQueue_.remove(0, batch.size());
     probing_ = true;
+    const QPointer<MainWindow> self(this);
     runCoreTool(
         coreProgram(false), {"--probe", batch.join(','), "--ui-control"},
-        [this](const CoreMessage &probe) {
-            if (probe.topic == "probe") {
-                showRecentStatus(probe);
+        [self](const CoreMessage &probe) {
+            if (self && probe.topic == "probe") {
+                self->showRecentStatus(probe);
             }
         },
-        [this](int) { QMetaObject::invokeMethod(this, [this] { probeNextBatch(); }, Qt::QueuedConnection); });
+        [self](int) {
+            if (self) QMetaObject::invokeMethod(self, [self] { if (self) self->probeNextBatch(); }, Qt::QueuedConnection);
+        });
 }
 
 // known=0：经信令服务问的、服务没回（旧版服务或连不上），不知道主机在不在，不能标成离线
 void MainWindow::showRecentStatus(const CoreMessage &probe) {
     const bool online = probe.value("online") == "1";
-    const RecentStatus status = probe.value("known") == "0" ? RecentStatus::Unknown
-                                : !online                   ? RecentStatus::Offline
-                                : probe.value("busy") == "1" ? RecentStatus::Busy
-                                                             : RecentStatus::Online;
-    const QString text = status == RecentStatus::Unknown   ? tr("信令服务没有回答")
-                         : status == RecentStatus::Offline ? tr("离线")
-                         : status == RecentStatus::Busy    ? tr("在线，正在被控")
-                                                           : tr("在线");
-    for (int i = 0; i < recent_->count(); ++i) {
-        QListWidgetItem *item = recent_->item(i);
-        if (!item->data(Qt::UserRole).isValid() || probeAddress(item->data(Qt::UserRole).toString()) != probe.value("addr")) {
+    const bool known = probe.value("known") != "0";
+    const bool busy = probe.value("busy") == "1";
+    const DeviceCollectionView::OnlineState state = !known  ? DeviceCollectionView::OnlineState::Unknown
+                                                   : !online ? DeviceCollectionView::OnlineState::Offline
+                                                   : busy    ? DeviceCollectionView::OnlineState::Busy
+                                                             : DeviceCollectionView::OnlineState::Online;
+    const QString text = !known  ? tr("信令服务没有回答")
+                         : !online ? tr("离线")
+                         : busy    ? tr("在线，正在被控")
+                                   : tr("在线");
+    const QString probeAddr = probe.value("addr");
+    const QString remoteName = probe.value("name");
+    bool matched = false;
+    const QList<DeviceRecord> records = deviceBook_.records();
+    for (const DeviceRecord &rec : records) {
+        if (rec.connectTarget.isEmpty() || probeAddress(rec.connectTarget) != probeAddr) {
             continue;
         }
-        item->setData(kRecentStatusRole, int(status));
-        item->setIcon(recentIcon(status));
-        // 图标上只有一个点：状态的文字放进提示和读屏描述里
-        item->setToolTip(QStringList{item->data(Qt::UserRole).toString(), probe.value("name"), text}.filter(QRegularExpression(".")).join(" · "));
-        item->setData(Qt::AccessibleDescriptionRole, text);
+        deviceOnlineStates_.insert(rec.key, DeviceOnlineSnapshot{state, text});
+        if (known) {
+            deviceBook_.updateOnlineState(rec.key, online, remoteName);
+        }
+        matched = true;
     }
-}
-
-const QIcon &MainWindow::recentIcon(RecentStatus status) const {
-    return status == RecentStatus::Online ? recentOnlineIcon_ : status == RecentStatus::Busy ? recentBusyIcon_ : recentIcon_;
+    if (matched) {
+        refreshDeviceViews();
+    }
 }
 
 void MainWindow::refreshPaired() {
@@ -6486,49 +6585,46 @@ void MainWindow::refreshPaired() {
         return;
     }
     const auto devices = std::make_shared<QList<CoreMessage>>();
+    const QPointer<MainWindow> self(this);
     runHostTool(
         {"--devices", "--ui-control"},
         [devices](const CoreMessage &device) {
             if (device.topic == "device") devices->append(device);
         },
-        [this, generation, devices](int code) {
-            if (generation != pairedGeneration_) return;
-            paired_->parentWidget()->setEnabled(true);
-            if (code == 0) showPaired(*devices);
-            else message(tr("读取已配对设备失败"));
+        [self, generation, devices](int code) {
+            if (!self || generation != self->pairedGeneration_) return;
+            if (self->devicesView_) self->devicesView_->setEnabled(true);
+            if (code == 0) self->showPaired(*devices);
+            else self->message(tr("读取已配对设备失败"));
         });
 }
 
 void MainWindow::showPaired(const QList<CoreMessage> &devices) {
-    while (QLayoutItem *item = paired_->takeAt(0)) {
-        delete item->widget();
-        delete item;
-    }
+    latestEnginePaired_ = devices;
+    QList<PairedState> states;
+    states.reserve(devices.size());
     int permanentCount = 0;
     for (const CoreMessage &device : devices) {
-        if (device.value("temp") != "1") ++permanentCount;
-        paired_->addWidget(pairedRow(device));
+        PairedState st;
+        st.id = device.value("id");
+        st.engineName = device.value("name");
+        st.permsMask = parsePermMask(device.value("perms"));
+        st.pairedAt = device.value("paired").toLongLong();
+        st.temp = device.value("temp") == "1";
+        st.expiresUnix = device.value("expires").toLongLong();
+        st.skipTotp = device.value("skip_totp") == "1";
+        if (!st.temp) ++permanentCount;
+        states.append(st);
     }
     permanentPairedCount_ = permanentCount;
-    if (devices.isEmpty()) paired_->addWidget(label(tr("尚无已配对设备"), "muted"));
-    updatePairedNarrowLayout();
+    deviceBook_.applyEnginePaired(states);
+    refreshDeviceViews();
 }
 
 void MainWindow::refreshPairedTrustStates() {
-    if (!paired_ || !pairedSection_ || !pairedSection_->isVisible()) return;
-    const qint64 nowUnix = QDateTime::currentSecsSinceEpoch();
-    for (int i = 0; i < paired_->count(); ++i) {
-        QWidget *widget = paired_->itemAt(i)->widget();
-        if (!widget || widget->objectName() != QLatin1String("pairedRow")) continue;
-        const QString id = widget->property("deviceId").toString();
-        const bool isTemp = widget->property("tempDevice").toBool();
-        const qint64 expiresUnix = widget->property("expiresUnix").toLongLong();
-        if (auto *trustLabel = widget->findChild<QLabel *>(QStringLiteral("trustState-") + id.left(8))) {
-            const TrustDisplay trust = formatTrustState(isTemp, expiresUnix, nowUnix);
-            trustLabel->setText(trust.text);
-            setStyleProperty(trustLabel, "level", trust.level);
-        }
-    }
+    if (pages_->currentIndex() != kDevicesPage) return;
+    if (!QFileInfo(coreProgram(true)).isExecutable() && !host_.attached()) return;
+    refreshDeviceViews();
 }
 
 void MainWindow::openTrustPeriodDialog(const QString &id, const QString &name, qint64 expiresUnix, bool skipTotp) {
@@ -6581,7 +6677,8 @@ void MainWindow::closePairingSheet() {
     }
     returnToPairingAfterPerm_ = false;
     closeOverlay();
-    if (std::exchange(pairingSucceededThisOpen_, false) && pages_->currentIndex() == kDevicesPage && !pairedSection_->isHidden()) {
+    if (std::exchange(pairingSucceededThisOpen_, false) && pages_->currentIndex() == kDevicesPage &&
+        (QFileInfo(coreProgram(true)).isExecutable() || host_.attached())) {
         refreshPaired();
     }
 }
@@ -6682,35 +6779,22 @@ void MainWindow::startClientPair(const Endpoint &endpoint, const QString &pairCo
 }
 
 void MainWindow::saveFavoriteDevice(const QString &name, const QString &rawAddress) {
-    Endpoint ep;
-    QString err;
-    if (!parseEndpoint(rawAddress, options_.port, ep, err)) return;
-    for (int i = 0; i < devices_->rowCount(); ++i) {
-        if (devices_->item(i, 1)->text() == ep.address()) return;
+    const NormalizedDeviceKey norm = normalizeDeviceKey(rawAddress, options_.port);
+    if (!norm.valid) return;
+    if (const DeviceRecord *existing = deviceBook_.findByKey(norm.key)) {
+        if (!existing->favorite) {
+            deviceBook_.setFavorite(existing->key, true);
+            deviceBook_.save(settings_);
+            refreshDeviceViews();
+        }
+        return;
     }
-    const int row = devices_->rowCount();
-    settings_.beginWriteArray("devices", row + 1);
-    settings_.setArrayIndex(row);
-    settings_.setValue("name", name.trimmed().isEmpty() ? ep.host : name.trimmed());
-    settings_.setValue("address", ep.address());
-    settings_.endArray();
-    settings_.sync();
-    refreshDevices();
-}
-
-void MainWindow::updatePairedNarrowLayout() {
-    if (!paired_) return;
-    const bool narrow = width() < kPairedNarrowWidth;
-    for (int i = 0; i < paired_->count(); ++i) {
-        QWidget *widget = paired_->itemAt(i)->widget();
-        if (!widget || widget->objectName() != QLatin1String("pairedRow")) continue;
-        const QString prefix = widget->property("deviceId").toString().left(8);
-        if (auto *permBtn = widget->findChild<QPushButton *>(QStringLiteral("permBtn-") + prefix)) {
-            permBtn->setVisible(!narrow);
-        }
-        if (auto *moreBtn = widget->findChild<QPushButton *>(QStringLiteral("more-") + prefix)) {
-            moreBtn->setVisible(narrow);
-        }
+    const QString key = deviceBook_.upsertManual(norm.connectTarget, options_.port, name.trimmed(), {});
+    if (!key.isEmpty()) {
+        deviceBook_.setFavorite(key, true);
+        deviceBook_.save(settings_);
+        refreshDeviceViews();
+        probeRecent();
     }
 }
 
@@ -6727,90 +6811,11 @@ void MainWindow::openDevicePermissionsDialog(const QString &id, const QString &n
     }
 }
 
-// 一台已配对设备：名称、配对日期、权限摘要/窄屏菜单、信任期限与吊销、状态行；改权限走弹窗（DevicePermissionsDialog）
-QWidget *MainWindow::pairedRow(const CoreMessage &device) {
-    const QString id = device.value("id");
-    const QString name = device.value("name");
-    const QString permsSpec = device.value("perms");
-    const bool isTemp = device.value("temp") == "1";
-    const qint64 expiresUnix = device.value("expires").toLongLong();
-    const bool skipTotp = device.value("skip_totp") == "1";
-    auto *row = new QFrame;
-    row->setObjectName("pairedRow");
-    row->setProperty("deviceId", id);
-    row->setProperty("tempDevice", isTemp);
-    row->setProperty("expiresUnix", expiresUnix);
-    row->setProperty("skipTotp", skipTotp);
-    auto *layout = new QVBoxLayout(row);
-    layout->setContentsMargins(6, 8, 6, 10);
-    layout->setSpacing(6);
-    auto *head = new QHBoxLayout;
-    head->setSpacing(10);
-    head->addWidget(label(name, "pairedName"), 1);
-    if (isTemp) head->addWidget(label(tr("临时"), "tag"));
-    const QDate paired = QDateTime::fromSecsSinceEpoch(device.value("paired").toLongLong()).date();
-    auto *date = label(QLocale().toString(paired, QLocale::ShortFormat), "muted");
-    date->setToolTip(tr("配对日期"));
-    date->setWordWrap(false);
-    head->addWidget(date);
-    const uint8_t mask = parsePermMask(permsSpec);
-    const QString permTip = formatPermissionTooltip(mask);
-    auto *permBtn = button(formatPermissionButtonSummary(mask), QStringLiteral("permBtn-") + id.left(8), "permSummary");
-    permBtn->setToolTip(permTip);
-    permBtn->setAccessibleName(tr("%1 的权限：%2").arg(name, permTip));
-    head->addWidget(permBtn);
-    connect(permBtn, &QPushButton::clicked, this, [this, id, name, permsSpec] {
-        returnToPairingAfterPerm_ = false;
-        openDevicePermissionsDialog(id, name, permsSpec);
-    });
-    auto *moreBtn = button(QStringLiteral("⋯"), QStringLiteral("more-") + id.left(8), "rowMore");
-    moreBtn->setAccessibleName(tr("更多操作"));
-    moreBtn->setToolTip(tr("更多操作"));
-    auto *moreMenu = new QMenu(moreBtn);
-    moreMenu->setObjectName(QStringLiteral("moreMenu-") + id.left(8));
-    QAction *permAction = moreMenu->addAction(tr("权限…"));
-    permAction->setObjectName(QStringLiteral("permAction-") + id.left(8));
-    connect(permAction, &QAction::triggered, this, [this, moreMenu, id, name, permsSpec] {
-        moreMenu->close();
-        returnToPairingAfterPerm_ = false;
-        openDevicePermissionsDialog(id, name, permsSpec);
-    });
-    connect(moreBtn, &QPushButton::clicked, this, [moreBtn, moreMenu] {
-        moreMenu->popup(moreBtn->mapToGlobal(QPoint(0, moreBtn->height())));
-    });
-    head->addWidget(moreBtn);
-    const bool narrow = width() < kPairedNarrowWidth;
-    permBtn->setVisible(!narrow);
-    moreBtn->setVisible(narrow);
-    if (!isTemp) {
-        auto *trustBtn = button(tr("信任期限…"), QStringLiteral("trustPeriod-") + id.left(8));
-        trustBtn->setAccessibleName(tr("修改 %1 的信任期限").arg(name));
-        head->addWidget(trustBtn);
-        connect(trustBtn, &QPushButton::clicked, this, [this, id, name, expiresUnix, skipTotp] {
-            openTrustPeriodDialog(id, name, expiresUnix, skipTotp);
-        });
-    }
-    auto *revoke = button(tr("吊销"), QStringLiteral("revoke-") + id.left(8));
-    revoke->setAccessibleName(tr("吊销 %1").arg(name));
-    head->addWidget(revoke);
-    layout->addLayout(head);
-    const TrustDisplay trust = formatTrustState(isTemp, expiresUnix, QDateTime::currentSecsSinceEpoch());
-    auto *trustLabel = label(trust.text, QStringLiteral("trustState-") + id.left(8));
-    trustLabel->setProperty("role", "trustState");
-    setStyleProperty(trustLabel, "level", trust.level);
-    layout->addWidget(trustLabel);
-    connect(revoke, &QPushButton::clicked, this, [this, id, name] {
-        if (confirm(this, tr("吊销设备"), tr("吊销 %1？它之后无法再连接本机。").arg(name)))
-            changePaired({"revoke", id}, tr("已吊销 %1").arg(name), tr("吊销失败"));
-    });
-    return row;
-}
-
-// 吊销 / 改权限：说一句结果，再按设备表的实际内容重画这一栏；重画完（refreshPaired）之前这一栏不可点。
-// 主机在跑就把命令发给它（答复到了走 pairedChanged），没在跑另起一个带 --revoke / --device-perm 的主机核心
+// 改权限 / 改信任期限：说一句结果，再按设备表的实际内容重画列表；重画完（refreshPaired）之前列表不可点。
+// 主机在跑就把命令发给它（答复到了走 pairedChanged），没在跑另起一个带 --device-perm / --device-trust 的主机核心
 void MainWindow::changePaired(const QStringList &command, const QString &succeeded, const QString &failed) {
     ++pairedGeneration_;
-    paired_->parentWidget()->setEnabled(false);
+    if (devicesView_) devicesView_->setEnabled(false);
     if (host_.busy()) {
         pairedSucceeded_ = succeeded;
         pairedFailed_ = failed;
@@ -6819,9 +6824,11 @@ void MainWindow::changePaired(const QStringList &command, const QString &succeed
     }
     QStringList arguments = command;
     arguments[0].prepend(QStringLiteral("--"));
-    runHostTool(arguments, {}, [this, succeeded, failed](int code) {
-        message(code == 0 ? succeeded : failed);
-        refreshPaired();
+    const QPointer<MainWindow> self(this);
+    runHostTool(arguments, {}, [self, succeeded, failed](int code) {
+        if (!self) return;
+        self->message(code == 0 ? succeeded : failed);
+        self->refreshPaired();
     });
 }
 
@@ -7469,30 +7476,12 @@ void MainWindow::updateProcesses() {
     stopHost_->setToolTip(serviceTip);
     hostControl_->setEnabled(!host_.busy());
     numberHost_->setEnabled(!host_.busy());
-    connectDevice_->setEnabled(clientAvailable && (!client_.busy() || canReplaceEndedClient()) &&
-                               devices_->currentRow() >= 0);
     showStatus();
     showFixed();
     showTemp();
     showService();
     if (closing_ && !client_.busy() && (!host_.busy() || host_.attached()))
         QTimer::singleShot(0, this, [this] { close(); });
-}
-
-void MainWindow::refreshDevices() {
-    devices_->setRowCount(0);
-    const int count = settings_.beginReadArray("devices");
-    for (int i = 0; i < count; ++i) {
-        settings_.setArrayIndex(i);
-        const int row = devices_->rowCount();
-        devices_->insertRow(row);
-        devices_->setItem(row, 0, new QTableWidgetItem(settings_.value("name").toString()));
-        devices_->setItem(row, 1, new QTableWidgetItem(settings_.value("address").toString()));
-        devices_->setRowHeight(row, 48);
-    }
-    settings_.endArray();
-    removeDevice_->setEnabled(false);
-    connectDevice_->setEnabled(false);
 }
 
 void MainWindow::addDevice() {
@@ -7515,11 +7504,16 @@ void MainWindow::addDevice() {
     actions->button(QDialogButtonBox::Save)->setText(tr("保存"));
     actions->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
     layout->addWidget(actions);
-    Endpoint endpoint;
+    NormalizedDeviceKey normalized;
     connect(actions, &QDialogButtonBox::accepted, &dialog, [&] {
-        QString reason;
-        if (!parseEndpoint(address->text(), options_.port, endpoint, reason)) {
-            error->setText(reason);
+        normalized = normalizeDeviceKey(address->text(), options_.port);
+        if (!normalized.valid) {
+            Endpoint dummy;
+            QString reason;
+            if (!parseEndpoint(address->text(), options_.port, dummy, reason) && reason.isEmpty()) {
+                reason = tr("请输入 9 位设备码或主机地址");
+            }
+            error->setText(reason.isEmpty() ? tr("请输入 9 位设备码或主机地址") : reason);
             address->setFocus();
             return;
         }
@@ -7527,98 +7521,317 @@ void MainWindow::addDevice() {
     });
     connect(actions, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     if (dialog.exec() != QDialog::Accepted) return;
-    int row = devices_->rowCount();
-    for (int i = 0; i < devices_->rowCount(); ++i)
-        if (devices_->item(i, 1)->text() == endpoint.address()) { row = i; break; }
-    const int count = qMax(devices_->rowCount(), row + 1);
-    settings_.beginWriteArray("devices", count);
-    settings_.setArrayIndex(row);
-    settings_.setValue("name", name->text().trimmed().isEmpty() ? endpoint.host : name->text().trimmed());
-    settings_.setValue("address", endpoint.address());
-    settings_.endArray();
-    settings_.sync();
-    refreshDevices();
-    message(settings_.status() == QSettings::NoError ? tr("设备已收藏") : tr("设备保存失败"));
-}
-
-void MainWindow::removeDevice() {
-    const int selected = devices_->currentRow();
-    if (selected < 0) return;
-    if (!confirm(this, tr("移除收藏"), tr("移除 %1？不会吊销该设备的远程权限。")
-            .arg(devices_->item(selected, 0)->text()))) return;
-    settings_.remove("devices");
-    settings_.beginWriteArray("devices", devices_->rowCount() - 1);
-    int target = 0;
-    for (int i = 0; i < devices_->rowCount(); ++i) {
-        if (i == selected) continue;
-        settings_.setArrayIndex(target++);
-        settings_.setValue("name", devices_->item(i, 0)->text());
-        settings_.setValue("address", devices_->item(i, 1)->text());
-    }
-    settings_.endArray();
-    settings_.sync();
-    refreshDevices();
-    message(settings_.status() == QSettings::NoError ? tr("已移除收藏") : tr("设备保存失败"));
-}
-
-void MainWindow::refreshRecent() {
-    // 重建列表，这一轮已经报回来的状态跟着旧条目一起没了：正在问的话，这轮问完按新列表再问一轮
-    probeAgain_ = probeAgain_ || probing_;
-    recent_->clear();
-    QList<RecentConnection> entries = loadRecent(settings_);
-    // 未分组的在前（不加组标题），其余按组名排；组内仍是最近优先
-    std::stable_sort(entries.begin(), entries.end(), [](const RecentConnection &a, const RecentConnection &b) {
-        return QString::localeAwareCompare(a.group, b.group) < 0;
-    });
-    QFont headerFont = recent_->font();
-    headerFont.setBold(true);
-    QString group;
-    for (const RecentConnection &entry : entries) {
-        if (entry.group != group) {
-            group = entry.group;
-            auto *header = new QListWidgetItem(group, recent_);
-            header->setFlags(Qt::NoItemFlags);
-            header->setFont(headerFont);
-        }
-        auto *item = new QListWidgetItem(recentIcon_, entry.alias.isEmpty() ? entry.address : entry.alias, recent_);
-        item->setData(Qt::UserRole, entry.address);
-        item->setToolTip(entry.address);
-    }
-    if (!recent_->count()) {
-        auto *item = new QListWidgetItem(tr("尚无连接记录"), recent_);
-        item->setFlags(Qt::NoItemFlags);
-    }
-    historyButton_->setEnabled(!entries.isEmpty());
-    updateRecentHeight();
+    const DeviceRecord *existing = deviceBook_.findByKey(normalized.key);
+    const QString group = existing ? existing->group : QString();
+    const QString key = deviceBook_.upsertManual(normalized.connectTarget, options_.port, name->text().trimmed(), group);
+    if (key.isEmpty()) return;
+    deviceBook_.save(settings_);
+    refreshDeviceViews();
     probeRecent();
+    message(settings_.status() == QSettings::NoError ? tr("设备已添加到列表") : tr("设备保存失败"));
 }
 
-void MainWindow::editRecent(bool regroup) {
-    const QListWidgetItem *item = recent_->currentItem();
-    if (!item || !item->data(Qt::UserRole).isValid()) return;
-    const QString address = item->data(Qt::UserRole).toString();
-    QList<RecentConnection> entries = loadRecent(settings_);
-    const auto entry = std::find_if(entries.begin(), entries.end(),
-                                    [&](const RecentConnection &candidate) { return candidate.address == address; });
-    if (entry == entries.end()) return;
-    bool accepted = false;
-    QString value;
-    if (regroup) {
-        QStringList groups;
-        for (const RecentConnection &candidate : entries)
-            if (!candidate.group.isEmpty() && !groups.contains(candidate.group)) groups << candidate.group;
-        value = QInputDialog::getItem(this, item->text(), tr("分组"), groups, int(groups.indexOf(entry->group)), true,
-                                      &accepted);
-    } else {
-        value = QInputDialog::getText(this, address, tr("别名"), QLineEdit::Normal, entry->alias, &accepted);
+QString MainWindow::canonicalTargetKey(const QString &raw) const {
+    const NormalizedDeviceKey norm = normalizeDeviceKey(raw, options_.port);
+    return norm.valid ? norm.key : raw.trimmed();
+}
+
+void MainWindow::connectToRecordKey(const QString &key, bool fromHome) {
+    if (client_.busy() && !canReplaceEndedClient()) return;
+    const DeviceRecord *rec = deviceBook_.findByKey(key);
+    if (!rec || rec->connectTarget.isEmpty()) return;
+    address_->setText(rec->connectTarget);
+    sessionViewOnly_ = fromHome ? connectViewOnly_->isChecked() : options_.viewOnly;
+    connectToAddress(rec->connectTarget);
+}
+
+void MainWindow::setDeviceViewMode(int viewMode) {
+    const int normalized = viewMode == 1 ? 1 : 0;
+    const auto mode = normalized == 1 ? DeviceCollectionView::ViewMode::Cards : DeviceCollectionView::ViewMode::List;
+    if (options_.deviceView != normalized) {
+        options_.deviceView = normalized;
+        settings_.setValue(QStringLiteral("ui/deviceView"), normalized);
     }
-    if (!accepted) return;
-    (regroup ? entry->group : entry->alias) = value.trimmed();
-    saveRecent(settings_, entries);
-    refreshRecent();
-    for (int i = 0; i < recent_->count(); ++i)
-        if (recent_->item(i)->data(Qt::UserRole).toString() == address) recent_->setCurrentRow(i);
-    if (settings_.status() != QSettings::NoError) message(tr("保存失败，请检查配置目录权限"));
+    if (homeDevicesView_) homeDevicesView_->setViewMode(mode);
+    if (devicesView_) devicesView_->setViewMode(mode);
+    if (homeViewGroup_) {
+        const QSignalBlocker block(homeViewGroup_);
+        if (QAbstractButton *btn = homeViewGroup_->button(normalized)) btn->setChecked(true);
+    }
+    if (devViewGroup_) {
+        const QSignalBlocker block(devViewGroup_);
+        if (QAbstractButton *btn = devViewGroup_->button(normalized)) btn->setChecked(true);
+    }
+}
+
+void MainWindow::updateGroupFilterButton() {
+    if (!groupFilterBtn_) return;
+    groupFilterBtn_->setText(groupFilter_.buttonText());
+    groupFilterBtn_->setProperty("filtered", !groupFilter_.isAll());
+    groupFilterBtn_->style()->unpolish(groupFilterBtn_);
+    groupFilterBtn_->style()->polish(groupFilterBtn_);
+}
+
+QList<DeviceCollectionView::DeviceItem> MainWindow::buildCollectionItems(const QList<DeviceRecord> &records,
+                                                                        bool showTrustLine) const {
+    QList<DeviceCollectionView::DeviceItem> items;
+    items.reserve(records.size());
+    const qint64 nowUnix = QDateTime::currentSecsSinceEpoch();
+    for (const DeviceRecord &rec : records) {
+        DeviceCollectionView::DeviceItem item;
+        item.record = rec;
+        if (const auto it = deviceOnlineStates_.constFind(rec.key); it != deviceOnlineStates_.constEnd()) {
+            item.onlineState = it->state;
+            item.statusText = it->statusText;
+        }
+        item.actionBusy = revokingKeys_.contains(rec.key);
+        if (showTrustLine && rec.paired) {
+            const TrustDisplay trust = formatTrustState(rec.paired->temp, rec.paired->expiresUnix, nowUnix);
+            item.trustText = trust.text;
+            item.trustLevel = trust.level;
+            item.showTrustLine = true;
+        }
+        items.append(std::move(item));
+    }
+    return items;
+}
+
+QString MainWindow::currentHomeEmptyMessage() const {
+    const QString search = homeSearch_ ? homeSearch_->text().trimmed() : QString();
+    const BookTab tab = homeTab_ == 1 ? BookTab::HomeFavorites : BookTab::HomeRecent;
+    if (!search.isEmpty() && !deviceBook_.query(tab).isEmpty()) {
+        return tr("没有匹配的设备");
+    }
+    return homeTab_ == 1 ? tr("还没有收藏的设备，在设备列表点击星标即可收藏")
+                         : tr("还没有最近连接的设备，在上方输入设备码即可连接");
+}
+
+QString MainWindow::currentDevicesEmptyMessage() const {
+    if (devTab_ == 3) {
+        return tr("局域网内暂未发现运行中的 AshDesk 设备");
+    }
+    const BookTab tab = devTab_ == 1   ? BookTab::DevicesFavorites
+                        : devTab_ == 2 ? BookTab::DevicesPaired
+                                       : BookTab::DevicesAll;
+    const QString search = devSearch_ ? devSearch_->text().trimmed() : QString();
+    if (!search.isEmpty() && !deviceBook_.query(tab).isEmpty()) {
+        return tr("没有匹配的设备");
+    }
+    if (!groupFilter_.isAll() && search.isEmpty()) {
+        return tr("这个分组里没有设备");
+    }
+    if (devTab_ == 1) {
+        return tr("还没有收藏的设备，点击星标或从「添加设备」添加");
+    }
+    if (devTab_ == 2) {
+        return tr("尚无已配对设备，点右上角「配对」添加信任设备");
+    }
+    return tr("尚无设备，点「添加设备」或「配对」开始");
+}
+
+void MainWindow::refreshDeviceViews() {
+    if (historyButton_) {
+        historyButton_->setEnabled(!deviceBook_.query(BookTab::HomeRecent).isEmpty());
+    }
+    if (homeDevicesView_) {
+        const BookTab tab = homeTab_ == 1 ? BookTab::HomeFavorites : BookTab::HomeRecent;
+        const QString search = homeSearch_ ? homeSearch_->text() : QString();
+        const QList<DeviceRecord> records = deviceBook_.query(tab, {}, search);
+        homeDevicesView_->setItems(buildCollectionItems(records, false), currentHomeEmptyMessage());
+    }
+    if (devicesView_) {
+        if (devTab_ == 3) {
+            devicesView_->setItems({}, currentDevicesEmptyMessage());
+        } else {
+            const BookTab tab = devTab_ == 1   ? BookTab::DevicesFavorites
+                                : devTab_ == 2 ? BookTab::DevicesPaired
+                                               : BookTab::DevicesAll;
+            const QString search = devSearch_ ? devSearch_->text() : QString();
+            const QList<DeviceRecord> records = deviceBook_.query(tab, groupFilter_, search);
+            devicesView_->setItems(buildCollectionItems(records, devTab_ == 2), currentDevicesEmptyMessage());
+        }
+    }
+}
+
+void MainWindow::openManageGroupsDialog() {
+    if (closing_ || !manageGroupsSheet_ || !manageGroupsDialog_) return;
+    manageGroupsDialog_->refresh();
+    showSheet(manageGroupsSheet_);
+    if (QWidget *focusTarget = manageGroupsDialog_->defaultFocusWidget()) {
+        focusTarget->setFocus(Qt::OtherFocusReason);
+    }
+}
+
+void MainWindow::openRowMoreMenu(const QString &key, const QPoint &globalPos, QWidget *anchorButton) {
+    const DeviceRecord *rec = deviceBook_.findByKey(key);
+    if (!rec) return;
+    auto *menu = new QMenu(anchorButton ? anchorButton : this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    menu->setObjectName(rec->paired ? QStringLiteral("moreMenu-") + rec->paired->id.left(8)
+                                    : QStringLiteral("rowMoreMenu"));
+    const bool inDevicesNarrow = devicesView_ && anchorButton && devicesView_->isAncestorOf(anchorButton) &&
+                                  devicesView_->isNarrowMode();
+    if (rec->paired && inDevicesNarrow) {
+        QAction *permAct = menu->addAction(tr("权限…"));
+        permAct->setObjectName(QStringLiteral("permAction-") + rec->paired->id.left(8));
+        const QString id = rec->paired->id;
+        const QString name = rec->displayName();
+        const QString permsSpec = formatPermSpec(rec->paired->permsMask);
+        connect(permAct, &QAction::triggered, this, [this, id, name, permsSpec] {
+            returnToPairingAfterPerm_ = false;
+            openDevicePermissionsDialog(id, name, permsSpec);
+        });
+    }
+    if (rec->paired && !rec->paired->temp) {
+        QAction *trustAct = menu->addAction(tr("信任期限…"));
+        trustAct->setObjectName(QStringLiteral("trustAction-") + rec->paired->id.left(8));
+        const QString id = rec->paired->id;
+        const QString name = rec->displayName();
+        const qint64 expiresUnix = rec->paired->expiresUnix;
+        const bool skipTotp = rec->paired->skipTotp;
+        connect(trustAct, &QAction::triggered, this, [this, id, name, expiresUnix, skipTotp] {
+            openTrustPeriodDialog(id, name, expiresUnix, skipTotp);
+        });
+    }
+    QAction *renameGroupAct = menu->addAction(tr("重命名 / 分组…"));
+    renameGroupAct->setObjectName(QStringLiteral("renameGroupAction"));
+    connect(renameGroupAct, &QAction::triggered, this, [this, key] { promptRenameAndGroup(key); });
+
+    QAction *favAct = menu->addAction(rec->favorite ? tr("取消收藏") : tr("收藏"));
+    favAct->setObjectName(QStringLiteral("favoriteAction"));
+    const bool nextFav = !rec->favorite;
+    connect(favAct, &QAction::triggered, this, [this, key, nextFav] {
+        deviceBook_.setFavorite(key, nextFav);
+        deviceBook_.save(settings_);
+        refreshDeviceViews();
+    });
+
+    const bool canRemove =
+        !rec->isInboundOnly() && (rec->addedManually || rec->favorite || rec->lastConnectedAt > 0 ||
+                                  !rec->customName.isEmpty() || !rec->group.isEmpty());
+    if (rec->paired || canRemove) {
+        menu->addSeparator();
+    }
+    if (rec->paired) {
+        QAction *unpairAct = menu->addAction(tr("解除配对…"));
+        unpairAct->setObjectName(QStringLiteral("revokeAction-") + rec->paired->id.left(8));
+        connect(unpairAct, &QAction::triggered, this, [this, key] { promptUnpairDevice(key); });
+    }
+    if (canRemove) {
+        QAction *removeAct = menu->addAction(tr("从列表移除"));
+        removeAct->setObjectName(QStringLiteral("removeDeviceAction"));
+        connect(removeAct, &QAction::triggered, this, [this, key] { promptRemoveDevice(key); });
+    }
+    menu->popup(globalPos);
+}
+
+void MainWindow::promptRenameAndGroup(const QString &key) {
+    const DeviceRecord *rec = deviceBook_.findByKey(key);
+    if (!rec) return;
+    QDialog dialog(this);
+    dialog.setObjectName("editDeviceDialog");
+    dialog.setWindowTitle(tr("重命名 / 分组"));
+    dialog.setMinimumWidth(360);
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *form = new QFormLayout;
+    auto *aliasEdit = new QLineEdit(rec->customName);
+    aliasEdit->setObjectName("deviceAliasEdit");
+    aliasEdit->setPlaceholderText(!rec->remoteName.isEmpty() ? rec->remoteName : rec->displayId());
+    auto *groupCombo = new QComboBox;
+    groupCombo->setObjectName("deviceGroupCombo");
+    groupCombo->setEditable(true);
+    if (groupCombo->lineEdit()) groupCombo->lineEdit()->setMaxLength(int(kMaxGroupNameLength));
+    groupCombo->addItem(tr("未分组"), QString());
+    for (const QString &g : deviceBook_.groups()) {
+        groupCombo->addItem(g, g);
+    }
+    if (rec->group.isEmpty()) {
+        groupCombo->setCurrentIndex(0);
+    } else {
+        const int idx = groupCombo->findData(rec->group);
+        if (idx >= 0) groupCombo->setCurrentIndex(idx);
+        else groupCombo->setCurrentText(rec->group);
+    }
+    form->addRow(tr("别名"), aliasEdit);
+    form->addRow(tr("分组"), groupCombo);
+    layout->addLayout(form);
+    auto *errorLabel = label({}, "editDeviceError");
+    layout->addWidget(errorLabel);
+    auto *actions = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
+    actions->button(QDialogButtonBox::Save)->setText(tr("保存"));
+    actions->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
+    layout->addWidget(actions);
+
+    QString targetGroup;
+    connect(actions, &QDialogButtonBox::accepted, &dialog, [&] {
+        const int idx = groupCombo->currentIndex();
+        const QString text = groupCombo->currentText().trimmed();
+        if ((idx == 0 && text == tr("未分组")) || text.isEmpty() ||
+            text.compare(QStringLiteral("未分组"), Qt::CaseInsensitive) == 0 ||
+            text.compare(QStringLiteral("Ungrouped"), Qt::CaseInsensitive) == 0) {
+            targetGroup.clear();
+            dialog.accept();
+            return;
+        }
+        if (!deviceBook_.groups().contains(text)) {
+            QString err;
+            if (!deviceBook_.addGroup(text, &err)) {
+                errorLabel->setText(err);
+                groupCombo->setFocus();
+                return;
+            }
+        }
+        targetGroup = text;
+        dialog.accept();
+    });
+    connect(actions, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted) return;
+
+    deviceBook_.renameAndGroup(key, aliasEdit->text().trimmed(), targetGroup);
+    deviceBook_.save(settings_);
+    refreshDeviceViews();
+    if (settings_.status() != QSettings::NoError) {
+        message(tr("保存失败，请检查配置目录权限"));
+    }
+}
+
+void MainWindow::promptUnpairDevice(const QString &key) {
+    const DeviceRecord *rec = deviceBook_.findByKey(key);
+    if (!rec || !rec->paired || !revokeGuard_) return;
+    const QString pairedId = rec->paired->id;
+    const QString displayName = rec->displayName();
+    const bool removeOnSuccess = rec->isInboundOnly();
+    if (!confirm(this, tr("解除配对"), tr("解除与 %1 的配对？它之后无法再连接本机。").arg(displayName),
+                 tr("解除配对"))) {
+        return;
+    }
+    const QPointer<MainWindow> self(this);
+    revokeGuard_->revokePairedAsync(
+        key, pairedId, removeOnSuccess, [self, displayName](bool ok, const QString &code, const QString &msg) {
+            if (!self) return;
+            if (ok) {
+                self->deviceBook_.save(self->settings_);
+                self->message(code == QLatin1String("none") ? tr("设备表里已经没有这台设备")
+                                                           : tr("已解除配对 %1").arg(displayName));
+                self->refreshPaired();
+            } else {
+                self->message(msg.isEmpty() ? tr("解除配对失败") : msg);
+                self->refreshDeviceViews();
+            }
+        });
+}
+
+void MainWindow::promptRemoveDevice(const QString &key) {
+    const DeviceRecord *rec = deviceBook_.findByKey(key);
+    if (!rec) return;
+    if (!confirm(this, tr("从列表移除"), tr("移除 %1？不会吊销该设备的远程权限。").arg(rec->displayName()),
+                 tr("移除"))) {
+        return;
+    }
+    deviceBook_.removeRecord(key);
+    deviceBook_.save(settings_);
+    refreshDeviceViews();
+    message(settings_.status() == QSettings::NoError ? tr("已移除收藏") : tr("设备保存失败"));
 }
 
 void MainWindow::exportDiagnostics() {

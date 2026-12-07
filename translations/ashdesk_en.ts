@@ -683,6 +683,200 @@
         <source>说明</source>
         <translation>Note</translation>
     </message>
+    <message>
+        <source>「未分组」不能用作分组名</source>
+        <translation>"Ungrouped" cannot be used as a group name</translation>
+    </message>
+    <message>
+        <source>主机正在启动，稍后再试</source>
+        <translation>Host is starting, please try again shortly</translation>
+    </message>
+    <message>
+        <source>保存失败，请检查配置目录权限</source>
+        <translation>Save failed. Check permissions on the settings directory</translation>
+    </message>
+    <message>
+        <source>全部分组</source>
+        <translation>All groups</translation>
+    </message>
+    <message>
+        <source>分组名称最多 %1 个字</source>
+        <translation>Group name can be at most %1 characters</translation>
+    </message>
+    <message>
+        <source>分组数量已达上限</source>
+        <translation>Maximum number of groups reached</translation>
+    </message>
+    <message>
+        <source>已撤销配对，但设备表没能保存，主机重启后这台设备会回来</source>
+        <translation>Pairing revoked, but the device store could not be saved; this device will return after the host restarts</translation>
+    </message>
+    <message>
+        <source>已经有叫「%1」的分组了</source>
+        <translation>A group named "%1" already exists</translation>
+    </message>
+    <message>
+        <source>已配对设备</source>
+        <translation>Paired device</translation>
+    </message>
+    <message>
+        <source>撤销配对失败</source>
+        <translation>Failed to revoke pairing</translation>
+    </message>
+    <message>
+        <source>撤销配对超时，请稍后再试</source>
+        <translation>Revoke request timed out; please try again</translation>
+    </message>
+    <message>
+        <source>无法启动主机工具</source>
+        <translation>Unable to start host tool</translation>
+    </message>
+    <message>
+        <source>未分组</source>
+        <translation>Ungrouped</translation>
+    </message>
+    <message>
+        <source>正在处理中，请稍候</source>
+        <translation>Operation in progress, please wait</translation>
+    </message>
+    <message>
+        <source>设备配对标识无效</source>
+        <translation>Invalid device pairing ID</translation>
+    </message>
+    <message>
+        <source>%1 的更多操作</source>
+        <translation>More actions for %1</translation>
+    </message>
+    <message>
+        <source>加入列表</source>
+        <translation>Add to list</translation>
+    </message>
+    <message>
+        <source>取消收藏 %1</source>
+        <translation>Unfavorite %1</translation>
+    </message>
+    <message>
+        <source>唤醒</source>
+        <translation>Wake</translation>
+    </message>
+    <message>
+        <source>唤醒中</source>
+        <translation>Waking…</translation>
+    </message>
+    <message>
+        <source>在线</source>
+        <translation>Online</translation>
+    </message>
+    <message>
+        <source>已关闭远程控制</source>
+        <translation>Remote control disabled</translation>
+    </message>
+    <message>
+        <source>已在列表里</source>
+        <translation>Already in list</translation>
+    </message>
+    <message>
+        <source>忙碌</source>
+        <translation>Busy</translation>
+    </message>
+    <message>
+        <source>收藏 %1</source>
+        <translation>Favorite %1</translation>
+    </message>
+    <message>
+        <source>未知</source>
+        <translation>Unknown</translation>
+    </message>
+    <message>
+        <source>未配对</source>
+        <translation>Not paired</translation>
+    </message>
+    <message>
+        <source>检测中</source>
+        <translation>Checking</translation>
+    </message>
+    <message>
+        <source>离线</source>
+        <translation>Offline</translation>
+    </message>
+    <message>
+        <source>连接</source>
+        <translation>Connect</translation>
+    </message>
+    <message>
+        <source>连接 %1</source>
+        <translation>Connect to %1</translation>
+    </message>
+    <message>
+        <source>连接中</source>
+        <translation>Connecting…</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n 台</source>
+        <translation>
+            <numerusform>%n device</numerusform>
+            <numerusform>%n devices</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>保存</source>
+        <translation>Save</translation>
+    </message>
+    <message>
+        <source>分组名称</source>
+        <translation>Group name</translation>
+    </message>
+    <message>
+        <source>删除</source>
+        <translation>Delete</translation>
+    </message>
+    <message>
+        <source>删除分组 %1</source>
+        <translation>Delete group %1</translation>
+    </message>
+    <message>
+        <source>删除分组「%1」？</source>
+        <translation>Delete group "%1"?</translation>
+    </message>
+    <message>
+        <source>完成</source>
+        <translation>Done</translation>
+    </message>
+    <message>
+        <source>改名 %1</source>
+        <translation>Rename %1</translation>
+    </message>
+    <message>
+        <source>新建分组</source>
+        <translation>New group</translation>
+    </message>
+    <message>
+        <source>管理分组</source>
+        <translation>Manage groups</translation>
+    </message>
+    <message>
+        <source>管理分组…</source>
+        <translation>Manage groups…</translation>
+    </message>
+    <message>
+        <source>还没有分组</source>
+        <translation>No groups yet</translation>
+    </message>
+    <message>
+        <source>这个分组里没有设备。</source>
+        <translation>There are no devices in this group.</translation>
+    </message>
+    <message>
+        <source>%1 的权限：%2</source>
+        <translation>Permissions for %1: %2</translation>
+    </message>
+    <message numerus="yes">
+        <source>里面的 %n 台设备会回到「未分组」。</source>
+        <translation>
+            <numerusform>The %n device inside will become Ungrouped.</numerusform>
+            <numerusform>The %n devices inside will become Ungrouped.</numerusform>
+        </translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::CodeInput</name>
@@ -2727,6 +2921,158 @@
     <message>
         <source>已更新到 %1</source>
         <translation>Updated to %1</translation>
+    </message>
+    <message>
+        <source>从列表移除</source>
+        <translation>Remove from list</translation>
+    </message>
+    <message>
+        <source>全部分组</source>
+        <translation>All groups</translation>
+    </message>
+    <message>
+        <source>列表</source>
+        <translation>List</translation>
+    </message>
+    <message>
+        <source>列表视图</source>
+        <translation>List view</translation>
+    </message>
+    <message>
+        <source>卡片</source>
+        <translation>Cards</translation>
+    </message>
+    <message>
+        <source>卡片视图</source>
+        <translation>Card view</translation>
+    </message>
+    <message>
+        <source>取消收藏</source>
+        <translation>Remove favorite</translation>
+    </message>
+    <message>
+        <source>尚无已配对设备，点右上角「配对」添加信任设备</source>
+        <translation>No paired devices yet. Click "Pair" above to trust a device</translation>
+    </message>
+    <message>
+        <source>尚无设备，点「添加设备」或「配对」开始</source>
+        <translation>No devices yet. Click "Add device" or "Pair" to get started</translation>
+    </message>
+    <message>
+        <source>局域网</source>
+        <translation>LAN</translation>
+    </message>
+    <message>
+        <source>局域网内暂未发现运行中的 AshDesk 设备</source>
+        <translation>No running AshDesk devices found on the local network yet</translation>
+    </message>
+    <message>
+        <source>已解除配对 %1</source>
+        <translation>Unpaired %1</translation>
+    </message>
+    <message>
+        <source>已配对</source>
+        <translation>Paired</translation>
+    </message>
+    <message>
+        <source>搜索设备列表</source>
+        <translation>Search devices</translation>
+    </message>
+    <message>
+        <source>搜索设备名、设备码、分组或地址…</source>
+        <translation>Search name, device ID, group, or address…</translation>
+    </message>
+    <message>
+        <source>搜索设备名或设备码…</source>
+        <translation>Search name or device ID…</translation>
+    </message>
+    <message>
+        <source>搜索首页设备</source>
+        <translation>Search home devices</translation>
+    </message>
+    <message>
+        <source>收藏</source>
+        <translation>Favorites</translation>
+    </message>
+    <message>
+        <source>最近连接</source>
+        <translation>Recent</translation>
+    </message>
+    <message>
+        <source>未分组</source>
+        <translation>Ungrouped</translation>
+    </message>
+    <message>
+        <source>查看全部 →</source>
+        <translation>View all →</translation>
+    </message>
+    <message>
+        <source>没有匹配的设备</source>
+        <translation>No matching devices</translation>
+    </message>
+    <message>
+        <source>这个分组里没有设备</source>
+        <translation>There are no devices in this group</translation>
+    </message>
+    <message>
+        <source>移除</source>
+        <translation>Remove</translation>
+    </message>
+    <message>
+        <source>视图模式</source>
+        <translation>View mode</translation>
+    </message>
+    <message>
+        <source>解除与 %1 的配对？它之后无法再连接本机。</source>
+        <translation>Unpair %1? It will no longer be able to connect to this computer.</translation>
+    </message>
+    <message>
+        <source>解除配对</source>
+        <translation>Unpair</translation>
+    </message>
+    <message>
+        <source>解除配对…</source>
+        <translation>Unpair…</translation>
+    </message>
+    <message>
+        <source>解除配对失败</source>
+        <translation>Failed to unpair</translation>
+    </message>
+    <message>
+        <source>设备分类</source>
+        <translation>Device filter</translation>
+    </message>
+    <message>
+        <source>设备已添加到列表</source>
+        <translation>Device added to list</translation>
+    </message>
+    <message>
+        <source>请输入 9 位设备码或主机地址</source>
+        <translation>Enter a 9-digit device code or host address</translation>
+    </message>
+    <message>
+        <source>还没有收藏的设备，在设备列表点击星标即可收藏</source>
+        <translation>No favorite devices yet. Click the star icon in Devices to bookmark one</translation>
+    </message>
+    <message>
+        <source>还没有收藏的设备，点击星标或从「添加设备」添加</source>
+        <translation>No favorite devices yet. Click a star icon or use "Add device"</translation>
+    </message>
+    <message>
+        <source>还没有最近连接的设备，在上方输入设备码即可连接</source>
+        <translation>No recent connections yet. Enter a device code or address above to connect</translation>
+    </message>
+    <message>
+        <source>重命名 / 分组</source>
+        <translation>Rename / Group</translation>
+    </message>
+    <message>
+        <source>重命名 / 分组…</source>
+        <translation>Rename / Group…</translation>
+    </message>
+    <message>
+        <source>首页设备分类</source>
+        <translation>Home device filter</translation>
     </message>
 </context>
 <context>

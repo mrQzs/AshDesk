@@ -886,7 +886,7 @@ void PairedRevokeGuard::revokePairedAsync(const QString &recordKey, const QStrin
                                        QCoreApplication::translate("ashdesk",
                                                                    "已撤销配对，但设备表没能保存，主机重启后这台设备会回来"));
                                } else if (normErr == QLatin1String("none") || (normErr.isEmpty() && exitCode == 0)) {
-                                   finishRequest(token, true, {}, {});
+                                   finishRequest(token, true, normErr == QLatin1String("none") ? QStringLiteral("none") : QString(), {});
                                } else {
                                    finishRequest(token, false, normErr.isEmpty() ? QStringLiteral("failed") : normErr,
                                                  QCoreApplication::translate("ashdesk", "撤销配对失败"));
@@ -912,7 +912,7 @@ void PairedRevokeGuard::onHostRevokedReply(const QString &pairedId, bool ok, con
         return;
     }
     if (ok || normErr == QLatin1String("none")) {
-        finishRequest(matchedToken, true, {}, {});
+        finishRequest(matchedToken, true, normErr == QLatin1String("none") ? QStringLiteral("none") : QString(), {});
         return;
     }
     finishRequest(matchedToken, false, normErr.isEmpty() ? QStringLiteral("failed") : normErr,
