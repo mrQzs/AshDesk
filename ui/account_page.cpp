@@ -578,6 +578,52 @@ void AccountPage::buildUi() {
     syncErrorLabel_->hide();
     syncLayout->addWidget(syncErrorLabel_);
 
+    syncWarningBanner_ = new QFrame;
+    syncWarningBanner_->setObjectName(QStringLiteral("accountSyncWarningBanner"));
+    syncWarningBanner_->setProperty("tone", "warn");
+    syncWarningBanner_->hide();
+    {
+        auto *warnRow = new QHBoxLayout(syncWarningBanner_);
+        warnRow->setContentsMargins(12, 8, 12, 8);
+        warnRow->setSpacing(8);
+        syncWarningLabel_ = new QLabel;
+        syncWarningLabel_->setObjectName(QStringLiteral("accountSyncWarningLabel"));
+        syncWarningLabel_->setProperty("tone", "warn");
+        syncWarningLabel_->setWordWrap(true);
+        warnRow->addWidget(syncWarningLabel_, 1);
+    }
+    syncLayout->addWidget(syncWarningBanner_);
+
+    removedSecretsHintBanner_ = new QFrame;
+    removedSecretsHintBanner_->setObjectName(QStringLiteral("accountRemovedSecretsHintBanner"));
+    removedSecretsHintBanner_->setProperty("tone", "warn");
+    removedSecretsHintBanner_->hide();
+    {
+        auto *hintRow = new QHBoxLayout(removedSecretsHintBanner_);
+        hintRow->setContentsMargins(12, 8, 12, 8);
+        hintRow->setSpacing(8);
+        removedSecretsHintLabel_ = new QLabel;
+        removedSecretsHintLabel_->setObjectName(QStringLiteral("accountRemovedSecretsHintText"));
+        removedSecretsHintLabel_->setProperty("tone", "warn");
+        removedSecretsHintLabel_->setWordWrap(true);
+        hintRow->addWidget(removedSecretsHintLabel_, 1);
+        removedSecretsHintBtn_ = new QPushButton(tr("更换同步口令…"));
+        removedSecretsHintBtn_->setObjectName(QStringLiteral("accountRemovedSecretsHintBtn"));
+        removedSecretsHintBtn_->setProperty("role", "link");
+        hintRow->addWidget(removedSecretsHintBtn_, 0, Qt::AlignVCenter);
+        removedSecretsDismissBtn_ = new QPushButton(QStringLiteral("×"));
+        removedSecretsDismissBtn_->setObjectName(QStringLiteral("accountRemovedSecretsDismissBtn"));
+        removedSecretsDismissBtn_->setFixedSize(24, 24);
+        removedSecretsDismissBtn_->setAccessibleName(tr("关闭提示"));
+        hintRow->addWidget(removedSecretsDismissBtn_, 0, Qt::AlignVCenter);
+        connect(removedSecretsHintBtn_, &QPushButton::clicked, this, [this] {
+            removedSecretsHintBanner_->hide();
+            emit changeSecretsPassphraseRequested();
+        });
+        connect(removedSecretsDismissBtn_, &QPushButton::clicked, this, &AccountPage::clearDeviceRemovedPassphraseHint);
+    }
+    syncLayout->addWidget(removedSecretsHintBanner_);
+
     syncConflictBanner_ = new QFrame;
     syncConflictBanner_->setObjectName(QStringLiteral("accountSyncConflictBanner"));
     syncConflictBanner_->setProperty("tone", "warn");
@@ -921,6 +967,9 @@ void AccountPage::clearSignedInSession() {
     forgotConfirmPassInput_->clear();
     forgotResetTicket_.clear();
     syncErrorLabel_->hide();
+    if (syncWarningBanner_) syncWarningBanner_->hide();
+    if (removedSecretsHintBanner_) removedSecretsHintBanner_->hide();
+    lastRemovedDeviceName_.clear();
     devicesErrorLabel_->hide();
     setPendingSyncConflicts(0);
     authSubStack_->setCurrentIndex(0);
@@ -931,6 +980,7 @@ void AccountPage::clearSignedInSession() {
 
 void AccountPage::setLastSyncText(const QString &text) {
     syncErrorLabel_->hide();
+    if (syncWarningBanner_) syncWarningBanner_->hide();
     syncStatusLabel_->setText(text.isEmpty() ? tr("上次同步") : tr("上次同步：%1").arg(text));
 }
 
@@ -946,6 +996,31 @@ void AccountPage::showSyncError(const QString &text) {
         syncErrorLabel_->setText(text);
         syncErrorLabel_->show();
     }
+}
+
+void AccountPage::showSyncWarning(const QString &text) {
+    if (!syncWarningBanner_ || !syncWarningLabel_) return;
+    if (text.isEmpty()) {
+        syncWarningBanner_->hide();
+        syncWarningLabel_->clear();
+    } else {
+        syncWarningLabel_->setText(text);
+        syncWarningBanner_->show();
+    }
+}
+
+void AccountPage::showDeviceRemovedPassphraseHint(const QString &deviceName) {
+    if (!removedSecretsHintBanner_ || !removedSecretsHintLabel_) return;
+    const QString shown = deviceName.trimmed().isEmpty() ? tr("该设备") : deviceName.trimmed();
+    removedSecretsHintLabel_->setText(
+        tr("已移除「%1」。如果那台设备丢了，建议更换同步口令并保存新恢复码").arg(shown));
+    removedSecretsHintBanner_->show();
+}
+
+void AccountPage::clearDeviceRemovedPassphraseHint() {
+    if (!removedSecretsHintBanner_ || !removedSecretsHintLabel_) return;
+    removedSecretsHintBanner_->hide();
+    removedSecretsHintLabel_->clear();
 }
 
 void AccountPage::setPendingSyncConflicts(int count) {
@@ -1617,6 +1692,7 @@ void AccountPage::handleRemoveDevice(const QString &deviceId, const QString &dis
             devicesErrorLabel_->show();
             return;
         }
+        lastRemovedDeviceName_ = displayName;
         if (syncCoordinator_) {
             syncCoordinator_->onRemoteDeviceRemoved(deviceId);
         }

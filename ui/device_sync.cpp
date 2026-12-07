@@ -88,6 +88,12 @@ void DeviceSyncEngine::setSessionContext(const AccountSessionData *session, bool
 }
 
 void DeviceSyncEngine::clearSessionContext() {
+    std::optional<bool> savedRestoreEnabled;
+    const auto waiters = std::exchange(rotationWaiters_, {});
+    if (restoreEnabledAfterRotation_.has_value()) {
+        savedRestoreEnabled = restoreEnabledAfterRotation_;
+        restoreEnabledAfterRotation_.reset();
+    }
     enabled_ = false;
     accountId_.clear();
     secureWipe(kCfg_);
@@ -104,6 +110,10 @@ void DeviceSyncEngine::clearSessionContext() {
     if (!conflicts_.isEmpty()) {
         conflicts_.clear();
         emit conflictsChanged();
+    }
+    (void)savedRestoreEnabled;
+    for (const auto &w : waiters) {
+        if (w) w(false);
     }
 }
 
@@ -130,6 +140,34 @@ void DeviceSyncEngine::syncNow() {
                            book_.localDeviceSyncSeq() == 0;
     const uint64_t startSeq = forceFull ? 0 : book_.localDeviceSyncSeq();
     startPull(startSeq, forceFull);
+}
+
+void DeviceSyncEngine::syncFullForRotation(const AccountSessionData &session, std::function<void(bool clean)> done) {
+    if (session.accountId.isEmpty() || session.cachedCfgKey.size() != kAccountKeyBytes) {
+        if (done) done(false);
+        return;
+    }
+    if (!enabled_) {
+        restoreEnabledAfterRotation_ = false;
+        accountId_ = session.accountId;
+        kCfg_ = session.cachedCfgKey;
+        cfgKeyEpoch_ = session.cfgKeyEpoch;
+        enabled_ = true;
+        book_.bindSyncedAccount(accountId_);
+    }
+    if (done) rotationWaiters_.append(std::move(done));
+    if (syncing_) {
+        pendingResync_ = true;
+        return;
+    }
+    debounceTimer_->stop();
+    backoffTimer_->stop();
+    syncing_ = true;
+    higherSchemaReadOnlyNotified_ = false;
+    realignAttempted_ = false;
+    bypassRollbackGateOnce_ = false;
+    emit syncStarted();
+    startPull(0, true);
 }
 
 void DeviceSyncEngine::startPull(uint64_t sinceSeq, bool fullPull) {
@@ -169,6 +207,10 @@ void DeviceSyncEngine::startPull(uint64_t sinceSeq, bool fullPull) {
                                     }
 
                                     if (res.cfgKeyEpoch > cfgKeyEpoch_ && res.cfgKeyEpoch > 0) {
+                                        if (!res.currentCfgKeyEnvelope.isEmpty()) {
+                                            emit epochMismatchWithEnvelopeDetected(res.cfgKeyEpoch,
+                                                                                   res.currentCfgKeyEnvelope);
+                                        }
                                         emit epochMismatchDetected(res.cfgKeyEpoch);
                                         finishSyncCycle(false);
                                         return;
@@ -654,6 +696,9 @@ void DeviceSyncEngine::pushNext() {
 
         if (res.status.httpStatus == 409) {
             if (res.status.errorCode == QLatin1String("epoch_mismatch")) {
+                if (!res.currentCfgKeyEnvelope.isEmpty()) {
+                    emit epochMismatchWithEnvelopeDetected(res.currentCfgEpoch, res.currentCfgKeyEnvelope);
+                }
                 emit epochMismatchDetected(res.currentCfgEpoch);
                 finishSyncCycle(false);
                 return;
@@ -723,6 +768,18 @@ void DeviceSyncEngine::finishSyncCycle(bool clean) {
     if (pendingResync_) {
         pendingResync_ = false;
         syncNow();
+        return;
+    }
+    const auto waiters = std::exchange(rotationWaiters_, {});
+    if (restoreEnabledAfterRotation_.has_value()) {
+        const bool keepEnabled = *restoreEnabledAfterRotation_;
+        restoreEnabledAfterRotation_.reset();
+        if (!keepEnabled) {
+            enabled_ = false;
+        }
+    }
+    for (const auto &w : waiters) {
+        if (w) w(clean);
     }
 }
 

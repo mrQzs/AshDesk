@@ -718,6 +718,8 @@ void AccountClient::pullSyncDevices(uint64_t sinceSeq, int limit,
                         res.status = st;
                         res.minRetainedSeq = clampUint64(obj.value(QStringLiteral("min_retained_seq")).toInteger());
                         res.cfgKeyEpoch = clampUint32(obj.value(QStringLiteral("cfg_key_epoch")).toInteger());
+                        res.currentCfgKeyEnvelope =
+                            QByteArray::fromBase64(obj.value(QStringLiteral("cfg_key_envelope")).toString().toLatin1());
                         res.serverSeq = clampUint64(obj.value(QStringLiteral("server_seq")).toInteger());
                         res.hasMore = obj.value(QStringLiteral("has_more")).toBool();
                         if (st.ok) {
@@ -751,6 +753,8 @@ void AccountClient::putSyncDevice(const SyncDevicePutRequest &req,
                         res.version = clampUint64(obj.value(QStringLiteral("version")).toInteger());
                         res.syncSeq = clampUint64(obj.value(QStringLiteral("sync_seq")).toInteger());
                         res.currentCfgEpoch = clampUint32(obj.value(QStringLiteral("current_cfg_epoch")).toInteger());
+                        res.currentCfgKeyEnvelope =
+                            QByteArray::fromBase64(obj.value(QStringLiteral("cfg_key_envelope")).toString().toLatin1());
                         if (obj.contains(QStringLiteral("server_record")) &&
                             obj.value(QStringLiteral("server_record")).isObject()) {
                             res.serverRecord =
@@ -913,6 +917,129 @@ void AccountClient::clearCloudSecrets(const QByteArray &authVerifier, std::funct
                     [done = std::move(done)](const AccountApiStatus &st, const QJsonObject &) {
                         if (done) done(st);
                     });
+}
+
+namespace {
+
+QString settingsCategorySlug(SettingsCategory cat) {
+    return cat == SettingsCategory::Advanced ? QStringLiteral("advanced") : QStringLiteral("basic");
+}
+
+SyncSettingResult parseSyncSettingRecord(const AccountApiStatus &st, const QJsonObject &obj) {
+    SyncSettingResult res;
+    res.status = st;
+    res.cfgKeyEpoch = clampUint32(obj.value(QStringLiteral("cfg_key_epoch")).toInteger());
+    res.version = clampUint64(obj.value(QStringLiteral("version")).toInteger());
+    const qint64 sv = obj.value(QStringLiteral("schema_version")).toInteger(1);
+    res.schemaVersion = static_cast<uint16_t>(std::clamp<qint64>(sv, 1, 65535));
+    res.updatedAtMs = obj.value(QStringLiteral("updated_at_ms")).toInteger();
+    res.updatedByDevice = obj.value(QStringLiteral("updated_by_device")).toString();
+    res.updatedByDeviceName = obj.value(QStringLiteral("updated_by_device_name")).toString();
+    res.currentCfgKeyEnvelope =
+        QByteArray::fromBase64(obj.value(QStringLiteral("cfg_key_envelope")).toString().toLatin1());
+    res.ciphertext = QByteArray::fromBase64(obj.value(QStringLiteral("ciphertext_b64")).toString().toLatin1());
+    return res;
+}
+
+} // namespace
+
+void AccountClient::getSyncSettings(SettingsCategory category, std::function<void(const SyncSettingResult &)> done) {
+    const QString path = QStringLiteral("/api/v1/sync/settings/") + settingsCategorySlug(category);
+    sendJsonRequest(QByteArrayLiteral("GET"), path, {}, true, false, kDefaultHttpTimeoutMs,
+                    [done = std::move(done)](const AccountApiStatus &st, const QJsonObject &obj) {
+                        if (st.httpStatus == 404) {
+                            SyncSettingResult res = parseSyncSettingRecord(st, obj);
+                            res.status.ok = true;
+                            res.status.kind = AccountErrorKind::None;
+                            res.notFound = true;
+                            if (done) done(res);
+                            return;
+                        }
+                        SyncSettingResult res = parseSyncSettingRecord(st, obj);
+                        if (done) done(res);
+                    });
+}
+
+void AccountClient::putSyncSettings(SettingsCategory category, const SyncSettingPutRequest &req,
+                                    std::function<void(const SyncSettingPutResult &)> done) {
+    QJsonObject body;
+    body.insert(QStringLiteral("base_version"), static_cast<qint64>(req.baseVersion));
+    body.insert(QStringLiteral("client_mutation_id"), req.clientMutationId);
+    body.insert(QStringLiteral("cfg_key_epoch"), static_cast<qint64>(req.cfgKeyEpoch));
+    body.insert(QStringLiteral("schema_version"), static_cast<int>(req.schemaVersion));
+    body.insert(QStringLiteral("ciphertext_b64"), QString::fromLatin1(req.ciphertext.toBase64()));
+
+    const QString path = QStringLiteral("/api/v1/sync/settings/") + settingsCategorySlug(category);
+    sendJsonRequest(
+        QByteArrayLiteral("PUT"), path, body, true, false, kDefaultHttpTimeoutMs,
+        [done = std::move(done)](const AccountApiStatus &st, const QJsonObject &obj) {
+            SyncSettingPutResult res;
+            res.status = st;
+            res.version = clampUint64(obj.value(QStringLiteral("version")).toInteger());
+            res.cfgKeyEpoch = clampUint32(obj.value(QStringLiteral("cfg_key_epoch")).toInteger());
+            res.currentCfgKeyEnvelope =
+                QByteArray::fromBase64(obj.value(QStringLiteral("cfg_key_envelope")).toString().toLatin1());
+            res.epochMismatch = (st.httpStatus == 409 && st.errorCode == QLatin1String("epoch_mismatch"));
+            if (obj.contains(QStringLiteral("server_record")) && obj.value(QStringLiteral("server_record")).isObject()) {
+                res.serverRecord = parseSyncSettingRecord(st, obj.value(QStringLiteral("server_record")).toObject());
+            } else if (st.httpStatus == 409 && obj.contains(QStringLiteral("ciphertext_b64"))) {
+                res.serverRecord = parseSyncSettingRecord(st, obj);
+            }
+            if (done) done(res);
+        });
+}
+
+void AccountClient::rotateCfgKey(const RotateCfgKeyRequest &req, std::function<void(const RotateCfgKeyResult &)> done) {
+    QJsonObject body;
+    body.insert(QStringLiteral("base_cfg_epoch"), static_cast<qint64>(req.baseCfgEpoch));
+    body.insert(QStringLiteral("base_dev_sync_seq"), static_cast<qint64>(req.baseDevSyncSeq));
+    body.insert(QStringLiteral("base_basic_version"), static_cast<qint64>(req.baseBasicVersion));
+    body.insert(QStringLiteral("base_advanced_version"), static_cast<qint64>(req.baseAdvancedVersion));
+    body.insert(QStringLiteral("cfg_key_envelope"), QString::fromLatin1(req.newCfgKeyEnvelope.toBase64()));
+    body.insert(QStringLiteral("basic_ciphertext_b64"), QString::fromLatin1(req.basicCiphertext.toBase64()));
+    body.insert(QStringLiteral("advanced_ciphertext_b64"), QString::fromLatin1(req.advancedCiphertext.toBase64()));
+    QJsonArray devArr;
+    for (const RotateCfgKeySlotItem &slot : req.devices) {
+        QJsonObject o;
+        o.insert(QStringLiteral("record_id"), slot.recordIdHex);
+        o.insert(QStringLiteral("deleted"), slot.deleted);
+        o.insert(QStringLiteral("ciphertext_b64"), QString::fromLatin1(slot.ciphertext.toBase64()));
+        devArr.append(o);
+    }
+    body.insert(QStringLiteral("devices"), devArr);
+
+    sendJsonRequest(QByteArrayLiteral("POST"), QStringLiteral("/api/v1/sync/rotate-cfg-key"), body, true, false,
+                    kDefaultHttpTimeoutMs,
+                    [done = std::move(done)](const AccountApiStatus &st, const QJsonObject &obj) {
+                        RotateCfgKeyResult res;
+                        res.status = st;
+                        res.cfgKeyEpoch = clampUint32(obj.value(QStringLiteral("cfg_key_epoch")).toInteger());
+                        res.staleCursor = (st.httpStatus == 409 || st.errorCode == QLatin1String("stale_cursor"));
+                        if (done) done(res);
+                    });
+}
+
+void AccountClient::probeAccountMetaWithProxy(const DesktopOptions &candidateOptions, int timeoutMs,
+                                              std::function<void(bool reachable)> done) {
+    if (baseUrl_.isEmpty()) {
+        if (done) done(false);
+        return;
+    }
+    auto *probeNam = new QNetworkAccessManager(this);
+    probeNam->setProxy(buildOutboundProxy(candidateOptions));
+    QNetworkRequest req(QUrl(baseUrl_ + QStringLiteral("/api/v1/account/meta")));
+    req.setTransferTimeout(std::max(100, timeoutMs));
+    QNetworkReply *reply = probeNam->get(req);
+    QPointer<AccountClient> self(this);
+    QObject::connect(reply, &QNetworkReply::finished, this,
+                     [self, probeNam, reply, done = std::move(done)]() {
+                         const int httpCode =
+                             reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                         const bool ok = (reply->error() == QNetworkReply::NoError && httpCode >= 200 && httpCode < 300);
+                         reply->deleteLater();
+                         probeNam->deleteLater();
+                         if (self && done) done(ok);
+                     });
 }
 
 void AccountClient::authedGetJson(const QString &path, JsonCallback done) {

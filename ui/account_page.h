@@ -57,6 +57,10 @@ public:
     void setLastSyncText(const QString &text);
     void setSyncBusy(bool busy);
     void showSyncError(const QString &text);
+    void showSyncWarning(const QString &text);
+    void showDeviceRemovedPassphraseHint(const QString &deviceName);
+    void clearDeviceRemovedPassphraseHint();
+    const QString &lastRemovedDeviceName() const { return lastRemovedDeviceName_; }
     void setPendingSyncConflicts(int count);
     void setSyncSecretsChecked(bool checked);
     QVBoxLayout *syncExtensionLayout() const { return syncExtensionLayout_; }
@@ -76,6 +80,7 @@ signals:
     void logoutRequested();
     void syncOptionChanged(const QString &category, bool enabled);
     void resolveSyncConflictsRequested();
+    void changeSecretsPassphraseRequested();
     void statusMessageRequested(const QString &text);
 
 private:
@@ -112,6 +117,7 @@ private:
     ISyncCoordinator *syncCoordinator_ = nullptr;
     DesktopOptions options_;
     QString currentDeviceCode_;
+    QString lastRemovedDeviceName_;
     std::optional<AccountSessionData> session_;
     AccountMetaResult cachedMeta_;
     bool metaFetched_ = false;
@@ -202,6 +208,12 @@ private:
     ToggleSwitch *syncAutoToggle_ = nullptr;
     QLabel *syncStatusLabel_ = nullptr;
     QLabel *syncErrorLabel_ = nullptr;
+    QFrame *syncWarningBanner_ = nullptr;
+    QLabel *syncWarningLabel_ = nullptr;
+    QFrame *removedSecretsHintBanner_ = nullptr;
+    QLabel *removedSecretsHintLabel_ = nullptr;
+    QPushButton *removedSecretsHintBtn_ = nullptr;
+    QPushButton *removedSecretsDismissBtn_ = nullptr;
     QFrame *syncConflictBanner_ = nullptr;
     QLabel *syncConflictLabel_ = nullptr;
     QPushButton *syncConflictResolveBtn_ = nullptr;

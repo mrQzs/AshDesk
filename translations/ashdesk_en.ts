@@ -1273,6 +1273,206 @@
         <source>账号服务器安全参数异常，已停止同步</source>
         <translation>Account server security parameters look invalid. Sync stopped.</translation>
     </message>
+    <message>
+        <source>开启</source>
+        <translation>On</translation>
+    </message>
+    <message>
+        <source>已自定义 %1 项</source>
+        <translation>%1 customized</translation>
+    </message>
+    <message>
+        <source>外观</source>
+        <translation>Appearance</translation>
+    </message>
+    <message>
+        <source>玻璃材质</source>
+        <translation>Glass material</translation>
+    </message>
+    <message>
+        <source>降低透明度</source>
+        <translation>Reduce transparency</translation>
+    </message>
+    <message>
+        <source>降低动效</source>
+        <translation>Reduce motion</translation>
+    </message>
+    <message>
+        <source>语言</source>
+        <translation>Language</translation>
+    </message>
+    <message>
+        <source>设备视图</source>
+        <translation>Device view</translation>
+    </message>
+    <message>
+        <source>帧率上限</source>
+        <translation>Max frame rate</translation>
+    </message>
+    <message>
+        <source>码率上限</source>
+        <translation>Max bitrate</translation>
+    </message>
+    <message>
+        <source>画质预设</source>
+        <translation>Quality preset</translation>
+    </message>
+    <message>
+        <source>文字清晰增强</source>
+        <translation>Sharper text</translation>
+    </message>
+    <message>
+        <source>全彩 4:4:4</source>
+        <translation>Full color 4:4:4</translation>
+    </message>
+    <message>
+        <source>省流模式</source>
+        <translation>Data saver</translation>
+    </message>
+    <message>
+        <source>同步播放声音</source>
+        <translation>Play remote audio</translation>
+    </message>
+    <message>
+        <source>同步麦克风</source>
+        <translation>Share microphone</translation>
+    </message>
+    <message>
+        <source>系统快捷键</source>
+        <translation>System shortcuts</translation>
+    </message>
+    <message>
+        <source>键盘映射</source>
+        <translation>Keyboard mapping</translation>
+    </message>
+    <message>
+        <source>输入法联动</source>
+        <translation>Input method sync</translation>
+    </message>
+    <message>
+        <source>自动检查更新</source>
+        <translation>Check for updates automatically</translation>
+    </message>
+    <message>
+        <source>会话结束后自动更新</source>
+        <translation>Update automatically after session ends</translation>
+    </message>
+    <message>
+        <source>快捷键</source>
+        <translation>Shortcuts</translation>
+    </message>
+    <message>
+        <source>联网代理类型</source>
+        <translation>Proxy type</translation>
+    </message>
+    <message>
+        <source>代理地址</source>
+        <translation>Proxy address</translation>
+    </message>
+    <message>
+        <source>代理用户名</source>
+        <translation>Proxy username</translation>
+    </message>
+    <message>
+        <source>使用 WebSocket</source>
+        <translation>Use WebSocket</translation>
+    </message>
+    <message>
+        <source>禁用 UDP</source>
+        <translation>Disable UDP</translation>
+    </message>
+    <message>
+        <source>局域网发现</source>
+        <translation>LAN discovery</translation>
+    </message>
+    <message>
+        <source>浅色</source>
+        <translation>Light</translation>
+    </message>
+    <message>
+        <source>深色</source>
+        <translation>Dark</translation>
+    </message>
+    <message>
+        <source>跟随系统</source>
+        <translation>Follow system</translation>
+    </message>
+    <message>
+        <source>液态</source>
+        <translation>Liquid</translation>
+    </message>
+    <message>
+        <source>液态玻璃</source>
+        <translation>Liquid glass</translation>
+    </message>
+    <message>
+        <source>色散</source>
+        <translation>Dispersion</translation>
+    </message>
+    <message>
+        <source>磨砂</source>
+        <translation>Frost</translation>
+    </message>
+    <message>
+        <source>实色</source>
+        <translation>Solid</translation>
+    </message>
+    <message>
+        <source>简体中文</source>
+        <translation>Simplified Chinese</translation>
+    </message>
+    <message>
+        <source>清晰</source>
+        <translation>Clear</translation>
+    </message>
+    <message>
+        <source>流畅</source>
+        <translation>Smooth</translation>
+    </message>
+    <message>
+        <source>均衡</source>
+        <translation>Balanced</translation>
+    </message>
+    <message>
+        <source>不使用</source>
+        <translation>Off</translation>
+    </message>
+    <message>
+        <source>另一台设备</source>
+        <translation>Another device</translation>
+    </message>
+    <message>
+        <source>这台电脑：%1 · %2：%3</source>
+        <translation>This computer: %1 · %2: %3</translation>
+    </message>
+    <message>
+        <source>按字符</source>
+        <translation>By character</translation>
+    </message>
+    <message>
+        <source>按键位</source>
+        <translation>By key position</translation>
+    </message>
+    <message>
+        <source>仅全屏时给对方</source>
+        <translation>Remote only in fullscreen</translation>
+    </message>
+    <message>
+        <source>对方</source>
+        <translation>Remote</translation>
+    </message>
+    <message>
+        <source>本机</source>
+        <translation>Local</translation>
+    </message>
+    <message>
+        <source>列表</source>
+        <translation>List</translation>
+    </message>
+    <message>
+        <source>卡片</source>
+        <translation>Cards</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::CodeInput</name>
@@ -4072,6 +4272,18 @@ Log file: %3</translation>
         <source>已清空云端的密码与密钥</source>
         <translation>Cleared cloud passwords and keys</translation>
     </message>
+    <message>
+        <source>两台设备的设置不一样</source>
+        <translation>Settings differ between two devices</translation>
+    </message>
+    <message>
+        <source>没有自动覆盖，等你选</source>
+        <translation>Nothing was overwritten. Choose which to keep.</translation>
+    </message>
+    <message>
+        <source>已移除设备，网络恢复后完成云端加密密钥更新</source>
+        <translation>Device removed. Cloud encryption key will finish updating once back online.</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::PairingDialog</name>
@@ -4703,6 +4915,22 @@ Log file: %3</translation>
         <source>有 %1 项同步冲突等你处理</source>
         <translation>%1 sync conflicts need your choice</translation>
     </message>
+    <message>
+        <source>更换同步口令…</source>
+        <translation>Change passphrase…</translation>
+    </message>
+    <message>
+        <source>关闭提示</source>
+        <translation>Dismiss notice</translation>
+    </message>
+    <message>
+        <source>该设备</source>
+        <translation>this device</translation>
+    </message>
+    <message>
+        <source>已移除「%1」。如果那台设备丢了，建议更换同步口令并保存新恢复码</source>
+        <translation>Removed "%1". If that device was lost, change your sync passphrase and save a new recovery code.</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::AccountChangePasswordDialog</name>
@@ -5276,6 +5504,33 @@ Recovery Code: %2
     <message>
         <source>保留本地的，上传到云端</source>
         <translation>Keep Local and Upload to Cloud</translation>
+    </message>
+</context>
+<context>
+    <name>ashdesk::SettingsSyncEngine</name>
+    <message>
+        <source>云端设置校验失败，未修改本机设置</source>
+        <translation>Couldn't verify synced settings. Kept local settings.</translation>
+    </message>
+    <message>
+        <source>云端设置由更新版本的 AshDesk 保存，升级后再同步</source>
+        <translation>Synced settings were saved by a newer version of AshDesk. Update to sync.</translation>
+    </message>
+    <message>
+        <source>另一台设备</source>
+        <translation>Another device</translation>
+    </message>
+    <message>
+        <source>同步来的联网代理（%1）需要密码，解锁「密码与密钥」后再启用</source>
+        <translation>The synced network proxy (%1) needs a password. Unlock "Passwords and keys" to turn it on.</translation>
+    </message>
+    <message>
+        <source>同步来的联网代理（%1）连不上账号服务器，已暂不启用</source>
+        <translation>The synced network proxy (%1) couldn't reach the account server, so it wasn't turned on.</translation>
+    </message>
+    <message>
+        <source>设置同步包超过大小限制</source>
+        <translation>Synced settings payload exceeds size limit</translation>
     </message>
 </context>
 </TS>

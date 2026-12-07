@@ -20,6 +20,7 @@
 #include "probe_controller.h"
 #include "secrets_passphrase_dialogs.h"
 #include "secrets_sync.h"
+#include "settings_sync.h"
 #include "sync_conflict_dialog.h"
 #include "sync_coordinator.h"
 #include "update_controller.h"
@@ -499,6 +500,10 @@ private:
     void onAccountSessionCleared();
     void onAccountSyncOptionChanged(const QString &category, bool enabled);
     void openDeviceSyncConflictDialog();
+    void openActiveSyncConflictDialog();
+    void applySyncedDesktopOptions(const DesktopOptions &next);
+    void applyCfgKeyUpgrade(const QByteArray &newKCfg, const QByteArray &newEnvelope, uint32_t newEpoch);
+    void startKeyRotationTransaction(const QString &removedDeviceName, int attempt = 0);
     void pickAndExportDiagnostics();
 
     QSettings &settings_;
@@ -537,6 +542,12 @@ private:
     SecretsPskConflictDialog *secretsPskConflictDialog_ = nullptr;
     bool pendingEnableSecretsAfterUnlock_ = false;
     bool deviceConflictsDeferred_ = false;
+    bool settingsConflictsDeferred_ = false;
+    bool deferredHostSettingsSync_ = false;
+    bool keyRotationInFlight_ = false;
+    QString pendingRemovedDeviceName_;
+    enum class ConflictDialogSource { None, Devices, Settings };
+    ConflictDialogSource activeConflictSource_ = ConflictDialogSource::None;
     std::function<QString(const QString &suggestedName)> diagnosticsFilePicker_;
 #ifdef ASHDESK_BUILD_TESTS
     inline static std::function<std::unique_ptr<ISessionKeystore>()> testKeystoreFactory_{};
@@ -625,6 +636,7 @@ private:
     DeviceBook deviceBook_;
     DeviceSyncEngine deviceSync_;
     SecretsSyncEngine secretsSync_;
+    SettingsSyncEngine settingsSync_;
     std::unique_ptr<ISyncCoordinator> syncCoordinator_;
     PairedRevokeGuard *revokeGuard_ = nullptr;
     QSet<QString> revokingKeys_;

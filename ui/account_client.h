@@ -2,6 +2,7 @@
 
 #include "desktop_options.h"
 #include "e2ee_crypto.h"
+#include "settings_sync_codec.h"
 
 #include <QByteArray>
 #include <QJsonObject>
@@ -116,6 +117,7 @@ struct SyncDeviceItem {
 struct SyncDevicesPullResult {
     AccountApiStatus status;
     uint32_t cfgKeyEpoch = 0;
+    QByteArray currentCfgKeyEnvelope;
     uint64_t serverSeq = 0;
     uint64_t minRetainedSeq = 0;
     bool hasMore = false;
@@ -136,6 +138,7 @@ struct SyncDevicePutResult {
     uint64_t version = 0;
     uint64_t syncSeq = 0;
     uint32_t currentCfgEpoch = 0;
+    QByteArray currentCfgKeyEnvelope;
     std::optional<SyncDeviceItem> serverRecord;
 };
 
@@ -205,6 +208,59 @@ struct SyncSecretPutResult {
     std::optional<SyncSecretItem> serverRecord;
 };
 
+struct SyncSettingResult {
+    AccountApiStatus status;
+    bool notFound = false;
+    uint64_t version = 0;
+    uint32_t cfgKeyEpoch = 0;
+    uint16_t schemaVersion = 1;
+    qint64 updatedAtMs = 0;
+    QString updatedByDevice;
+    QString updatedByDeviceName;
+    QByteArray currentCfgKeyEnvelope;
+    QByteArray ciphertext;
+};
+
+struct SyncSettingPutRequest {
+    uint64_t baseVersion = 0;
+    QString clientMutationId;
+    uint32_t cfgKeyEpoch = 0;
+    uint16_t schemaVersion = 1;
+    QByteArray ciphertext;
+};
+
+struct SyncSettingPutResult {
+    AccountApiStatus status;
+    uint64_t version = 0;
+    uint32_t cfgKeyEpoch = 0;
+    bool epochMismatch = false;
+    QByteArray currentCfgKeyEnvelope;
+    std::optional<SyncSettingResult> serverRecord;
+};
+
+struct RotateCfgKeySlotItem {
+    QString recordIdHex;
+    bool deleted = false;
+    QByteArray ciphertext;
+};
+
+struct RotateCfgKeyRequest {
+    uint32_t baseCfgEpoch = 0;
+    uint64_t baseDevSyncSeq = 0;
+    uint64_t baseBasicVersion = 0;
+    uint64_t baseAdvancedVersion = 0;
+    QByteArray newCfgKeyEnvelope;
+    QByteArray basicCiphertext;
+    QByteArray advancedCiphertext;
+    QList<RotateCfgKeySlotItem> devices;
+};
+
+struct RotateCfgKeyResult {
+    AccountApiStatus status;
+    uint32_t cfgKeyEpoch = 0;
+    bool staleCursor = false;
+};
+
 class AccountClient final : public QObject {
     Q_OBJECT
 public:
@@ -257,6 +313,14 @@ public:
     void pullSyncSecrets(uint64_t sinceSeq, int limit, std::function<void(const SecretsPullResult &)> done);
     void putSyncSecret(const SyncSecretPutRequest &req, std::function<void(const SyncSecretPutResult &)> done);
     void clearCloudSecrets(const QByteArray &authVerifier, std::function<void(const AccountApiStatus &)> done);
+
+    // X-03 settings sync & key rotation transport
+    void getSyncSettings(SettingsCategory category, std::function<void(const SyncSettingResult &)> done);
+    void putSyncSettings(SettingsCategory category, const SyncSettingPutRequest &req,
+                         std::function<void(const SyncSettingPutResult &)> done);
+    void rotateCfgKey(const RotateCfgKeyRequest &req, std::function<void(const RotateCfgKeyResult &)> done);
+    void probeAccountMetaWithProxy(const DesktopOptions &candidateOptions, int timeoutMs,
+                                   std::function<void(bool reachable)> done);
 
     // Generic authenticated JSON transport shared with D1-02 / D1-03 / X-03 sync engines.
     using JsonCallback = std::function<void(const AccountApiStatus &, const QJsonObject &)>;

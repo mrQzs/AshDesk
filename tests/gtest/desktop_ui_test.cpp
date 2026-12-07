@@ -25,6 +25,7 @@
 #include "secrets_passphrase_dialogs.h"
 #include "secrets_sync.h"
 #include "security_dialogs.h"
+#include "settings_sync.h"
 #include "settings_sync_codec.h"
 #include "single_instance.h"
 #include "update_controller.h"
@@ -185,6 +186,7 @@ struct MainWindowTestAccess {
     }
     static CredentialVault *credentialVault(const MainWindow &w) { return w.credentialVault_.get(); }
     static SecretsSyncEngine &secretsSync(MainWindow &w) { return w.secretsSync_; }
+    static SettingsSyncEngine &settingsSync(MainWindow &w) { return w.settingsSync_; }
     static SecretsSetupDialog *secretsSetupDialog(const MainWindow &w) { return w.secretsSetupDialog_; }
     static SecretsUnlockDialog *secretsUnlockDialog(const MainWindow &w) { return w.secretsUnlockDialog_; }
     static SecretsRecoveryResetDialog *secretsRecoveryDialog(const MainWindow &w) { return w.secretsRecoveryDialog_; }
@@ -18746,6 +18748,600 @@ TEST(DesktopSettingsSyncCodec, EnforcesWhitelistExcludesHostPermsPreservesCrossO
     const auto emptyBaseCmp = ashdesk::SettingsSyncCodec::mergeThreeWay(ashdesk::SettingsCategory::Basic, loc,
                                                                         remConflict, {}, QStringLiteral("MacMini"));
     EXPECT_GE(emptyBaseCmp.conflicts.size(), 2);
+}
+
+struct MockX03SyncServer {
+    struct SettingSlot {
+        uint64_t version = 0;
+        uint32_t cfgKeyEpoch = 1;
+        uint16_t schemaVersion = 1;
+        qint64 updatedAtMs = 1000;
+        QString updatedByDevice = QStringLiteral("dev-remote");
+        QString updatedByDeviceName = QStringLiteral("RemotePC");
+        QByteArray ciphertext;
+        QString lastMutationId;
+    };
+
+    struct DevSlot {
+        QByteArray recordIdRaw;
+        QString recordIdHex;
+        uint32_t keyEpoch = 1;
+        uint64_t version = 1;
+        uint64_t syncSeq = 1;
+        bool deleted = false;
+        QByteArray ciphertext;
+    };
+
+    QTcpServer server;
+    QString accountId = QStringLiteral("11111111-2222-3333-4444-555555555555");
+    QString email = QStringLiteral("x03@example.com");
+    uint32_t cfgKeyEpoch = 1;
+    QByteArray cfgKeyEnvelope;
+    SettingSlot basicSlot;
+    SettingSlot advSlot;
+    uint64_t devSyncSeq = 0;
+    uint64_t minRetainedSeq = 0;
+    QList<DevSlot> devSlots;
+    QList<AccountDeviceInfo> accountDevices;
+    bool forceStaleCursorOnce = false;
+    int rotateCalls = 0;
+    QStringList callLog;
+    bool rejectRevokedToken = false;
+    QString revokedToken = QStringLiteral("tok_devB");
+
+    MockX03SyncServer() {
+        EXPECT_TRUE(server.listen(QHostAddress::LocalHost, 0));
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [this] {
+            while (QTcpSocket *sock = server.nextPendingConnection()) {
+                auto buf = std::make_shared<QByteArray>();
+                QObject::connect(sock, &QTcpSocket::readyRead, sock, [this, sock, buf] {
+                    buf->append(sock->readAll());
+                    const qsizetype hdrEnd = buf->indexOf("\r\n\r\n");
+                    if (hdrEnd < 0) return;
+                    const QByteArray hdr = buf->left(hdrEnd);
+                    qsizetype contentLen = 0;
+                    QByteArray authHdr;
+                    for (const QByteArray &line : hdr.split('\n')) {
+                        if (line.toLower().startsWith("content-length:")) {
+                            contentLen = line.mid(15).trimmed().toInt();
+                        } else if (line.toLower().startsWith("authorization:")) {
+                            authHdr = line.mid(14).trimmed();
+                        }
+                    }
+                    if (buf->size() < hdrEnd + 4 + contentLen) return;
+                    const QList<QByteArray> parts = hdr.split('\n').first().trimmed().split(' ');
+                    const QByteArray method = parts.value(0);
+                    const QByteArray fullPath = parts.value(1);
+                    const QByteArray bodyBytes = buf->mid(hdrEnd + 4, contentLen);
+                    const QJsonObject reqObj = QJsonDocument::fromJson(bodyBytes).object();
+                    callLog.append(QString::fromUtf8(method) + u' ' + QString::fromUtf8(fullPath));
+
+                    int code = 200;
+                    QByteArray json;
+                    if (rejectRevokedToken && authHdr == ("Bearer " + revokedToken.toUtf8())) {
+                        code = 401;
+                        json = R"({"error":"device_revoked"})";
+                    } else if (method == "GET" && fullPath == "/api/v1/account/meta") {
+                        json = R"({"service":"ashdesk","api_version":1})";
+                    } else if (method == "POST" && fullPath == "/api/v1/account/token/refresh") {
+                        json = R"({"access_token":"acc_x03","refresh_token":"ref_x03"})";
+                    } else if (method == "GET" && fullPath == "/api/v1/account/devices") {
+                        QJsonArray arr;
+                        for (const auto &d : std::as_const(accountDevices)) {
+                            arr.append(QJsonObject{{"device_id", d.deviceId},
+                                                   {"device_name", d.deviceName},
+                                                   {"device_code", d.deviceCode},
+                                                   {"platform", d.platform},
+                                                   {"last_seen_ms", d.lastSeenMs},
+                                                   {"is_current", d.isCurrent}});
+                        }
+                        json = QJsonDocument(QJsonObject{{"devices", arr}}).toJson(QJsonDocument::Compact);
+                    } else if (method == "DELETE" && fullPath.startsWith("/api/v1/account/devices/")) {
+                        const QString devId = QString::fromUtf8(fullPath.mid(24));
+                        for (qsizetype i = accountDevices.size() - 1; i >= 0; --i) {
+                            if (accountDevices[i].deviceId == devId) accountDevices.removeAt(i);
+                        }
+                        rejectRevokedToken = true;
+                        json = R"({"ok":true})";
+                    } else if (method == "GET" && fullPath.startsWith("/api/v1/sync/devices")) {
+                        const QUrl u(QString::fromUtf8(fullPath));
+                        const QUrlQuery q(u);
+                        const uint64_t sinceSeq = q.queryItemValue(QStringLiteral("since_seq")).toULongLong();
+                        if (sinceSeq > 0 && sinceSeq < minRetainedSeq) {
+                            code = 410;
+                            json = QJsonDocument(QJsonObject{{"error", "cursor_expired"},
+                                                             {"min_retained_seq", static_cast<qint64>(minRetainedSeq)}})
+                                       .toJson(QJsonDocument::Compact);
+                        } else {
+                            QJsonArray arr;
+                            for (const DevSlot &s : std::as_const(devSlots)) {
+                                if (s.syncSeq > sinceSeq) {
+                                    arr.append(QJsonObject{{"record_id", s.recordIdHex},
+                                                           {"key_epoch", static_cast<qint64>(s.keyEpoch)},
+                                                           {"version", static_cast<qint64>(s.version)},
+                                                           {"sync_seq", static_cast<qint64>(s.syncSeq)},
+                                                           {"deleted", s.deleted},
+                                                           {"updated_at_ms", 1000},
+                                                           {"ciphertext_b64", QString::fromLatin1(s.ciphertext.toBase64())}});
+                                }
+                            }
+                            QJsonObject resp{{"cfg_key_epoch", static_cast<qint64>(cfgKeyEpoch)},
+                                             {"cfg_key_envelope", QString::fromLatin1(cfgKeyEnvelope.toBase64())},
+                                             {"server_seq", static_cast<qint64>(devSyncSeq)},
+                                             {"min_retained_seq", static_cast<qint64>(minRetainedSeq)},
+                                             {"has_more", false},
+                                             {"items", arr}};
+                            json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
+                        }
+                    } else if (method == "PUT" && fullPath.startsWith("/api/v1/sync/devices/")) {
+                        const QString hex = QString::fromUtf8(fullPath.mid(21));
+                        const uint32_t ep = static_cast<uint32_t>(reqObj.value("key_epoch").toInteger());
+                        const uint64_t bv = static_cast<uint64_t>(reqObj.value("base_version").toInteger());
+                        if (ep != cfgKeyEpoch) {
+                            code = 409;
+                            json = QJsonDocument(QJsonObject{{"error", "epoch_mismatch"},
+                                                             {"current_cfg_epoch", static_cast<qint64>(cfgKeyEpoch)},
+                                                             {"cfg_key_envelope", QString::fromLatin1(cfgKeyEnvelope.toBase64())}})
+                                       .toJson(QJsonDocument::Compact);
+                        } else {
+                            DevSlot slot{QByteArray::fromHex(hex.toLatin1()), hex, ep, bv + 1, ++devSyncSeq,
+                                         reqObj.value("deleted").toBool(),
+                                         QByteArray::fromBase64(reqObj.value("ciphertext_b64").toString().toLatin1())};
+                            bool found = false;
+                            for (DevSlot &s : devSlots) {
+                                if (s.recordIdHex == hex) {
+                                    s = slot;
+                                    found = true;
+                                    break;
+                                }
+                            }
+                            if (!found) devSlots.append(slot);
+                            json = QJsonDocument(QJsonObject{{"version", static_cast<qint64>(slot.version)},
+                                                             {"sync_seq", static_cast<qint64>(slot.syncSeq)}})
+                                       .toJson(QJsonDocument::Compact);
+                        }
+                    } else if (method == "GET" && (fullPath == "/api/v1/sync/settings/basic" ||
+                                                   fullPath == "/api/v1/sync/settings/advanced")) {
+                        const SettingSlot &slot = fullPath.endsWith("advanced") ? advSlot : basicSlot;
+                        if (slot.version == 0) {
+                            code = 404;
+                            json = QJsonDocument(QJsonObject{{"error", "not_found"},
+                                                             {"cfg_key_epoch", static_cast<qint64>(cfgKeyEpoch)}})
+                                       .toJson(QJsonDocument::Compact);
+                        } else {
+                            QJsonObject resp{{"version", static_cast<qint64>(slot.version)},
+                                             {"cfg_key_epoch", static_cast<qint64>(slot.cfgKeyEpoch)},
+                                             {"schema_version", static_cast<int>(slot.schemaVersion)},
+                                             {"updated_at_ms", slot.updatedAtMs},
+                                             {"updated_by_device", slot.updatedByDevice},
+                                             {"updated_by_device_name", slot.updatedByDeviceName},
+                                             {"cfg_key_envelope", QString::fromLatin1(cfgKeyEnvelope.toBase64())},
+                                             {"ciphertext_b64", QString::fromLatin1(slot.ciphertext.toBase64())}};
+                            json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
+                        }
+                    } else if (method == "PUT" && (fullPath == "/api/v1/sync/settings/basic" ||
+                                                   fullPath == "/api/v1/sync/settings/advanced")) {
+                        SettingSlot &slot = fullPath.endsWith("advanced") ? advSlot : basicSlot;
+                        const uint32_t reqEpoch = static_cast<uint32_t>(reqObj.value("cfg_key_epoch").toInteger());
+                        const uint64_t bv = static_cast<uint64_t>(reqObj.value("base_version").toInteger());
+                        const QString mutId = reqObj.value("client_mutation_id").toString();
+                        if (reqEpoch != cfgKeyEpoch) {
+                            code = 409;
+                            json = QJsonDocument(QJsonObject{{"error", "epoch_mismatch"},
+                                                             {"cfg_key_epoch", static_cast<qint64>(cfgKeyEpoch)},
+                                                             {"cfg_key_envelope", QString::fromLatin1(cfgKeyEnvelope.toBase64())}})
+                                       .toJson(QJsonDocument::Compact);
+                        } else if (bv == slot.version || (slot.version == bv + 1 && !mutId.isEmpty() && slot.lastMutationId == mutId)) {
+                            if (bv == slot.version) {
+                                slot.version = bv + 1;
+                                slot.cfgKeyEpoch = reqEpoch;
+                                slot.schemaVersion = static_cast<uint16_t>(reqObj.value("schema_version").toInt(1));
+                                slot.lastMutationId = mutId;
+                                slot.ciphertext = QByteArray::fromBase64(reqObj.value("ciphertext_b64").toString().toLatin1());
+                            }
+                            json = QJsonDocument(QJsonObject{{"version", static_cast<qint64>(slot.version)},
+                                                             {"cfg_key_epoch", static_cast<qint64>(slot.cfgKeyEpoch)}})
+                                       .toJson(QJsonDocument::Compact);
+                        } else {
+                            code = 409;
+                            QJsonObject srvRec{{"version", static_cast<qint64>(slot.version)},
+                                               {"cfg_key_epoch", static_cast<qint64>(slot.cfgKeyEpoch)},
+                                               {"schema_version", static_cast<int>(slot.schemaVersion)},
+                                               {"updated_at_ms", slot.updatedAtMs},
+                                               {"updated_by_device", slot.updatedByDevice},
+                                               {"updated_by_device_name", slot.updatedByDeviceName},
+                                               {"ciphertext_b64", QString::fromLatin1(slot.ciphertext.toBase64())}};
+                            json = QJsonDocument(QJsonObject{{"error", "version_mismatch"}, {"server_record", srvRec}})
+                                       .toJson(QJsonDocument::Compact);
+                        }
+                    } else if (method == "POST" && fullPath == "/api/v1/sync/rotate-cfg-key") {
+                        ++rotateCalls;
+                        const uint32_t baseEp = static_cast<uint32_t>(reqObj.value("base_cfg_epoch").toInteger());
+                        const uint64_t baseDev = static_cast<uint64_t>(reqObj.value("base_dev_sync_seq").toInteger());
+                        const uint64_t baseBV = static_cast<uint64_t>(reqObj.value("base_basic_version").toInteger());
+                        const uint64_t baseAV = static_cast<uint64_t>(reqObj.value("base_advanced_version").toInteger());
+                        if (forceStaleCursorOnce) {
+                            forceStaleCursorOnce = false;
+                            code = 409;
+                            json = R"({"error":"stale_cursor"})";
+                        } else if (baseEp != cfgKeyEpoch || baseDev != devSyncSeq || baseBV != basicSlot.version ||
+                                   baseAV != advSlot.version) {
+                            code = 409;
+                            json = R"({"error":"stale_cursor"})";
+                        } else {
+                            cfgKeyEpoch = baseEp + 1;
+                            cfgKeyEnvelope = QByteArray::fromBase64(reqObj.value("cfg_key_envelope").toString().toLatin1());
+                            basicSlot.version = 1;
+                            basicSlot.cfgKeyEpoch = cfgKeyEpoch;
+                            basicSlot.ciphertext =
+                                QByteArray::fromBase64(reqObj.value("basic_ciphertext_b64").toString().toLatin1());
+                            advSlot.version = 1;
+                            advSlot.cfgKeyEpoch = cfgKeyEpoch;
+                            advSlot.ciphertext =
+                                QByteArray::fromBase64(reqObj.value("advanced_ciphertext_b64").toString().toLatin1());
+                            devSlots.clear();
+                            const uint64_t firstNewSeq = devSyncSeq + 1;
+                            const QJsonArray devs = reqObj.value("devices").toArray();
+                            for (const QJsonValue &v : devs) {
+                                const QJsonObject o = v.toObject();
+                                const QString hex = o.value("record_id").toString();
+                                devSlots.append({QByteArray::fromHex(hex.toLatin1()), hex, cfgKeyEpoch, 1, ++devSyncSeq,
+                                                 o.value("deleted").toBool(),
+                                                 QByteArray::fromBase64(o.value("ciphertext_b64").toString().toLatin1())});
+                            }
+                            minRetainedSeq = devs.isEmpty() ? (devSyncSeq + 1) : firstNewSeq;
+                            json = QJsonDocument(QJsonObject{{"cfg_key_epoch", static_cast<qint64>(cfgKeyEpoch)}})
+                                       .toJson(QJsonDocument::Compact);
+                        }
+                    } else {
+                        json = R"({"ok":true})";
+                    }
+
+                    QByteArray reply;
+                    reply.append("HTTP/1.1 ").append(QByteArray::number(code)).append(" OK\r\n");
+                    reply.append("Content-Type: application/json\r\n");
+                    reply.append("Content-Length: ").append(QByteArray::number(json.size())).append("\r\n");
+                    reply.append("Connection: close\r\n\r\n");
+                    reply.append(json);
+                    sock->write(reply);
+                    sock->disconnectFromHost();
+                    buf->clear();
+                });
+                QObject::connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+            }
+        });
+    }
+
+    QString baseUrl() const { return QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort()); }
+};
+
+TEST(DesktopSettingsSync, FirstLoginAdoptsCloudSilentlyWhenDefaultAndRejectsCrossCategorySwapOrHigherSchema) {
+    FakeCores cores;
+    QTemporaryDir home;
+    QSettings settings(home.filePath(QStringLiteral("ui.ini")), QSettings::IniFormat);
+    ScopedKeystoreFactory memKs;
+
+    MockX03SyncServer srv;
+    const QByteArray kCfg(32, '\x21');
+    const QByteArray wrapKey(32, '\x22');
+    srv.cfgKeyEnvelope = ashdesk::aeadSeal(wrapKey, kCfg, ashdesk::buildCfgKeyAad(srv.accountId, 1));
+
+    ashdesk::DesktopOptions remoteOpts;
+    remoteOpts.theme = 2;
+    remoteOpts.fps = 120;
+    remoteOpts.rendezvous = QStringLiteral("cloud-sig.example.com:44200");
+    srv.basicSlot = {1, 1, 1, 1000, QStringLiteral("dev-r"), QStringLiteral("RemotePC"),
+                     ashdesk::SettingsSyncCodec::sealPayload(
+                         ashdesk::SettingsSyncCodec::exportBasicJson(remoteOpts), srv.accountId,
+                         ashdesk::SettingsCategory::Basic, kCfg, 1, 1),
+                     {}};
+    srv.advSlot = {1, 1, 1, 1000, QStringLiteral("dev-r"), QStringLiteral("RemotePC"),
+                   ashdesk::SettingsSyncCodec::sealPayload(
+                       ashdesk::SettingsSyncCodec::exportAdvancedJson(remoteOpts), srv.accountId,
+                       ashdesk::SettingsCategory::Advanced, kCfg, 1, 1),
+                   {}};
+
+    ashdesk::DesktopOptions localInit;
+    localInit.accountServer = srv.baseUrl();
+    localInit.save(settings);
+
+    MainWindow window(settings, cores.directory.path(), cores.directory.filePath(QStringLiteral("data")));
+    auto *ap = ashdesk::MainWindowTestAccess::accountPage(window);
+    ashdesk::MainWindowTestAccess::accountClient(window).setTokens(QStringLiteral("acc"), QStringLiteral("ref"));
+
+    ashdesk::AccountSessionData sess;
+    sess.accountId = srv.accountId;
+    sess.email = srv.email;
+    sess.cachedCfgKey = kCfg;
+    sess.cfgWrapKey = wrapKey;
+    sess.cfgKeyEnvelope = srv.cfgKeyEnvelope;
+    sess.cfgKeyEpoch = 1;
+    ap->setSignedInSession(sess, false);
+
+    // 1. Default local settings silently adopt cloud settings without conflict dialog
+    auto *conflictDlg = window.findChild<ashdesk::SyncConflictDialog *>();
+    auto &setSync = ashdesk::MainWindowTestAccess::settingsSync(window);
+    setSync.setSessionContext(&sess, true, true, false);
+    setSync.syncNow();
+    ASSERT_TRUE(waitUntil([&] {
+        return control<QComboBox>(window, "theme")->currentIndex() == 2 &&
+               control<QLineEdit>(window, "rendezvous")->text() == QStringLiteral("cloud-sig.example.com:44200");
+    }));
+    if (conflictDlg) EXPECT_FALSE(conflictDlg->isVisible());
+
+    // 2. Inject Basic ciphertext into Advanced slot -> AAD category mismatch fails closed!
+    srv.advSlot.version = 2;
+    srv.advSlot.ciphertext = srv.basicSlot.ciphertext;
+    setSync.syncNow();
+    ASSERT_TRUE(waitUntil([&] {
+        return control<QLabel>(window, "accountSyncErrorLabel")->text() == QStringLiteral("云端设置校验失败，未修改本机设置");
+    }));
+    EXPECT_EQ(control<QLineEdit>(window, "rendezvous")->text(), QStringLiteral("cloud-sig.example.com:44200"));
+
+    // 3. Higher schema_version = 2 fails closed with read-only upgrade prompt
+    srv.advSlot.version = 3;
+    srv.advSlot.schemaVersion = 2;
+    setSync.syncNow();
+    ASSERT_TRUE(waitUntil([&] {
+        return control<QLabel>(window, "accountSyncWarningLabel")->text() ==
+               QStringLiteral("云端设置由更新版本的 AshDesk 保存，升级后再同步");
+    }));
+    window.close();
+}
+
+TEST(DesktopSettingsSync, SameKeyConflictShowsReadableDiffAndProxyPreflightRespectsAuthAndReachability) {
+    FakeCores cores;
+    QTemporaryDir home;
+    QSettings settings(home.filePath(QStringLiteral("ui.ini")), QSettings::IniFormat);
+    ScopedKeystoreFactory memKs;
+    ScopedVaultKeystoreFactory vaultKs;
+
+    MockX03SyncServer srv;
+    const QByteArray kCfg(32, '\x31');
+    const QByteArray wrapKey(32, '\x32');
+    srv.cfgKeyEnvelope = ashdesk::aeadSeal(wrapKey, kCfg, ashdesk::buildCfgKeyAad(srv.accountId, 1));
+
+    ashdesk::DesktopOptions baseOpts;
+    srv.basicSlot = {1, 1, 1, 1000, QStringLiteral("dev-r"), QStringLiteral("MacBook-Pro"),
+                     ashdesk::SettingsSyncCodec::sealPayload(
+                         ashdesk::SettingsSyncCodec::exportBasicJson(baseOpts), srv.accountId,
+                         ashdesk::SettingsCategory::Basic, kCfg, 1, 1),
+                     {}};
+    srv.advSlot = {1, 1, 1, 1000, QStringLiteral("dev-r"), QStringLiteral("MacBook-Pro"),
+                   ashdesk::SettingsSyncCodec::sealPayload(
+                       ashdesk::SettingsSyncCodec::exportAdvancedJson(baseOpts), srv.accountId,
+                       ashdesk::SettingsCategory::Advanced, kCfg, 1, 1),
+                   {}};
+
+    ashdesk::DesktopOptions localInit;
+    localInit.accountServer = srv.baseUrl();
+    localInit.save(settings);
+
+    MainWindow window(settings, cores.directory.path(), cores.directory.filePath(QStringLiteral("data")));
+    auto *ap = ashdesk::MainWindowTestAccess::accountPage(window);
+    ashdesk::MainWindowTestAccess::accountClient(window).setTokens(QStringLiteral("acc"), QStringLiteral("ref"));
+    ashdesk::AccountSessionData sess;
+    sess.accountId = srv.accountId;
+    sess.email = srv.email;
+    sess.cachedCfgKey = kCfg;
+    sess.cfgWrapKey = wrapKey;
+    sess.cfgKeyEnvelope = srv.cfgKeyEnvelope;
+    sess.cfgKeyEpoch = 1;
+    ap->setSignedInSession(sess, false);
+
+    auto &setSync = ashdesk::MainWindowTestAccess::settingsSync(window);
+    setSync.setSessionContext(&sess, true, true, false);
+    setSync.syncNow();
+    ASSERT_TRUE(waitUntil([&] { return setSync.syncedVersion(ashdesk::SettingsCategory::Basic) == 1; }));
+
+    // 1. Both sides edit fps (local 90 vs remote 120) -> conflict dialog pops
+    control<QPushButton>(window, "fpsCustom")->click();
+    control<QLineEdit>(window, "fpsCustomInput")->setText(QStringLiteral("90"));
+    setSync.notifyLocalOptionsChanged();
+
+    ashdesk::DesktopOptions remBasicOpts;
+    remBasicOpts.fps = 120;
+    srv.basicSlot.version = 2;
+    srv.basicSlot.ciphertext = ashdesk::SettingsSyncCodec::sealPayload(
+        ashdesk::SettingsSyncCodec::exportBasicJson(remBasicOpts), srv.accountId,
+        ashdesk::SettingsCategory::Basic, kCfg, 1, 2);
+
+    setSync.syncNow();
+    auto *conflictDlg = window.findChild<ashdesk::SyncConflictDialog *>();
+    ASSERT_NE(conflictDlg, nullptr);
+    ASSERT_TRUE(waitUntil([&] { return conflictDlg->isVisible(); }));
+    const QString allTxt = screenTexts(*conflictDlg).join(u'\n');
+    EXPECT_TRUE(allTxt.contains(QStringLiteral("两台设备的设置不一样")));
+    EXPECT_TRUE(allTxt.contains(QStringLiteral("帧率上限")));
+    EXPECT_TRUE(allTxt.contains(QStringLiteral("120 FPS")));
+    conflictDlg->useRemoteButton()->click();
+    ASSERT_TRUE(waitUntil([&] { return !conflictDlg->isVisible() && control<QPushButton>(window, "fps120")->isChecked(); }));
+
+    // 2. Sync proxy requiring password while secrets is NOT unlocked -> held back + amber hint
+    ashdesk::DesktopOptions authProxyOpts;
+    authProxyOpts.proxyType = 2;
+    authProxyOpts.proxyAddress = QStringLiteral("127.0.0.1:8080");
+    authProxyOpts.proxyUsername = QStringLiteral("alice");
+    srv.advSlot.version = 2;
+    srv.advSlot.ciphertext = ashdesk::SettingsSyncCodec::sealPayload(
+        ashdesk::SettingsSyncCodec::exportAdvancedJson(authProxyOpts), srv.accountId,
+        ashdesk::SettingsCategory::Advanced, kCfg, 1, 2);
+    setSync.syncNow();
+    ASSERT_TRUE(waitUntil([&] {
+        return control<QLabel>(window, "accountSyncWarningLabel")
+            ->text()
+            .contains(QStringLiteral("需要密码，解锁「密码与密钥」后再启用"));
+    }));
+    EXPECT_TRUE(control<QLineEdit>(window, "proxyAddress")->text().isEmpty());
+
+    // 3. Sync unreachable proxy 127.0.0.1:1 -> 3s preflight rejects applying proxy + shows unreachable warning
+    ashdesk::DesktopOptions badProxyOpts;
+    badProxyOpts.proxyType = 2;
+    badProxyOpts.proxyAddress = QStringLiteral("127.0.0.1:1");
+    srv.advSlot.version = 3;
+    srv.advSlot.ciphertext = ashdesk::SettingsSyncCodec::sealPayload(
+        ashdesk::SettingsSyncCodec::exportAdvancedJson(badProxyOpts), srv.accountId,
+        ashdesk::SettingsCategory::Advanced, kCfg, 1, 3);
+    setSync.syncNow();
+    ASSERT_TRUE(waitUntil([&] {
+        return control<QLabel>(window, "accountSyncWarningLabel")
+            ->text()
+            .contains(QStringLiteral("连不上账号服务器，已暂不启用"));
+    }));
+    EXPECT_TRUE(control<QLineEdit>(window, "proxyAddress")->text().isEmpty());
+    window.close();
+}
+
+TEST(DesktopSettingsSync, RemovingDeviceSyncsFirstRotatesCfgKeyPreservesOfflineDirtyEditsAndKeepsRecoveryCode) {
+    FakeCores coresA, coresC;
+    QTemporaryDir homeA, homeC;
+    QSettings settingsA(homeA.filePath(QStringLiteral("uiA.ini")), QSettings::IniFormat);
+    QSettings settingsC(homeC.filePath(QStringLiteral("uiC.ini")), QSettings::IniFormat);
+    ScopedKeystoreFactory memKs;
+
+    MockX03SyncServer srv;
+    const QByteArray kCfg1(32, '\x41');
+    const QByteArray wrapKey(32, '\x42');
+    srv.cfgKeyEnvelope = ashdesk::aeadSeal(wrapKey, kCfg1, ashdesk::buildCfgKeyAad(srv.accountId, 1));
+
+    // Also prepare D1-03 secrets recovery envelope to prove recovery code keeps working after K_cfg rotation!
+    const QByteArray kSec(32, '\x73');
+    const QString recCode = ashdesk::generateRecoveryCode();
+    const auto recEntropy = ashdesk::normalizeRecoveryCode(recCode);
+    ASSERT_TRUE(recEntropy.has_value());
+    ashdesk::PreloginKdfParams kdf;
+    kdf.alg = ashdesk::KdfAlgorithm::Argon2id;
+    kdf.salt = QByteArray(16, '\x51');
+    kdf.memoryKib = 65536;
+    kdf.iterations = 3;
+    kdf.parallelism = 1;
+    const QByteArray secRecEnv = ashdesk::sealSecretsEnvelope(
+        *recEntropy, kdf, kSec, srv.accountId, 1, ashdesk::kSecEnvelopeSlotRecovery);
+
+    ashdesk::DesktopOptions baseOpts;
+    baseOpts.accountServer = srv.baseUrl();
+    baseOpts.save(settingsA);
+    baseOpts.save(settingsC);
+
+    srv.basicSlot = {1, 1, 1, 1000, QStringLiteral("dev-A"), QStringLiteral("DevA"),
+                     ashdesk::SettingsSyncCodec::sealPayload(
+                         ashdesk::SettingsSyncCodec::exportBasicJson(baseOpts), srv.accountId,
+                         ashdesk::SettingsCategory::Basic, kCfg1, 1, 1),
+                     {}};
+    srv.advSlot = {1, 1, 1, 1000, QStringLiteral("dev-A"), QStringLiteral("DevA"),
+                   ashdesk::SettingsSyncCodec::sealPayload(
+                       ashdesk::SettingsSyncCodec::exportAdvancedJson(baseOpts), srv.accountId,
+                       ashdesk::SettingsCategory::Advanced, kCfg1, 1, 1),
+                   {}};
+    srv.accountDevices = {
+        {QStringLiteral("dev-A"), QStringLiteral("DevA"), QStringLiteral("111222333"), QStringLiteral("windows"), 1000, true},
+        {QStringLiteral("dev-B"), QStringLiteral("LostLaptop"), QStringLiteral("444555666"), QStringLiteral("macos"), 900, false},
+    };
+
+    MainWindow winA(settingsA, coresA.directory.path(), coresA.directory.filePath(QStringLiteral("data")));
+    MainWindow winC(settingsC, coresC.directory.path(), coresC.directory.filePath(QStringLiteral("data")));
+
+    ashdesk::AccountSessionData sess;
+    sess.accountId = srv.accountId;
+    sess.email = srv.email;
+    sess.cachedCfgKey = kCfg1;
+    sess.cfgWrapKey = wrapKey;
+    sess.cfgKeyEnvelope = srv.cfgKeyEnvelope;
+    sess.cfgKeyEpoch = 1;
+
+    ashdesk::MainWindowTestAccess::accountClient(winA).setTokens(QStringLiteral("accA"), QStringLiteral("refA"));
+    ashdesk::MainWindowTestAccess::accountClient(winC).setTokens(QStringLiteral("accC"), QStringLiteral("refC"));
+    ashdesk::MainWindowTestAccess::accountPage(winA)->setSignedInSession(sess, false);
+    ashdesk::MainWindowTestAccess::accountPage(winC)->setSignedInSession(sess, false);
+    ashdesk::MainWindowTestAccess::deviceSync(winA).setSessionContext(&sess, true);
+    ashdesk::MainWindowTestAccess::deviceSync(winC).setSessionContext(&sess, true);
+    ashdesk::MainWindowTestAccess::settingsSync(winA).setSessionContext(&sess, true, true, false);
+    ashdesk::MainWindowTestAccess::settingsSync(winC).setSessionContext(&sess, true, true, false);
+    // Simulate winA also had secrets sync enabled so DS-X03-01 banner triggers on device removal
+    ashdesk::MainWindowTestAccess::secretsSync(winA).setSessionContext(&sess, true, false);
+    ashdesk::MainWindowTestAccess::secretsSync(winA).setUnlockedKey(kSec, 1, true);
+
+    // Sync baseline on both winA & winC
+    ashdesk::MainWindowTestAccess::deviceSync(winA).syncNow();
+    ashdesk::MainWindowTestAccess::settingsSync(winA).syncNow();
+    ashdesk::MainWindowTestAccess::deviceSync(winC).syncNow();
+    ashdesk::MainWindowTestAccess::settingsSync(winC).syncNow();
+    ASSERT_TRUE(waitUntil([&] {
+        return ashdesk::MainWindowTestAccess::settingsSync(winC).syncedVersion(ashdesk::SettingsCategory::Basic) == 1 &&
+               ashdesk::MainWindowTestAccess::settingsSync(winA).syncedVersion(ashdesk::SettingsCategory::Basic) == 1;
+    }));
+
+    // Device C goes offline and modifies theme=2 + adds a device group
+    control<QComboBox>(winC, "theme")->setCurrentIndex(2);
+    ashdesk::MainWindowTestAccess::deviceBook(winC).addGroup(QStringLiteral("OfflineGroup"));
+    ashdesk::MainWindowTestAccess::settingsSync(winC).notifyLocalOptionsChanged();
+
+    // Device A removes LostLaptop (dev-B), hitting one 409 stale_cursor before atomic rotate-cfg-key succeeds at epoch=2
+    ashdesk::MainWindowTestAccess::accountPage(winA)->refreshSignedInDevices();
+    ASSERT_TRUE(waitUntil([&] {
+        for (auto *btn : winA.findChildren<QPushButton *>()) {
+            if (btn->text() == QStringLiteral("移除")) return true;
+        }
+        return false;
+    }));
+    srv.forceStaleCursorOnce = true;
+    srv.callLog.clear();
+    for (auto *btn : winA.findChildren<QPushButton *>()) {
+        if (btn->text() == QStringLiteral("移除")) {
+            btn->click();
+            break;
+        }
+    }
+    ASSERT_TRUE(waitUntil([&] { return srv.cfgKeyEpoch == 2 && srv.rotateCalls >= 2; }));
+
+    // Verify M1: syncFull (since_seq=0) + settings GET ran BEFORE rotate-cfg-key!
+    const qsizetype rotIdx = srv.callLog.indexOf(QStringLiteral("POST /api/v1/sync/rotate-cfg-key"));
+    const qsizetype devFullIdx = srv.callLog.indexOf(QStringLiteral("GET /api/v1/sync/devices?since_seq=0&limit=100"));
+    EXPECT_GE(devFullIdx, 0);
+    EXPECT_GT(rotIdx, devFullIdx);
+
+    // Verify DS-X03-01 banner displayed on Device A & old K_cfg (epoch=1) cannot decrypt new epoch=2 ciphertext!
+    EXPECT_TRUE(control<QFrame>(winA, "accountRemovedSecretsHintBanner")->isVisible());
+    EXPECT_TRUE(control<QLabel>(winA, "accountRemovedSecretsHintText")->text().contains(QStringLiteral("LostLaptop")));
+    QJsonObject oldDecode;
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::openPayload(srv.basicSlot.ciphertext, srv.accountId,
+                                                      ashdesk::SettingsCategory::Basic, kCfg1, 2, 1, oldDecode),
+              ashdesk::SettingsParseStatus::DecryptFailed);
+
+    // Verify Device B's revoked token gets 401
+    {
+        ashdesk::AccountClient revokedClient;
+        revokedClient.setBaseUrl(srv.baseUrl());
+        revokedClient.setTokens(srv.revokedToken, QStringLiteral("refB"));
+        ashdesk::AccountApiStatus revStatus;
+        bool doneRev = false;
+        revokedClient.getSyncSettings(ashdesk::SettingsCategory::Basic,
+                                      [&](const ashdesk::SyncSettingResult &r) {
+                                          revStatus = r.status;
+                                          doneRev = true;
+                                      });
+        ASSERT_TRUE(waitUntil([&] { return doneRev; }));
+        EXPECT_EQ(revStatus.httpStatus, 401);
+        EXPECT_EQ(revStatus.errorCode, QStringLiteral("device_revoked"));
+    }
+
+    // Device C reconnects: unwraps epoch=2 via cfgWrapKey, keeps theme=2 + OfflineGroup via cross-epoch merge!
+    ashdesk::MainWindowTestAccess::deviceSync(winC).syncNow();
+    ashdesk::MainWindowTestAccess::settingsSync(winC).syncNow();
+    ASSERT_TRUE(waitUntil([&] {
+        return srv.basicSlot.version == 2 &&
+               ashdesk::MainWindowTestAccess::deviceBook(winC).groups().contains(QStringLiteral("OfflineGroup"));
+    }));
+    EXPECT_EQ(control<QComboBox>(winC, "theme")->currentIndex(), 2);
+
+    // D1-03 original 16-char recovery code STILL unlocks K_sec!
+    const auto openedSec =
+        ashdesk::openSecretsEnvelope(*recEntropy, secRecEnv, srv.accountId, 1, ashdesk::kSecEnvelopeSlotRecovery);
+    ASSERT_TRUE(openedSec.has_value());
+    EXPECT_EQ(*openedSec, kSec);
+
+    winA.close();
+    winC.close();
 }
 
 int main(int argc, char **argv) {

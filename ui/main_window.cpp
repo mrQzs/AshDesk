@@ -841,6 +841,7 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
       sessionViewOnly_(options_.viewOnly),
       deviceSync_(deviceBook_, accountClient_, this),
       secretsSync_(*credentialVault_, accountClient_, this),
+      settingsSync_(accountClient_, this),
       client_(this), host_(this),
       lastSyncedBitrate_(options_.bitrate) {
     accountClient_.applyNetworkOptions(options_);
@@ -2848,7 +2849,13 @@ QWidget *MainWindow::buildAccount() {
         explicit WindowSyncCoordinator(MainWindow &w) : win(w) {}
         void onSyncNowRequested() override {
             win.deviceConflictsDeferred_ = false;
+            win.settingsConflictsDeferred_ = false;
+            if (win.settingsSync_.hasPendingKeyRotation()) {
+                win.startKeyRotationTransaction(win.pendingRemovedDeviceName_, 0);
+                return;
+            }
             if (win.options_.syncDevices) win.deviceSync_.syncNow();
+            if (win.options_.syncBasic || win.options_.syncAdvanced) win.settingsSync_.syncNow();
             if (win.options_.syncSecrets) win.secretsSync_.syncNow();
         }
         void onSyncToggleChanged(const QString &category, bool enabled) override {
@@ -2856,11 +2863,18 @@ QWidget *MainWindow::buildAccount() {
                                                : std::optional<AccountSessionData>{};
             if (category == QLatin1String("auto")) {
                 win.secretsSync_.setAutoSyncEnabled(enabled);
+                win.settingsSync_.setAutoSyncEnabled(enabled);
                 return;
             }
             if (category == QLatin1String("devices")) {
                 win.deviceSync_.setSessionContext(sess ? &*sess : nullptr, enabled);
                 if (enabled && sess) win.deviceSync_.syncNow();
+            } else if (category == QLatin1String("basic") || category == QLatin1String("advanced")) {
+                const bool syncBasic = (category == QLatin1String("basic")) ? enabled : win.options_.syncBasic;
+                const bool syncAdv = (category == QLatin1String("advanced")) ? enabled : win.options_.syncAdvanced;
+                win.settingsSync_.setSessionContext(sess ? &*sess : nullptr, syncBasic, syncAdv,
+                                                    win.options_.accountAutoSync);
+                if (enabled && sess) win.settingsSync_.syncNow();
             } else if (category == QLatin1String("secrets")) {
                 if (enabled) {
                     if (!sess) return;
@@ -2880,11 +2894,16 @@ QWidget *MainWindow::buildAccount() {
             }
         }
         void onRemoteDeviceRemoved(const QString &) override {
-            if (win.options_.syncDevices) win.deviceSync_.syncNow();
+            const QString removedName = win.accountPage_ ? win.accountPage_->lastRemovedDeviceName() : QString();
+            win.pendingRemovedDeviceName_ = removedName;
+            win.startKeyRotationTransaction(removedName, 0);
         }
         void onLogoutCleanup(bool clearSyncedSecrets) override {
             win.pendingEnableSecretsAfterUnlock_ = false;
+            win.keyRotationInFlight_ = false;
+            win.pendingRemovedDeviceName_.clear();
             win.deviceSync_.clearSessionContext();
+            win.settingsSync_.clearSessionContext();
             win.secretsSync_.clearSessionContext(clearSyncedSecrets);
         }
     };
@@ -2916,12 +2935,75 @@ QWidget *MainWindow::buildAccount() {
     connect(&deviceSync_, &DeviceSyncEngine::syncStatusNotice, this, &MainWindow::message);
     connect(&deviceSync_, &DeviceSyncEngine::autoMergedNotice, this, &MainWindow::message);
     connect(&deviceSync_, &DeviceSyncEngine::conflictsChanged, this, [this] {
-        const int count = static_cast<int>(deviceSync_.conflicts().size());
-        if (accountPage_) accountPage_->setPendingSyncConflicts(count);
-        if (count > 0 && !deviceConflictsDeferred_ && !closing_) {
-            openDeviceSyncConflictDialog();
+        const int devCount = static_cast<int>(deviceSync_.conflicts().size());
+        const int setCount = settingsSync_.hasPendingConflict() ? 1 : 0;
+        if (accountPage_) accountPage_->setPendingSyncConflicts(devCount + setCount);
+        if (devCount > 0 && !deviceConflictsDeferred_ && !closing_) {
+            openActiveSyncConflictDialog();
         }
     });
+    connect(&deviceSync_, &DeviceSyncEngine::epochMismatchWithEnvelopeDetected, this,
+            [this](uint32_t newEpoch, const QByteArray &envelope) {
+                if (!accountPage_ || !accountPage_->currentSession().has_value()) return;
+                const AccountSessionData sess = *accountPage_->currentSession();
+                if (sess.cfgWrapKey.size() != kAccountKeyBytes || envelope.isEmpty()) return;
+                const std::optional<QByteArray> unwrapped =
+                    aeadOpen(sess.cfgWrapKey, envelope, buildCfgKeyAad(sess.accountId, newEpoch));
+                if (unwrapped.has_value() && unwrapped->size() == kAccountKeyBytes) {
+                    applyCfgKeyUpgrade(*unwrapped, envelope, newEpoch);
+                    if (options_.syncDevices) deviceSync_.syncNow();
+                    if (options_.syncBasic || options_.syncAdvanced) settingsSync_.syncNow();
+                }
+            });
+
+    settingsSync_.setSettings(&settings_);
+    settingsSync_.setOptionsAccessors([this] { return options_; },
+                                      [this](const DesktopOptions &next) { applySyncedDesktopOptions(next); });
+    settingsSync_.setProxyPasswordAvailabilityCheck([this] {
+        if (options_.proxyPasswordSaved) return true;
+        if (credentialVault_) {
+            if (const SecretEntry *e = credentialVault_->findEntry(CredentialVault::itemKeyForProxy())) {
+                return !e->secretValue.isEmpty();
+            }
+        }
+        return false;
+    });
+    connect(&settingsSync_, &SettingsSyncEngine::syncStarted, this, [this] {
+        if (accountPage_) accountPage_->setSyncBusy(true);
+    });
+    connect(&settingsSync_, &SettingsSyncEngine::syncFinished, this, [this](bool clean) {
+        if (accountPage_) {
+            accountPage_->setSyncBusy(false);
+            if (clean) {
+                accountPage_->setLastSyncText(QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss")));
+            }
+        }
+    });
+    connect(&settingsSync_, &SettingsSyncEngine::syncError, this, [this](const QString &text) {
+        if (accountPage_) {
+            accountPage_->setSyncBusy(false);
+            accountPage_->showSyncError(text);
+        }
+        message(text);
+    });
+    connect(&settingsSync_, &SettingsSyncEngine::syncWarningNotice, this, [this](const QString &text) {
+        if (accountPage_) accountPage_->showSyncWarning(text);
+        message(text);
+    });
+    connect(&settingsSync_, &SettingsSyncEngine::syncStatusNotice, this, &MainWindow::message);
+    connect(&settingsSync_, &SettingsSyncEngine::conflictsChanged, this, [this] {
+        const int devCount = static_cast<int>(deviceSync_.conflicts().size());
+        const int setCount = settingsSync_.hasPendingConflict() ? 1 : 0;
+        if (accountPage_) accountPage_->setPendingSyncConflicts(devCount + setCount);
+        if (setCount > 0 && !settingsConflictsDeferred_ && !closing_) {
+            openActiveSyncConflictDialog();
+        }
+    });
+    connect(&settingsSync_, &SettingsSyncEngine::sessionCfgKeyUpdated, this,
+            [this](const QByteArray &newKCfg, const QByteArray &newEnvelope, uint32_t newEpoch) {
+                applyCfgKeyUpgrade(newKCfg, newEnvelope, newEpoch);
+                if (options_.syncDevices) deviceSync_.syncNow();
+            });
 
     secretsSync_.setLocalPskFetcher(
         [this](std::function<void(bool hasDiskPsk, std::optional<QByteArray> pskRaw)> done) {
@@ -2977,6 +3059,7 @@ QWidget *MainWindow::buildAccount() {
                 accountPage_->setLastSyncText(QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss")));
             }
         }
+        if (clean) settingsSync_.retryPendingProxyPreflight();
     });
     connect(&secretsSync_, &SecretsSyncEngine::syncError, this, [this](const QString &text) {
         if (accountPage_) {
@@ -3023,8 +3106,11 @@ QWidget *MainWindow::buildAccount() {
     connect(accountPage_, &AccountPage::syncOptionChanged, this, &MainWindow::onAccountSyncOptionChanged);
     connect(accountPage_, &AccountPage::resolveSyncConflictsRequested, this, [this] {
         deviceConflictsDeferred_ = false;
-        openDeviceSyncConflictDialog();
+        settingsConflictsDeferred_ = false;
+        openActiveSyncConflictDialog();
     });
+    connect(accountPage_, &AccountPage::changeSecretsPassphraseRequested, this,
+            &MainWindow::openSecretsRecoveryResetDialog);
     connect(accountPage_, &AccountPage::statusMessageRequested, this, &MainWindow::message);
 
     connect(&accountClient_, &AccountClient::tokensUpdated, this, [this](const QString &, const QString &refreshToken) {
@@ -4221,6 +4307,7 @@ void MainWindow::saveOptions() {
     if (settings_.status() != QSettings::NoError) message(tr("设置保存失败，请检查配置目录权限"));
     else if (languageChanged) message(tr("重新打开 AshDesk 后切换语言"));
     else message(tr("设置已保存"));
+    settingsSync_.notifyLocalOptionsChanged();
 }
 
 void MainWindow::updateSaveDirLabels() {
@@ -4775,8 +4862,14 @@ void MainWindow::keyPressEvent(QKeyEvent *event) {
             }
             closeOverlay();
         } else if (syncConflictSheet_ && !syncConflictSheet_->isHidden()) {
-            deviceConflictsDeferred_ = true;
-            deviceSync_.deferConflicts();
+            if (activeConflictSource_ == ConflictDialogSource::Settings) {
+                settingsConflictsDeferred_ = true;
+                settingsSync_.deferConflict();
+            } else {
+                deviceConflictsDeferred_ = true;
+                deviceSync_.deferConflicts();
+            }
+            activeConflictSource_ = ConflictDialogSource::None;
             closeOverlay();
         } else if (secretsPskConflictSheet_ && !secretsPskConflictSheet_->isHidden()) {
             closeOverlay();
@@ -9218,6 +9311,9 @@ void MainWindow::clearHostSession() {
     whitelistQueryPending_ = false;
     whitelistQueried_.clear();
     hostWhitelistSynced_ = false;
+    if (std::exchange(deferredHostSettingsSync_, false)) {
+        syncHostSettings();
+    }
 }
 
 void MainWindow::runHostTool(const QStringList &arguments, const std::function<void(const CoreMessage &)> &report,
@@ -11770,23 +11866,51 @@ void MainWindow::buildAccountSheets() {
         syncConflictDialog_ = new SyncConflictDialog;
         layout->addWidget(syncConflictDialog_);
         connect(syncConflictDialog_, &SyncConflictDialog::deferred, this, [this] {
-            deviceConflictsDeferred_ = true;
-            deviceSync_.deferConflicts();
+            if (activeConflictSource_ == ConflictDialogSource::Settings) {
+                settingsConflictsDeferred_ = true;
+                settingsSync_.deferConflict();
+            } else {
+                deviceConflictsDeferred_ = true;
+                deviceSync_.deferConflicts();
+            }
+            activeConflictSource_ = ConflictDialogSource::None;
             closeOverlay();
         });
         connect(syncConflictDialog_, &SyncConflictDialog::useRemoteChosen, this, [this](const QStringList &keys) {
-            deviceConflictsDeferred_ = false;
+            const ConflictDialogSource src = activeConflictSource_;
+            activeConflictSource_ = ConflictDialogSource::None;
             closeOverlay();
-            deviceSync_.resolveConflictsUseRemote(keys);
-            refreshDeviceViews();
-            updateGroupFilterButton();
+            if (src == ConflictDialogSource::Settings) {
+                settingsConflictsDeferred_ = false;
+                settingsSync_.resolveConflictUseRemote();
+            } else {
+                deviceConflictsDeferred_ = false;
+                deviceSync_.resolveConflictsUseRemote(keys);
+                refreshDeviceViews();
+                updateGroupFilterButton();
+            }
+            if ((deviceSync_.conflicts().size() > 0 && !deviceConflictsDeferred_) ||
+                (settingsSync_.hasPendingConflict() && !settingsConflictsDeferred_)) {
+                openActiveSyncConflictDialog();
+            }
         });
         connect(syncConflictDialog_, &SyncConflictDialog::useLocalChosen, this, [this](const QStringList &keys) {
-            deviceConflictsDeferred_ = false;
+            const ConflictDialogSource src = activeConflictSource_;
+            activeConflictSource_ = ConflictDialogSource::None;
             closeOverlay();
-            deviceSync_.resolveConflictsUseLocal(keys);
-            refreshDeviceViews();
-            updateGroupFilterButton();
+            if (src == ConflictDialogSource::Settings) {
+                settingsConflictsDeferred_ = false;
+                settingsSync_.resolveConflictUseLocal();
+            } else {
+                deviceConflictsDeferred_ = false;
+                deviceSync_.resolveConflictsUseLocal(keys);
+                refreshDeviceViews();
+                updateGroupFilterButton();
+            }
+            if ((deviceSync_.conflicts().size() > 0 && !deviceConflictsDeferred_) ||
+                (settingsSync_.hasPendingConflict() && !settingsConflictsDeferred_)) {
+                openActiveSyncConflictDialog();
+            }
         });
     }
 
@@ -11943,6 +12067,7 @@ void MainWindow::restoreAccountSession() {
     accountClient_.setTokens({}, loaded->refreshToken);
     accountPage_->setSignedInSession(*loaded, false);
     deviceSync_.setSessionContext(&*loaded, options_.syncDevices);
+    settingsSync_.setSessionContext(&*loaded, options_.syncBasic, options_.syncAdvanced, options_.accountAutoSync);
     secretsSync_.setSessionContext(&*loaded, options_.syncSecrets, options_.accountAutoSync);
     updateAccountRailBadge();
 
@@ -11951,8 +12076,15 @@ void MainWindow::restoreAccountSession() {
         if (!self || !self->accountPage_) return;
         if (st.ok && self->accountPage_->isSignedIn()) {
             self->accountPage_->refreshSignedInDevices();
+            if (self->settingsSync_.hasPendingKeyRotation()) {
+                self->startKeyRotationTransaction(self->pendingRemovedDeviceName_, 0);
+                return;
+            }
             if (self->options_.accountAutoSync && self->options_.syncDevices) {
                 self->deviceSync_.syncNow();
+            }
+            if (self->options_.accountAutoSync && (self->options_.syncBasic || self->options_.syncAdvanced)) {
+                self->settingsSync_.syncNow();
             }
             if (self->options_.accountAutoSync && self->options_.syncSecrets) {
                 self->secretsSync_.syncNow();
@@ -12018,17 +12150,29 @@ void MainWindow::onAccountSessionEstablished(const AccountSessionData &session, 
         accountPage_->setSignedInSession(session, true);
     }
     deviceConflictsDeferred_ = false;
+    settingsConflictsDeferred_ = false;
     deviceSync_.setSessionContext(&session, options_.syncDevices);
+    settingsSync_.setSessionContext(&session, options_.syncBasic, options_.syncAdvanced, options_.accountAutoSync);
     secretsSync_.setSessionContext(&session, options_.syncSecrets, options_.accountAutoSync);
     updateAccountRailBadge();
+    if (options_.accountAutoSync && options_.syncDevices) {
+        deviceSync_.syncNow();
+    }
+    if (options_.accountAutoSync && (options_.syncBasic || options_.syncAdvanced)) {
+        settingsSync_.syncNow();
+    }
     message(tr("已登录 %1").arg(session.email));
 }
 
 void MainWindow::onAccountSessionCleared() {
     pendingEnableSecretsAfterUnlock_ = false;
+    keyRotationInFlight_ = false;
+    pendingRemovedDeviceName_.clear();
     deviceSync_.clearSessionContext();
+    settingsSync_.clearSessionContext();
     secretsSync_.clearSessionContext(false);
     deviceConflictsDeferred_ = false;
+    settingsConflictsDeferred_ = false;
     if (accountSessionStore_) accountSessionStore_->clearSession();
     accountClient_.clearTokens();
     if (accountPage_) accountPage_->clearSignedInSession();
@@ -12051,13 +12195,237 @@ void MainWindow::onAccountSyncOptionChanged(const QString &category, bool enable
 }
 
 void MainWindow::openDeviceSyncConflictDialog() {
-    if (deviceSync_.conflicts().isEmpty() || !syncConflictDialog_ || !syncConflictSheet_) return;
-    syncConflictDialog_->setDeviceConflicts(deviceSync_.conflicts());
-    syncConflictDialog_->setIcon(warnIcon_);
-    showSheet(syncConflictSheet_);
-    if (syncConflictDialog_->laterButton()) {
-        syncConflictDialog_->laterButton()->setFocus(Qt::OtherFocusReason);
+    openActiveSyncConflictDialog();
+}
+
+void MainWindow::openActiveSyncConflictDialog() {
+    if (!syncConflictDialog_ || !syncConflictSheet_) return;
+    if (!deviceSync_.conflicts().isEmpty() && !deviceConflictsDeferred_) {
+        activeConflictSource_ = ConflictDialogSource::Devices;
+        syncConflictDialog_->setDeviceConflicts(deviceSync_.conflicts());
+        syncConflictDialog_->setIcon(warnIcon_);
+        showSheet(syncConflictSheet_);
+        if (syncConflictDialog_->laterButton()) {
+            syncConflictDialog_->laterButton()->setFocus(Qt::OtherFocusReason);
+        }
+        return;
     }
+    if (settingsSync_.hasPendingConflict() && !settingsConflictsDeferred_) {
+        activeConflictSource_ = ConflictDialogSource::Settings;
+        syncConflictDialog_->setGenericConflicts(tr("两台设备的设置不一样"), tr("没有自动覆盖，等你选"),
+                                                  settingsSync_.buildConflictDialogEntries());
+        syncConflictDialog_->setIcon(warnIcon_);
+        showSheet(syncConflictSheet_);
+        if (syncConflictDialog_->laterButton()) {
+            syncConflictDialog_->laterButton()->setFocus(Qt::OtherFocusReason);
+        }
+    }
+}
+
+void MainWindow::applySyncedDesktopOptions(const DesktopOptions &next) {
+    const QString prevHostArgs = host_.busy() ? hostArguments(options_, host_.attached() ? Pairing::None : hostPairing_, hostStore()).join('\n') : QString();
+    options_ = next;
+    options_.save(settings_);
+    {
+        const QSignalBlocker b1(theme_);
+        const QSignalBlocker b2(material_);
+        const QSignalBlocker b3(reduceTransparency_);
+        const QSignalBlocker b4(reduceMotion_);
+        const QSignalBlocker b5(language_);
+        const QSignalBlocker b6(bitrateSlider_);
+        const QSignalBlocker b7(audio_);
+        const QSignalBlocker b8(microphone_);
+        const QSignalBlocker b9(metered_);
+        const QSignalBlocker b10(textTiles_);
+        const QSignalBlocker b11(rendezvous_);
+        const QSignalBlocker b12(relayServer_);
+        const QSignalBlocker b13(serverKey_);
+        const QSignalBlocker b14(proxyAddressEdit_);
+        const QSignalBlocker b15(proxyUserEdit_);
+        const QSignalBlocker b16(wsSwitch_);
+        const QSignalBlocker b17(disableUdpSwitch_);
+        const QSignalBlocker b18(lanDiscSwitch_);
+        const QSignalBlocker b19(autoCheckUpdateToggle_);
+        const QSignalBlocker b20(autoAfterSessionToggle_);
+        if (theme_) theme_->setCurrentIndex(std::clamp(options_.theme, 0, 2));
+        if (material_) material_->setCurrentIndex(std::clamp(options_.material, 0, 3));
+        if (reduceTransparency_) reduceTransparency_->setChecked(options_.reduceTransparency);
+        if (reduceMotion_) reduceMotion_->setChecked(options_.reduceMotion);
+        if (language_) language_->setCurrentIndex(std::clamp(options_.language, 0, 2));
+        if (bitrateSlider_) bitrateSlider_->setValue(std::clamp(options_.bitrate, 5, 100));
+        if (fpsGroup_) {
+            if (QAbstractButton *fpsBtn = fpsGroup_->button(options_.fps)) {
+                fpsBtn->setChecked(true);
+            } else if (QAbstractButton *cust = fpsGroup_->button(0)) {
+                cust->setChecked(true);
+                if (fpsCustomInput_) fpsCustomInput_->setText(QString::number(options_.fps));
+            }
+        }
+        if (qualityPresetGroup_) {
+            if (QAbstractButton *pBtn = qualityPresetGroup_->button(options_.qualityPreset)) pBtn->setChecked(true);
+        }
+        if (audio_) audio_->setChecked(options_.audio);
+        if (microphone_) microphone_->setChecked(options_.microphone);
+        if (metered_) metered_->setChecked(options_.metered);
+        if (textTiles_) textTiles_->setChecked(options_.textTiles);
+        if (rendezvous_) rendezvous_->setText(options_.rendezvous);
+        if (relayServer_) relayServer_->setText(options_.relayServer);
+        if (serverKey_) serverKey_->setText(options_.serverKey);
+        if (proxyTypeGroup_) {
+            if (QAbstractButton *ptBtn = proxyTypeGroup_->button(std::clamp(options_.proxyType, 0, 3))) {
+                ptBtn->setChecked(true);
+            }
+        }
+        if (proxyAddressEdit_) proxyAddressEdit_->setText(options_.proxyAddress);
+        if (proxyUserEdit_) proxyUserEdit_->setText(options_.proxyUsername);
+        if (wsSwitch_) wsSwitch_->setChecked(options_.useWebSocket);
+        if (disableUdpSwitch_) disableUdpSwitch_->setChecked(options_.disableUdp);
+        if (lanDiscSwitch_) lanDiscSwitch_->setChecked(options_.lanDiscovery);
+        if (autoCheckUpdateToggle_) autoCheckUpdateToggle_->setChecked(options_.autoCheckUpdate);
+        if (autoAfterSessionToggle_) autoAfterSessionToggle_->setChecked(options_.autoUpdateAfterSession);
+    }
+    setDeviceViewMode(options_.deviceView);
+    refreshShortcutsUi();
+    applyTheme();
+    accountClient_.applyNetworkOptions(options_);
+    if (accountPage_) accountPage_->setOptions(options_);
+    probeController_.setCustomRendezvousServer(!isBuiltInServer(options_.rendezvous));
+    updateServerKeyState();
+    updateProxyUiState();
+    updateTransportNotes();
+    updateRouteLockState();
+    updateLanDiscoveryState();
+
+    if (host_.busy() && !host_.attached()) {
+        const QString nextHostArgs =
+            hostArguments(options_, hostPairing_, hostStore()).join('\n');
+        if (nextHostArgs != prevHostArgs) {
+            if (hostPhase_ == QLatin1String("stream") || !hostPeer_.isEmpty()) {
+                deferredHostSettingsSync_ = true;
+            } else {
+                syncHostSettings();
+            }
+        }
+    }
+}
+
+void MainWindow::applyCfgKeyUpgrade(const QByteArray &newKCfg, const QByteArray &newEnvelope, uint32_t newEpoch) {
+    if (!accountPage_ || !accountPage_->currentSession().has_value() || newKCfg.size() != kAccountKeyBytes ||
+        newEpoch == 0) {
+        return;
+    }
+    AccountSessionData updated = *accountPage_->currentSession();
+    updated.cachedCfgKey = newKCfg;
+    updated.cfgKeyEnvelope = newEnvelope;
+    updated.cfgKeyEpoch = newEpoch;
+    if (accountSessionStore_) {
+        accountSessionStore_->updateConfigKeyState(newKCfg, updated.cfgWrapKey, newEnvelope, newEpoch);
+    }
+    accountPage_->setSignedInSession(updated, false);
+    deviceSync_.setSessionContext(&updated, options_.syncDevices);
+    settingsSync_.setSessionContext(&updated, options_.syncBasic, options_.syncAdvanced, options_.accountAutoSync);
+    updated.wipe();
+}
+
+void MainWindow::startKeyRotationTransaction(const QString &removedDeviceName, int attempt) {
+    if (!accountPage_ || !accountPage_->currentSession().has_value()) return;
+    const AccountSessionData sess = *accountPage_->currentSession();
+    if (sess.cfgWrapKey.size() != kAccountKeyBytes || sess.cachedCfgKey.size() != kAccountKeyBytes) return;
+    if (keyRotationInFlight_) return;
+    keyRotationInFlight_ = true;
+
+    QPointer<MainWindow> self(this);
+    deviceSync_.syncFullForRotation(sess, [this, self, removedDeviceName, attempt](bool okDev) {
+        if (!self) return;
+        if (!okDev) {
+            keyRotationInFlight_ = false;
+            settingsSync_.setPendingKeyRotation(true);
+            message(tr("已移除设备，网络恢复后完成云端加密密钥更新"));
+            return;
+        }
+        settingsSync_.syncOnceForRotation([this, self, removedDeviceName, attempt](bool okSet) {
+            if (!self) return;
+            if (!okSet || !accountPage_ || !accountPage_->currentSession().has_value()) {
+                keyRotationInFlight_ = false;
+                settingsSync_.setPendingKeyRotation(true);
+                message(tr("已移除设备，网络恢复后完成云端加密密钥更新"));
+                return;
+            }
+            const AccountSessionData curSess = *accountPage_->currentSession();
+            if (curSess.cfgWrapKey.size() != kAccountKeyBytes) {
+                keyRotationInFlight_ = false;
+                return;
+            }
+            const uint32_t baseEpoch = curSess.cfgKeyEpoch;
+            const uint32_t newEpoch = baseEpoch + 1;
+            QByteArray newKCfg = randomBytes(kAccountKeyBytes);
+            const QByteArray newEnv =
+                aeadSeal(curSess.cfgWrapKey, newKCfg, buildCfgKeyAad(curSess.accountId, newEpoch));
+            const std::optional<DeviceRotationBundle> devBundle =
+                deviceSync_.reencryptAllForKeyRotation(newKCfg, newEpoch);
+
+            RotateCfgKeyRequest req;
+            req.baseCfgEpoch = baseEpoch;
+            req.baseDevSyncSeq = devBundle ? devBundle->baseDevSyncSeq : deviceBook_.localDeviceSyncSeq();
+            req.baseBasicVersion = settingsSync_.syncedVersion(SettingsCategory::Basic);
+            req.baseAdvancedVersion = settingsSync_.syncedVersion(SettingsCategory::Advanced);
+            req.newCfgKeyEnvelope = newEnv;
+            req.basicCiphertext = settingsSync_.encryptForRotation(SettingsCategory::Basic, newKCfg, newEpoch);
+            req.advancedCiphertext = settingsSync_.encryptForRotation(SettingsCategory::Advanced, newKCfg, newEpoch);
+
+            QList<RotatedDeviceSlot> leftoverSlots;
+            if (devBundle.has_value()) {
+                const qsizetype limit = std::min<qsizetype>(200, devBundle->entries.size());
+                req.devices.reserve(limit);
+                for (qsizetype i = 0; i < limit; ++i) {
+                    const RotatedDeviceSlot &slot = devBundle->entries[i];
+                    req.devices.append({slot.recordIdHex, slot.deleted, slot.ciphertext});
+                }
+                for (qsizetype i = limit; i < devBundle->entries.size(); ++i) {
+                    leftoverSlots.append(devBundle->entries[i]);
+                }
+            }
+
+            accountClient_.rotateCfgKey(
+                req, [this, self, newKCfg, newEnv, newEpoch, removedDeviceName, attempt,
+                      leftoverSlots](const RotateCfgKeyResult &res) mutable {
+                    if (!self) {
+                        secureWipe(newKCfg);
+                        return;
+                    }
+                    keyRotationInFlight_ = false;
+                    if (!res.status.ok) {
+                        secureWipe(newKCfg);
+                        if (res.staleCursor && attempt < 3) {
+                            startKeyRotationTransaction(removedDeviceName, attempt + 1);
+                            return;
+                        }
+                        settingsSync_.setPendingKeyRotation(true);
+                        message(tr("已移除设备，网络恢复后完成云端加密密钥更新"));
+                        return;
+                    }
+                    const uint32_t finalEpoch = res.cfgKeyEpoch > 0 ? res.cfgKeyEpoch : newEpoch;
+                    settingsSync_.commitKeyRotation(newKCfg, finalEpoch);
+                    applyCfgKeyUpgrade(newKCfg, newEnv, finalEpoch);
+                    secureWipe(newKCfg);
+                    pendingRemovedDeviceName_.clear();
+                    for (const RotatedDeviceSlot &extra : leftoverSlots) {
+                        SyncDevicePutRequest putExtra;
+                        putExtra.recordIdHex = extra.recordIdHex;
+                        putExtra.baseVersion = 0;
+                        putExtra.clientMutationId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+                        putExtra.keyEpoch = finalEpoch;
+                        putExtra.deleted = extra.deleted;
+                        putExtra.ciphertext = extra.ciphertext;
+                        accountClient_.putSyncDevice(putExtra, [](const SyncDevicePutResult &) {});
+                    }
+                    if (options_.syncDevices) deviceSync_.syncNow();
+                    if (accountPage_ && (options_.syncSecrets || secretsSync_.secKeyEpoch() > 0)) {
+                        accountPage_->showDeviceRemovedPassphraseHint(removedDeviceName);
+                    }
+                });
+        });
+    });
 }
 
 void MainWindow::applyCloudProxySecretToCore(const QByteArray &secretUtf8, bool clearing) {

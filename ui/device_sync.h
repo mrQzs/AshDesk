@@ -92,6 +92,7 @@ public:
 
     void scheduleDebouncedPush();
     void syncNow();
+    void syncFullForRotation(const AccountSessionData &session, std::function<void(bool clean)> done);
     bool isSyncing() const { return syncing_; }
 
     const QList<DeviceSyncConflict> &conflicts() const { return conflicts_; }
@@ -127,6 +128,7 @@ signals:
     void autoMergedNotice(const QString &deviceDisplayName);
     void conflictsChanged();
     void epochMismatchDetected(uint32_t serverEpoch);
+    void epochMismatchWithEnvelopeDetected(uint32_t serverEpoch, const QByteArray &cfgKeyEnvelope);
 
 private:
     struct CachedTombstone {
@@ -182,6 +184,8 @@ private:
     bool higherSchemaReadOnlyNotified_ = false;
     bool realignAttempted_ = false;
     bool bypassRollbackGateOnce_ = false;
+    std::optional<bool> restoreEnabledAfterRotation_;
+    QList<std::function<void(bool)>> rotationWaiters_;
 };
 
 } // namespace ashdesk
