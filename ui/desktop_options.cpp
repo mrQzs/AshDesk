@@ -83,6 +83,19 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     options.socks5 = std::clamp(settings.value("network/socks5", 0).toInt(), 0, 65535);
     options.whitelistOn = settings.value("security/whitelistOn", false).toBool();
     options.whitelist = settings.value("security/whitelist").toStringList();
+    auto loadShortcutGroup = [&](const char *group, ShortcutPlatform platform) {
+        QMap<QString, QString> raw;
+        auto &mutableSettings = const_cast<QSettings &>(settings);
+        mutableSettings.beginGroup(QLatin1String(group));
+        const QStringList keys = mutableSettings.childKeys();
+        for (const QString &k : keys) {
+            raw.insert(k, mutableSettings.value(k).toString());
+        }
+        mutableSettings.endGroup();
+        return sanitizeShortcuts(raw, platform);
+    };
+    options.shortcutsWin = loadShortcutGroup("shortcutsWin", ShortcutPlatform::Windows);
+    options.shortcutsMac = loadShortcutGroup("shortcutsMac", ShortcutPlatform::Mac);
     return options;
 }
 
@@ -120,6 +133,16 @@ void DesktopOptions::save(QSettings &settings) const {
     settings.setValue("network/socks5", socks5);
     settings.setValue("security/whitelistOn", whitelistOn);
     settings.setValue("security/whitelist", whitelist);
+    auto saveShortcutGroup = [&](const char *group, const QMap<QString, QString> &map) {
+        settings.beginGroup(QLatin1String(group));
+        settings.remove(QString());
+        for (auto it = map.cbegin(); it != map.cend(); ++it) {
+            settings.setValue(it.key(), it.value());
+        }
+        settings.endGroup();
+    };
+    saveShortcutGroup("shortcutsWin", shortcutsWin);
+    saveShortcutGroup("shortcutsMac", shortcutsMac);
     settings.sync();
 }
 
@@ -211,6 +234,9 @@ void addClientOptions(QStringList &arguments, const DesktopOptions &options, con
     if (options.yuv444) arguments << "--yuv444";   // 全彩 4:4:4 是看画面的这一边要的，主机照两边都支持的编
     // 客户端只有中文和英文：界面不是中文就用英文，和 useLanguage 里没有译文退回英文是同一条规则
     if (interfaceLocale(options.language).language() != QLocale::Chinese) arguments << "--lang" << "en";
+    const ShortcutPlatform platform = currentShortcutPlatform();
+    const QString hotkeys = serializeHotkeysArg(options.shortcuts(platform), platform, false);
+    if (!hotkeys.isEmpty()) arguments << "--hotkeys" << hotkeys;
 }
 } // namespace
 
@@ -707,6 +733,8 @@ QStringList hostArguments(const DesktopOptions &options, Pairing pairing, const 
     }
     if (!options.allowCurtain) arguments << "--no-curtain";
     if (options.lockAfterSession) arguments << "--lock-on-end";
+    const QString hostHotkeys = serializeHotkeysArg(options.shortcutsWin, ShortcutPlatform::Windows, true);
+    if (!hostHotkeys.isEmpty()) arguments << "--hotkeys" << hostHotkeys;
     return arguments;
 }
 
@@ -880,6 +908,450 @@ QString formatPermissionTooltip(uint8_t mask) {
         if ((mask & item.bit) != 0) labels << QCoreApplication::translate("ashdesk", item.label);
     }
     return labels.join(QCoreApplication::translate("ashdesk", "、"));
+}
+
+namespace {
+
+bool isShortcutRowSupported(const ShortcutRowSpec &row, ShortcutPlatform platform) {
+    return !(platform == ShortcutPlatform::Mac ? row.defaultMac : row.defaultWin).isEmpty();
+}
+
+QString defaultForPlatform(const ShortcutRowSpec &row, ShortcutPlatform platform) {
+    return platform == ShortcutPlatform::Mac ? row.defaultMac : row.defaultWin;
+}
+
+bool isSingleRightModifierSpec(const QString &spec) {
+    return spec == QLatin1String("RCTRL") || spec == QLatin1String("RALT") ||
+           spec == QLatin1String("RSHIFT") || spec == QLatin1String("RMETA");
+}
+
+bool parseComboParts(const QString &spec, QString &modsOut, QString &keyOut) {
+    const qsizetype plus = spec.indexOf(u'+');
+    if (plus <= 0 || plus + 1 >= spec.size()) return false;
+    const QString rawMods = spec.left(plus);
+    const QString key = spec.mid(plus + 1);
+    QString canonicalMods;
+    for (const QChar order : {u'C', u'A', u'S', u'M'}) {
+        if (rawMods.contains(order)) canonicalMods += order;
+    }
+    if (canonicalMods.isEmpty() || canonicalMods.size() != rawMods.size()) return false;
+    modsOut = canonicalMods;
+    keyOut = key;
+    return true;
+}
+
+bool isValidKeyToken(const QString &key) {
+    if (key.size() == 1) {
+        const QChar c = key.front();
+        return (c >= u'A' && c <= u'Z') || (c >= u'0' && c <= u'9');
+    }
+    if (key.startsWith(u'F')) {
+        bool ok = false;
+        const int n = key.mid(1).toInt(&ok);
+        return ok && n >= 1 && n <= 24;
+    }
+    static const QSet<QString> kNamedKeys{
+        QStringLiteral("ENTER"),     QStringLiteral("SPACE"),    QStringLiteral("TAB"),
+        QStringLiteral("BACKSPACE"), QStringLiteral("INS"),      QStringLiteral("DEL"),
+        QStringLiteral("HOME"),      QStringLiteral("END"),      QStringLiteral("PGUP"),
+        QStringLiteral("PGDN"),      QStringLiteral("UP"),       QStringLiteral("DOWN"),
+        QStringLiteral("LEFT"),      QStringLiteral("RIGHT"),    QStringLiteral("MINUS"),
+        QStringLiteral("EQUAL"),     QStringLiteral("LBRACKET"), QStringLiteral("RBRACKET"),
+        QStringLiteral("BACKSLASH"), QStringLiteral("SEMICOLON"),QStringLiteral("QUOTE"),
+        QStringLiteral("COMMA"),     QStringLiteral("PERIOD"),   QStringLiteral("SLASH"),
+        QStringLiteral("GRAVE"),
+    };
+    return kNamedKeys.contains(key);
+}
+
+bool isReservedSpec(const QString &canonicalSpec, ShortcutPlatform platform) {
+    if (platform == ShortcutPlatform::Mac) {
+        static const QSet<QString> kMacReserved{
+            QStringLiteral("M+Q"), QStringLiteral("M+TAB"), QStringLiteral("M+SPACE"),
+            QStringLiteral("AM+ESC"), QStringLiteral("CM+Q"), QStringLiteral("CM+F"),
+        };
+        return kMacReserved.contains(canonicalSpec);
+    }
+    static const QSet<QString> kWinReserved{
+        QStringLiteral("CA+DEL"), QStringLiteral("CS+ESC"), QStringLiteral("C+ESC"),
+        QStringLiteral("A+TAB"),  QStringLiteral("A+ESC"),  QStringLiteral("A+F4"),
+    };
+    return kWinReserved.contains(canonicalSpec);
+}
+
+bool isValidSpecSyntax(const ShortcutRowSpec &row, const QString &rawSpec, QString &canonicalSpecOut) {
+    const QString s = rawSpec.trimmed().toUpper();
+    if (s == QLatin1String("-")) {
+        if (row.keep) return false;
+        canonicalSpecOut = QStringLiteral("-");
+        return true;
+    }
+    if (row.kind == ShortcutKind::SingleRightMod && isSingleRightModifierSpec(s)) {
+        canonicalSpecOut = s;
+        return true;
+    }
+    QString mods, key;
+    if (!parseComboParts(s, mods, key)) return false;
+    if (row.kind == ShortcutKind::Digits) {
+        if (key != QLatin1String("DIGITS")) return false;
+    } else if (row.kind == ShortcutKind::Wheel) {
+        if (key != QLatin1String("WHEEL")) return false;
+    } else if (row.kind == ShortcutKind::MiddleClick) {
+        if (key != QLatin1String("MBTN")) return false;
+    } else {
+        if (!isValidKeyToken(key)) return false;
+    }
+    canonicalSpecOut = mods + u'+' + key;
+    return true;
+}
+
+bool hasRequiredMods(const QString &canonicalSpec, ShortcutPlatform platform) {
+    if (isSingleRightModifierSpec(canonicalSpec)) return true;
+    const QString mods = canonicalSpec.left(canonicalSpec.indexOf(u'+'));
+    return platform == ShortcutPlatform::Mac
+               ? (mods.contains(u'C') || mods.contains(u'A') || mods.contains(u'M'))
+               : (mods.contains(u'C') || mods.contains(u'A'));
+}
+
+QString formatKeyTokenDisplay(const QString &key) {
+    if (key == QLatin1String("ESC")) return QStringLiteral("Esc");
+    if (key == QLatin1String("ENTER")) return QStringLiteral("Enter");
+    if (key == QLatin1String("SPACE")) return QStringLiteral("Space");
+    if (key == QLatin1String("TAB")) return QStringLiteral("Tab");
+    if (key == QLatin1String("BACKSPACE")) return QStringLiteral("Backspace");
+    if (key == QLatin1String("INS")) return QStringLiteral("Ins");
+    if (key == QLatin1String("DEL")) return QStringLiteral("Del");
+    if (key == QLatin1String("HOME")) return QStringLiteral("Home");
+    if (key == QLatin1String("END")) return QStringLiteral("End");
+    if (key == QLatin1String("PGUP")) return QStringLiteral("PgUp");
+    if (key == QLatin1String("PGDN")) return QStringLiteral("PgDn");
+    if (key == QLatin1String("UP")) return QStringLiteral("↑");
+    if (key == QLatin1String("DOWN")) return QStringLiteral("↓");
+    if (key == QLatin1String("LEFT")) return QStringLiteral("←");
+    if (key == QLatin1String("RIGHT")) return QStringLiteral("→");
+    if (key == QLatin1String("MINUS")) return QStringLiteral("-");
+    if (key == QLatin1String("EQUAL")) return QStringLiteral("=");
+    if (key == QLatin1String("LBRACKET")) return QStringLiteral("[");
+    if (key == QLatin1String("RBRACKET")) return QStringLiteral("]");
+    if (key == QLatin1String("BACKSLASH")) return QStringLiteral("\\");
+    if (key == QLatin1String("SEMICOLON")) return QStringLiteral(";");
+    if (key == QLatin1String("QUOTE")) return QStringLiteral("'");
+    if (key == QLatin1String("COMMA")) return QStringLiteral(",");
+    if (key == QLatin1String("PERIOD")) return QStringLiteral(".");
+    if (key == QLatin1String("SLASH")) return QStringLiteral("/");
+    if (key == QLatin1String("GRAVE")) return QStringLiteral("`");
+    return key;
+}
+
+} // namespace
+
+ShortcutPlatform currentShortcutPlatform() {
+#ifdef Q_OS_MACOS
+    return ShortcutPlatform::Mac;
+#else
+    return ShortcutPlatform::Windows;
+#endif
+}
+
+const QList<ShortcutRowSpec> &shortcutCatalog() {
+    static const QList<ShortcutRowSpec> kCatalog{
+        {QStringLiteral("full"), QStringLiteral("控制别人时"), QStringLiteral("画面"), QStringLiteral("全屏"),
+         QStringLiteral("CA+F"), QStringLiteral("CA+F"), ShortcutKind::Key, 0, false, false},
+        {QStringLiteral("bar"), {}, {}, QStringLiteral("全屏时隐藏或找回工具栏"),
+         QStringLiteral("CA+H"), QStringLiteral("CA+H"), ShortcutKind::Key, 0, false, false},
+        {QStringLiteral("stats"), {}, {}, QStringLiteral("显示或隐藏统计浮层"),
+         QStringLiteral("CA+S"), QStringLiteral("CA+S"), ShortcutKind::Key, 0, false, false},
+        {QStringLiteral("focus"), {}, {}, QStringLiteral("把焦点移到工具栏（Esc 回到画面）"),
+         QStringLiteral("CA+T"), QStringLiteral("CA+T"), ShortcutKind::Key, 0, false, false},
+        {QStringLiteral("preset"), {}, {}, QStringLiteral("画质：清晰 / 均衡 / 流畅"),
+         QStringLiteral("CAS+DIGITS"), QStringLiteral("CAS+DIGITS"), ShortcutKind::Digits, 3, false, false},
+        {QStringLiteral("zoom"), {}, {}, QStringLiteral("放大或缩小画面"),
+         QStringLiteral("CA+WHEEL"), QStringLiteral("CA+WHEEL"), ShortcutKind::Wheel, 0, false, false},
+        {QStringLiteral("zoomReset"), {}, {}, QStringLiteral("画面恢复原来的大小"),
+         QStringLiteral("CA+MBTN"), QStringLiteral("CA+MBTN"), ShortcutKind::MiddleClick, 0, false, false},
+
+        {QStringLiteral("mon"), {}, QStringLiteral("显示器"), QStringLiteral("切到对方第 N 块显示器"),
+         QStringLiteral("CA+DIGITS"), QStringLiteral("CA+DIGITS"), ShortcutKind::Digits, 9, false, false},
+        {QStringLiteral("nextMon"), {}, {}, QStringLiteral("换到对方的下一块显示器"),
+         QStringLiteral("CA+D"), QStringLiteral("CA+D"), ShortcutKind::Key, 0, false, false},
+
+        {QStringLiteral("prevTab"), {}, QStringLiteral("标签"), QStringLiteral("上一个标签"),
+         QStringLiteral("CA+PGUP"), QStringLiteral("CA+PGUP"), ShortcutKind::Key, 0, false, false},
+        {QStringLiteral("nextTab"), {}, {}, QStringLiteral("下一个标签"),
+         QStringLiteral("CA+PGDN"), QStringLiteral("CA+PGDN"), ShortcutKind::Key, 0, false, false},
+
+        {QStringLiteral("toggle"), {}, QStringLiteral("键盘和鼠标"), QStringLiteral("切换按键去向"),
+         QStringLiteral("RCTRL"), QStringLiteral("RMETA"), ShortcutKind::SingleRightMod, 0, false, false},
+        {QStringLiteral("cad"), {}, {}, QStringLiteral("发送 Ctrl+Alt+Del"),
+         QStringLiteral("CA+END"), QStringLiteral("CA+END"), ShortcutKind::Key, 0, false, false},
+        {QStringLiteral("mouse"), {}, {}, QStringLiteral("游戏模式下放开或锁回鼠标"),
+         QStringLiteral("CAS+M"), QStringLiteral("CAS+M"), ShortcutKind::Key, 0, false, false},
+        {QStringLiteral("files"), {}, {}, QStringLiteral("取回对方复制的文件"),
+         QString(), QStringLiteral("CA+V"), ShortcutKind::Key, 0, false, false},
+
+        {QStringLiteral("mic"), {}, QStringLiteral("声音和网络"), QStringLiteral("麦克风静音或恢复"),
+         QStringLiteral("CAS+V"), QStringLiteral("CAS+V"), ShortcutKind::Key, 0, false, false},
+        {QStringLiteral("saver"), {}, {}, QStringLiteral("打开或关闭省流"),
+         QStringLiteral("CA+M"), QStringLiteral("CA+M"), ShortcutKind::Key, 0, false, false},
+
+        {QStringLiteral("kill"), QStringLiteral("被控时"), QStringLiteral("被控时"), QStringLiteral("立即断开对方"),
+         QStringLiteral("CA+F12"), QString(), ShortcutKind::Key, 0, true, true},
+        {QStringLiteral("curtain"), {}, {}, QStringLiteral("开关隐私幕布"),
+         QStringLiteral("CA+P"), QString(), ShortcutKind::Key, 0, true, false},
+        {QStringLiteral("real"), {}, {}, QStringLiteral("恢复真实屏幕"),
+         QStringLiteral("CA+F4"), QString(), ShortcutKind::Key, 0, true, true},
+    };
+    return kCatalog;
+}
+
+const ShortcutRowSpec *findShortcutRow(const QString &id) {
+    for (const ShortcutRowSpec &row : shortcutCatalog()) {
+        if (row.id == id) return &row;
+    }
+    return nullptr;
+}
+
+QString shortcutDefaultSpec(const QString &id, ShortcutPlatform platform) {
+    const ShortcutRowSpec *row = findShortcutRow(id);
+    return row ? defaultForPlatform(*row, platform) : QString();
+}
+
+QString formatShortcutSpec(const QString &id, const QString &spec, ShortcutPlatform platform) {
+    const QString s = spec.trimmed().toUpper();
+    if (s.isEmpty() || s == QLatin1String("-")) {
+        return QCoreApplication::translate("ashdesk", "未设置");
+    }
+    if (s == QLatin1String("RCTRL")) {
+        return platform == ShortcutPlatform::Mac ? QCoreApplication::translate("ashdesk", "右 ⌃")
+                                                 : QCoreApplication::translate("ashdesk", "右 Ctrl");
+    }
+    if (s == QLatin1String("RALT")) {
+        return platform == ShortcutPlatform::Mac ? QCoreApplication::translate("ashdesk", "右 ⌥")
+                                                 : QCoreApplication::translate("ashdesk", "右 Alt");
+    }
+    if (s == QLatin1String("RSHIFT")) {
+        return platform == ShortcutPlatform::Mac ? QCoreApplication::translate("ashdesk", "右 ⇧")
+                                                 : QCoreApplication::translate("ashdesk", "右 Shift");
+    }
+    if (s == QLatin1String("RMETA")) {
+        return platform == ShortcutPlatform::Mac ? QCoreApplication::translate("ashdesk", "右 ⌘")
+                                                 : QCoreApplication::translate("ashdesk", "右 Win");
+    }
+    QString mods, key;
+    if (!parseComboParts(s, mods, key)) return spec;
+    QStringList parts;
+    if (platform == ShortcutPlatform::Mac) {
+        if (mods.contains(u'C')) parts << QStringLiteral("⌃");
+        if (mods.contains(u'A')) parts << QStringLiteral("⌥");
+        if (mods.contains(u'S')) parts << QStringLiteral("⇧");
+        if (mods.contains(u'M')) parts << QStringLiteral("⌘");
+    } else {
+        if (mods.contains(u'C')) parts << QStringLiteral("Ctrl");
+        if (mods.contains(u'A')) parts << QStringLiteral("Alt");
+        if (mods.contains(u'S')) parts << QStringLiteral("Shift");
+        if (mods.contains(u'M')) parts << QStringLiteral("Win");
+    }
+    const ShortcutRowSpec *row = findShortcutRow(id);
+    QString keyText;
+    if (key == QLatin1String("DIGITS")) {
+        keyText = (row && row->digitCount == 3) ? QStringLiteral("1 / 2 / 3") : QStringLiteral("1…9");
+    } else if (key == QLatin1String("WHEEL")) {
+        keyText = QCoreApplication::translate("ashdesk", "滚轮");
+    } else if (key == QLatin1String("MBTN")) {
+        keyText = QCoreApplication::translate("ashdesk", "按下滚轮");
+    } else {
+        keyText = formatKeyTokenDisplay(key);
+    }
+    if (platform == ShortcutPlatform::Mac) {
+        return parts.join(QString()) + keyText;
+    }
+    parts << keyText;
+    return parts.join(u'+');
+}
+
+QString missingShortcutModifierError(ShortcutPlatform platform, bool allowSingleRightMod) {
+    QString base = platform == ShortcutPlatform::Mac
+                       ? QCoreApplication::translate("ashdesk", "要带 ⌃、⌥ 或 ⌘，不然打字时会碰到")
+                       : QCoreApplication::translate("ashdesk", "要带 Ctrl 或 Alt，不然打字时会碰到");
+    if (allowSingleRightMod) {
+        const QString example = platform == ShortcutPlatform::Mac ? QStringLiteral("⌘") : QStringLiteral("Ctrl");
+        base += QCoreApplication::translate("ashdesk", "；也可以只用一个右侧的修饰键，例如右 %1").arg(example);
+    }
+    return base;
+}
+
+QStringList expandedShortcutKeys(const QString &id, const QString &spec, ShortcutPlatform platform) {
+    Q_UNUSED(platform);
+    const QString s = spec.trimmed().toUpper();
+    if (s.isEmpty() || s == QLatin1String("-")) return {};
+    if (isSingleRightModifierSpec(s)) return {s};
+    QString mods, key;
+    if (!parseComboParts(s, mods, key)) return {};
+    if (key == QLatin1String("DIGITS")) {
+        const ShortcutRowSpec *row = findShortcutRow(id);
+        const int count = row && row->digitCount > 0 ? row->digitCount : 9;
+        QStringList out;
+        out.reserve(count);
+        for (int i = 1; i <= count; ++i) {
+            out << mods + u'+' + QString::number(i);
+        }
+        return out;
+    }
+    return {mods + u'+' + key};
+}
+
+QString validateShortcutAssignment(const QString &id, const QString &spec,
+                                   const QMap<QString, QString> &overrides, ShortcutPlatform platform,
+                                   QStringList *conflictIds, bool *canTake) {
+    if (conflictIds) conflictIds->clear();
+    if (canTake) *canTake = false;
+    const ShortcutRowSpec *row = findShortcutRow(id);
+    if (!row || !isShortcutRowSupported(*row, platform)) {
+        return QCoreApplication::translate("ashdesk", "无效的快捷键动作");
+    }
+    QString canonical;
+    if (!isValidSpecSyntax(*row, spec, canonical)) {
+        // ESC 不在引擎可绑键表里，但系统保留组合（CS+ESC / C+ESC / A+ESC / AM+ESC）需明确按系统保留键拒绝
+        QString mods, key;
+        if ((row->kind == ShortcutKind::Key || row->kind == ShortcutKind::SingleRightMod) &&
+            parseComboParts(spec.trimmed().toUpper(), mods, key) && key == QLatin1String("ESC")) {
+            const QString candidate = mods + QStringLiteral("+ESC");
+            if (isReservedSpec(candidate, platform)) {
+                return QCoreApplication::translate("ashdesk", "%1 是系统留着的，不能用")
+                    .arg(formatShortcutSpec(id, candidate, platform));
+            }
+            return QCoreApplication::translate("ashdesk", "Esc 不能用作快捷键");
+        }
+        return missingShortcutModifierError(platform, row->kind == ShortcutKind::SingleRightMod);
+    }
+    if (canonical == QLatin1String("-")) return {};
+    if (!hasRequiredMods(canonical, platform)) {
+        return missingShortcutModifierError(platform, row->kind == ShortcutKind::SingleRightMod);
+    }
+    const QString display = formatShortcutSpec(id, canonical, platform);
+    if (isReservedSpec(canonical, platform)) {
+        return QCoreApplication::translate("ashdesk", "%1 是系统留着的，不能用").arg(display);
+    }
+    const QStringList candidateKeys = expandedShortcutKeys(id, canonical, platform);
+    const QSet<QString> candidateSet(candidateKeys.cbegin(), candidateKeys.cend());
+    QStringList hits;
+    QString firstLabel;
+    QString keepLabel;
+    for (const ShortcutRowSpec &other : shortcutCatalog()) {
+        if (other.id == id || !isShortcutRowSupported(other, platform)) continue;
+        const QString otherSpec = overrides.contains(other.id) ? overrides.value(other.id) : defaultForPlatform(other, platform);
+        const QStringList otherKeys = expandedShortcutKeys(other.id, otherSpec, platform);
+        bool intersects = false;
+        for (const QString &k : otherKeys) {
+            if (candidateSet.contains(k)) {
+                intersects = true;
+                break;
+            }
+        }
+        if (!intersects) continue;
+        hits << other.id;
+        const QString otherName = QCoreApplication::translate("ashdesk", other.label.toUtf8().constData());
+        if (firstLabel.isEmpty()) firstLabel = otherName;
+        if (other.keep && keepLabel.isEmpty()) keepLabel = otherName;
+    }
+    if (hits.isEmpty()) return {};
+    if (conflictIds) *conflictIds = hits;
+    if (!keepLabel.isEmpty()) {
+        if (canTake) *canTake = false;
+        return QCoreApplication::translate("ashdesk", "%1 已经用在「%2」上。那个动作不能没有键，请换一个")
+            .arg(display, keepLabel);
+    }
+    if (canTake) *canTake = true;
+    return QCoreApplication::translate("ashdesk", "%1 已经用在「%2」上").arg(display, firstLabel);
+}
+
+QMap<QString, QString> sanitizeShortcuts(const QMap<QString, QString> &raw, ShortcutPlatform platform) {
+    QList<const ShortcutRowSpec *> supported;
+    for (const ShortcutRowSpec &row : shortcutCatalog()) {
+        if (isShortcutRowSupported(row, platform)) supported.append(&row);
+    }
+    // 第一轮：先校验语法、修饰键与保留键；若有效且与默认值不同，记入候选覆盖
+    QMap<QString, QString> overrides;
+    for (const ShortcutRowSpec *row : supported) {
+        if (!raw.contains(row->id)) continue;
+        QString canonical;
+        if (!isValidSpecSyntax(*row, raw.value(row->id), canonical)) continue;
+        if (canonical != QLatin1String("-")) {
+            if (!hasRequiredMods(canonical, platform) || isReservedSpec(canonical, platform)) continue;
+        }
+        if (canonical != defaultForPlatform(*row, platform)) {
+            overrides.insert(row->id, canonical);
+        }
+    }
+    // 第二轮：定点消解任何重键（支持互换键位；不可清空的 keep 行优先保留，被剔除项回退默认后继续收敛）
+    const auto conflicts = [&](const QString &idA, const QString &specA, const QString &idB, const QString &specB) {
+        if (idA == idB) return false;
+        const QStringList keysA = expandedShortcutKeys(idA, specA, platform);
+        const QStringList keysB = expandedShortcutKeys(idB, specB, platform);
+        for (const QString &k : keysA) {
+            if (keysB.contains(k)) return true;
+        }
+        return false;
+    };
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        // 若某个候选覆盖与任意未覆盖行的默认键冲突，先剔除该覆盖（keep 行保留优先）
+        for (const ShortcutRowSpec *row : supported) {
+            if (!overrides.contains(row->id)) continue;
+            const QString cand = overrides.value(row->id);
+            for (const ShortcutRowSpec *other : supported) {
+                if (other->id == row->id || overrides.contains(other->id)) continue;
+                if (conflicts(row->id, cand, other->id, defaultForPlatform(*other, platform))) {
+                    overrides.remove(row->id);
+                    changed = true;
+                    break;
+                }
+            }
+            if (changed) break;
+        }
+        if (changed) continue;
+        // 检查两个候选覆盖之间的冲突：优先保留 keep 行或目录在先的项
+        QList<const ShortcutRowSpec *> ordered = supported;
+        std::stable_partition(ordered.begin(), ordered.end(), [](const ShortcutRowSpec *r) { return r->keep; });
+        for (qsizetype i = 0; i < ordered.size() && !changed; ++i) {
+            const ShortcutRowSpec *a = ordered[i];
+            if (!overrides.contains(a->id)) continue;
+            for (qsizetype j = i + 1; j < ordered.size(); ++j) {
+                const ShortcutRowSpec *b = ordered[j];
+                if (!overrides.contains(b->id)) continue;
+                if (conflicts(a->id, overrides.value(a->id), b->id, overrides.value(b->id))) {
+                    overrides.remove(b->id);
+                    changed = true;
+                    break;
+                }
+            }
+        }
+    }
+    return overrides;
+}
+
+QString serializeHotkeysArg(const QMap<QString, QString> &overrides, ShortcutPlatform platform, bool hostOnly,
+                            bool includeDefaults) {
+    QStringList parts;
+    for (const ShortcutRowSpec &row : shortcutCatalog()) {
+        if (row.host != hostOnly || !isShortcutRowSupported(row, platform)) continue;
+        const QString defSpec = defaultForPlatform(row, platform);
+        const QString spec = overrides.value(row.id, defSpec);
+        if (includeDefaults || spec != defSpec) {
+            parts << (row.id + u'=' + spec);
+        }
+    }
+    return parts.join(u',');
+}
+
+QString DesktopOptions::shortcutSpec(const QString &id, ShortcutPlatform platform) const {
+    const QMap<QString, QString> &map = shortcuts(platform);
+    return map.contains(id) ? map.value(id) : shortcutDefaultSpec(id, platform);
+}
+
+QString DesktopOptions::shortcutText(const QString &id, ShortcutPlatform platform) const {
+    return formatShortcutSpec(id, shortcutSpec(id, platform), platform);
 }
 
 } // namespace ashdesk

@@ -87,7 +87,14 @@ private:
     // prefix 是控件名的前缀（<prefix>Nav0…、<prefix>Stack）
     QList<QVBoxLayout *> buildSettingsPage(QWidget *page, const QString &title, const QString &navigationName,
                                            const QString &prefix, const QList<QPair<QString, QString>> &sections);
+    void openBasicSection(BasicSection section);
     void openAdvancedSection(AdvancedSection section);
+    void buildShortcutsSection(QVBoxLayout *shortcuts);
+    void refreshShortcutsUi();
+    void refreshVirtualDisplayNote();
+    void attemptShortcutUpdate(const QString &id, const QString &spec);
+    void applyShortcutChange(bool clientChanged, bool hostChanged);
+    void syncHotkeysToHost();
     void buildPortForwardingSection(QVBoxLayout *forwarding);
     void addClientForwardRow(const ForwardRule &rule = {}, bool focusLocal = false);
     void removeClientForwardRow(QWidget *container);
@@ -442,6 +449,24 @@ private:
     QLineEdit *address_ = nullptr;
     QLineEdit *keyFile_ = nullptr;
     QLineEdit *rendezvous_ = nullptr;
+    struct ShortcutUiRow {
+        QString id;
+        bool host = false;
+        bool keep = false;
+        QLabel *busy = nullptr;
+        QPushButton *reset = nullptr;
+        ShortcutCaptureButton *button = nullptr;
+        QPushButton *clear = nullptr;
+        QWidget *errRow = nullptr;
+        QLabel *errText = nullptr;
+        QPushButton *take = nullptr;
+        QString pendingSpec;
+        QStringList pendingConflicts;
+    };
+    QList<ShortcutUiRow> shortcutRows_;
+    QSet<QString> hostBusyKeys_;
+    QPushButton *keysResetAll_ = nullptr;
+    QLabel *virtualDisplayNote_ = nullptr;
     struct ClientForwardRow {
         QWidget *container = nullptr;
         QLineEdit *local = nullptr;
@@ -631,6 +656,10 @@ private:
     QLabel *sessionPermNote_ = nullptr;
     QHash<QString, QCheckBox *> sessionPermToggles_;
     QPushButton *closeSessionPerm_ = nullptr;
+    GlassPanel *resetShortcutsSheet_ = nullptr;
+    QLabel *resetShortcutsBody_ = nullptr;
+    QPushButton *cancelResetShortcuts_ = nullptr;
+    QPushButton *confirmResetShortcuts_ = nullptr;
     // 仅供测试注入的非阻塞文件选择器（空时走系统 QFileDialog）
     std::function<QString(bool out)> identityFilePicker_;
     // 琥珀、红、蓝信息三种警示/状态图标，跟着主题换色

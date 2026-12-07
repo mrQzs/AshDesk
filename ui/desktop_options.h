@@ -2,6 +2,7 @@
 
 #include <QDate>
 #include <QList>
+#include <QMap>
 #include <QSet>
 #include <QSettings>
 #include <QStringList>
@@ -17,6 +18,37 @@ inline constexpr uint8_t kPermViewOnly = 0x00u;
 inline constexpr uint8_t kPermDefaultNewDevice = 0x0Du;   // 控制 | 剪贴板 | 声音（新设备默认权限）
 inline constexpr uint8_t kPermAll = 0xFFu;
 inline constexpr int kPermissionCount = 8;
+
+enum class ShortcutPlatform { Windows, Mac };
+enum class ShortcutKind { Key, Digits, Wheel, MiddleClick, SingleRightMod };
+
+struct ShortcutRowSpec {
+    QString id;              // "full", "bar", ..., "kill", "curtain", "real"
+    QString groupHead;       // "控制别人时" / "被控时" / ""
+    QString subGroup;        // "画面" / "显示器" / "标签" / "键盘和鼠标" / "声音和网络" / ""
+    QString label;           // tr(...) 源中文
+    QString defaultWin;      // ASCII 规范码；不支持为空串
+    QString defaultMac;      // ASCII 规范码；被控行为空串
+    ShortcutKind kind = ShortcutKind::Key;
+    int digitCount = 0;      // preset=3, mon=9
+    bool host = false;
+    bool keep = false;       // kill=true, real=true
+};
+
+ShortcutPlatform currentShortcutPlatform();
+const QList<ShortcutRowSpec> &shortcutCatalog();
+const ShortcutRowSpec *findShortcutRow(const QString &id);
+QString shortcutDefaultSpec(const QString &id, ShortcutPlatform platform = currentShortcutPlatform());
+QString formatShortcutSpec(const QString &id, const QString &spec, ShortcutPlatform platform = currentShortcutPlatform());
+QString missingShortcutModifierError(ShortcutPlatform platform, bool allowSingleRightMod);
+QStringList expandedShortcutKeys(const QString &id, const QString &spec, ShortcutPlatform platform);
+// 校验录制出的规范码：空串表示通过；不通过返回本地化错误；冲突时 *conflictIds 返回所有相交行 id，*canTake 表示能否抢用
+QString validateShortcutAssignment(const QString &id, const QString &spec,
+                                   const QMap<QString, QString> &overrides, ShortcutPlatform platform,
+                                   QStringList *conflictIds = nullptr, bool *canTake = nullptr);
+QMap<QString, QString> sanitizeShortcuts(const QMap<QString, QString> &raw, ShortcutPlatform platform);
+QString serializeHotkeysArg(const QMap<QString, QString> &overrides, ShortcutPlatform platform, bool hostOnly,
+                            bool includeDefaults = false);
 
 struct Endpoint {
     QString host;
@@ -74,6 +106,18 @@ struct DesktopOptions {
     // 访问白名单（「只允许这些来源连接」）：默认关，关掉时保留已保存的规则列表
     bool whitelistOn = false;
     QStringList whitelist;
+    // 自定义快捷键：Windows 与 macOS 分组独立存盘，仅存非默认项（"-" 表示已清空）
+    QMap<QString, QString> shortcutsWin;
+    QMap<QString, QString> shortcutsMac;
+
+    const QMap<QString, QString> &shortcuts(ShortcutPlatform platform = currentShortcutPlatform()) const {
+        return platform == ShortcutPlatform::Mac ? shortcutsMac : shortcutsWin;
+    }
+    QMap<QString, QString> &shortcutsRef(ShortcutPlatform platform = currentShortcutPlatform()) {
+        return platform == ShortcutPlatform::Mac ? shortcutsMac : shortcutsWin;
+    }
+    QString shortcutSpec(const QString &id, ShortcutPlatform platform = currentShortcutPlatform()) const;
+    QString shortcutText(const QString &id, ShortcutPlatform platform = currentShortcutPlatform()) const;
 
     static DesktopOptions load(const QSettings &settings);
     void save(QSettings &settings) const;

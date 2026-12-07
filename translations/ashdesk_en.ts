@@ -354,6 +354,206 @@
         <source>从今天算起，到 %1</source>
         <translation>From today until %1</translation>
     </message>
+    <message>
+        <source>控制别人时</source>
+        <translation>When controlling others</translation>
+    </message>
+    <message>
+        <source>被控时</source>
+        <translation>When being controlled</translation>
+    </message>
+    <message>
+        <source>画面</source>
+        <translation>Screen</translation>
+    </message>
+    <message>
+        <source>显示器</source>
+        <translation>Displays</translation>
+    </message>
+    <message>
+        <source>标签</source>
+        <translation>Tabs</translation>
+    </message>
+    <message>
+        <source>键盘和鼠标</source>
+        <translation>Keyboard and mouse</translation>
+    </message>
+    <message>
+        <source>声音和网络</source>
+        <translation>Audio and network</translation>
+    </message>
+    <message>
+        <source>全屏</source>
+        <translation>Full screen</translation>
+    </message>
+    <message>
+        <source>全屏时隐藏或找回工具栏</source>
+        <translation>Hide or bring back the toolbar in full screen</translation>
+    </message>
+    <message>
+        <source>显示或隐藏统计浮层</source>
+        <translation>Show or hide the stats overlay</translation>
+    </message>
+    <message>
+        <source>把焦点移到工具栏（Esc 回到画面）</source>
+        <translation>Move focus to the toolbar (Esc returns to the screen)</translation>
+    </message>
+    <message>
+        <source>画质：清晰 / 均衡 / 流畅</source>
+        <translation>Quality: Sharp / Balanced / Smooth</translation>
+    </message>
+    <message>
+        <source>放大或缩小画面</source>
+        <translation>Zoom in or out</translation>
+    </message>
+    <message>
+        <source>画面恢复原来的大小</source>
+        <translation>Reset zoom</translation>
+    </message>
+    <message>
+        <source>切到对方第 N 块显示器</source>
+        <translation>Switch to their display N</translation>
+    </message>
+    <message>
+        <source>换到对方的下一块显示器</source>
+        <translation>Switch to their next display</translation>
+    </message>
+    <message>
+        <source>上一个标签</source>
+        <translation>Previous tab</translation>
+    </message>
+    <message>
+        <source>下一个标签</source>
+        <translation>Next tab</translation>
+    </message>
+    <message>
+        <source>切换按键去向</source>
+        <translation>Switch where keys go</translation>
+    </message>
+    <message>
+        <source>发送 Ctrl+Alt+Del</source>
+        <translation>Send Ctrl+Alt+Del</translation>
+    </message>
+    <message>
+        <source>游戏模式下放开或锁回鼠标</source>
+        <translation>Release or recapture the mouse in game mode</translation>
+    </message>
+    <message>
+        <source>取回对方复制的文件</source>
+        <translation>Get files copied on their computer</translation>
+    </message>
+    <message>
+        <source>麦克风静音或恢复</source>
+        <translation>Mute or unmute the microphone</translation>
+    </message>
+    <message>
+        <source>打开或关闭省流</source>
+        <translation>Turn data saver on or off</translation>
+    </message>
+    <message>
+        <source>立即断开对方</source>
+        <translation>Disconnect now</translation>
+    </message>
+    <message>
+        <source>开关隐私幕布</source>
+        <translation>Toggle privacy curtain</translation>
+    </message>
+    <message>
+        <source>恢复真实屏幕</source>
+        <translation>Restore physical display</translation>
+    </message>
+    <message>
+        <source>未设置</source>
+        <translation>Not set</translation>
+    </message>
+    <message>
+        <source>右 ⌃</source>
+        <translation>Right ⌃</translation>
+    </message>
+    <message>
+        <source>右 Ctrl</source>
+        <translation>Right Ctrl</translation>
+    </message>
+    <message>
+        <source>右 ⌥</source>
+        <translation>Right ⌥</translation>
+    </message>
+    <message>
+        <source>右 Alt</source>
+        <translation>Right Alt</translation>
+    </message>
+    <message>
+        <source>右 ⇧</source>
+        <translation>Right ⇧</translation>
+    </message>
+    <message>
+        <source>右 Shift</source>
+        <translation>Right Shift</translation>
+    </message>
+    <message>
+        <source>右 ⌘</source>
+        <translation>Right ⌘</translation>
+    </message>
+    <message>
+        <source>右 Win</source>
+        <translation>Right Win</translation>
+    </message>
+    <message>
+        <source>滚轮</source>
+        <translation>Scroll</translation>
+    </message>
+    <message>
+        <source>按下滚轮</source>
+        <translation>Middle click</translation>
+    </message>
+    <message>
+        <source>要带 ⌃、⌥ 或 ⌘，不然打字时会碰到</source>
+        <translation>Include ⌃, ⌥ or ⌘ so typing won&apos;t trigger it</translation>
+    </message>
+    <message>
+        <source>要带 Ctrl 或 Alt，不然打字时会碰到</source>
+        <translation>Include Ctrl or Alt so typing won&apos;t trigger it</translation>
+    </message>
+    <message>
+        <source>；也可以只用一个右侧的修饰键，例如右 %1</source>
+        <translation>. Or use a single right-hand modifier, such as Right %1</translation>
+    </message>
+    <message>
+        <source>无效的快捷键动作</source>
+        <translation>Invalid shortcut action</translation>
+    </message>
+    <message>
+        <source>%1 是系统留着的，不能用</source>
+        <translation>%1 is reserved by the system</translation>
+    </message>
+    <message>
+        <source>Esc 不能用作快捷键</source>
+        <translation>Esc can&apos;t be used as a shortcut</translation>
+    </message>
+    <message>
+        <source>%1 已经用在「%2」上。那个动作不能没有键，请换一个</source>
+        <translation>%1 is already used for &quot;%2&quot;. That action needs a shortcut. Choose another.</translation>
+    </message>
+    <message>
+        <source>%1 已经用在「%2」上</source>
+        <translation>%1 is already used for &quot;%2&quot;</translation>
+    </message>
+    <message>
+        <source>按下新的修饰键，数字不变</source>
+        <translation>Press new modifier keys. The number stays.</translation>
+    </message>
+    <message>
+        <source>按住修饰键，滚动滚轮</source>
+        <translation>Hold modifier keys and scroll</translation>
+    </message>
+    <message>
+        <source>按住修饰键，按下滚轮</source>
+        <translation>Hold modifier keys and press the wheel</translation>
+    </message>
+    <message>
+        <source>按下新的快捷键</source>
+        <translation>Press new shortcut</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::CodeInput</name>
@@ -1092,10 +1292,6 @@
     <message>
         <source>减少动态效果</source>
         <translation>Reduce motion</translation>
-    </message>
-    <message>
-        <source>会话全屏等默认快捷键由客户端窗口处理；自定义快捷键即将提供。</source>
-        <translation>Default session shortcuts are handled by the client window; customizable shortcuts will be available soon.</translation>
     </message>
     <message>
         <source>高级设置</source>
@@ -2043,6 +2239,58 @@
     <message>
         <source>已在设置中关闭「允许对方开隐私幕布」</source>
         <translation>Disabled because &quot;Allow remote privacy curtain&quot; is turned off in Settings</translation>
+    </message>
+    <message>
+        <source>全部恢复默认？</source>
+        <translation>Restore all defaults?</translation>
+    </message>
+    <message>
+        <source>恢复默认</source>
+        <translation>Restore defaults</translation>
+    </message>
+    <message>
+        <source>被其他程序占用，现在不起作用</source>
+        <translation>Used by another app. Not working now.</translation>
+    </message>
+    <message>
+        <source>恢复默认（%1）</source>
+        <translation>Restore default (%1)</translation>
+    </message>
+    <message>
+        <source>恢复 %1 为默认（%2）</source>
+        <translation>Restore default for %1 (%2)</translation>
+    </message>
+    <message>
+        <source>不能清空：要靠它拿回自己的电脑</source>
+        <translation>Can&apos;t clear: you need it to take back your computer</translation>
+    </message>
+    <message>
+        <source>清空</source>
+        <translation>Clear</translation>
+    </message>
+    <message>
+        <source>清空 %1</source>
+        <translation>Clear %1</translation>
+    </message>
+    <message>
+        <source>改用到这里</source>
+        <translation>Use it here</translation>
+    </message>
+    <message>
+        <source>全部恢复默认</source>
+        <translation>Restore all defaults</translation>
+    </message>
+    <message>
+        <source>改过的 %1 个快捷键都换回默认键。</source>
+        <translation>The %1 shortcuts you changed go back to their defaults.</translation>
+    </message>
+    <message>
+        <source>用虚拟屏时，这台电脑的屏幕会关掉，会话结束后恢复。</source>
+        <translation>With the virtual screen, this computer&apos;s display turns off and comes back after the session.</translation>
+    </message>
+    <message>
+        <source>用虚拟屏时，这台电脑的屏幕会关掉，会话结束后恢复。按 %1 随时恢复</source>
+        <translation>With the virtual screen, this computer&apos;s display turns off and comes back after the session. Press %1 to restore it any time.</translation>
     </message>
 </context>
 <context>
