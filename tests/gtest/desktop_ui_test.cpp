@@ -6826,7 +6826,7 @@ TEST(DesktopService, SecuritySectionShowsAllFourStatesAndInlineErrorsAndConflict
     EXPECT_FALSE(uninstallBtn->isHidden());
     EXPECT_FALSE(note->isHidden());
     EXPECT_EQ(note->property("tone").toString(), "info");
-    EXPECT_EQ(noteText->text(), QStringLiteral("系统服务现在用的是 %1").arg(QDir::toNativeSeparators(QStringLiteral("D:/Tools/AshDesk/bin/adrd_svc.exe"))));
+    EXPECT_EQ(noteText->text(), QStringLiteral("系统服务现在用的是 %1").arg(ashdesk::serviceProgram(otherSvc)));
 
     // 5. 前置密钥/TOTP 冲突拦截：不弹确认框、行内红字提示，调整设置后清除错误
     state = {false, false, {}};
@@ -7015,7 +7015,7 @@ TEST(DesktopService, GlassModalsOfferOnceAndRespectCancelAndStreamNoticeAndEngli
             return l->text().contains("换成这一份 AshDesk？");
         }));
         EXPECT_TRUE(std::any_of(labels.begin(), labels.end(), [](const QLabel *l) {
-            return l->text().contains(QDir::toNativeSeparators(QStringLiteral("D:/Tools/AshDesk/bin/adrd_svc.exe")));
+            return l->text().contains(QStringLiteral(R"(D:\Tools\AshDesk\bin\adrd_svc.exe)"));
         }));
     }
     control<QPushButton>(*switchDlg, "cancelServiceSwitch")->click();
