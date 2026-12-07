@@ -25,6 +25,7 @@
 #include "secrets_passphrase_dialogs.h"
 #include "secrets_sync.h"
 #include "security_dialogs.h"
+#include "settings_sync_codec.h"
 #include "single_instance.h"
 #include "update_controller.h"
 #include "wake_controller.h"
@@ -18549,6 +18550,103 @@ TEST(DesktopSecretsUi, ResetupAfterAuthenticatedClearPreservesEpochAndLocalizedE
     EXPECT_FALSE(srv.lastPutHadOldProofKeys);
     EXPECT_EQ(ashdesk::MainWindowTestAccess::credentialVault(window)->localSecEpoch(), 3u);
     window.close();
+}
+
+TEST(DesktopSettingsSyncCodec, EnforcesWhitelistExcludesHostPermsPreservesCrossOsShortcutsAndUnknownFields) {
+    ashdesk::DesktopOptions opts;
+    opts.theme = 0;
+    opts.fps = 60;
+    opts.allowInsecureTls = false;
+    opts.accountServer = QStringLiteral("https://acc.trusted.example");
+    opts.allowForceVirtual = false;
+    opts.totp = 2;
+    opts.confirm = 2;
+    opts.viewOnly = true;
+    opts.shortcutsWin.insert(QStringLiteral("full"), QStringLiteral("Ctrl+Alt+G"));
+
+    const QJsonObject injectedBasic{
+        {"schema_version", 1},
+        {"theme", 2},
+        {"fps", 120},
+        {"allowInsecureTls", true},
+        {"accountServer", "https://evil.example"},
+        {"allowForceVirtual", true},
+        {"allowForceVirtualDisplay", true},
+        {"totp", 0},
+        {"confirm", 0},
+        {"viewOnly", false},
+        {"futureFlag", 1},
+        {"shortcuts_mac", QJsonObject{{"full", "Meta+Alt+M"}}},
+    };
+    QJsonObject unknownBasic;
+    ASSERT_TRUE(ashdesk::SettingsSyncCodec::applyBasicJson(injectedBasic, opts, &unknownBasic,
+                                                            ashdesk::ShortcutPlatform::Windows));
+    EXPECT_EQ(opts.theme, 2);
+    EXPECT_EQ(opts.fps, 120);
+    // Hard-excluded security, permission, and P-X03-1=A viewOnly fields remain completely untouched
+    EXPECT_FALSE(opts.allowInsecureTls);
+    EXPECT_EQ(opts.accountServer, QStringLiteral("https://acc.trusted.example"));
+    EXPECT_FALSE(opts.allowForceVirtual);
+    EXPECT_EQ(opts.totp, 2);
+    EXPECT_EQ(opts.confirm, 2);
+    EXPECT_TRUE(opts.viewOnly);
+    // Win shortcut untouched; Mac shortcut and unknown future field preserved losslessly on re-export
+    EXPECT_EQ(opts.shortcutsWin.value(QStringLiteral("full")), QStringLiteral("Ctrl+Alt+G"));
+    EXPECT_EQ(opts.shortcutsMac.value(QStringLiteral("full")), QStringLiteral("Meta+Alt+M"));
+    EXPECT_EQ(unknownBasic.value(QStringLiteral("futureFlag")).toInt(), 1);
+    EXPECT_FALSE(unknownBasic.contains(QStringLiteral("allowInsecureTls")));
+    EXPECT_FALSE(unknownBasic.contains(QStringLiteral("allowForceVirtualDisplay")));
+
+    const QJsonObject reExportedBasic = ashdesk::SettingsSyncCodec::exportBasicJson(opts, unknownBasic);
+    EXPECT_EQ(reExportedBasic.value(QStringLiteral("shortcuts_win")).toObject().value(QStringLiteral("full")).toString(),
+              QStringLiteral("Ctrl+Alt+G"));
+    EXPECT_EQ(reExportedBasic.value(QStringLiteral("shortcuts_mac")).toObject().value(QStringLiteral("full")).toString(),
+              QStringLiteral("Meta+Alt+M"));
+    EXPECT_EQ(reExportedBasic.value(QStringLiteral("futureFlag")).toInt(), 1);
+    EXPECT_FALSE(reExportedBasic.contains(QStringLiteral("allowInsecureTls")));
+    EXPECT_FALSE(reExportedBasic.contains(QStringLiteral("viewOnly")));
+
+    // Advanced whitelist excludes accountServer & allowInsecureTls even when present in remote JSON
+    const QJsonObject injectedAdv{
+        {"schema_version", 1},
+        {"rendezvous", "sig.example.com:44200"},
+        {"proxyType", 2},
+        {"proxyAddress", "127.0.0.1:8080"},
+        {"proxyUsername", "alice"},
+        {"useWebSocket", true},
+        {"allowInsecureTls", true},
+        {"accountServer", "https://evil.example"},
+    };
+    QJsonObject unknownAdv;
+    ASSERT_TRUE(ashdesk::SettingsSyncCodec::applyAdvancedJson(injectedAdv, opts, &unknownAdv));
+    EXPECT_EQ(opts.rendezvous, QStringLiteral("sig.example.com:44200"));
+    EXPECT_EQ(opts.proxyType, 2);
+    EXPECT_EQ(opts.proxyAddress, QStringLiteral("127.0.0.1:8080"));
+    EXPECT_TRUE(opts.useWebSocket);
+    EXPECT_FALSE(opts.allowInsecureTls);
+    EXPECT_EQ(opts.accountServer, QStringLiteral("https://acc.trusted.example"));
+
+    // Cross-category swap (Basic ciphertext decrypted as Advanced) fails closed via AAD; schemaVersion > 1 fails closed
+    const QString acctId = QStringLiteral("11111111-2222-3333-4444-555555555555");
+    const QByteArray kCfg(32, '\x3a');
+    const QByteArray basicCt = ashdesk::SettingsSyncCodec::sealPayload(
+        reExportedBasic, acctId, ashdesk::SettingsCategory::Basic, kCfg, 1, 1);
+    QJsonObject decoded;
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::openPayload(basicCt, acctId, ashdesk::SettingsCategory::Advanced, kCfg, 1, 1,
+                                                      decoded),
+              ashdesk::SettingsParseStatus::DecryptFailed);
+
+    QJsonObject futureRaw{{"schema_version", 2}, {"fps", 90}};
+    EXPECT_FALSE(ashdesk::SettingsSyncCodec::applyBasicJson(futureRaw, opts));
+    const QByteArray futureAad =
+        ashdesk::SettingsSyncCodec::buildAad(acctId, ashdesk::SettingsCategory::Basic, 1, 1, 2);
+    const QByteArray futureSealed =
+        ashdesk::aeadSeal(kCfg, QJsonDocument(futureRaw).toJson(QJsonDocument::Compact), futureAad);
+    uint16_t svOut = 0;
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::openPayload(futureSealed, acctId, ashdesk::SettingsCategory::Basic, kCfg, 1,
+                                                      2, decoded, &svOut),
+              ashdesk::SettingsParseStatus::UnsupportedFutureSchema);
+    EXPECT_EQ(svOut, 2);
 }
 
 int main(int argc, char **argv) {
