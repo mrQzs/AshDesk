@@ -3766,6 +3766,22 @@
         <source>%1 正在被控制，连上后会断开那边的会话</source>
         <translation>%1 is being controlled. Connecting will end that session.</translation>
     </message>
+    <message>
+        <source>暂停对方键鼠</source>
+        <translation>Pause remote input</translation>
+    </message>
+    <message>
+        <source>恢复对方键鼠</source>
+        <translation>Resume remote input</translation>
+    </message>
+    <message>
+        <source>查看权限面板</source>
+        <translation>Open permissions panel</translation>
+    </message>
+    <message>
+        <source>时长 %1</source>
+        <translation>Duration %1</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::PairingDialog</name>

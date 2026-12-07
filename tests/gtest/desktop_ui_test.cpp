@@ -13401,6 +13401,53 @@ TEST(DesktopTray, TrayQuitWhileHiddenAndServiceAttachedDetachesCleanlyWithoutFla
 #endif
 }
 
+TEST(DesktopTray, MidSessionPermissionGrantSyncsToTrayMenu) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto *tray = window.findChild<QSystemTrayIcon *>("tray");
+    if (!tray) GTEST_SKIP() << "no tray on this platform";
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    const CoreOutput hostOutput(host);
+    auto *permissions = window.findChild<QMenu *>("trayPermissions");
+    ASSERT_NE(permissions, nullptr);
+
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("主机运行中"); }));
+
+    host->consume("@ui phase=stream peer=192.0.2.7:50000 name=Laptop perms=control type=desktop\n");
+    EXPECT_EQ(permissions->actions().size(), 1);
+    EXPECT_EQ(control<QLabel>(window, "hostStatus")->text(), QStringLiteral("被控中 · Laptop · 192.0.2.7:50000"));
+    EXPECT_EQ(control<QLabel>(window, "hostDetail")->text(), QStringLiteral("控制"));
+    auto *pauseBtn = control<QPushButton>(window, "pauseHostInput");
+    auto *permsBtn = control<QPushButton>(window, "hostPermsPanel");
+    EXPECT_TRUE(pauseBtn->isVisible());
+    EXPECT_EQ(pauseBtn->text(), QStringLiteral("暂停对方键鼠"));
+    EXPECT_TRUE(permsBtn->isVisible());
+
+    host->consume("@ui stats fps=60 mbps=12.0 rtt_ms=1.0 loss=0.0 path=direct enc=1 cap=1 perms=control,files paused=1 dur=65\n");
+    ASSERT_EQ(permissions->actions().size(), 2);
+    EXPECT_EQ(permissions->actions()[0]->text(), QStringLiteral("控制"));
+    EXPECT_TRUE(permissions->actions()[0]->isChecked());
+    EXPECT_EQ(permissions->actions()[1]->text(), QStringLiteral("传文件"));
+    EXPECT_TRUE(permissions->actions()[1]->isChecked());
+    EXPECT_EQ(pauseBtn->text(), QStringLiteral("恢复对方键鼠"));
+    EXPECT_EQ(control<QLabel>(window, "hostDuration")->text(), QStringLiteral("时长 01:05"));
+    EXPECT_EQ(control<QLabel>(window, "hostDetail")->text(), QStringLiteral("控制、传文件"));
+
+    pauseBtn->click();
+    permsBtn->click();
+    ASSERT_TRUE(waitUntil([&] {
+        return hostOutput.text().contains("command pause toggle") && hostOutput.text().contains("command hbar perms");
+    }));
+
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
 TEST(DesktopPresence, OfflineRelativeTimeFormatsEveryBucketAndClampsClockSkew) {
     const qint64 nowNoon = QDateTime(QDate(2026, 6, 15), QTime(14, 0, 0), QTimeZone::LocalTime).toSecsSinceEpoch();
     EXPECT_EQ(ashdesk::formatOfflineStatus(0, nowNoon), QStringLiteral("离线"));

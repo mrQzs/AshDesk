@@ -1374,15 +1374,25 @@ QWidget *MainWindow::buildHome() {
     card->addStretch();
     hostDetail_ = label({}, "hostDetail");
     card->addWidget(hostDetail_);
+    hostSessionDuration_ = label({}, "hostDuration");
+    hostSessionDuration_->setProperty("role", "subtitle");
+    hostSessionDuration_->hide();
+    card->addWidget(hostSessionDuration_);
     // 正连着时显示被控会话操作：密码连接可信任设备、随时调整本次会话 8 项权限（与 D-2 引擎顶条并存）
     auto *hostActions = new FlowLayout(8);
     trustDevice_ = button(tr("信任这台设备"), "trustDevice");
     sessionPermsBtn_ = button(tr("这次会话的权限…"), "sessionPermsBtn");
+    pauseHostInputBtn_ = button(tr("暂停对方键鼠"), "pauseHostInput");
+    hostPermsPanelBtn_ = button(tr("查看权限面板"), "hostPermsPanel");
     hostActions->addWidget(trustDevice_);
     hostActions->addWidget(sessionPermsBtn_);
+    hostActions->addWidget(pauseHostInputBtn_);
+    hostActions->addWidget(hostPermsPanelBtn_);
     card->addLayout(hostActions);
     trustDevice_->hide();
     sessionPermsBtn_->hide();
+    pauseHostInputBtn_->hide();
+    hostPermsPanelBtn_->hide();
 
     auto *state = new QHBoxLayout;
     state->setContentsMargins(0, 0, 0, 0);
@@ -1406,6 +1416,8 @@ QWidget *MainWindow::buildHome() {
     connect(startHost_, &QPushButton::clicked, this, [this] { startHost(Pairing::None); });
     connect(trustDevice_, &QPushButton::clicked, this, &MainWindow::trustPeer);
     connect(sessionPermsBtn_, &QPushButton::clicked, this, &MainWindow::openSessionPermissionsDialog);
+    connect(pauseHostInputBtn_, &QPushButton::clicked, this, [this] { host_.send(QStringLiteral("pause toggle")); });
+    connect(hostPermsPanelBtn_, &QPushButton::clicked, this, [this] { host_.send(QStringLiteral("hbar perms")); });
     connect(hostCardLink_, &QPushButton::clicked, this, [this] {
         openAdvancedSection(hostCardLinkTarget_ == HostCardLinkTarget::Security ? AdvancedSection::Security
                                                                                : AdvancedSection::Permissions);
@@ -6717,6 +6729,12 @@ void MainWindow::hostMessage(const CoreMessage &message) {
             hostSessionClock_.restart();
         } else if (hostPhase_ != QLatin1String("stream")) {
             hostSessionClock_.invalidate();
+            hostSessionType_.clear();
+            hostPaused_ = false;
+            hostDurationSec_ = 0;
+        }
+        if (hostPhase_ == QLatin1String("stream")) {
+            hostSessionType_ = message.value("type");
         }
         hostPeer_ = message.value("peer");
         hostPeerName_ = message.value("name");
@@ -6854,9 +6872,37 @@ void MainWindow::hostMessage(const CoreMessage &message) {
             refreshPaired();
         }
     } else if (message.topic == "stats") {
-        hostPerms_ = permissions(message.value("perms"));
+        const QStringList nextPerms = permissions(message.value("perms"));
+        hostPerms_ = nextPerms;
+        bool grantedChanged = false;
+        for (const QString &perm : nextPerms) {
+            if (!hostGranted_.contains(perm)) {
+                hostGranted_.append(perm);
+                grantedChanged = true;
+            }
+        }
+        if (message.values.contains("paused")) {
+            hostPaused_ = message.value("paused") == QLatin1String("1");
+        }
+        if (message.values.contains("dur")) {
+            hostDurationSec_ = message.value("dur").toULongLong();
+        }
+        if (grantedChanged) {
+            listSessionPermissions();
+        }
     } else if (message.topic == "session-perm") {
-        hostPerms_ = permissions(message.value("perms"));
+        const QStringList nextPerms = permissions(message.value("perms"));
+        hostPerms_ = nextPerms;
+        bool grantedChanged = false;
+        for (const QString &perm : nextPerms) {
+            if (!hostGranted_.contains(perm)) {
+                hostGranted_.append(perm);
+                grantedChanged = true;
+            }
+        }
+        if (grantedChanged) {
+            listSessionPermissions();
+        }
     } else if (message.topic == "hotkeys") {
         const QStringList busy = message.value("busy").split(',', Qt::SkipEmptyParts);
         hostBusyKeys_ = QSet<QString>(busy.cbegin(), busy.cend());
@@ -7941,6 +7987,9 @@ void MainWindow::confirmClearHistory() {
 
 void MainWindow::clearHostSession() {
     hostPhase_.clear();
+    hostSessionType_.clear();
+    hostPaused_ = false;
+    hostDurationSec_ = 0;
     hostWolPmOk_ = true;
     if (wolPowerNote_) wolPowerNote_->hide();
     hostSessionClock_.invalidate();
@@ -8823,8 +8872,36 @@ void MainWindow::showStatus() {
     }
     hostDetail_->setText(controlled ? permissionSummary(hostPerms_) : QString());
     hostDetail_->setVisible(controlled);
+    if (hostSessionDuration_) {
+        const quint64 secs =
+            hostDurationSec_ > 0
+                ? hostDurationSec_
+                : (hostSessionClock_.isValid() ? static_cast<quint64>(qMax<qint64>(0, hostSessionClock_.elapsed() / 1000))
+                                               : 0ULL);
+        const quint64 hours = secs / 3600ULL;
+        const quint64 mins = (secs % 3600ULL) / 60ULL;
+        const quint64 remSecs = secs % 60ULL;
+        const QString dur = hours > 0
+                                ? QStringLiteral("%1:%2:%3")
+                                      .arg(hours)
+                                      .arg(mins, 2, 10, QLatin1Char('0'))
+                                      .arg(remSecs, 2, 10, QLatin1Char('0'))
+                                : QStringLiteral("%1:%2")
+                                      .arg(mins, 2, 10, QLatin1Char('0'))
+                                      .arg(remSecs, 2, 10, QLatin1Char('0'));
+        hostSessionDuration_->setText(controlled ? tr("时长 %1").arg(dur) : QString());
+        hostSessionDuration_->setVisible(controlled);
+    }
     trustDevice_->setVisible(!hostTrustDevice_.isEmpty());
     sessionPermsBtn_->setVisible(controlled);
+    if (pauseHostInputBtn_) {
+        pauseHostInputBtn_->setText(hostPaused_ ? tr("恢复对方键鼠") : tr("暂停对方键鼠"));
+        pauseHostInputBtn_->setVisible(controlled && hostSessionType_ != QLatin1String("files") &&
+                                       hostSessionType_ != QLatin1String("forward"));
+    }
+    if (hostPermsPanelBtn_) {
+        hostPermsPanelBtn_->setVisible(controlled);
+    }
     if (controlled) {
         refreshSessionPermDialog();
     } else if (sessionPermSheet_ && !sessionPermSheet_->isHidden()) {
@@ -8838,10 +8915,14 @@ void MainWindow::updateTraySessionDuration() {
     if (!tray_) return;
     const bool controlled = hostPhase_ == QLatin1String("stream") && !(host_.attached() && serviceAgent_ == QLatin1String("0"));
     if (!controlled) return;
-    const qint64 secs = hostSessionClock_.isValid() ? qMax<qint64>(0, hostSessionClock_.elapsed() / 1000) : 0;
-    const qint64 hours = secs / 3600;
-    const qint64 mins = (secs % 3600) / 60;
-    const qint64 remSecs = secs % 60;
+    const quint64 secs =
+        hostDurationSec_ > 0
+            ? hostDurationSec_
+            : (hostSessionClock_.isValid() ? static_cast<quint64>(qMax<qint64>(0, hostSessionClock_.elapsed() / 1000))
+                                           : 0ULL);
+    const quint64 hours = secs / 3600ULL;
+    const quint64 mins = (secs % 3600ULL) / 60ULL;
+    const quint64 remSecs = secs % 60ULL;
     const QString dur = hours > 0
                             ? QStringLiteral("%1:%2:%3")
                                   .arg(hours)

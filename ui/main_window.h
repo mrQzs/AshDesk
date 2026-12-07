@@ -518,7 +518,9 @@ private:
     int clientErrorWait_ = 0;
     // 客户端核心上一次的退出码，重新启动时归零：不是 0 时状态栏留着它退出的原因
     int clientExit_ = 0;
-    QString hostPhase_, hostPeer_, hostPeerName_;
+    QString hostPhase_, hostPeer_, hostPeerName_, hostSessionType_;
+    bool hostPaused_ = false;
+    quint64 hostDurationSec_ = 0;
     // 会话开始时设备有的权限，和此刻还有效的（主机这边会话中收回的不在其中）
     QStringList hostGranted_, hostPerms_;
     // 主机核心正在停止、停下后要带着这种配对窗口重新启动
@@ -1000,6 +1002,7 @@ private:
     HostCardLinkTarget hostCardLinkTarget_ = HostCardLinkTarget::Permissions;
     QPushButton *hostCardLink_ = nullptr;
     QLabel *hostDetail_ = nullptr;
+    QLabel *hostSessionDuration_ = nullptr;
     QLabel *fixedState_ = nullptr;
     QLabel *netdiagNote_ = nullptr;
     QFrame *netdiagVerdictBanner_ = nullptr;
@@ -1013,6 +1016,8 @@ private:
     QPushButton *addDeviceBtn_ = nullptr;
     QPushButton *trustDevice_ = nullptr;
     QPushButton *sessionPermsBtn_ = nullptr;
+    QPushButton *pauseHostInputBtn_ = nullptr;
+    QPushButton *hostPermsPanelBtn_ = nullptr;
     QPushButton *setFixed_ = nullptr;
     QPushButton *clearFixed_ = nullptr;
     QPushButton *totpSetup_ = nullptr;
