@@ -77,6 +77,8 @@ struct DesktopOptions {
     bool allowCurtain = false;
     // 控制别人时系统快捷键去向（input/grabKeys）：0 = 仅全屏时给对方，1 = 对方，2 = 本机
     int grabKeys = 0;
+    // 控制别人时键盘映射模式（input/kbdMode）：1 = 按字符（默认），0 = 按键位
+    int kbdMode = 1;
     bool viewOnly = false;
     bool metered = false;
     // 混合模式（引擎 docs/混合模式-视频与无损文字tile.md）：画面照旧视频编码，像文字的 tile 再用无损编码随帧发一份。

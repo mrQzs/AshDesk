@@ -688,6 +688,85 @@ TEST(DesktopArguments, SwapCtrlCmdRememberedPerPeer) {
     window.close();
 }
 
+TEST(DesktopArguments, KeyboardModeDefaultAndPrefSync) {
+    const FakeCores cores;
+    const QString ini = cores.directory.filePath("desktop.ini");
+    const ashdesk::Endpoint endpoint{"192.0.2.1", 44201};
+    const ashdesk::NumberTarget target{"123456789", "12345678"};
+
+    const auto hasKbdMode = [](const QStringList &args, const QString &expected) {
+        const qsizetype idx = args.indexOf("--kbd-mode");
+        return idx >= 0 && args.value(idx + 1) == expected;
+    };
+
+    const ashdesk::DesktopOptions defaultOptions;
+    EXPECT_EQ(defaultOptions.kbdMode, 1);
+    for (const QStringList &args : {ashdesk::clientArguments(endpoint, defaultOptions),
+                                    ashdesk::numberArguments(target, defaultOptions),
+                                    ashdesk::directArguments(endpoint, true, defaultOptions)}) {
+        EXPECT_TRUE(hasKbdMode(args, QStringLiteral("unicode")));
+    }
+    EXPECT_FALSE(ashdesk::hostArguments(defaultOptions).contains("--kbd-mode"));
+    const auto defaultSvcHost = ashdesk::serviceHostArguments(defaultOptions, cores.directory.path());
+    ASSERT_TRUE(defaultSvcHost.has_value());
+    EXPECT_FALSE(defaultSvcHost->contains("--kbd-mode"));
+
+    // 未知值回退到按字符（1），"key" 读回按键位（0）
+    {
+        QSettings probe(ini, QSettings::IniFormat);
+        probe.setValue("input/kbdMode", "unknown");
+        probe.sync();
+        EXPECT_EQ(ashdesk::DesktopOptions::load(probe).kbdMode, 1);
+        probe.setValue("input/kbdMode", "key");
+        probe.sync();
+        EXPECT_EQ(ashdesk::DesktopOptions::load(probe).kbdMode, 0);
+        probe.remove("input/kbdMode");
+        probe.sync();
+    }
+
+    QSettings settings(ini, QSettings::IniFormat);
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).kbdMode, 1);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("192.0.2.1:44201"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return client->busy(); }));
+    const qsizetype callsBeforePref = cores.calls().size();
+
+    // @ui pref kbd_mode=key 仅写入配置，绝不触发 syncHostSettings() 重启主机
+    client->consume("@ui pref kbd_mode=key\n");
+    EXPECT_EQ(settings.value("input/kbdMode").toString(), QStringLiteral("key"));
+    EXPECT_TRUE(host->busy());
+    EXPECT_EQ(cores.calls().size(), callsBeforePref);
+
+    const ashdesk::DesktopOptions keyOptions = ashdesk::DesktopOptions::load(settings);
+    EXPECT_EQ(keyOptions.kbdMode, 0);
+    for (const QStringList &args : {ashdesk::clientArguments(endpoint, keyOptions),
+                                    ashdesk::numberArguments(target, keyOptions),
+                                    ashdesk::directArguments(endpoint, true, keyOptions)}) {
+        EXPECT_TRUE(hasKbdMode(args, QStringLiteral("scancode")));
+    }
+    EXPECT_FALSE(ashdesk::hostArguments(keyOptions).contains("--kbd-mode"));
+    const auto keySvcHost = ashdesk::serviceHostArguments(keyOptions, cores.directory.path());
+    ASSERT_TRUE(keySvcHost.has_value());
+    EXPECT_FALSE(keySvcHost->contains("--kbd-mode"));
+
+    client->consume("@ui pref kbd_mode=char\n");
+    EXPECT_EQ(settings.value("input/kbdMode").toString(), QStringLiteral("char"));
+    EXPECT_TRUE(host->busy());
+    EXPECT_EQ(cores.calls().size(), callsBeforePref);
+    const ashdesk::DesktopOptions charOptions = ashdesk::DesktopOptions::load(settings);
+    EXPECT_EQ(charOptions.kbdMode, 1);
+    EXPECT_TRUE(hasKbdMode(ashdesk::clientArguments(endpoint, charOptions), QStringLiteral("unicode")));
+
+    window.close();
+}
+
 // 全彩 4:4:4：控制别人时的设置，默认关。开着时三种连法（按地址、按号码、按地址连按号码认）的客户端都带 --yuv444，
 // 主机不带；存了再读回来还是开着
 TEST(DesktopArguments, FullColorOptionReachesClientCommandLinesOnly) {

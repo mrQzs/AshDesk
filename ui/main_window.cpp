@@ -4388,6 +4388,12 @@ void MainWindow::clientMessage(const CoreMessage &message) {
                 options_.save(settings_);
             }
         }
+        if (message.values.contains("kbd_mode")) {
+            const QString mode = message.value("kbd_mode");
+            if (mode == QLatin1String("key")) options_.kbdMode = 0;
+            else if (mode == QLatin1String("char")) options_.kbdMode = 1;
+            options_.save(settings_);
+        }
         return;
     }
     showStatus();

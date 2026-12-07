@@ -65,6 +65,8 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     options.defaultDevicePerms = loadDefaultDevicePerms(settings);
     options.allowCurtain = settings.value("security/allowCurtain", false).toBool();
     options.grabKeys = std::clamp(settings.value("input/grabKeys", 0).toInt(), 0, 2);
+    const QString kbdModeText = settings.value("input/kbdMode", "char").toString().trimmed().toLower();
+    options.kbdMode = (kbdModeText == QLatin1String("key")) ? 0 : 1;
     options.viewOnly = settings.value("security/viewOnly", false).toBool();
     options.metered = settings.value("quality/metered", false).toBool();
     options.textTiles = settings.value("quality/textTiles", true).toBool();
@@ -128,6 +130,7 @@ void DesktopOptions::save(QSettings &settings) const {
     settings.setValue("security/defaultDevicePerms", formatPermSpec(defaultDevicePerms));
     settings.setValue("security/allowCurtain", allowCurtain);
     settings.setValue("input/grabKeys", grabKeys);
+    settings.setValue("input/kbdMode", kbdMode == 0 ? QStringLiteral("key") : QStringLiteral("char"));
     settings.setValue("security/viewOnly", viewOnly);
     settings.setValue("quality/metered", metered);
     settings.setValue("quality/textTiles", textTiles);
@@ -264,6 +267,7 @@ void addClientOptions(QStringList &arguments, const DesktopOptions &options, con
     const ShortcutPlatform platform = currentShortcutPlatform();
     const QString hotkeys = serializeHotkeysArg(options.shortcuts(platform), platform, false);
     if (!hotkeys.isEmpty()) arguments << "--hotkeys" << hotkeys;
+    arguments << "--kbd-mode" << (options.kbdMode == 0 ? "scancode" : "unicode");
 }
 
 void addSwapCtrlCmdOption(QStringList &arguments, const DesktopOptions &options, const QString &peerTarget) {
