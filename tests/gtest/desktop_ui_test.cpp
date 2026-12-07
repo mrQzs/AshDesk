@@ -9003,6 +9003,10 @@ TEST(DesktopHostPermissions, DefaultDevicePermsAndAllowCurtainSyncWithHostAndArg
     ASSERT_TRUE(restarted(4));
     EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).allowCurtain);
     EXPECT_FALSE(cores.calls().last().contains("--no-curtain"));
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
     window.close();
 }
 
@@ -9073,6 +9077,8 @@ TEST(DesktopHostPermissions, SessionPermissionsDialogAllowsLiveGrantRevokeAndEnf
     EXPECT_TRUE(curtainToggle->isEnabled());
     EXPECT_TRUE(curtainToggle->toolTip().isEmpty());
     dlg->findChild<QPushButton *>("closeSessionPerm")->click();
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
     window.close();
 }
 
