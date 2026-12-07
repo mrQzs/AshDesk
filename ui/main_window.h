@@ -200,6 +200,7 @@ private:
     // 照这次的连法（按号码、按地址按号码认、按地址用共享密钥）再连同一个目标：问到了密码、动态码，或点了「重试」
     void connectAgain(const QString &password, const QString &totp);
     bool canReplaceEndedClient() const;
+    QStringList withLocalHostOptions(QStringList arguments, bool numberConnection) const;
     void launchClient(const QStringList &arguments);
     // 遮罩里一次只露一张：连接中、输入密码、连接失败。遮罩没开就打开，记下焦点在哪
     void showSheet(GlassPanel *sheet);
@@ -523,6 +524,8 @@ private:
     // 客户端核心上一次的退出码，重新启动时归零：不是 0 时状态栏留着它退出的原因
     int clientExit_ = 0;
     QString hostPhase_, hostPeer_, hostPeerName_, hostSessionType_;
+    QString pendingSwitchId_;
+    bool switchPrepared_ = false;
     bool hostPaused_ = false;
     quint64 hostDurationSec_ = 0;
     // 会话开始时设备有的权限，和此刻还有效的（主机这边会话中收回的不在其中）

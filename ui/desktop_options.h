@@ -350,6 +350,8 @@ QStringList numberArguments(const NumberTarget &target, const DesktopOptions &op
 // 有密码时再带 --password -（同 numberArguments）。totp / myNumber 同 clientArguments
 QStringList directArguments(const Endpoint &endpoint, bool password, const DesktopOptions &options, const QString &totp = {},
                             const QString &myNumber = {});
+// 当本机同时开着允许被控主机时，为交换控制方向补充本机可达地址与本机名（V6-04）
+void appendLocalHostOptions(QStringList &arguments, const QString &localHost, const QString &localName = {});
 // 只留数字，全角数字换成半角
 QString asciiDigits(const QString &text);
 

@@ -692,6 +692,140 @@ TEST(DesktopArguments, PassesPrefsFlagToClient) {
                      .contains(QStringLiteral("--prefs")));
 }
 
+TEST(DesktopArguments, LocalHostAndSwitchSidesPipeBridging) {
+    const FakeCores cores;
+    cores.write("known.txt", "trusted\n");
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    const CoreOutput hostOutput(host);
+    const CoreOutput clientOutput(client);
+
+    // Host stopped: client launches WITHOUT --local-host
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("482 113 905"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return !cores.connections().isEmpty(); }));
+    EXPECT_FALSE(cores.connections().last().contains(QStringLiteral("--local-host")));
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+
+    // Host running + online + accept on: number connect gets --local-host <num>@<srv> --local-name;
+    // direct IP connect gets --local-host :<port> --local-name
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("主机运行中"); }));
+    host->consume("@ui number id=123456789 online=1\n");
+
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("482 113 905"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() >= 2 && client->busy(); }));
+    EXPECT_TRUE(cores.connections().last().contains(QStringLiteral("--local-host 123456789@")));
+    EXPECT_TRUE(cores.connections().last().contains(QStringLiteral("--local-name")));
+
+    // Bridge switch-prepare / switch-prepared / switch-commit & switch-cancel state machine
+    const QString id = QStringLiteral("0123456789abcdef0123456789abcdef");
+    const QString otherId = QStringLiteral("11111111111111111111111111111111");
+    const QString key = QStringLiteral("00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff");
+
+    // Trailing \n after parseCoreMessage unescaping must be rejected by \A...\z regex
+    client->consume(QStringLiteral("@ui switch-prepare id=%1\\n key=%2 name=Bad\\sId\n").arg(id, key).toUtf8());
+    client->consume(QStringLiteral("@ui switch-prepare id=%1 key=%2\\n name=Bad\\sKey\n").arg(otherId, key).toUtf8());
+    QTest::qWait(30);
+    EXPECT_FALSE(hostOutput.text().contains(QStringLiteral("Bad")));
+
+    // Non-ASCII + oversized name must be sanitized to printable ASCII (0x21..0x7E) <= 128 bytes
+    const QString longName = QStringLiteral("设计部-工作站 ") + QString(150, QLatin1Char('A'));
+    client->consume(QStringLiteral("@ui switch-prepare id=%1 key=%2 name=%3\n").arg(id, key, longName).toUtf8());
+    ASSERT_TRUE(waitUntil([&] {
+        return hostOutput.text().contains(QStringLiteral("command switch-grant %1 %2 ").arg(id, key));
+    }));
+    const QString grantPrefix = QStringLiteral("command switch-grant %1 %2 ").arg(id, key);
+    const QString hostOutText = hostOutput.text();
+    const qsizetype grantIdx = hostOutText.lastIndexOf(grantPrefix);
+    ASSERT_GE(grantIdx, 0);
+    const qsizetype grantLineEnd = hostOutText.indexOf(u'\n', grantIdx);
+    ASSERT_GT(grantLineEnd, grantIdx);
+    const QString emittedName = hostOutText.mid(grantIdx + grantPrefix.size(),
+                                                grantLineEnd - (grantIdx + grantPrefix.size())).trimmed();
+    EXPECT_LE(emittedName.toUtf8().size(), 128);
+    EXPECT_FALSE(emittedName.isEmpty());
+    const QByteArray emittedBytes = emittedName.toUtf8();
+    for (const char ch : emittedBytes) {
+        const int byteVal = static_cast<unsigned char>(ch);
+        EXPECT_GE(byteVal, 0x21);
+        EXPECT_LE(byteVal, 0x7E);
+    }
+
+    // switch-commit BEFORE switch-prepared and mismatched switch-prepared id must be ignored
+    client->consume(QStringLiteral("@ui switch-commit id=%1\n").arg(id).toUtf8());
+    host->consume(QStringLiteral("@ui switch-prepared id=%1 ok=1\n").arg(otherId).toUtf8());
+    QTest::qWait(30);
+    EXPECT_FALSE(hostOutput.text().contains(QStringLiteral("command switch-commit %1").arg(id)));
+    EXPECT_FALSE(clientOutput.text().contains(QStringLiteral("command switch-prepared %1").arg(otherId)));
+
+    // Matching switch-prepared unlocks switch-commit once and consumes pendingSwitchId_
+    host->consume(QStringLiteral("@ui switch-prepared id=%1 ok=1\n").arg(id).toUtf8());
+    ASSERT_TRUE(waitUntil([&] {
+        return clientOutput.text().contains(QStringLiteral("command switch-prepared %1 1").arg(id));
+    }));
+    client->consume(QStringLiteral("@ui switch-commit id=%1\n").arg(otherId).toUtf8());
+    QTest::qWait(30);
+    EXPECT_FALSE(hostOutput.text().contains(QStringLiteral("command switch-commit %1").arg(otherId)));
+
+    client->consume(QStringLiteral("@ui switch-commit id=%1\n").arg(id).toUtf8());
+    ASSERT_TRUE(waitUntil([&] {
+        return hostOutput.text().contains(QStringLiteral("command switch-commit %1").arg(id));
+    }));
+    client->consume(QStringLiteral("@ui switch-cancel id=%1\n").arg(id).toUtf8());
+    QTest::qWait(30);
+    EXPECT_FALSE(hostOutput.text().contains(QStringLiteral("command switch-revoke %1").arg(id)));
+
+    // switch-cancel on an active prepared/pending switch forwards switch-revoke once
+    client->consume(QStringLiteral("@ui switch-prepare id=%1 key=%2 name=Lab\\sPC\n").arg(otherId, key).toUtf8());
+    ASSERT_TRUE(waitUntil([&] {
+        return hostOutput.text().contains(QStringLiteral("command switch-grant %1 %2 Lab\\sPC").arg(otherId, key));
+    }));
+    client->consume(QStringLiteral("@ui switch-cancel id=%1\n").arg(otherId).toUtf8());
+    ASSERT_TRUE(waitUntil([&] {
+        return hostOutput.text().contains(QStringLiteral("command switch-revoke %1").arg(otherId));
+    }));
+
+    // When accept is off (hostAccepting_ == false), switch-prepare replies 0 directly without sending switch-grant
+    host->consume("@ui accept on=0\n");
+    const QString deniedId = QStringLiteral("fedcba9876543210fedcba9876543210");
+    client->consume(QStringLiteral("@ui switch-prepare id=%1 key=%2 name=Lab\\sPC\n").arg(deniedId, key).toUtf8());
+    ASSERT_TRUE(waitUntil([&] {
+        return clientOutput.text().contains(QStringLiteral("command switch-prepared %1 0").arg(deniedId));
+    }));
+    EXPECT_FALSE(hostOutput.text().contains(deniedId));
+
+    // Cross-server connection must advertise local signalServer(options_), NOT the peer's @server
+    host->consume("@ui accept on=1\n");
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("482113905@peer-sig.example:44200?key=%1").arg(key));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() >= 3 && client->busy(); }));
+    const QString expectedLocalSignal = ashdesk::signalServer(ashdesk::DesktopOptions::load(settings));
+    EXPECT_TRUE(cores.connections().last().contains(QStringLiteral("--local-host 123456789@%1").arg(expectedLocalSignal)));
+    EXPECT_FALSE(cores.connections().last().contains(QStringLiteral("--local-host 123456789@peer-sig.example")));
+
+    // Direct IP connection gets --local-host :<port> when accept is restored
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("127.0.0.1:44100"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() >= 4 && client->busy(); }));
+    EXPECT_TRUE(cores.connections().last().contains(QStringLiteral("--local-host :44100")));
+
+    client->stop();
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy() && !host->busy(); }));
+    window.close();
+}
+
 TEST(DesktopArguments, GrabKeysPersistenceAndUiControlSync) {
     const FakeCores cores;
     const QString ini = cores.directory.filePath("desktop.ini");

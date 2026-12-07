@@ -2358,4 +2358,12 @@ void appendTransportArguments(QStringList &arguments, const DesktopOptions &opti
     }
 }
 
+void appendLocalHostOptions(QStringList &arguments, const QString &localHost, const QString &localName) {
+    const QString cleanHost = localHost.trimmed();
+    if (cleanHost.isEmpty()) return;
+    arguments << QStringLiteral("--local-host") << cleanHost;
+    const QString cleanName = localName.trimmed().isEmpty() ? QStringLiteral("AshDesk") : localName.trimmed();
+    arguments << QStringLiteral("--local-name") << cleanName;
+}
+
 } // namespace ashdesk
