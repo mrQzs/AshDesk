@@ -75,6 +75,9 @@ struct MainWindowTestAccess {
     static void setIdentityFilePicker(MainWindow &window, std::function<QString(bool out)> picker) {
         window.identityFilePicker_ = std::move(picker);
     }
+    static QString exportDiagnostics(MainWindow &window, const QString &target) {
+        return window.exportDiagnosticsTo(target);
+    }
 };
 } // namespace ashdesk
 
@@ -6269,32 +6272,61 @@ TEST(DesktopNetdiag, ItemsFillInAsTheCoreReportsAndTheRendezvousServerIsRemember
         control<QPushButton>(window, "advNav6")->click();
         auto *results = control<QWidget>(window, "netdiagResults");
         auto *start = control<QPushButton>(window, "startNetdiag");
+        auto *note = control<QLabel>(window, "netdiagNote");
+        auto *banner = control<QFrame>(window, "netdiagVerdictBanner");
         auto *verdict = control<QLabel>(window, "netdiagVerdict");
         const auto value = [&](const char *item) { return control<QLabel>(window, item)->text(); };
-        EXPECT_TRUE(results->isHidden());
+        const auto iconState = [&](const char *item) { return control<ashdesk::DiagStatusIcon>(window, item)->state(); };
+
+        // P-A801-1=A：初始常显 6 行「未检查」+ Off 图标，结论横幅隐藏
+        EXPECT_TRUE(results->isVisible());
+        EXPECT_TRUE(banner->isHidden());
+        EXPECT_EQ(start->text(), QStringLiteral("开始诊断"));
+        EXPECT_EQ(note->text(), QStringLiteral("检查 NAT、出站连接和端口映射"));
+        for (const char *key : {"nat", "udp", "tcp", "relay_rtt", "portmap", "firewall"}) {
+            EXPECT_EQ(value(qPrintable(QStringLiteral("diag-") + key)), QStringLiteral("未检查")) << key;
+            EXPECT_EQ(iconState(qPrintable(QStringLiteral("diag-icon-") + key)), ashdesk::DiagStatusIcon::State::Off) << key;
+        }
+
         control<QLineEdit>(window, "rendezvous")->setText(" rdv.example.net:44300 ");
         EXPECT_EQ(settings.value("network/rendezvous").toString(), "rdv.example.net:44300");
         start->click();
         EXPECT_FALSE(start->isEnabled());
         ASSERT_TRUE(waitUntil([&] { return start->isEnabled(); }));
         EXPECT_TRUE(results->isVisible());
+        EXPECT_TRUE(banner->isVisible());
+        EXPECT_EQ(banner->property("level").toString(), "warn");
+        EXPECT_EQ(start->text(), QStringLiteral("重新诊断"));
+        EXPECT_EQ(note->text(), QStringLiteral("刚刚检查完"));
         EXPECT_EQ(verdict->text(), "Relay needed");
-        EXPECT_EQ(value("diag-nat"), QStringLiteral("✓ port-restricted"));
-        EXPECT_EQ(value("diag-udp"), QStringLiteral("✓ reachable"));
-        EXPECT_EQ(value("diag-tcp"), QStringLiteral("✗ blocked"));
-        EXPECT_EQ(value("diag-portmap"), QStringLiteral("✗ no gateway"));
+        EXPECT_EQ(iconState("diag-icon-nat"), ashdesk::DiagStatusIcon::State::Ok);
+        EXPECT_EQ(value("diag-nat"), QStringLiteral("port-restricted"));
+        EXPECT_EQ(iconState("diag-icon-udp"), ashdesk::DiagStatusIcon::State::Ok);
+        EXPECT_EQ(value("diag-udp"), QStringLiteral("reachable"));
+        EXPECT_EQ(iconState("diag-icon-tcp"), ashdesk::DiagStatusIcon::State::Bad);
+        EXPECT_EQ(value("diag-tcp"), QStringLiteral("blocked"));
+        EXPECT_EQ(iconState("diag-icon-portmap"), ashdesk::DiagStatusIcon::State::Bad);
+        EXPECT_EQ(value("diag-portmap"), QStringLiteral("no gateway"));
+        EXPECT_EQ(iconState("diag-icon-relay_rtt"), ashdesk::DiagStatusIcon::State::Neutral);
         EXPECT_EQ(value("diag-relay_rtt"), QStringLiteral("—"));
         // 防火墙那一项是界面自己查系统规则得来的，这台机器装没装都要有个明确结果
-        EXPECT_TRUE(value("diag-firewall").startsWith(QStringLiteral("✓")) || value("diag-firewall").startsWith(QStringLiteral("✗")));
+        EXPECT_TRUE(iconState("diag-icon-firewall") == ashdesk::DiagStatusIcon::State::Ok ||
+                    iconState("diag-icon-firewall") == ashdesk::DiagStatusIcon::State::Bad);
+        EXPECT_TRUE(value("diag-firewall") == QStringLiteral("已放行") ||
+                    value("diag-firewall") == QStringLiteral("没有放行主机核心的 AshDesk 规则") ||
+                    value("diag-firewall") == QStringLiteral("无法查询"));
         EXPECT_EQ(cores.calls().constLast(), "--netdiag --port 44100 --ui-control --rendezvous rdv.example.net:44300");
         snapshot(window, "netdiag");
 
         // 核心没给结论就退出了（比如旧核心不认 --netdiag）
         cores.write("netdiag.txt", "usage: adrd_host ...\n");
         control<QLineEdit>(window, "rendezvous")->clear();
+        EXPECT_EQ(note->text(), QStringLiteral("网络或传输设置已更改，请重新诊断"));
         start->click();
         ASSERT_TRUE(waitUntil([&] { return start->isEnabled(); }));
+        EXPECT_EQ(banner->property("level").toString(), "err");
         EXPECT_EQ(verdict->text(), QStringLiteral("诊断没有完成"));
+        EXPECT_EQ(iconState("diag-icon-nat"), ashdesk::DiagStatusIcon::State::Neutral);
         EXPECT_EQ(value("diag-nat"), QStringLiteral("—"));
         // 没填信令服务器：号码连接开着时测的是内置的那一台；关掉号码连接就不测中转
         EXPECT_EQ(cores.calls().constLast(), "--netdiag --port 44100 --ui-control --rendezvous " + ashdesk::signalServer({}));
@@ -6308,6 +6340,104 @@ TEST(DesktopNetdiag, ItemsFillInAsTheCoreReportsAndTheRendezvousServerIsRemember
     QSettings settings(path, QSettings::IniFormat);
     ashdesk::MainWindow reopened(settings, cores.directory.path(), cores.directory.filePath("data"));
     EXPECT_EQ(control<QLineEdit>(reopened, "rendezvous")->text(), "rdv.example.net:44300");
+}
+
+TEST(DesktopNetdiag, VerdictLevelsFallbackAndEnglishTranslationsAndRedactionWork) {
+    const FakeCores cores;
+    const QString path = cores.directory.filePath("desktop.ini");
+    const struct Case {
+        QByteArray diagLines;
+        const char *level;
+        QString chinese;
+    } cases[]{
+        {"@ui diag item=nat ok=1 value=cone\n@ui diag item=verdict value=direct level=good reason=direct text=x\n",
+         "good", QStringLiteral("可以直连：UDP 能出去，NAT 是锥形，经信令打洞就能连上")},
+        {"@ui diag item=nat ok=0 value=symmetric\n@ui diag item=verdict value=relay level=warn reason=symmetric text=x\n",
+         "warn", QStringLiteral("多半只能中转：本机在对称型 NAT 后面，对端也是对称型时打不通")},
+        {"@ui diag item=udp ok=1 value=reachable\n@ui diag item=verdict value=relay level=info reason=nat_unknown text=x\n",
+         "info", QStringLiteral("UDP 能出去，但 NAT 类型没测出来：先按中转算，打得通会自动切直连")},
+        {"@ui diag item=tcp ok=1 value=reachable\n@ui diag item=verdict value=tcp level=warn reason=tcp_only text=x\n",
+         "warn", QStringLiteral("只能 TCP 中转：UDP 出不去，TCP 连得上信令服务")},
+        {"@ui diag item=udp ok=0 value=timeout\n@ui diag item=verdict value=unknown level=err reason=unreachable text=x\n",
+         "err", QStringLiteral("信令服务连不上：UDP、TCP 都没有回音，检查地址、端口和防火墙")},
+        {"@ui diag item=verdict value=unknown level=info reason=no_server text=x\n",
+         "info", QStringLiteral("没填信令服务器：判断不了能不能直连，只能在同一个局域网里按地址连")},
+    };
+    {
+        QSettings settings(path, QSettings::IniFormat);
+        ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+        window.show();
+        control<QPushButton>(window, "nav3")->click();
+        control<QPushButton>(window, "advNav6")->click();
+        auto *start = control<QPushButton>(window, "startNetdiag");
+        auto *banner = control<QFrame>(window, "netdiagVerdictBanner");
+        auto *verdict = control<QLabel>(window, "netdiagVerdict");
+        auto *note = control<QLabel>(window, "netdiagNote");
+
+        for (const auto &c : cases) {
+            cores.write("netdiag.txt", c.diagLines);
+            start->click();
+            ASSERT_TRUE(waitUntil([&] { return start->isEnabled(); }));
+            EXPECT_EQ(banner->property("level").toString(), c.level);
+            EXPECT_EQ(verdict->text(), c.chinese);
+        }
+
+        // 旧核心未输出 level=/reason= 时按 value/natOk/server 推断四色样式
+        cores.write("netdiag.txt", "@ui diag item=nat ok=0 value=unknown\n@ui diag item=verdict value=relay text=Relay\\sonly\n");
+        start->click();
+        ASSERT_TRUE(waitUntil([&] { return start->isEnabled(); }));
+        EXPECT_EQ(banner->property("level").toString(), "info");
+        EXPECT_EQ(verdict->text(), QStringLiteral("Relay only"));
+
+        // 跑完带公网 IP 的诊断后修改端口：提示网络或传输设置已更改且不后台静默重跑；导出时公网 IP 脱敏
+        cores.write("netdiag.txt",
+                    "@ui diag item=nat ok=1 value=公网地址\\s198.51.100.7:54321\n"
+                    "@ui diag item=verdict value=direct level=good reason=direct\n");
+        start->click();
+        ASSERT_TRUE(waitUntil([&] { return start->isEnabled(); }));
+        EXPECT_EQ(note->text(), QStringLiteral("刚刚检查完"));
+        const qsizetype callsBefore = cores.calls().size();
+        control<QSpinBox>(window, "port")->setValue(44101);
+        EXPECT_EQ(note->text(), QStringLiteral("网络或传输设置已更改，请重新诊断"));
+        EXPECT_EQ(cores.calls().size(), callsBefore);
+
+        const QString archive = cores.directory.filePath("netdiag-redacted.zip");
+        ASSERT_EQ(ashdesk::MainWindowTestAccess::exportDiagnostics(window, archive), QString());
+        const QString extractDir = cores.directory.filePath("netdiag-unzipped");
+        ASSERT_TRUE(QDir().mkpath(extractDir));
+        QProcess tar;
+        tar.start(ashdesk::zipTool(), {"-xf", archive, "-C", extractDir});
+        ASSERT_TRUE(tar.waitForFinished(30000));
+        ASSERT_EQ(tar.exitCode(), 0) << tar.readAllStandardError().toStdString();
+        QFile hostFile(QDir(extractDir).filePath("ui/host.txt"));
+        ASSERT_TRUE(hostFile.open(QIODevice::ReadOnly));
+        const QString hostLog = QString::fromUtf8(hostFile.readAll());
+        EXPECT_TRUE(hostLog.contains(QStringLiteral("<ipv4-public>:54321"))) << hostLog.toStdString();
+        EXPECT_FALSE(hostLog.contains(QStringLiteral("198.51.100.7"))) << hostLog.toStdString();
+        window.close();
+    }
+
+    // 英文界面下 6 句结论均完整译成英文且无中文残留
+    const struct Restore {
+        ~Restore() { ashdesk::useLanguage(1); }
+    } restore;
+    ashdesk::useLanguage(2);
+    QSettings settings(path, QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav6")->click();
+    auto *start = control<QPushButton>(window, "startNetdiag");
+    auto *verdict = control<QLabel>(window, "netdiagVerdict");
+    const QRegularExpression chinese(QStringLiteral("[\\x{4E00}-\\x{9FFF}]"));
+    for (const auto &c : cases) {
+        cores.write("netdiag.txt", c.diagLines);
+        start->click();
+        ASSERT_TRUE(waitUntil([&] { return start->isEnabled(); }));
+        EXPECT_FALSE(verdict->text().isEmpty());
+        EXPECT_FALSE(verdict->text().contains(chinese)) << verdict->text().toStdString();
+    }
+    window.close();
 }
 
 TEST(DesktopNetdiag, FirewallQueryAnswersForAProgramWithoutARule) {
@@ -6974,9 +7104,14 @@ TEST(DesktopCore, NetworkDiagnosticsShowEveryItemAndTheVerdictOfTheRealHost) {
     start->click();
     ASSERT_TRUE(waitUntil([&] { return start->isEnabled(); }));
     // 没填信令服务器：核心每一项都明说没测，结论是判断不了
-    for (const char *item : {"diag-nat", "diag-udp", "diag-tcp", "diag-relay_rtt", "diag-portmap", "diag-firewall"}) {
-        const QString value = control<QLabel>(window, item)->text();
-        EXPECT_TRUE(value.startsWith(QStringLiteral("✓ ")) || value.startsWith(QStringLiteral("✗ "))) << item << " " << value.toStdString();
+    for (const char *item : {"nat", "udp", "tcp", "relay_rtt", "portmap", "firewall"}) {
+        const auto icon = control<ashdesk::DiagStatusIcon>(window, qPrintable(QStringLiteral("diag-icon-") + item))->state();
+        EXPECT_TRUE(icon == ashdesk::DiagStatusIcon::State::Ok || icon == ashdesk::DiagStatusIcon::State::Bad) << item;
+        const QString value = control<QLabel>(window, qPrintable(QStringLiteral("diag-") + item))->text();
+        EXPECT_FALSE(value.isEmpty()) << item;
+        EXPECT_NE(value, QStringLiteral("未检查")) << item;
+        EXPECT_NE(value, QStringLiteral("检查中")) << item;
+        EXPECT_NE(value, QStringLiteral("等待")) << item;
     }
     const QString verdict = control<QLabel>(window, "netdiagVerdict")->text();
     EXPECT_FALSE(verdict.isEmpty());

@@ -60,6 +60,8 @@
 #include <QAccessibilityHints>
 #endif
 #include <algorithm>
+#include <array>
+#include <iterator>
 #include <memory>
 #include <utility>
 #include <variant>
@@ -260,8 +262,11 @@ struct DiagItem {
 // 网络诊断逐项显示的结果：前五项是 adrd_host --netdiag 报的 item，firewall 由界面自己查
 constexpr DiagItem kDiagItems[] = {
     {"nat", QT_TRANSLATE_NOOP("ashdesk", "NAT 类型")},      {"udp", QT_TRANSLATE_NOOP("ashdesk", "UDP 出站")},
-    {"tcp", QT_TRANSLATE_NOOP("ashdesk", "TCP 出站")},      {"relay_rtt", QT_TRANSLATE_NOOP("ashdesk", "中转往返")},
+    {"tcp", QT_TRANSLATE_NOOP("ashdesk", "TCP 出站")},      {"relay_rtt", QT_TRANSLATE_NOOP("ashdesk", "中转往返时延")},
     {"portmap", QT_TRANSLATE_NOOP("ashdesk", "端口映射")}, {"firewall", QT_TRANSLATE_NOOP("ashdesk", "防火墙规则")}};
+constexpr std::array<QLatin1StringView, 5> kCoreDiagKeys{
+    QLatin1StringView("nat"), QLatin1StringView("udp"), QLatin1StringView("tcp"), QLatin1StringView("relay_rtt"),
+    QLatin1StringView("portmap")};
 
 // 核心报的 "control,files" 拆成名字；"view"（只看画面）是空表
 QStringList permissions(const QString &list) {
@@ -523,6 +528,19 @@ QLabel#totpSecret { font-size: 14px; font-weight: 600; }
 QLabel[role=fieldError] { color: @dangerText; font-size: 12px; font-weight: 500; }
 QFrame#importFileBadge { background: @hover; border-radius: 10px; }
 QLabel#importFileLabel { font-weight: 600; font-size: 13px; }
+QFrame#netdiagResults { background: @hover; border: 1px solid @line; border-radius: 12px; }
+QFrame#diagRow { border: 0; border-bottom: 1px solid @line; }
+QFrame#diagRow[last=true] { border-bottom: 0; }
+QLabel[role=diagValue] { color: @muted; font-size: 13px; }
+QFrame#netdiagVerdictBanner { border-radius: 10px; border: 1px solid @line; }
+QFrame#netdiagVerdictBanner[level=good] { background: @goodSoft; border-color: @goodLine; }
+QFrame#netdiagVerdictBanner[level=warn] { background: @warnNote; border-color: @warnLine; }
+QFrame#netdiagVerdictBanner[level=info] { background: @accentSoft; border-color: @infoLine; }
+QFrame#netdiagVerdictBanner[level=err] { background: @dangerSoft; border-color: @dangerLine; }
+QLabel#netdiagVerdict[level=good] { color: @goodText; }
+QLabel#netdiagVerdict[level=warn] { color: @warnText; }
+QLabel#netdiagVerdict[level=info] { color: @accentText; }
+QLabel#netdiagVerdict[level=err] { color: @dangerText; }
 QLabel#fieldLabel { color: @muted; font-size: 13px; }
 QLabel#codeLabel, QLabel#codeHint { color: @muted; font-size: 12px; }
 QLineEdit#passwordEdit { background: @content; border-radius: 10px; padding: 0 44px 0 12px; min-height: 40px; max-height: 40px; }
@@ -1363,30 +1381,56 @@ QWidget *MainWindow::buildAdvancedSettings() {
     sections[int(AdvancedSection::ConnectionHistory)]->addWidget(history);
 
     QVBoxLayout *support = sections[int(AdvancedSection::Diagnostics)];
-    auto *tools = new QHBoxLayout;
+    netdiagNote_ = label(tr("检查 NAT、出站连接和端口映射"), "netdiagNote");
+    netdiagNote_->setProperty("role", "subtitle");
     netdiag_ = iconButton(tr("开始诊断"), "startNetdiag", "", "pulse");
-    auto *pack = iconButton(tr("打包诊断"), "packDiagnostics", "", "archive");
-    tools->addWidget(netdiag_);
-    tools->addWidget(pack);
-    tools->addStretch();
-    support->addLayout(tools);
-    auto *packNote = label(tr("日志里的密钥和 IP 地址已去掉；崩溃转储、主机名和设备名仍在，不要公开发布"), "muted");
-    pack->setAccessibleDescription(packNote->text());
-    support->addWidget(packNote);
-    netdiagResults_ = new QWidget;
-    netdiagResults_->setObjectName("netdiagResults");
-    auto *results = new QFormLayout(netdiagResults_);
-    results->setContentsMargins(0, 6, 0, 0);
-    results->setHorizontalSpacing(16);
-    for (const DiagItem &item : kDiagItems) {
-        auto *value = label({}, QStringLiteral("diag-") + QLatin1String(item.key));
-        netdiagValues_.insert(QLatin1String(item.key), value);
-        results->addRow(QCoreApplication::translate("ashdesk", item.label), value);
-    }
+    settingsSubRow(support, tr("网络诊断"), netdiagNote_, netdiag_);
+
+    netdiagVerdictBanner_ = new QFrame;
+    netdiagVerdictBanner_->setObjectName("netdiagVerdictBanner");
+    auto *verdictLayout = new QHBoxLayout(netdiagVerdictBanner_);
+    verdictLayout->setContentsMargins(12, 10, 12, 10);
     netdiagVerdict_ = label({}, "netdiagVerdict");
-    results->addRow(netdiagVerdict_);
+    netdiagVerdict_->setWordWrap(true);
+    verdictLayout->addWidget(netdiagVerdict_);
+    netdiagVerdictBanner_->hide();
+    support->addWidget(netdiagVerdictBanner_);
+
+    netdiagResults_ = new QFrame;
+    netdiagResults_->setObjectName("netdiagResults");
+    auto *results = new QVBoxLayout(netdiagResults_);
+    results->setContentsMargins(14, 2, 14, 2);
+    results->setSpacing(0);
+    for (size_t i = 0; i < std::size(kDiagItems); ++i) {
+        const DiagItem &item = kDiagItems[i];
+        auto *row = new QFrame;
+        row->setObjectName("diagRow");
+        if (i + 1 == std::size(kDiagItems)) row->setProperty("last", true);
+        auto *hl = new QHBoxLayout(row);
+        hl->setContentsMargins(0, 10, 0, 10);
+        hl->setSpacing(10);
+        auto *icon = new DiagStatusIcon;
+        icon->setObjectName(QStringLiteral("diag-icon-") + QLatin1String(item.key));
+        icon->setState(DiagStatusIcon::State::Off);
+        auto *name = label(QCoreApplication::translate("ashdesk", item.label));
+        auto *value = label(tr("未检查"), QStringLiteral("diag-") + QLatin1String(item.key));
+        value->setProperty("role", "diagValue");
+        value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        hl->addWidget(icon);
+        hl->addWidget(name, 1);
+        hl->addWidget(value);
+        netdiagIcons_.insert(QLatin1String(item.key), icon);
+        netdiagValues_.insert(QLatin1String(item.key), value);
+        results->addWidget(row);
+    }
     support->addWidget(netdiagResults_);
-    netdiagResults_->hide();
+
+    auto *packNote = label(tr("日志里的密钥和 IP 地址已去掉；崩溃转储、主机名和设备名仍在，不要公开发布"), "muted");
+    packNote->setProperty("role", "subtitle");
+    auto *pack = iconButton(tr("打包…"), "packDiagnostics", "", "archive");
+    pack->setAccessibleDescription(packNote->text());
+    settingsSubRow(support, tr("打包诊断"), packNote, pack);
+
     auto *corePath = new QLineEdit(QDir::toNativeSeparators(coreDirectory_));
     corePath->setReadOnly(true);
     corePath->setMinimumWidth(200);
@@ -1538,6 +1582,9 @@ void MainWindow::saveOptions() {
     options_.forward = withoutSpaces(forward_->text());
     options_.socks5 = socks5_->value();
     options_.save(settings_);
+    if (netdiagCompleted_ && !netdiagRunning_ && currentNetdiagInputs() != lastNetdiagInputs_) {
+        netdiagNote_->setText(tr("网络或传输设置已更改，请重新诊断"));
+    }
     const bool isFile = options_.authentication == 1;
     keyFile_->setEnabled(isFile);
     browseKey_->setEnabled(isFile);
@@ -1618,6 +1665,8 @@ void MainWindow::applyTheme() {
     const QColor ring(dark ? "#6BBCFF" : "#0A74DA");
     const QColor dangerText(dark ? "#FF8A8A" : "#B4232A");
     const QColor warnText(dark ? "#FFC255" : "#8A5600");
+    const QColor goodText(dark ? "#4ADE80" : "#137A48");
+    const QColor diagOk(dark ? "#36D38A" : "#158A52");
     // 分段按钮选中的那一档：玻璃材质同选中底色，实色材质是实色卡面（glass.css 的 .seg）；点不了的按设计稿淡到 .6
     const QColor segment = glass ? selected : QColor(dark ? "#1E242D" : "#FFFFFF");
     QColor faint = muted;
@@ -1645,10 +1694,15 @@ void MainWindow::applyTheme() {
     const QList<QPair<QString, QColor>> tokens{
         {"@accentHover", QColor("#0B67C2")}, {"@accentText", accentText}, {"@buttonHover", buttonHover},
         {"@accentSoft", dark ? rgba(107, 188, 255, .16) : rgba(10, 116, 218, .13)},
+        {"@infoLine", dark ? rgba(107, 188, 255, .34) : rgba(10, 116, 218, .25)},
         {"@selected", selected}, {"@content", content}, {"@window", window},
-        {"@button", buttonFill}, {"@accent", accent}, {"@dangerText", dangerText}, {"@dangerSoft", rgba(217, 48, 54, .14)},
-        {"@danger", QColor("#D93036")}, {"@warnText", warnText}, {"@warnSoft", rgba(217, 138, 0, .16)},
-        {"@warnNote", rgba(217, 138, 0, .12)},
+        {"@button", buttonFill}, {"@accent", accent},
+        {"@dangerText", dangerText}, {"@dangerSoft", rgba(217, 48, 54, .14)},
+        {"@dangerLine", rgba(217, 48, 54, dark ? .38 : .28)}, {"@danger", QColor("#D93036")},
+        {"@warnText", warnText}, {"@warnSoft", rgba(217, 138, 0, .16)},
+        {"@warnNote", rgba(217, 138, 0, .12)}, {"@warnLine", rgba(217, 138, 0, dark ? .36 : .28)},
+        {"@goodText", goodText}, {"@goodSoft", rgba(31, 178, 107, dark ? .16 : .12)},
+        {"@goodLine", rgba(31, 178, 107, dark ? .36 : .28)},
         {"@strong", strong}, {"@muted", muted}, {"@hover", hover}, {"@field", field}, {"@text", text}, {"@line", line},
         {"@ring", ring}, {"@solidPop", QColor(dark ? "#1B2129" : "#FFFFFF")}, {"@segment", segment}, {"@faint", faint},
         {"@scrim", dark ? rgba(0, 0, 0, .45) : rgba(14, 18, 23, .26)}};
@@ -1686,6 +1740,10 @@ void MainWindow::applyTheme() {
     failureIcon_->setIcon(failureBadge_->property("tone").toString() == QLatin1String("warn") ? warnIcon_ : errorIcon_);
     for (StepSpinner *mark : findChildren<StepSpinner *>()) {
         mark->setLineColor(strong);
+    }
+    for (DiagStatusIcon *mark : findChildren<DiagStatusIcon *>()) {
+        mark->setColors(muted, accent, diagOk, dangerText);
+        mark->syncAnimation();
     }
     recentIcon_ = lineIcon("monitor", muted);
     recentOnlineIcon_ = dotted(recentIcon_, recent_->iconSize(), QColor("#2EB872"), devicePixelRatioF());
@@ -3605,50 +3663,149 @@ void MainWindow::pairedChanged(const CoreMessage &result) {
     refreshPaired();
 }
 
+MainWindow::NetdiagInputs MainWindow::currentNetdiagInputs() const {
+    return {options_.port, options_.numberHost ? signalServer(options_) : options_.rendezvous.trimmed()};
+}
+
+void MainWindow::setNetdiagVerdict(const QString &level, const QString &text) {
+    netdiagVerdict_->setText(text);
+    netdiagVerdictBanner_->setProperty("level", level);
+    netdiagVerdictBanner_->style()->unpolish(netdiagVerdictBanner_);
+    netdiagVerdictBanner_->style()->polish(netdiagVerdictBanner_);
+    netdiagVerdict_->setProperty("level", level);
+    netdiagVerdict_->style()->unpolish(netdiagVerdict_);
+    netdiagVerdict_->style()->polish(netdiagVerdict_);
+    netdiagVerdictBanner_->show();
+}
+
 void MainWindow::runNetdiag() {
-    for (QLabel *value : std::as_const(netdiagValues_)) value->setText(QStringLiteral("…"));
-    netdiagVerdict_->clear();
-    netdiagResults_->show();
+    netdiagCompleted_ = false;
     netdiagRunning_ = true;
+    lastNetdiagInputs_ = currentNetdiagInputs();
+    netdiagReported_.clear();
+    netdiagReportedOk_.clear();
+    netdiagSummary_.clear();
+    netdiagVerdict_->clear();
+    netdiagVerdictBanner_->hide();
+    netdiag_->setText(tr("诊断中…"));
+    netdiagNote_->setText(tr("正在检查…"));
     updateProcesses();
-    const FirewallRule rule = hostFirewallRule(coreProgram(true));
-    showDiagItem("firewall", rule == FirewallRule::Allowed,
-                 rule == FirewallRule::Allowed   ? tr("已放行")
-                 : rule == FirewallRule::Missing ? tr("没有放行主机核心的 AshDesk 规则")
-                                                 : tr("无法查询"));
-    QStringList arguments{"--netdiag", "--port", QString::number(options_.port), "--ui-control"};
-    // 号码连接开着时测的就是它在用的那台（没填就是内置的）；关着时只有填了才测中转
-    const QString server = options_.numberHost ? signalServer(options_) : options_.rendezvous;
+
+    for (size_t i = 0; i < kCoreDiagKeys.size(); ++i) {
+        const QString key(kCoreDiagKeys[i]);
+        if (DiagStatusIcon *icon = netdiagIcons_.value(key)) {
+            icon->setState(i == 0 ? DiagStatusIcon::State::Pending : DiagStatusIcon::State::Neutral);
+        }
+        if (QLabel *target = netdiagValues_.value(key)) {
+            target->setText(i == 0 ? tr("检查中") : tr("等待"));
+        }
+    }
+
+    QString firewallProgram = coreProgram(true);
+    if (host_.attached()) {
+        const QString svcProg = serviceProgram(serviceCommandLine(serviceName_));
+        if (!svcProg.isEmpty()) {
+            const QString candidate = QDir(QFileInfo(svcProg).absolutePath()).filePath(QFileInfo(firewallProgram).fileName());
+            if (QFileInfo::exists(candidate)) firewallProgram = candidate;
+        }
+    }
+    const FirewallRule rule = hostFirewallRule(firewallProgram);
+    const bool fwOk = rule == FirewallRule::Allowed;
+    const QString fwText = fwOk                          ? tr("已放行")
+                         : rule == FirewallRule::Missing ? tr("没有放行主机核心的 AshDesk 规则")
+                                                         : tr("无法查询");
+    showDiagItem(QStringLiteral("firewall"), fwOk, fwText);
+    netdiagSummary_ << QStringLiteral("[netdiag] firewall ok=%1 value=%2").arg(fwOk ? 1 : 0).arg(fwText);
+
+    QStringList arguments{"--netdiag", "--port", QString::number(lastNetdiagInputs_.port), "--ui-control"};
+    const QString server = lastNetdiagInputs_.server;
     if (!server.isEmpty()) {
         arguments << "--rendezvous" << server;
     }
     runHostTool(
         arguments,
-        [this](const CoreMessage &diag) {
+        [this, server](const CoreMessage &diag) {
             if (diag.topic != "diag") return;
-            if (diag.value("item") != "verdict") {
-                showDiagItem(diag.value("item"), diag.value("ok") == "1", diag.value("value"));
+            const QString item = diag.value("item");
+            if (item != "verdict") {
+                const bool ok = diag.value("ok") == "1";
+                const QString value = diag.value("value");
+                showDiagItem(item, ok, value);
+                if (!netdiagReported_.contains(item)) netdiagReported_.append(item);
+                netdiagReportedOk_.insert(item, ok);
+                netdiagSummary_ << QStringLiteral("[netdiag] %1 ok=%2 value=%3")
+                                       .arg(item, ok ? QStringLiteral("1") : QStringLiteral("0"), value);
+                for (const QLatin1StringView key : kCoreDiagKeys) {
+                    const QString name(key);
+                    if (netdiagReported_.contains(name)) continue;
+                    if (DiagStatusIcon *icon = netdiagIcons_.value(name)) icon->setState(DiagStatusIcon::State::Pending);
+                    if (QLabel *target = netdiagValues_.value(name)) target->setText(tr("检查中"));
+                    break;
+                }
                 return;
             }
             const QString verdict = diag.value("value");
-            netdiagVerdict_->setText(!diag.value("text").isEmpty() ? diag.value("text")
-                                     : verdict == "direct"         ? tr("可以直连")
-                                     : verdict == "relay"          ? tr("需要经中转连接")
-                                     : verdict == "tcp"            ? tr("只能走 TCP 中转")
-                                                                   : tr("无法判断"));
+            QString level = diag.value("level");
+            if (level != "good" && level != "warn" && level != "info" && level != "err") {
+                const bool natOk = netdiagReportedOk_.value(QStringLiteral("nat"), false);
+                const bool serverPassed = !server.isEmpty();
+                level = verdict == "direct" ? QStringLiteral("good")
+                      : verdict == "tcp"    ? QStringLiteral("warn")
+                      : verdict == "relay"  ? (natOk ? QStringLiteral("warn") : QStringLiteral("info"))
+                                            : (serverPassed ? QStringLiteral("err") : QStringLiteral("info"));
+            }
+            const QString reason = diag.value("reason");
+            QString text;
+            if (reason == "direct") {
+                text = tr("可以直连：UDP 能出去，NAT 是锥形，经信令打洞就能连上");
+            } else if (reason == "symmetric") {
+                text = tr("多半只能中转：本机在对称型 NAT 后面，对端也是对称型时打不通");
+            } else if (reason == "nat_unknown") {
+                text = tr("UDP 能出去，但 NAT 类型没测出来：先按中转算，打得通会自动切直连");
+            } else if (reason == "tcp_only") {
+                text = tr("只能 TCP 中转：UDP 出不去，TCP 连得上信令服务");
+            } else if (reason == "unreachable") {
+                text = tr("信令服务连不上：UDP、TCP 都没有回音，检查地址、端口和防火墙");
+            } else if (reason == "no_server") {
+                text = tr("没填信令服务器：判断不了能不能直连，只能在同一个局域网里按地址连");
+            } else if (!diag.value("text").isEmpty()) {
+                text = diag.value("text");
+            } else {
+                text = verdict == "direct" ? tr("可以直连")
+                     : verdict == "relay"  ? tr("需要经中转连接")
+                     : verdict == "tcp"    ? tr("只能走 TCP 中转")
+                                           : tr("无法判断");
+            }
+            setNetdiagVerdict(level, text);
+            netdiagSummary_ << QStringLiteral("[netdiag] verdict value=%1 level=%2 reason=%3").arg(verdict, level, reason);
         },
         [this](int) {
-            // 核心没报的项（比如没填信令服务器就测不了中转）不留省略号
-            for (QLabel *value : std::as_const(netdiagValues_))
-                if (value->text() == QStringLiteral("…")) value->setText(QStringLiteral("—"));
-            if (netdiagVerdict_->text().isEmpty()) netdiagVerdict_->setText(tr("诊断没有完成"));
+            for (const QLatin1StringView key : kCoreDiagKeys) {
+                const QString name(key);
+                if (netdiagReported_.contains(name)) continue;
+                if (DiagStatusIcon *icon = netdiagIcons_.value(name)) icon->setState(DiagStatusIcon::State::Neutral);
+                if (QLabel *target = netdiagValues_.value(name)) target->setText(QStringLiteral("—"));
+            }
+            if (netdiagVerdict_->text().isEmpty()) {
+                setNetdiagVerdict(QStringLiteral("err"), tr("诊断没有完成"));
+                netdiagSummary_ << QStringLiteral("[netdiag] verdict incomplete");
+            }
+            appendUiLog(hostLogLines_, netdiagSummary_.join(u'\n') + u'\n');
             netdiagRunning_ = false;
+            netdiagCompleted_ = true;
+            netdiag_->setText(tr("重新诊断"));
+            netdiagNote_->setText(currentNetdiagInputs() == lastNetdiagInputs_
+                                      ? tr("刚刚检查完")
+                                      : tr("网络或传输设置已更改，请重新诊断"));
             updateProcesses();
         });
 }
 
 void MainWindow::showDiagItem(const QString &item, bool ok, const QString &value) {
-    if (QLabel *target = netdiagValues_.value(item)) target->setText((ok ? QStringLiteral("✓ ") : QStringLiteral("✗ ")) + value);
+    if (DiagStatusIcon *icon = netdiagIcons_.value(item)) {
+        icon->setState(ok ? DiagStatusIcon::State::Ok : DiagStatusIcon::State::Bad);
+    }
+    if (QLabel *target = netdiagValues_.value(item)) target->setText(value);
 }
 
 void MainWindow::showStatus() {
@@ -3735,6 +3892,7 @@ void MainWindow::updateProcesses() {
     pairDevice_->setToolTip(serviceTip);
     pairTemporary_->setToolTip(serviceTip);
     netdiag_->setEnabled(hostAvailable && !netdiagRunning_);
+    netdiag_->setToolTip(hostAvailable ? QString() : tr("未安装此平台的主机核心"));
     stopHost_->setEnabled(host_.busy() && !service);
     stopHost_->setToolTip(serviceTip);
     hostControl_->setEnabled(!host_.busy());
@@ -3895,6 +4053,10 @@ void MainWindow::exportDiagnostics() {
                                   .filePath(QStringLiteral("AshDesk-diagnostics-%1.zip").arg(stamp));
     const QString target = QFileDialog::getSaveFileName(this, tr("打包诊断"), suggested, tr("Zip 压缩包 (*.zip)"));
     if (target.isEmpty()) return;
+    exportDiagnosticsTo(target);
+}
+
+QString MainWindow::exportDiagnosticsTo(const QString &target) {
     QString version = QStringLiteral("AshDesk %1\nQt %2\n%3 %4 %5\n")
                           .arg(QStringLiteral(ASHDESK_VERSION_STRING), QString::fromLatin1(qVersion()),
                                QSysInfo::prettyProductName(), QSysInfo::kernelVersion(),
@@ -3915,6 +4077,7 @@ void MainWindow::exportDiagnostics() {
     message(error.isEmpty() ? tr("诊断包已保存到 %1。崩溃转储原样放在里面，主机名、设备名也在，分享前先看一眼")
                                   .arg(QDir::toNativeSeparators(target))
                             : error);
+    return error;
 }
 
 QString MainWindow::totpStorePath() const { return QDir(dataDirectory_).filePath(QStringLiteral("totp.dpapi")); }

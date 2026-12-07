@@ -88,7 +88,7 @@
         <translation>Outbound TCP</translation>
     </message>
     <message>
-        <source>中转往返</source>
+        <source>中转往返时延</source>
         <translation>Relay round trip</translation>
     </message>
     <message>
@@ -679,6 +679,74 @@
     <message>
         <source>打包诊断</source>
         <translation>Export diagnostics</translation>
+    </message>
+    <message>
+        <source>网络诊断</source>
+        <translation>Network diagnostics</translation>
+    </message>
+    <message>
+        <source>检查 NAT、出站连接和端口映射</source>
+        <translation>Checks NAT, outbound connections and port mapping</translation>
+    </message>
+    <message>
+        <source>诊断中…</source>
+        <translation>Running…</translation>
+    </message>
+    <message>
+        <source>正在检查…</source>
+        <translation>Checking…</translation>
+    </message>
+    <message>
+        <source>重新诊断</source>
+        <translation>Run again</translation>
+    </message>
+    <message>
+        <source>刚刚检查完</source>
+        <translation>Just checked</translation>
+    </message>
+    <message>
+        <source>网络或传输设置已更改，请重新诊断</source>
+        <translation>Network or transport settings changed — run diagnostics again</translation>
+    </message>
+    <message>
+        <source>未检查</source>
+        <translation>Not checked</translation>
+    </message>
+    <message>
+        <source>检查中</source>
+        <translation>Checking</translation>
+    </message>
+    <message>
+        <source>等待</source>
+        <translation>Waiting</translation>
+    </message>
+    <message>
+        <source>打包…</source>
+        <translation>Pack…</translation>
+    </message>
+    <message>
+        <source>可以直连：UDP 能出去，NAT 是锥形，经信令打洞就能连上</source>
+        <translation>Direct connection works: UDP gets out, NAT is cone-type, and signaling hole-punching can connect.</translation>
+    </message>
+    <message>
+        <source>多半只能中转：本机在对称型 NAT 后面，对端也是对称型时打不通</source>
+        <translation>Mostly relay only: behind a symmetric NAT, so direct hole-punching fails if the peer is also symmetric.</translation>
+    </message>
+    <message>
+        <source>UDP 能出去，但 NAT 类型没测出来：先按中转算，打得通会自动切直连</source>
+        <translation>UDP gets out, but NAT type could not be detected: using relay first and switching to direct if hole-punching succeeds.</translation>
+    </message>
+    <message>
+        <source>只能 TCP 中转：UDP 出不去，TCP 连得上信令服务</source>
+        <translation>TCP relay only: UDP cannot get out, but TCP reaches the signaling server.</translation>
+    </message>
+    <message>
+        <source>信令服务连不上：UDP、TCP 都没有回音，检查地址、端口和防火墙</source>
+        <translation>Signaling server unreachable: no UDP or TCP response. Check the address, port, and firewall.</translation>
+    </message>
+    <message>
+        <source>没填信令服务器：判断不了能不能直连，只能在同一个局域网里按地址连</source>
+        <translation>No signaling server set: cannot check direct reachability; only LAN connections by address are available.</translation>
     </message>
     <message>
         <source>设置自动保存；除外观外，下次启动核心时生效。</source>
