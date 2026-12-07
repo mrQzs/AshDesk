@@ -1,13 +1,16 @@
 /* update_main.c — AshDesk 自动更新（借鉴设计 A5，docs/安装与打包.md「自动更新」）。单独的进程，不在主机和界面里跑：
  *   ashdesk_update check --manifest URL
- *       标准输出一行：available <新版本> <已装版本>，或 latest <已装版本>
- *   ashdesk_update apply --manifest URL [--install-dir DIR] [--dry-run]
- *       验清单签名 → 安装包下载到 DIR 旁边、核对大小和 SHA-256 → 解压到 DIR.new → 没有会话时停服务
- *       → DIR 改名 DIR.old、DIR.new 改名 DIR → 新版自检、起服务；哪步失败就换回旧目录。--dry-run 解压完就停
+ *       标准输出一行：available <新版本> <已装版本> | latest <已装版本> | unsupported <新版本> <已装版本> <最低版本>
+ *   ashdesk_update stage --manifest URL --out-dir STAGE_DIR
+ *       流式下载暂存至 STAGE_DIR，实时输出 progress <0..100> <got> <total>，验签与 SHA-256 通过后输出 staged <新版本>
+ *   ashdesk_update apply (--manifest URL | --staged STAGE_DIR) [--install-dir DIR] [--wait-pid PID] [--relaunch] [--dry-run]
+ *       验清单签名 → 安装包下载或复制到受保护的 DIR.new.zip 并二次核对大小和 SHA-256 → 解压到 DIR.new
+ *       → 等待界面退出并确认无会话/无非服务进程后停服务 → DIR 改名 DIR.old、DIR.new 改名 DIR → 新版自检、起服务、刷新卸载版本号
+ *       → 可选降权拉起新版界面；哪步失败就换回旧目录。--dry-run 解压完就停
  *   ashdesk_update rollback [--install-dir DIR]
  *       把 DIR.old（上次更新前的版本）换回 DIR
  * 选项：--service NAME 要停、起的服务（默认 AshDeskSvc，没装就跳过）；--log FILE（默认 %ProgramData%\AshDesk\update.log）。
- * 不给 --install-dir 时取本程序所在 bin 目录的上一级。退出码：0 成功，1 失败或不更新，2 用法不对 */
+ * 不给 --install-dir 时取本程序所在 bin 目录的上一级。退出码：0 成功，1 失败/拦截，2 用法不对，3 签名/格式/校验不通过 */
 #include "upd_core.h"
 #include "update_pubkey.h"
 #include "ashdesk_version.h"
@@ -16,6 +19,8 @@
 #include <tlhelp32.h>
 #include <winhttp.h>
 #include <winver.h>
+#include <fcntl.h>
+#include <io.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,45 +31,75 @@
 #define SESSION_MARK L"Global\\AshDeskSessionActive"
 #define DIR_MAX (MAX_PATH - 40)            /* 安装目录路径上限：后面还要接 .new\bin\adrd_host.exe */
 
-typedef enum { CMD_CHECK, CMD_APPLY, CMD_ROLLBACK } command;
+enum { RC_OK = 0, RC_ERR = 1, RC_USAGE = 2, RC_VERIFY = 3 };
+
+typedef enum { CMD_CHECK, CMD_STAGE, CMD_APPLY, CMD_ROLLBACK } command;
 
 typedef struct {
     command cmd;
-    const wchar_t *manifest, *dir, *service, *log;
-    int dry_run;
+    const wchar_t *manifest, *staged, *out_dir, *dir, *service, *log;
+    DWORD wait_pid;
+    int dry_run, relaunch;
 } options;
 
-/* 安装目录 DIR 和它旁边的 DIR.new（新版解压处）、DIR.old（上一版）、DIR.new.zip（下载的安装包）：同一个卷，改名即换 */
+/* 安装目录 DIR 和它旁边的 DIR.new（新版解压处）、DIR.old（上一版）、DIR.new.zip（下载或复制复验的安装包）：同一个卷，改名即换 */
 typedef struct {
     wchar_t dir[MAX_PATH], next[MAX_PATH], old[MAX_PATH], zip[MAX_PATH];
 } paths;
 
 typedef enum { SVC_ABSENT, SVC_IDLE, SVC_STOPPED } svc_was;   /* 服务没装 / 装了没在跑 / 本程序停掉的 */
 
+typedef struct {
+    uint64_t total;
+    int last_pct;
+    ULONGLONG last_tick;
+} progress_ctx;
+
 static wchar_t g_log[MAX_PATH], g_sys[MAX_PATH];
 
+static const uint8_t *active_pubkey(void) {
+#ifdef UPD_USE_TEST_PUBKEY
+    static const uint8_t test_pub[32] = {0xd7, 0xd3, 0x74, 0xc6, 0x3a, 0xca, 0xe0, 0xfa, 0x66, 0x61, 0x1a, 0xc6, 0xe4, 0xe9, 0x50, 0x97,
+                                         0x34, 0x1a, 0x31, 0xff, 0x63, 0xed, 0x40, 0x52, 0x9c, 0x6f, 0x68, 0x6c, 0x12, 0x96, 0x81, 0x9c};
+    return test_pub;
+#else
+    return UPD_PUBKEY;
+#endif
+}
+
 static int cmd_check(const options *o, const paths *p);
+static int cmd_stage(const options *o, const paths *p);
 static int cmd_apply(const options *o, const paths *p);
 static int cmd_rollback(const options *o, const paths *p);
 static int parse_args(int argc, wchar_t **argv, options *o);
 static void usage(void);
 static void open_log(const wchar_t *given);
 static int install_paths(const wchar_t *given, paths *p);
-static int fetch_manifest(const wchar_t *url, upd_manifest *m);
+static int fetch_manifest_raw(const wchar_t *url, upd_manifest *m, uint8_t raw_text[UPD_MANIFEST_MAX], size_t *raw_len,
+                              uint8_t raw_sig[UPD_SIG_LEN]);
+static int load_staged_manifest(const wchar_t *stage_dir, upd_manifest *m, wchar_t stage_zip[MAX_PATH]);
 static int download(const upd_manifest *m, const wchar_t *zip);
-static int http_get(const wchar_t *url, HANDLE out, uint8_t *buf, uint64_t cap, uint64_t *got);
+static int copy_to_protected(const wchar_t *src, const wchar_t *dst);
+static int http_get(const wchar_t *url, HANDLE out, uint8_t *buf, uint64_t cap, uint64_t *got, progress_ctx *prog);
 static int extract(const paths *p);
 static int carry_over(const wchar_t *from, const wchar_t *to);
-static int swap_in(const paths *p, const wchar_t *svc);
+static int swap_in(const paths *p, const wchar_t *svc, int wait_children);
 static void swap_back(const paths *p, const wchar_t *svc, svc_was was);
 static int swap_dirs(const wchar_t *dir, const wchar_t *aside, const wchar_t *from);
-static int quiesce(const wchar_t *dir, const wchar_t *svc, svc_was *was);
+static int quiesce(const wchar_t *dir, const wchar_t *svc, int wait_children, svc_was *was);
+static int wait_pid_exit(DWORD pid, DWORD timeout_ms);
 static int session_active(void);
-static int running_from(const wchar_t *dir);
+static DWORD service_pid(const wchar_t *name);
+static int running_from_ex(const wchar_t *dir, DWORD skip_pid, const wchar_t *only_exe);
 static int service_stop(const wchar_t *name, svc_was *was);
 static int service_resume(const wchar_t *name, svc_was was);
 static int healthy(const wchar_t *dir);
 static int exe_version(const wchar_t *dir, upd_version *v);
+static void sync_uninstall_version(const wchar_t *dir, const char *ver_u8);
+static void relaunch_ui(const wchar_t *dir);
+static int ensure_dir_tree(const wchar_t *dir);
+static int write_exact_file(const wchar_t *path, const void *data, size_t len);
+static int read_file_cap(const wchar_t *path, void *buf, size_t cap, size_t *got);
 static int remove_leftovers(const paths *p);
 static int remove_tree(const wchar_t *dir);
 static int rename_dir(const wchar_t *from, const wchar_t *to);
@@ -75,10 +110,12 @@ static const char *u8(const wchar_t *w);
 int main(void) {
     int argc = 0;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    static wchar_t out_dir_abs[MAX_PATH], staged_abs[MAX_PATH];
     options o;
     paths p;
     UINT n;
     SetConsoleOutputCP(CP_UTF8);
+    if (GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) != FILE_TYPE_CHAR) (void)_setmode(_fileno(stdout), _O_BINARY);
     /* 子进程继承这个模式：坏掉的新版自检时缺 DLL / 映像损坏只返回错误码，不在桌面弹系统错误框卡住等人点 */
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
     if (!argv || !parse_args(argc, argv, &o)) {
@@ -87,6 +124,16 @@ int main(void) {
     }
     open_log(o.log);
     if (!install_paths(o.dir, &p)) return 1;
+    if (o.out_dir) {
+        DWORD len = GetFullPathNameW(o.out_dir, MAX_PATH, out_dir_abs, NULL);
+        if (!len || len >= MAX_PATH) out_dir_abs[0] = 0;
+        o.out_dir = out_dir_abs;
+    }
+    if (o.staged) {
+        DWORD len = GetFullPathNameW(o.staged, MAX_PATH, staged_abs, NULL);
+        if (!len || len >= MAX_PATH) staged_abs[0] = 0;
+        o.staged = staged_abs;
+    }
     /* 进程的当前目录在安装目录里时整个目录改不了名：挪到系统目录（tar 也从这里找） */
     n = GetSystemDirectoryW(g_sys, MAX_PATH - 16);
     if (!n || n >= MAX_PATH - 16 || !SetCurrentDirectoryW(g_sys)) {
@@ -95,57 +142,212 @@ int main(void) {
     }
     switch (o.cmd) {
     case CMD_CHECK: return cmd_check(&o, &p);
+    case CMD_STAGE: return cmd_stage(&o, &p);
     case CMD_APPLY: return cmd_apply(&o, &p);
     default: return cmd_rollback(&o, &p);
     }
 }
 
 static int cmd_check(const options *o, const paths *p) {
+    static uint8_t raw_text[UPD_MANIFEST_MAX], raw_sig[UPD_SIG_LEN];
+    size_t raw_len = 0;
     upd_version have;
     upd_manifest m;
-    char now[UPD_VERSION_STR], next[UPD_VERSION_STR];
+    char now[UPD_VERSION_STR], next[UPD_VERSION_STR], min_s[UPD_VERSION_STR];
     const char *err;
-    if (!exe_version(p->dir, &have) || !fetch_manifest(o->manifest, &m)) return 1;
+    int rc;
+    if (!exe_version(p->dir, &have)) return RC_ERR;
+    if ((rc = fetch_manifest_raw(o->manifest, &m, raw_text, &raw_len, raw_sig)) != RC_OK) return rc;
     upd_version_str(&have, now);
     upd_version_str(&m.version, next);
     if (upd_version_cmp(&m.version, &have) <= 0) {
         printf("latest %s\n", now);
+    } else if (m.has_min && upd_version_cmp(&have, &m.min_version) < 0) {
+        upd_version_str(&m.min_version, min_s);
+        printf("unsupported %s %s %s\n", next, now, min_s);
     } else if ((err = upd_manifest_allows(&m, &have)) != NULL) {
         logmsg("有新版 %s，但%s", next, err);
-        return 1;
+        return RC_ERR;
     } else {
         printf("available %s %s\n", next, now);
     }
-    return 0;
+    fflush(stdout);
+    return RC_OK;
+}
+
+static void stage_clean(const wchar_t *man, const wchar_t *sig, const wchar_t *zip, const wchar_t *part) {
+    DeleteFileW(part);
+    DeleteFileW(zip);
+    DeleteFileW(sig);
+    DeleteFileW(man);
+}
+
+static int stage_cache_hit(const wchar_t *stage_man, const wchar_t *stage_sig, const wchar_t *stage_zip, const upd_manifest *want) {
+    static uint8_t text[UPD_MANIFEST_MAX], sig[UPD_SIG_LEN];
+    size_t tlen = 0, slen = 0;
+    upd_manifest cached;
+    if (!read_file_cap(stage_man, text, sizeof text, &tlen) || !read_file_cap(stage_sig, sig, sizeof sig, &slen)) return 0;
+    if (slen != UPD_SIG_LEN || !upd_signature_ok(active_pubkey(), text, tlen, sig)) return 0;
+    if (upd_manifest_parse((const char *)text, tlen, &cached) != NULL) return 0;
+    if (upd_version_cmp(&cached.version, &want->version) != 0 || cached.size != want->size ||
+        memcmp(cached.sha256, want->sha256, sizeof want->sha256) != 0)
+        return 0;
+    return upd_package_ok(stage_zip, want) == NULL;
+}
+
+static int cmd_stage(const options *o, const paths *p) {
+    static uint8_t raw_text[UPD_MANIFEST_MAX], raw_sig[UPD_SIG_LEN];
+    size_t raw_len = 0;
+    wchar_t out_dir[MAX_PATH], stage_man[MAX_PATH], stage_sig[MAX_PATH], stage_zip[MAX_PATH], stage_part[MAX_PATH], url[UPD_URL_MAX];
+    upd_version have;
+    upd_manifest m;
+    char now[UPD_VERSION_STR], next[UPD_VERSION_STR];
+    const char *err;
+    HANDLE f;
+    progress_ctx prog;
+    uint64_t got = 0;
+    DWORD n;
+    int rc, dl_ok;
+
+    n = GetFullPathNameW(o->out_dir, MAX_PATH, out_dir, NULL);
+    while (n && n < MAX_PATH && out_dir[n - 1] == L'\\') out_dir[--n] = 0;
+    if (!n || n >= MAX_PATH - 24) {
+        logmsg("暂存目录路径不对或过长");
+        return RC_ERR;
+    }
+    swprintf(stage_man, MAX_PATH, L"%ls\\manifest.json", out_dir);
+    swprintf(stage_sig, MAX_PATH, L"%ls\\manifest.json.sig", out_dir);
+    swprintf(stage_zip, MAX_PATH, L"%ls\\package.zip", out_dir);
+    swprintf(stage_part, MAX_PATH, L"%ls\\package.zip.part", out_dir);
+
+    if (!exe_version(p->dir, &have)) return RC_ERR;
+    rc = fetch_manifest_raw(o->manifest, &m, raw_text, &raw_len, raw_sig);
+    if (rc == RC_VERIFY) {
+        stage_clean(stage_man, stage_sig, stage_zip, stage_part);
+        return RC_VERIFY;
+    }
+    if (rc != RC_OK) return rc;
+
+    upd_version_str(&have, now);
+    upd_version_str(&m.version, next);
+    if ((err = upd_manifest_allows(&m, &have)) != NULL) {
+        logmsg("不暂存（已装 %s，清单 %s）：%s", now, next, err);
+        return RC_ERR;
+    }
+    if (!ensure_dir_tree(out_dir)) return RC_ERR;
+
+    if (stage_cache_hit(stage_man, stage_sig, stage_zip, &m)) {
+        logmsg("命中已暂存的 %s 安装包，跳过重复下载", next);
+        printf("progress 100 %llu %llu\nstaged %s\n", (unsigned long long)m.size, (unsigned long long)m.size, next);
+        fflush(stdout);
+        return RC_OK;
+    }
+
+    DeleteFileW(stage_part);
+    DeleteFileW(stage_zip);
+    f = CreateFileW(stage_part, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) { fail("创建", stage_part); return RC_ERR; }
+    MultiByteToWideChar(CP_UTF8, 0, m.url, -1, url, (int)UPD_URL_MAX);
+    prog.total = m.size;
+    prog.last_pct = 0;
+    prog.last_tick = GetTickCount64();
+    printf("progress 0 0 %llu\n", (unsigned long long)m.size);
+    fflush(stdout);
+    dl_ok = http_get(url, f, NULL, m.size, &got, &prog);
+    CloseHandle(f);
+    if (!dl_ok) {
+        DeleteFileW(stage_part);
+        return RC_ERR;
+    }
+    if ((err = upd_package_ok(stage_part, &m)) != NULL) {
+        logmsg("暂存的安装包不对：%s", err);
+        stage_clean(stage_man, stage_sig, stage_zip, stage_part);
+        return RC_VERIFY;
+    }
+    if (!write_exact_file(stage_man, raw_text, raw_len) || !write_exact_file(stage_sig, raw_sig, UPD_SIG_LEN) ||
+        !MoveFileExW(stage_part, stage_zip, MOVEFILE_REPLACE_EXISTING)) {
+        fail("写入暂存文件", stage_zip);
+        DeleteFileW(stage_part);
+        return RC_ERR;
+    }
+    if (prog.last_pct < 100) printf("progress 100 %llu %llu\n", (unsigned long long)got, (unsigned long long)m.size);
+    printf("staged %s\n", next);
+    fflush(stdout);
+    logmsg("已暂存 %s（%llu 字节）到 %s", next, (unsigned long long)got, u8(out_dir));
+    return RC_OK;
 }
 
 static int cmd_apply(const options *o, const paths *p) {
+    static uint8_t raw_text[UPD_MANIFEST_MAX], raw_sig[UPD_SIG_LEN];
+    size_t raw_len = 0;
+    wchar_t stage_zip[MAX_PATH];
     upd_version have, got;
     upd_manifest m;
     char now[UPD_VERSION_STR], next[UPD_VERSION_STR];
     const char *err;
-    if (!exe_version(p->dir, &have) || !fetch_manifest(o->manifest, &m)) return 1;
+    int rc;
+
+    if (!exe_version(p->dir, &have)) return RC_ERR;
+    rc = o->staged ? load_staged_manifest(o->staged, &m, stage_zip)
+                   : fetch_manifest_raw(o->manifest, &m, raw_text, &raw_len, raw_sig);
+    if (rc != RC_OK) return rc;
     upd_version_str(&have, now);
     upd_version_str(&m.version, next);
     if ((err = upd_manifest_allows(&m, &have)) != NULL) {
         logmsg("不更新（已装 %s，清单 %s）：%s", now, next, err);
-        return 1;
+        return RC_ERR;
     }
     logmsg("%s：%s → %s", u8(p->dir), now, next);
-    if (!remove_leftovers(p) || !download(&m, p->zip) || !extract(p) || !exe_version(p->next, &got)) return 1;
-    if (upd_version_cmp(&got, &m.version)) {
-        logmsg("安装包里的 adrd_host.exe 不是清单写的 %s", next);
-        return 1;
+    if (!remove_leftovers(p)) return RC_ERR;
+    if (o->staged) {
+        if (!copy_to_protected(stage_zip, p->zip)) {
+            DeleteFileW(p->zip);
+            return RC_ERR;
+        }
+        if ((err = upd_package_ok(p->zip, &m)) != NULL) {
+            logmsg("暂存包复制到受保护目录后复验失败（疑似 TOCTOU 篡改）：%s", err);
+            DeleteFileW(p->zip);
+            return RC_VERIFY;
+        }
+    } else {
+        rc = download(&m, p->zip);
+        if (rc != RC_OK) return rc;
     }
-    if (!carry_over(p->dir, p->next)) return 1;
+    if (!extract(p)) {
+        DeleteFileW(p->zip);
+        remove_tree(p->next);
+        return RC_ERR;
+    }
     DeleteFileW(p->zip);
+    if (!exe_version(p->next, &got)) {
+        remove_tree(p->next);
+        return RC_ERR;
+    }
+    if (upd_version_cmp(&got, &m.version)) {
+        logmsg("安装包里的程序版本不是清单写的 %s", next);
+        remove_tree(p->next);
+        return RC_VERIFY;
+    }
+    if (!carry_over(p->dir, p->next)) {
+        remove_tree(p->next);
+        return RC_ERR;
+    }
     if (o->dry_run) {
         logmsg("演练：新版已解压到 %s，安装目录没动", u8(p->next));
-        return 0;
+        return RC_OK;
     }
-    if (!swap_in(p, o->service)) return 1;
+    if (o->wait_pid && !wait_pid_exit(o->wait_pid, 15000)) {
+        if (o->relaunch && !running_from_ex(p->dir, 0, L"ashdesk.exe")) relaunch_ui(p->dir);
+        return RC_ERR;
+    }
+    if (!swap_in(p, o->service, o->wait_pid != 0)) {
+        if (o->relaunch && !running_from_ex(p->dir, 0, L"ashdesk.exe")) relaunch_ui(p->dir);
+        return RC_ERR;
+    }
+    sync_uninstall_version(p->dir, next);
     logmsg("已更新到 %s；上一版留在 %s（rollback 可换回），下次更新时删除", next, u8(p->old));
-    return 0;
+    if (o->relaunch) relaunch_ui(p->dir);
+    return RC_OK;
 }
 
 static int cmd_rollback(const options *o, const paths *p) {
@@ -155,20 +357,33 @@ static int cmd_rollback(const options *o, const paths *p) {
     int ok;
     if (GetFileAttributesW(p->old) == INVALID_FILE_ATTRIBUTES) {
         logmsg("没有可换回的上一版：%s 不存在", u8(p->old));
-        return 1;
+        return RC_ERR;
     }
-    if (!exe_version(p->old, &v)) return 1;
+    if (!exe_version(p->old, &v)) return RC_ERR;
     upd_version_str(&v, ver);
     if (!remove_tree(p->next)) {
         fail("删除", p->next);
-        return 1;
+        return RC_ERR;
     }
-    if (!quiesce(p->dir, o->service, &was)) return 1;
+    if (!quiesce(p->dir, o->service, 0, &was)) return RC_ERR;
     /* 上次换回时第二次改名失败会留下没有 DIR 的状态：这时直接把 DIR.old 改回来 */
     ok = GetFileAttributesW(p->dir) == INVALID_FILE_ATTRIBUTES ? rename_dir(p->old, p->dir) : swap_dirs(p->dir, p->next, p->old);
     ok = service_resume(o->service, was) && ok;
-    if (ok) logmsg("已换回 %s；换下来的版本在 %s", ver, u8(p->next));
-    return !ok;
+    if (ok) {
+        sync_uninstall_version(p->dir, ver);
+        logmsg("已换回 %s；换下来的版本在 %s", ver, u8(p->next));
+    }
+    return ok ? RC_OK : RC_ERR;
+}
+
+static int parse_pid(const wchar_t *s, DWORD *out) {
+    wchar_t *end = NULL;
+    unsigned long v;
+    if (!s || s[0] < L'0' || s[0] > L'9') return 0;
+    v = wcstoul(s, &end, 10);
+    if (!end || *end != 0 || v == 0 || v > 0xFFFFFFFFul) return 0;
+    *out = (DWORD)v;
+    return 1;
 }
 
 static int parse_args(int argc, wchar_t **argv, options *o) {
@@ -176,6 +391,7 @@ static int parse_args(int argc, wchar_t **argv, options *o) {
     o->service = L"AshDeskSvc";
     if (argc < 2) return 0;
     if (!wcscmp(argv[1], L"check")) o->cmd = CMD_CHECK;
+    else if (!wcscmp(argv[1], L"stage")) o->cmd = CMD_STAGE;
     else if (!wcscmp(argv[1], L"apply")) o->cmd = CMD_APPLY;
     else if (!wcscmp(argv[1], L"rollback")) o->cmd = CMD_ROLLBACK;
     else return 0;
@@ -185,21 +401,34 @@ static int parse_args(int argc, wchar_t **argv, options *o) {
             o->dry_run = 1;
             continue;
         }
+        if (!wcscmp(a, L"--relaunch")) {
+            o->relaunch = 1;
+            continue;
+        }
         if (!v) return 0;
         if (!wcscmp(a, L"--manifest")) o->manifest = v;
+        else if (!wcscmp(a, L"--staged")) o->staged = v;
+        else if (!wcscmp(a, L"--out-dir")) o->out_dir = v;
         else if (!wcscmp(a, L"--install-dir")) o->dir = v;
         else if (!wcscmp(a, L"--service")) o->service = v;
         else if (!wcscmp(a, L"--log")) o->log = v;
-        else return 0;
+        else if (!wcscmp(a, L"--wait-pid")) {
+            if (!parse_pid(v, &o->wait_pid)) return 0;
+        } else {
+            return 0;
+        }
         ++i;
     }
-    if (o->cmd == CMD_ROLLBACK) return !o->manifest && !o->dry_run;
-    return o->manifest && (o->cmd == CMD_APPLY || !o->dry_run);
+    if (o->cmd == CMD_CHECK) return o->manifest && !o->staged && !o->out_dir && !o->dry_run && !o->relaunch && !o->wait_pid;
+    if (o->cmd == CMD_STAGE) return o->manifest && o->out_dir && !o->staged && !o->dry_run && !o->relaunch && !o->wait_pid;
+    if (o->cmd == CMD_APPLY) return (o->manifest != NULL) != (o->staged != NULL) && !o->out_dir;
+    return !o->manifest && !o->staged && !o->out_dir && !o->dry_run && !o->relaunch && !o->wait_pid;
 }
 
 static void usage(void) {
-    fputs("用法：ashdesk_update check --manifest URL\n"
-          "      ashdesk_update apply --manifest URL [--install-dir DIR] [--dry-run]\n"
+    fputs("用法：ashdesk_update check --manifest URL [--install-dir DIR]\n"
+          "      ashdesk_update stage --manifest URL --out-dir STAGE_DIR [--install-dir DIR]\n"
+          "      ashdesk_update apply (--manifest URL | --staged STAGE_DIR) [--install-dir DIR] [--wait-pid PID] [--relaunch] [--dry-run]\n"
           "      ashdesk_update rollback [--install-dir DIR]\n"
           "选项：--service NAME  要停、起的服务（默认 AshDeskSvc，没装就跳过）\n"
           "      --log FILE      日志（默认 %ProgramData%\\AshDesk\\update.log）\n",
@@ -251,53 +480,113 @@ static int install_paths(const wchar_t *given, paths *p) {
 }
 
 /* 下载清单和它的签名（清单网址后加 .sig），先验签名再解析 */
-static int fetch_manifest(const wchar_t *url, upd_manifest *m) {
-    static uint8_t text[UPD_MANIFEST_MAX], sig[UPD_SIG_LEN];
+static int fetch_manifest_raw(const wchar_t *url, upd_manifest *m, uint8_t raw_text[UPD_MANIFEST_MAX], size_t *raw_len,
+                              uint8_t raw_sig[UPD_SIG_LEN]) {
     wchar_t sig_url[UPD_URL_MAX + 8];
     uint64_t n = 0, ns = 0;
     const char *err;
     if (wcslen(url) >= UPD_URL_MAX) {
         logmsg("清单网址超过 %u 个字符", UPD_URL_MAX);
-        return 0;
+        return RC_ERR;
     }
     swprintf(sig_url, UPD_URL_MAX + 8, L"%ls.sig", url);
-    if (!http_get(url, NULL, text, sizeof text, &n) || !http_get(sig_url, NULL, sig, sizeof sig, &ns)) return 0;
-    if (ns != UPD_SIG_LEN || !upd_signature_ok(UPD_PUBKEY, text, (size_t)n, sig)) {
+    if (!http_get(url, NULL, raw_text, UPD_MANIFEST_MAX, &n, NULL) ||
+        !http_get(sig_url, NULL, raw_sig, UPD_SIG_LEN, &ns, NULL))
+        return RC_ERR;
+    *raw_len = (size_t)n;
+    if (ns != UPD_SIG_LEN || !upd_signature_ok(active_pubkey(), raw_text, (size_t)n, raw_sig)) {
         logmsg("清单的签名不对：不是发布密钥签的，或清单被改过");
-        return 0;
+        return RC_VERIFY;
     }
-    if ((err = upd_manifest_parse((const char *)text, (size_t)n, m)) != NULL) {
+    if ((err = upd_manifest_parse((const char *)raw_text, (size_t)n, m)) != NULL) {
         logmsg("清单格式不对：%s", err);
+        return RC_VERIFY;
+    }
+    return RC_OK;
+}
+
+static int load_staged_manifest(const wchar_t *stage_dir, upd_manifest *m, wchar_t stage_zip[MAX_PATH]) {
+    static uint8_t raw_text[UPD_MANIFEST_MAX], raw_sig[UPD_SIG_LEN];
+    size_t raw_len = 0, sig_len = 0;
+    wchar_t dir[MAX_PATH], stage_man[MAX_PATH], stage_sig[MAX_PATH];
+    DWORD n = GetFullPathNameW(stage_dir, MAX_PATH, dir, NULL);
+    const char *err;
+    while (n && n < MAX_PATH && dir[n - 1] == L'\\') dir[--n] = 0;
+    if (!n || n >= MAX_PATH - 24) {
+        logmsg("暂存目录路径不对或过长");
+        return RC_ERR;
+    }
+    swprintf(stage_man, MAX_PATH, L"%ls\\manifest.json", dir);
+    swprintf(stage_sig, MAX_PATH, L"%ls\\manifest.json.sig", dir);
+    swprintf(stage_zip, MAX_PATH, L"%ls\\package.zip", dir);
+    if (!read_file_cap(stage_man, raw_text, sizeof raw_text, &raw_len) ||
+        !read_file_cap(stage_sig, raw_sig, sizeof raw_sig, &sig_len))
+        return RC_ERR;
+    if (sig_len != UPD_SIG_LEN || !upd_signature_ok(active_pubkey(), raw_text, raw_len, raw_sig)) {
+        logmsg("暂存清单的签名不对：不是发布密钥签的，或清单被改过");
+        return RC_VERIFY;
+    }
+    if ((err = upd_manifest_parse((const char *)raw_text, raw_len, m)) != NULL) {
+        logmsg("暂存清单格式不对：%s", err);
+        return RC_VERIFY;
+    }
+    return RC_OK;
+}
+
+static int copy_to_protected(const wchar_t *src, const wchar_t *dst) {
+    static uint8_t buf[1 << 16];
+    HANDLE in = CreateFileW(src, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+    HANDLE out = INVALID_HANDLE_VALUE;
+    DWORD nr = 0, nw = 0;
+    int ok = 1;
+    if (in == INVALID_HANDLE_VALUE) return fail("打开", src);
+    out = CreateFileW(dst, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (out == INVALID_HANDLE_VALUE) {
+        fail("创建", dst);
+        CloseHandle(in);
         return 0;
     }
-    return 1;
+    while (ok && (ok = ReadFile(in, buf, sizeof buf, &nr, NULL)) != 0 && nr) {
+        ok = WriteFile(out, buf, nr, &nw, NULL) && nw == nr;
+        if (!ok) fail("写入", dst);
+    }
+    if (!ok && GetLastError() != 0) fail("复制", src);
+    CloseHandle(out);
+    CloseHandle(in);
+    return ok;
 }
 
 static int download(const upd_manifest *m, const wchar_t *zip) {
     wchar_t url[UPD_URL_MAX];
     uint64_t got = 0;
     const char *err;
-    int ok;
+    int dl_ok;
     HANDLE f = CreateFileW(zip, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (f == INVALID_HANDLE_VALUE) return fail("创建", zip);
+    if (f == INVALID_HANDLE_VALUE) { fail("创建", zip); return RC_ERR; }
     MultiByteToWideChar(CP_UTF8, 0, m->url, -1, url, (int)UPD_URL_MAX);
-    ok = http_get(url, f, NULL, m->size, &got);
+    dl_ok = http_get(url, f, NULL, m->size, &got, NULL);
     CloseHandle(f);
-    if (ok && (err = upd_package_ok(zip, m)) != NULL) {
-        logmsg("下载的安装包不对：%s", err);
-        ok = 0;
+    if (!dl_ok) {
+        DeleteFileW(zip);
+        return RC_ERR;
     }
-    if (ok) logmsg("已下载并核对安装包（%llu 字节）", (unsigned long long)got);
-    else DeleteFileW(zip);
-    return ok;
+    if ((err = upd_package_ok(zip, m)) != NULL) {
+        logmsg("下载的安装包不对：%s", err);
+        DeleteFileW(zip);
+        return RC_VERIFY;
+    }
+    logmsg("已下载并核对安装包（%llu 字节）", (unsigned long long)got);
+    return RC_OK;
 }
 
-/* 拆网址并核对协议：https，或本机（127.0.0.1 / localhost）的 http（测试用） */
+/* 拆网址并核对协议：https，或本机（127.0.0.1 / localhost）的 http（测试用），拒收 userinfo */
 static int crack_url(const wchar_t *url, URL_COMPONENTS *u, wchar_t host[256]) {
     memset(u, 0, sizeof *u);
     u->dwStructSize = sizeof *u;
-    u->dwSchemeLength = u->dwHostNameLength = u->dwUrlPathLength = u->dwExtraInfoLength = (DWORD)-1;
-    if (!WinHttpCrackUrl(url, 0, 0, u) || !u->dwHostNameLength || u->dwHostNameLength >= 256) {
+    u->dwSchemeLength = u->dwHostNameLength = u->dwUserNameLength = u->dwPasswordLength =
+        u->dwUrlPathLength = u->dwExtraInfoLength = (DWORD)-1;
+    if (!WinHttpCrackUrl(url, 0, 0, u) || !u->dwHostNameLength || u->dwHostNameLength >= 256 ||
+        u->dwUserNameLength || u->dwPasswordLength) {
         logmsg("网址不对：%s", u8(url));
         return 0;
     }
@@ -310,21 +599,24 @@ static int crack_url(const wchar_t *url, URL_COMPONENTS *u, wchar_t host[256]) {
     return 0;
 }
 
-/* GET，要 200；内容写进 buf，buf 为 NULL 时写进文件 out；超过 cap 字节就放弃 */
-static int http_get(const wchar_t *url, HANDLE out, uint8_t *buf, uint64_t cap, uint64_t *got) {
+/* GET，要 200；内容写进 buf，buf 为 NULL 时写进文件 out；超过 cap 字节就放弃。禁用回环 HTTP 重定向与 HTTPS→HTTP 降级重定向 */
+static int http_get(const wchar_t *url, HANDLE out, uint8_t *buf, uint64_t cap, uint64_t *got, progress_ctx *prog) {
     static uint8_t chunk[1 << 16];
     URL_COMPONENTS u;
     wchar_t host[256];
     HINTERNET s = NULL, c = NULL, r = NULL;
-    DWORD status = 0, len = sizeof status, n = 0, written = 0;
+    DWORD status = 0, len = sizeof status, n = 0, written = 0, redir;
     int ok;
     *got = 0;
     if (!crack_url(url, &u, host)) return 0;
+    redir = u.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP
+                                             : WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
     ok = (s = WinHttpOpen(L"AshDeskUpdate/" ASHDESK_VERSION_STRING, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
                           WINHTTP_NO_PROXY_BYPASS, 0)) != NULL &&
          WinHttpSetTimeouts(s, 10000, 10000, 30000, 30000) && (c = WinHttpConnect(s, host, u.nPort, 0)) != NULL &&
          (r = WinHttpOpenRequest(c, L"GET", u.lpszUrlPath, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
                                  u.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0)) != NULL &&
+         WinHttpSetOption(r, WINHTTP_OPTION_REDIRECT_POLICY, &redir, sizeof redir) &&
          WinHttpSendRequest(r, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) && WinHttpReceiveResponse(r, NULL) &&
          WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &len,
                              WINHTTP_NO_HEADER_INDEX);
@@ -347,6 +639,16 @@ static int http_get(const wchar_t *url, HANDLE out, uint8_t *buf, uint64_t cap, 
             *got += n;
         } else if (WriteFile(out, chunk, n, &written, NULL) && written == n) {
             *got += n;
+            if (prog) {
+                const int pct = prog->total ? (int)((*got * 100ull) / prog->total) : 100;
+                const ULONGLONG now_t = GetTickCount64();
+                if (pct > prog->last_pct || now_t - prog->last_tick >= 100) {
+                    prog->last_pct = pct > 100 ? 100 : pct;
+                    prog->last_tick = now_t;
+                    printf("progress %d %llu %llu\n", prog->last_pct, (unsigned long long)*got, (unsigned long long)prog->total);
+                    fflush(stdout);
+                }
+            }
         } else {
             ok = fail("保存", url);
         }
@@ -429,9 +731,9 @@ static int carry_over(const wchar_t *from, const wchar_t *to) {
 }
 
 /* 停下 → 两次改名换上新版 → 自检、起服务；自检或服务没过就换回旧版 */
-static int swap_in(const paths *p, const wchar_t *svc) {
+static int swap_in(const paths *p, const wchar_t *svc, int wait_children) {
     svc_was was;
-    if (!quiesce(p->dir, svc, &was)) return 0;
+    if (!quiesce(p->dir, svc, wait_children, &was)) return 0;
     if (!swap_dirs(p->dir, p->old, p->next)) {
         service_resume(svc, was);
         return 0;
@@ -460,14 +762,54 @@ static int swap_dirs(const wchar_t *dir, const wchar_t *aside, const wchar_t *fr
     return 0;
 }
 
-/* 安装目录里的程序都停下来才能改名：有会话不动；服务在跑就停掉；还有程序从安装目录里跑着也不动 */
-static int quiesce(const wchar_t *dir, const wchar_t *svc, svc_was *was) {
+static int wait_pid_exit(DWORD pid, DWORD timeout_ms) {
+    HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    DWORD wr;
+    if (!h) {
+        if (GetLastError() == ERROR_INVALID_PARAMETER) return 1;   /* 已经退了 */
+        return fail("等待进程", L"pid");
+    }
+    wr = WaitForSingleObject(h, timeout_ms);
+    CloseHandle(h);
+    if (wr == WAIT_OBJECT_0) return 1;
+    logmsg("等待进程 %lu 退出超时（%lu ms）", (unsigned long)pid, (unsigned long)timeout_ms);
+    return 0;
+}
+
+static DWORD service_pid(const wchar_t *name) {
+    SC_HANDLE m = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+    SC_HANDLE s = m ? OpenServiceW(m, name, SERVICE_QUERY_STATUS) : NULL;
+    SERVICE_STATUS_PROCESS ssp;
+    DWORD need = 0, pid = 0;
+    if (s && QueryServiceStatusEx(s, SC_STATUS_PROCESS_INFO, (LPBYTE)&ssp, sizeof ssp, &need) &&
+        ssp.dwCurrentState != SERVICE_STOPPED)
+        pid = ssp.dwProcessId;
+    if (s) CloseServiceHandle(s);
+    if (m) CloseServiceHandle(m);
+    return pid;
+}
+
+/* 停服务之前先验会话与非服务进程（防计划任务无谓停启 AshDeskSvc）；停服务后再验全目录无残留 */
+static int quiesce(const wchar_t *dir, const wchar_t *svc, int wait_children, svc_was *was) {
+    DWORD spid;
+    int busy;
+    if (session_active()) {
+        logmsg("有远程会话进行中，先不动安装目录");
+        return 0;
+    }
+    spid = service_pid(svc);
+    busy = running_from_ex(dir, spid, NULL);
+    for (int i = 0; busy && wait_children && i < 20; ++i) {
+        Sleep(100);
+        busy = running_from_ex(dir, spid, NULL);
+    }
+    if (busy) return 0;
     if (session_active()) {
         logmsg("有远程会话进行中，先不动安装目录");
         return 0;
     }
     if (!service_stop(svc, was)) return 0;
-    if (!running_from(dir)) return 1;
+    if (!running_from_ex(dir, 0, NULL)) return 1;
     service_resume(svc, *was);
     return 0;
 }
@@ -480,8 +822,8 @@ static int session_active(void) {
     return mark || e != ERROR_FILE_NOT_FOUND;
 }
 
-/* 还有程序从安装目录里跑着（本程序自己除外）：界面、手动起的主机或客户端；列不出进程时按有算 */
-static int running_from(const wchar_t *dir) {
+/* 还有程序从安装目录里跑着（本程序及可选的 skip_pid 服务进程除外）；only_exe 非空时只看该文件名；列不出进程时按有算 */
+static int running_from_ex(const wchar_t *dir, DWORD skip_pid, const wchar_t *only_exe) {
     PROCESSENTRY32W pe;
     const size_t n = wcslen(dir);
     int found = 0;
@@ -494,11 +836,16 @@ static int running_from(const wchar_t *dir) {
     for (BOOL more = Process32FirstW(snap, &pe); more; more = Process32NextW(snap, &pe)) {
         wchar_t image[MAX_PATH];
         DWORD len = MAX_PATH;
-        HANDLE h = pe.th32ProcessID == GetCurrentProcessId() ? NULL : OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+        HANDLE h;
+        if (pe.th32ProcessID == GetCurrentProcessId() || (skip_pid && pe.th32ProcessID == skip_pid)) continue;
+        h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
         if (!h) continue;
         if (QueryFullProcessImageNameW(h, 0, image, &len) && len > n && image[n] == L'\\' && !_wcsnicmp(image, dir, n)) {
-            logmsg("%s（进程 %lu）还在运行，先关掉它", u8(image), pe.th32ProcessID);
-            found = 1;
+            const wchar_t *base = wcsrchr(image, L'\\');
+            if (!only_exe || (base && !_wcsicmp(base + 1, only_exe))) {
+                logmsg("%s（进程 %lu）还在运行，先关掉它", u8(image), pe.th32ProcessID);
+                found = 1;
+            }
         }
         CloseHandle(h);
     }
@@ -524,13 +871,22 @@ static int service_stop(const wchar_t *name, svc_was *was) {
     SC_HANDLE m = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT), s = NULL;
     int ok = 0;
     *was = SVC_ABSENT;
-    if (m) s = OpenServiceW(m, name, SERVICE_STOP | SERVICE_QUERY_STATUS);
+    if (m) s = OpenServiceW(m, name, SERVICE_QUERY_STATUS);
     if (m && !s && GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST) {
         ok = 1;
     } else if (s && QueryServiceStatus(s, &st)) {
-        *was = st.dwCurrentState == SERVICE_STOPPED ? SVC_IDLE : SVC_STOPPED;
-        ok = *was == SVC_IDLE || ((ControlService(s, SERVICE_CONTROL_STOP, &st) || GetLastError() == ERROR_SERVICE_NOT_ACTIVE) &&
-                                  wait_state(s, SERVICE_STOPPED));
+        if (st.dwCurrentState == SERVICE_STOPPED) {
+            *was = SVC_IDLE;
+            ok = 1;
+        } else {
+            CloseServiceHandle(s);
+            s = OpenServiceW(m, name, SERVICE_STOP | SERVICE_QUERY_STATUS);
+            if (s && QueryServiceStatus(s, &st)) {
+                *was = st.dwCurrentState == SERVICE_STOPPED ? SVC_IDLE : SVC_STOPPED;
+                ok = *was == SVC_IDLE || ((ControlService(s, SERVICE_CONTROL_STOP, &st) || GetLastError() == ERROR_SERVICE_NOT_ACTIVE) &&
+                                          wait_state(s, SERVICE_STOPPED));
+            }
+        }
     }
     if (!ok) fail("停服务", name);
     else if (*was == SVC_ABSENT) logmsg("没装服务 %s，不用停", u8(name));
@@ -575,25 +931,169 @@ static int healthy(const wchar_t *dir) {
     return 1;
 }
 
-/* DIR\bin\adrd_host.exe 版本资源的前三段（来自 CMake 的 project(VERSION)） */
-static int exe_version(const wchar_t *dir, upd_version *v) {
-    wchar_t exe[MAX_PATH];
+/* 读单个 exe 版本资源的前三段 */
+static int read_pe_version(const wchar_t *exe, upd_version *v) {
     DWORD ignored = 0, size = 0;
     void *block = NULL, *fixed = NULL;
     UINT n = 0;
-    int ok;
-    swprintf(exe, MAX_PATH, L"%ls\\bin\\adrd_host.exe", dir);
-    ok = (size = GetFileVersionInfoSizeW(exe, &ignored)) != 0 && (block = malloc(size)) != NULL && GetFileVersionInfoW(exe, 0, size, block) &&
-         VerQueryValueW(block, L"\\", &fixed, &n) && n >= sizeof(VS_FIXEDFILEINFO);
+    int ok = (size = GetFileVersionInfoSizeW(exe, &ignored)) != 0 && (block = malloc(size)) != NULL &&
+             GetFileVersionInfoW(exe, 0, size, block) && VerQueryValueW(block, L"\\", &fixed, &n) && n >= sizeof(VS_FIXEDFILEINFO);
     if (ok) {
         const VS_FIXEDFILEINFO *fi = fixed;
         v->part[0] = HIWORD(fi->dwFileVersionMS);
         v->part[1] = LOWORD(fi->dwFileVersionMS);
         v->part[2] = HIWORD(fi->dwFileVersionLS);
-    } else {
-        logmsg("读不到 %s 的版本号（不是 AshDesk 的安装目录？）", u8(exe));
     }
     free(block);
+    return ok;
+}
+
+/* DIR\bin\adrd_host.exe（无引擎包时回退 DIR\bin\ashdesk.exe）版本资源的前三段 */
+static int exe_version(const wchar_t *dir, upd_version *v) {
+    wchar_t host_exe[MAX_PATH], ui_exe[MAX_PATH];
+    swprintf(host_exe, MAX_PATH, L"%ls\\bin\\adrd_host.exe", dir);
+    if (read_pe_version(host_exe, v)) return 1;
+    swprintf(ui_exe, MAX_PATH, L"%ls\\bin\\ashdesk.exe", dir);
+    if (read_pe_version(ui_exe, v)) return 1;
+    logmsg("读不到 %s（或 ashdesk.exe）的版本号（不是 AshDesk 的安装目录？）", u8(host_exe));
+    return 0;
+}
+
+static void sync_uninstall_version(const wchar_t *dir, const char *ver_u8) {
+    const HKEY roots[2] = { HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER };
+    wchar_t wver[UPD_VERSION_STR], loc[MAX_PATH];
+    MultiByteToWideChar(CP_UTF8, 0, ver_u8, -1, wver, (int)ARRAYSIZE(wver));
+    for (int i = 0; i < 2; ++i) {
+        HKEY k = NULL;
+        DWORD type = 0, cb = sizeof loc;
+        if (RegOpenKeyExW(roots[i], L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\AshDesk", 0,
+                          KEY_QUERY_VALUE | KEY_SET_VALUE, &k) != ERROR_SUCCESS)
+            continue;
+        if (RegQueryValueExW(k, L"InstallLocation", NULL, &type, (LPBYTE)loc, &cb) == ERROR_SUCCESS &&
+            (type == REG_SZ || type == REG_EXPAND_SZ) && cb >= sizeof(wchar_t)) {
+            loc[ARRAYSIZE(loc) - 1] = 0;
+            size_t len = wcslen(loc);
+            while (len && loc[len - 1] == L'\\') loc[--len] = 0;
+            if (!_wcsicmp(loc, dir)) {
+                const DWORD bytes = (DWORD)((wcslen(wver) + 1u) * sizeof(wchar_t));
+                if (RegSetValueExW(k, L"DisplayVersion", 0, REG_SZ, (const BYTE *)wver, bytes) == ERROR_SUCCESS)
+                    logmsg("已同步卸载项版本号：%s", ver_u8);
+            }
+        }
+        RegCloseKey(k);
+    }
+}
+
+static int token_is_elevated(void) {
+    HANDLE tok = NULL;
+    TOKEN_ELEVATION te;
+    DWORD len = 0;
+    int elevated = 0;
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) {
+        if (GetTokenInformation(tok, TokenElevation, &te, sizeof te, &len)) elevated = te.TokenIsElevated != 0;
+        CloseHandle(tok);
+    }
+    return elevated;
+}
+
+static int launch_from_shell_token(const wchar_t *exe, wchar_t *cmd, const wchar_t *workdir) {
+    HWND shell = GetShellWindow();
+    DWORD shell_pid = 0;
+    HANDLE proc = NULL, tok = NULL, dup = NULL;
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    int ok = 0;
+    if (!shell) return 0;
+    GetWindowThreadProcessId(shell, &shell_pid);
+    if (!shell_pid) return 0;
+    proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, shell_pid);
+    if (!proc) return 0;
+    if (OpenProcessToken(proc, TOKEN_DUPLICATE, &tok) &&
+        DuplicateTokenEx(tok, TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_SESSIONID,
+                         NULL, SecurityImpersonation, TokenPrimary, &dup)) {
+        memset(&si, 0, sizeof si);
+        memset(&pi, 0, sizeof pi);
+        si.cb = sizeof si;
+        ok = CreateProcessWithTokenW(dup, 0, exe, cmd, 0, NULL, workdir, &si, &pi) != 0;
+        if (ok) {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        }
+    }
+    if (dup) CloseHandle(dup);
+    if (tok) CloseHandle(tok);
+    CloseHandle(proc);
+    return ok;
+}
+
+static void relaunch_ui(const wchar_t *dir) {
+    wchar_t exe[MAX_PATH], bin[MAX_PATH], cmd[MAX_PATH + 8];
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    swprintf(bin, MAX_PATH, L"%ls\\bin", dir);
+    swprintf(exe, MAX_PATH, L"%ls\\ashdesk.exe", bin);
+    if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES) return;
+    swprintf(cmd, MAX_PATH + 8, L"\"%ls\"", exe);
+    if (token_is_elevated()) {
+        wchar_t cmd_tok[MAX_PATH + 8];
+        wcscpy(cmd_tok, cmd);
+        if (launch_from_shell_token(exe, cmd_tok, bin)) {
+            logmsg("已降权重新启动 %s", u8(exe));
+            return;
+        }
+        logmsg("降权启动 %s 没成功（错误 %lu），改用当前令牌启动", u8(exe), GetLastError());
+    }
+    memset(&si, 0, sizeof si);
+    memset(&pi, 0, sizeof pi);
+    si.cb = sizeof si;
+    if (CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, bin, &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        logmsg("已重新启动 %s", u8(exe));
+    } else {
+        fail("重新启动", exe);
+    }
+}
+
+static int ensure_dir_tree(const wchar_t *dir) {
+    wchar_t cur[MAX_PATH];
+    size_t len = wcslen(dir);
+    if (!len || len >= MAX_PATH) return 0;
+    wcscpy(cur, dir);
+    for (wchar_t *p = cur + (len >= 2 && cur[1] == L':' ? 3 : 1); *p; ++p) {
+        if (*p == L'\\' || *p == L'/') {
+            const wchar_t ch = *p;
+            *p = 0;
+            if (!CreateDirectoryW(cur, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) return fail("创建", cur);
+            *p = ch;
+        }
+    }
+    if (!CreateDirectoryW(cur, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) return fail("创建", cur);
+    return 1;
+}
+
+static int write_exact_file(const wchar_t *path, const void *data, size_t len) {
+    HANDLE f = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    DWORD nw = 0;
+    int ok;
+    if (f == INVALID_HANDLE_VALUE) return fail("创建", path);
+    ok = WriteFile(f, data, (DWORD)len, &nw, NULL) && nw == (DWORD)len;
+    if (!ok) fail("写入", path);
+    CloseHandle(f);
+    return ok;
+}
+
+static int read_file_cap(const wchar_t *path, void *buf, size_t cap, size_t *got) {
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+    LARGE_INTEGER sz;
+    DWORD nr = 0;
+    int ok;
+    *got = 0;
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    ok = GetFileSizeEx(f, &sz) && sz.QuadPart >= 0 && (uint64_t)sz.QuadPart <= (uint64_t)cap &&
+         ReadFile(f, buf, (DWORD)sz.QuadPart, &nr, NULL) && nr == (DWORD)sz.QuadPart;
+    CloseHandle(f);
+    if (ok) *got = (size_t)nr;
     return ok;
 }
 
@@ -626,12 +1126,16 @@ static int remove_tree(const wchar_t *dir) {
 }
 
 static int rename_dir(const wchar_t *from, const wchar_t *to) {
-    DWORD e;
-    if (MoveFileExW(from, to, 0)) {
-        logmsg("%s → %s", u8(from), u8(to));
-        return 1;
+    DWORD e = 0;
+    for (int tries = 0; tries < 6; ++tries) {
+        if (MoveFileExW(from, to, 0)) {
+            logmsg("%s → %s", u8(from), u8(to));
+            return 1;
+        }
+        e = GetLastError();
+        if ((e != ERROR_SHARING_VIOLATION && e != ERROR_ACCESS_DENIED) || tries == 5) break;
+        Sleep(200);
     }
-    e = GetLastError();
     logmsg("%s 改名为 %s 失败：错误 %lu%s", u8(from), u8(to), e,
            e == ERROR_ACCESS_DENIED || e == ERROR_SHARING_VIOLATION ? "（目录里有打开的文件、是某个程序的当前目录，或资源管理器开着它）" : "");
     return 0;

@@ -115,20 +115,39 @@ if(WIN32)
 
   add_executable(ashdesk_update updater/update_main.c updater/upd_core.c)
   ashdesk_add_rc(ashdesk_update "AshDesk Update")
-  target_link_libraries(ashdesk_update PRIVATE OpenSSL::Crypto winhttp bcrypt advapi32 version shell32)
+  target_link_libraries(ashdesk_update PRIVATE OpenSSL::Crypto winhttp bcrypt advapi32 version shell32 user32)
   target_compile_definitions(ashdesk_update PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
   target_compile_options(ashdesk_update PRIVATE ${ASHDESK_WARN})
   add_custom_command(TARGET ashdesk_update POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OPENSSL_BIN_DIR}/libcrypto-3-x64.dll" $<TARGET_FILE_DIR:ashdesk_update>)
 
+  add_executable(ashdesk_update_test updater/update_main.c updater/upd_core.c)
+  add_dependencies(ashdesk_update_test ashdesk_build_id)
+  target_include_directories(ashdesk_update_test PRIVATE ${PROJECT_BINARY_DIR}/version)
+  target_link_libraries(ashdesk_update_test PRIVATE OpenSSL::Crypto winhttp bcrypt advapi32 version shell32 user32)
+  target_compile_definitions(ashdesk_update_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00 UPD_USE_TEST_PUBKEY)
+  target_compile_options(ashdesk_update_test PRIVATE ${ASHDESK_WARN})
+
+  add_executable(test_upd_host_v1 tests/test_upd_host.c tests/test_upd_host.rc)
+  target_compile_definitions(test_upd_host_v1 PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
+    "$<$<COMPILE_LANGUAGE:RC>:TEST_VER_MINOR=1;TEST_VER_STR=\"0.1.0\">")
+  target_compile_options(test_upd_host_v1 PRIVATE "$<$<COMPILE_LANGUAGE:C>:${ASHDESK_WARN}>")
+
+  add_executable(test_upd_host_v2 tests/test_upd_host.c tests/test_upd_host.rc)
+  target_compile_definitions(test_upd_host_v2 PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
+    "$<$<COMPILE_LANGUAGE:RC>:TEST_VER_MINOR=2;TEST_VER_STR=\"0.2.0\">")
+  target_compile_options(test_upd_host_v2 PRIVATE "$<$<COMPILE_LANGUAGE:C>:${ASHDESK_WARN}>")
+
   add_executable(test_update tests/test_update.c updater/upd_core.c)
+  add_dependencies(test_update ashdesk_update ashdesk_update_test test_upd_host_v1 test_upd_host_v2)
   target_include_directories(test_update PRIVATE updater)
-  target_link_libraries(test_update PRIVATE OpenSSL::Crypto bcrypt)
+  target_link_libraries(test_update PRIVATE OpenSSL::Crypto bcrypt ws2_32 version)
   target_compile_definitions(test_update PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX "UPD_PUBKEY_PEM=\"${CMAKE_SOURCE_DIR}/packaging/update_pubkey.pem\"")
   target_compile_options(test_update PRIVATE ${ASHDESK_WARN})
   add_custom_command(TARGET test_update POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OPENSSL_BIN_DIR}/libcrypto-3-x64.dll" $<TARGET_FILE_DIR:test_update>)
-  add_test(NAME test_update COMMAND test_update)
+  add_test(NAME test_update COMMAND test_update
+    $<TARGET_FILE:ashdesk_update> $<TARGET_FILE:ashdesk_update_test> $<TARGET_FILE:test_upd_host_v1> $<TARGET_FILE:test_upd_host_v2>)
 endif()
 
 # ---------------- Qt 界面 ----------------
