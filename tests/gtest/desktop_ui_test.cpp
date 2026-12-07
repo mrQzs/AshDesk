@@ -772,6 +772,111 @@ TEST(DesktopArguments, KeyboardModeDefaultAndPrefSync) {
     window.close();
 }
 
+TEST(DesktopArguments, LocalImeDefaultAndModeLinkage) {
+    const FakeCores cores;
+    const QString ini = cores.directory.filePath("desktop.ini");
+    const ashdesk::Endpoint endpoint{"192.0.2.1", 44201};
+    const ashdesk::NumberTarget target{"123456789", "12345678"};
+
+    const auto hasKbdMode = [](const QStringList &args, const QString &expected) {
+        const qsizetype idx = args.indexOf("--kbd-mode");
+        return idx >= 0 && args.value(idx + 1) == expected;
+    };
+
+    const ashdesk::DesktopOptions defaultOptions;
+    EXPECT_TRUE(defaultOptions.localIme);
+    EXPECT_EQ(defaultOptions.kbdMode, 1);
+    for (const QStringList &args : {ashdesk::clientArguments(endpoint, defaultOptions),
+                                    ashdesk::numberArguments(target, defaultOptions),
+                                    ashdesk::directArguments(endpoint, true, defaultOptions)}) {
+        EXPECT_TRUE(hasKbdMode(args, QStringLiteral("unicode")));
+        EXPECT_TRUE(args.contains("--local-ime"));
+    }
+    EXPECT_FALSE(ashdesk::hostArguments(defaultOptions).contains("--local-ime"));
+    const auto defaultSvcHost = ashdesk::serviceHostArguments(defaultOptions, cores.directory.path());
+    ASSERT_TRUE(defaultSvcHost.has_value());
+    EXPECT_FALSE(defaultSvcHost->contains("--local-ime"));
+
+    // 畸形 desktop.ini（kbdMode=key + localIme=true 或 kbdMode=char + localIme=false）加载时自动规整为双向一致
+    {
+        QSettings bad(ini, QSettings::IniFormat);
+        bad.setValue("input/kbdMode", "key");
+        bad.setValue("input/localIme", true);
+        bad.sync();
+        const ashdesk::DesktopOptions normKey = ashdesk::DesktopOptions::load(bad);
+        EXPECT_EQ(normKey.kbdMode, 0);
+        EXPECT_FALSE(normKey.localIme);
+
+        bad.setValue("input/kbdMode", "char");
+        bad.setValue("input/localIme", false);
+        bad.sync();
+        const ashdesk::DesktopOptions normChar = ashdesk::DesktopOptions::load(bad);
+        EXPECT_EQ(normChar.kbdMode, 1);
+        EXPECT_TRUE(normChar.localIme);
+
+        bad.remove("input/kbdMode");
+        bad.remove("input/localIme");
+        bad.sync();
+    }
+
+    QSettings settings(ini, QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("192.0.2.1:44201"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return client->busy(); }));
+    const qsizetype callsBeforePref = cores.calls().size();
+
+    // @ui pref local_ime=0 同步切到对方输入法与按键位，并仅落盘不重启主机
+    client->consume("@ui pref local_ime=0\n");
+    EXPECT_FALSE(settings.value("input/localIme").toBool());
+    EXPECT_EQ(settings.value("input/kbdMode").toString(), QStringLiteral("key"));
+    EXPECT_TRUE(host->busy());
+    EXPECT_EQ(cores.calls().size(), callsBeforePref);
+
+    const ashdesk::DesktopOptions remoteOptions = ashdesk::DesktopOptions::load(settings);
+    EXPECT_FALSE(remoteOptions.localIme);
+    EXPECT_EQ(remoteOptions.kbdMode, 0);
+    for (const QStringList &args : {ashdesk::clientArguments(endpoint, remoteOptions),
+                                    ashdesk::numberArguments(target, remoteOptions),
+                                    ashdesk::directArguments(endpoint, true, remoteOptions)}) {
+        EXPECT_TRUE(hasKbdMode(args, QStringLiteral("scancode")));
+        EXPECT_FALSE(args.contains("--local-ime"));
+    }
+    EXPECT_FALSE(ashdesk::hostArguments(remoteOptions).contains("--local-ime"));
+    const auto remoteSvcHost = ashdesk::serviceHostArguments(remoteOptions, cores.directory.path());
+    ASSERT_TRUE(remoteSvcHost.has_value());
+    EXPECT_FALSE(remoteSvcHost->contains("--local-ime"));
+
+    // @ui pref local_ime=1 同步切回本机输入法与按字符
+    client->consume("@ui pref local_ime=1\n");
+    EXPECT_TRUE(settings.value("input/localIme").toBool());
+    EXPECT_EQ(settings.value("input/kbdMode").toString(), QStringLiteral("char"));
+    EXPECT_TRUE(host->busy());
+    EXPECT_EQ(cores.calls().size(), callsBeforePref);
+
+    const ashdesk::DesktopOptions localOptions = ashdesk::DesktopOptions::load(settings);
+    EXPECT_TRUE(localOptions.localIme);
+    EXPECT_EQ(localOptions.kbdMode, 1);
+    EXPECT_TRUE(hasKbdMode(ashdesk::clientArguments(endpoint, localOptions), QStringLiteral("unicode")));
+    EXPECT_TRUE(ashdesk::clientArguments(endpoint, localOptions).contains("--local-ime"));
+
+    // 反向经由 kbd_mode=key / char 同样联动 localIme
+    client->consume("@ui pref kbd_mode=key\n");
+    EXPECT_FALSE(settings.value("input/localIme").toBool());
+    EXPECT_FALSE(ashdesk::DesktopOptions::load(settings).localIme);
+    client->consume("@ui pref kbd_mode=char\n");
+    EXPECT_TRUE(settings.value("input/localIme").toBool());
+    EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).localIme);
+
+    window.close();
+}
+
 // 全彩 4:4:4：控制别人时的设置，默认关。开着时三种连法（按地址、按号码、按地址连按号码认）的客户端都带 --yuv444，
 // 主机不带；存了再读回来还是开着
 TEST(DesktopArguments, FullColorOptionReachesClientCommandLinesOnly) {

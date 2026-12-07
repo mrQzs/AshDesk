@@ -4390,8 +4390,24 @@ void MainWindow::clientMessage(const CoreMessage &message) {
         }
         if (message.values.contains("kbd_mode")) {
             const QString mode = message.value("kbd_mode");
-            if (mode == QLatin1String("key")) options_.kbdMode = 0;
-            else if (mode == QLatin1String("char")) options_.kbdMode = 1;
+            if (mode == QLatin1String("key")) {
+                options_.kbdMode = 0;
+                options_.localIme = false;
+            } else if (mode == QLatin1String("char")) {
+                options_.kbdMode = 1;
+                options_.localIme = true;
+            }
+            options_.save(settings_);
+        }
+        if (message.values.contains("local_ime")) {
+            const QString val = message.value("local_ime");
+            if (val == QLatin1String("1") || val == QLatin1String("true") || val == QLatin1String("on")) {
+                options_.localIme = true;
+                options_.kbdMode = 1;
+            } else if (val == QLatin1String("0") || val == QLatin1String("false") || val == QLatin1String("off")) {
+                options_.localIme = false;
+                options_.kbdMode = 0;
+            }
             options_.save(settings_);
         }
         return;

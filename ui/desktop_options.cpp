@@ -67,6 +67,11 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     options.grabKeys = std::clamp(settings.value("input/grabKeys", 0).toInt(), 0, 2);
     const QString kbdModeText = settings.value("input/kbdMode", "char").toString().trimmed().toLower();
     options.kbdMode = (kbdModeText == QLatin1String("key")) ? 0 : 1;
+    // 本机输入法仅字符模式可用，对方输入法要求键位模式：保持双向不变量 localIme == (kbdMode == 1)
+    options.localIme = settings.contains("input/kbdMode")
+                           ? (options.kbdMode == 1)
+                           : settings.value("input/localIme", true).toBool();
+    if (!options.localIme) options.kbdMode = 0;
     options.viewOnly = settings.value("security/viewOnly", false).toBool();
     options.metered = settings.value("quality/metered", false).toBool();
     options.textTiles = settings.value("quality/textTiles", true).toBool();
@@ -131,6 +136,7 @@ void DesktopOptions::save(QSettings &settings) const {
     settings.setValue("security/allowCurtain", allowCurtain);
     settings.setValue("input/grabKeys", grabKeys);
     settings.setValue("input/kbdMode", kbdMode == 0 ? QStringLiteral("key") : QStringLiteral("char"));
+    settings.setValue("input/localIme", localIme);
     settings.setValue("security/viewOnly", viewOnly);
     settings.setValue("quality/metered", metered);
     settings.setValue("quality/textTiles", textTiles);
@@ -268,6 +274,7 @@ void addClientOptions(QStringList &arguments, const DesktopOptions &options, con
     const QString hotkeys = serializeHotkeysArg(options.shortcuts(platform), platform, false);
     if (!hotkeys.isEmpty()) arguments << "--hotkeys" << hotkeys;
     arguments << "--kbd-mode" << (options.kbdMode == 0 ? "scancode" : "unicode");
+    if (options.localIme) arguments << "--local-ime";
 }
 
 void addSwapCtrlCmdOption(QStringList &arguments, const DesktopOptions &options, const QString &peerTarget) {

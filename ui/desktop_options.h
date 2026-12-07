@@ -79,6 +79,8 @@ struct DesktopOptions {
     int grabKeys = 0;
     // 控制别人时键盘映射模式（input/kbdMode）：1 = 按字符（默认），0 = 按键位
     int kbdMode = 1;
+    // 控制别人时输入法联动（input/localIme）：true = 本机输入法（与 按字符 配对），false = 对方输入法（与 按键位 配对）
+    bool localIme = true;
     bool viewOnly = false;
     bool metered = false;
     // 混合模式（引擎 docs/混合模式-视频与无损文字tile.md）：画面照旧视频编码，像文字的 tile 再用无损编码随帧发一份。
