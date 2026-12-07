@@ -1719,6 +1719,17 @@ QWidget *MainWindow::buildDevices() {
                     message(blocked);
                     return;
                 }
+                if (lan->busy) {
+                    const Endpoint ep{lan->ip, lan->port};
+                    const QString epAddr = lan->endpointAddress();
+                    confirmConnectIfBusy(lan->displayName(), {}, [this, ep, epAddr]() {
+                        if (client_.busy() && !canReplaceEndedClient()) return;
+                        address_->setText(epAddr);
+                        sessionViewOnly_ = options_.viewOnly;
+                        connectDirect(ep, {});
+                    }, true);
+                    return;
+                }
                 address_->setText(lan->endpointAddress());
                 sessionViewOnly_ = options_.viewOnly;
                 connectDirect({lan->ip, lan->port}, {});
@@ -3035,8 +3046,18 @@ void MainWindow::bindSettings() {
 
     // 被控端设置（hostArguments 用到的那些）：选项和开关一改就让主机生效；输入框和数字框等编辑完（回车或移开焦点），
     // 不在打字途中一下一下地重启。主机加了参数，对应的控件也要加进来
-    for (auto *control : {totp_, confirm_})
-        connect(control, &QComboBox::currentIndexChanged, this, &MainWindow::syncHostSettings);
+    connect(totp_, &QComboBox::currentIndexChanged, this, &MainWindow::syncHostSettings);
+    connect(confirm_, &QComboBox::currentIndexChanged, this, [this](int index) {
+        if (host_.attached() && host_.busy()) {
+            const QString mode = index == 2 ? QStringLiteral("always")
+                               : index == 1 ? QStringLiteral("attended")
+                                            : QStringLiteral("never");
+            appliedHostArgs_ = hostArguments(options_, Pairing::None, hostStore());
+            host_.send(QStringLiteral("confirm ") + mode);
+            return;
+        }
+        syncHostSettings();
+    });
     for (auto *control : {audio_, clipboard_, files_, allowCurtain_, textTiles_, hostControl_, numberHost_, virtualDisplay_})
         connect(control, &QCheckBox::toggled, this, &MainWindow::syncHostSettings);
     connect(defaultPermsPicker_, &PermissionPresetPicker::permissionsChanged, this, [this](uint8_t) {
@@ -4316,6 +4337,9 @@ void MainWindow::keyPressEvent(QKeyEvent *event) {
             pendingCrossConfirmTarget_ = {};
             pendingCrossConfirmTotp_.clear();
             closeOverlay();
+        } else if (busyConfirmSheet_ && !busyConfirmSheet_->isHidden()) {
+            pendingBusyAction_ = nullptr;
+            closeOverlay();
         } else if (addDeviceSheet_ && !addDeviceSheet_->isHidden()) {
             closeOverlay();
         } else if (renameDeviceSheet_ && !renameDeviceSheet_->isHidden()) {
@@ -4639,16 +4663,48 @@ QString MainWindow::effectiveLocalNumber() const {
     return {};
 }
 
-void MainWindow::connectToAddress(const QString &address, const QString &totp) {
+bool MainWindow::confirmConnectIfBusy(const QString &displayTarget, const QString &probeKey,
+                                      std::function<void()> onConfirmed, bool forceBusy) {
+    if (closing_) return false;
+    const bool targetBusy =
+        forceBusy ||
+        (!probeKey.isEmpty() && probeController_.entryFor(probeKey).state == ProbeController::PresenceState::Busy);
+    if (!targetBusy || !busyConfirmSheet_ || !busyConfirmBody_ || !busyConfirmCancel_) {
+        return true;
+    }
+    const QString shownTarget = displayTarget.trimmed().isEmpty() ? probeKey : displayTarget.trimmed();
+    busyConfirmBody_->setText(tr("%1 正在被控制，连上后会断开那边的会话").arg(shownTarget));
+    busyConfirmSheet_->setAccessibleName(busyConfirmBody_->text());
+    pendingBusyAction_ = std::move(onConfirmed);
+    showSheet(busyConfirmSheet_);
+    busyConfirmCancel_->setFocus(Qt::OtherFocusReason);
+    return false;
+}
+
+void MainWindow::connectToAddress(const QString &address, const QString &totp, bool skipBusyConfirm) {
     NumberTarget target;
     if (parseNumberTarget(address, target)) {
         // 对方复制过来的“号码 + 密码”：直接连，地址栏里只留号码，密码不留在屏幕上
+        const QString probeKey = target.number + u'@' + signalServer(options_);
+        const DeviceRecord *rec = deviceBook_.findByKey(target.number);
+        const QString display = rec ? rec->displayName() : groupDigits(target.number);
+        if (!skipBusyConfirm &&
+            !confirmConnectIfBusy(display, probeKey, [this, address, totp]() { connectToAddress(address, totp, true); })) {
+            return;
+        }
         address_->setText(groupDigits(target.number));
         connectToNumber(target, totp);
         return;
     }
     const int numbered = parseNumber(address, target.number);
     if (numbered > 0) {
+        const QString probeKey = target.number + u'@' + signalServer(options_);
+        const DeviceRecord *rec = deviceBook_.findByKey(target.number);
+        const QString display = rec ? rec->displayName() : groupDigits(target.number);
+        if (!skipBusyConfirm &&
+            !confirmConnectIfBusy(display, probeKey, [this, address, totp]() { connectToAddress(address, totp, true); })) {
+            return;
+        }
         connectToNumber(target, totp);
         return;
     }
@@ -4656,6 +4712,13 @@ void MainWindow::connectToAddress(const QString &address, const QString &totp) {
         QString crossErr;
         if (!parseCrossServerTarget(address, target, crossErr)) {
             message(crossErr);
+            return;
+        }
+        const QString canonical = canonicalCrossServerTarget(target);
+        const DeviceRecord *rec = deviceBook_.findByKey(canonicalTargetKey(canonical));
+        const QString display = rec ? rec->displayName() : canonical;
+        if (!skipBusyConfirm &&
+            !confirmConnectIfBusy(display, canonical, [this, address, totp]() { connectToAddress(address, totp, true); })) {
             return;
         }
         connectToCrossServer(target, totp, false);
@@ -4672,6 +4735,13 @@ void MainWindow::connectToAddress(const QString &address, const QString &totp) {
     if (!authenticationReady() || (client_.busy() && !canReplaceEndedClient())) return;
     if (const QString blocked = directIpBlockedMessage(endpoint.host); !blocked.isEmpty()) {
         message(blocked);
+        return;
+    }
+    const QString epAddr = endpoint.address();
+    const DeviceRecord *rec = deviceBook_.findByKey(canonicalTargetKey(epAddr));
+    const QString display = rec ? rec->displayName() : epAddr;
+    if (!skipBusyConfirm &&
+        !confirmConnectIfBusy(display, epAddr, [this, address, totp]() { connectToAddress(address, totp, true); })) {
         return;
     }
     // 没存过共享密钥、也没选密钥文件：按号码认，号码从对方的发现应答拿，要密码就问（docs/CrossDesk借鉴设计.md CD10）
@@ -4763,7 +4833,7 @@ void MainWindow::connectAgain(const QString &password, const QString &totp) {
     } else if (!pendingDirect_.host.isEmpty()) {
         connectDirect(pendingDirect_, password, totp);
     } else {
-        connectToAddress(pendingAddress_, totp);
+        connectToAddress(pendingAddress_, totp, true);
     }
 }
 
@@ -5898,6 +5968,37 @@ void MainWindow::buildSecuritySheets() {
             }
         });
     }
+
+    // 21. 连接正在被控设备的确认浮层（C1-01 / DS-28）
+    busyConfirmSheet_ = addSheet(modalOverlay_, "busyConfirmDialog", 420);
+    allSheets_.append(busyConfirmSheet_);
+    {
+        auto *layout = sheetLayout(busyConfirmSheet_);
+        busyConfirmBody_ = label({}, "busyConfirmBody");
+        busyConfirmBody_->setProperty("role", "sheetTitle");
+        busyConfirmBody_->setWordWrap(true);
+        layout->addWidget(busyConfirmBody_);
+
+        auto *actions = new QHBoxLayout;
+        actions->setSpacing(8);
+        actions->addStretch(1);
+        busyConfirmCancel_ = button(tr("取消"), "busyConfirmCancel");
+        busyConfirmConnect_ = button(tr("连接"), "busyConfirmConnect");
+        busyConfirmConnect_->setProperty("role", "primary");
+        actions->addWidget(busyConfirmCancel_);
+        actions->addWidget(busyConfirmConnect_);
+        layout->addLayout(actions);
+
+        connect(busyConfirmCancel_, &QPushButton::clicked, this, [this] {
+            pendingBusyAction_ = nullptr;
+            closeOverlay();
+        });
+        connect(busyConfirmConnect_, &QPushButton::clicked, this, [this] {
+            auto action = std::exchange(pendingBusyAction_, nullptr);
+            closeOverlay();
+            if (action) action();
+        });
+    }
 }
 
 void MainWindow::buildShortcutsSection(QVBoxLayout *shortcuts) {
@@ -6762,6 +6863,8 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         refreshShortcutsUi();
     } else if (message.topic == "pair") {
         showPairing(message);
+    } else if (message.topic == "incoming") {
+        // C1-01 引擎原生弹窗接管来访询问期间的状态行；DS-28 未在主窗口卡片定义独立来访提示，仅识别忽略
     } else if (message.topic == "number") {
         hostNumber_ = message.value("id");
         lanDiscovery_.setLocalIdentity(hostNumber_, options_.port);
@@ -9584,11 +9687,18 @@ void MainWindow::connectToRecordKey(const QString &key, bool fromHome) {
     if (client_.busy() && !canReplaceEndedClient()) return;
     const DeviceRecord *rec = deviceBook_.findByKey(key);
     if (!rec || rec->connectTarget.isEmpty()) return;
-    address_->setText(rec->connectTarget);
-    sessionViewOnly_ = fromHome ? connectViewOnly_->isChecked() : options_.viewOnly;
-    const bool forcedRelay = isProxyActive(options_) || options_.useWebSocket || options_.disableUdp;
-    activeRoute_ = (!forcedRelay && fromHome) ? sessionRoute_ : RouteMode::Auto;
-    connectToAddress(rec->connectTarget);
+    const auto proceed = [this, target = rec->connectTarget, fromHome]() {
+        if (client_.busy() && !canReplaceEndedClient()) return;
+        address_->setText(target);
+        sessionViewOnly_ = fromHome ? connectViewOnly_->isChecked() : options_.viewOnly;
+        const bool forcedRelay = isProxyActive(options_) || options_.useWebSocket || options_.disableUdp;
+        activeRoute_ = (!forcedRelay && fromHome) ? sessionRoute_ : RouteMode::Auto;
+        connectToAddress(target, {}, true);
+    };
+    if (!confirmConnectIfBusy(rec->displayName(), probeAddress(rec->connectTarget), proceed)) {
+        return;
+    }
+    proceed();
 }
 
 void MainWindow::setDeviceViewMode(int viewMode) {

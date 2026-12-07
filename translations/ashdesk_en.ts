@@ -3762,6 +3762,10 @@
         <source>仅直连模式下未能打通点对点连接。可把线路改回「自动」经中转连接，或稍后重试。</source>
         <translation>Couldn&apos;t establish a peer-to-peer connection in Direct-only mode. Switch Route back to Auto to use a relay, or try again later.</translation>
     </message>
+    <message>
+        <source>%1 正在被控制，连上后会断开那边的会话</source>
+        <translation>%1 is being controlled. Connecting will end that session.</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::PairingDialog</name>

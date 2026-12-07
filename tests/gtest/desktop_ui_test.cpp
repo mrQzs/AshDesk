@@ -1771,6 +1771,91 @@ TEST(DesktopRecent, EachAddressShowsWhetherItsHostIsOnline) {
     EXPECT_EQ(statusOf("192_0_2_2_44100"), QStringLiteral("正在被控"));
 }
 
+TEST(DesktopRecent, PromptsBeforeConnectingToBusyHost) {
+    const FakeCores cores;
+    cores.write("probe.txt", "@ui probe addr=192.0.2.1:44100 online=1 name=NAS busy=0\n"
+                             "@ui probe addr=192.0.2.2:44100 online=1 name=Office\\sPC busy=1\n");
+    cores.write("known.txt", "trusted\n");
+    const QString iniPath = cores.directory.filePath("desktop.ini");
+    {
+        QSettings legacy(iniPath, QSettings::IniFormat);
+        legacy.setValue("meta/version", 2);
+        ashdesk::saveRecent(legacy, {{"192.0.2.1:44100", {}, {}}, {"192.0.2.2:44100", {}, {}}});
+    }
+    ASSERT_TRUE(ashdesk::prepareSettings(iniPath).isEmpty());
+    QSettings settings(iniPath, QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto *home = control<ashdesk::DeviceCollectionView>(window, "homeDevices");
+    ASSERT_TRUE(waitUntil([&] {
+        auto *lbl = home->findChild<QLabel *>(QStringLiteral("deviceStatus-192_0_2_2_44100"));
+        return lbl && lbl->text() == QStringLiteral("正在被控");
+    }));
+
+    auto *busyBtn = home->connectButton(QStringLiteral("192_0_2_2_44100"));
+    ASSERT_NE(busyBtn, nullptr);
+    busyBtn->click();
+    auto *dlg = control<QWidget>(window, "busyConfirmDialog");
+    ASSERT_FALSE(dlg->isHidden());
+    auto *cancel = control<QPushButton>(*dlg, "busyConfirmCancel");
+    auto *confirm = control<QPushButton>(*dlg, "busyConfirmConnect");
+    EXPECT_EQ(window.focusWidget(), cancel);
+    EXPECT_EQ(control<QLabel>(*dlg, "busyConfirmBody")->text(),
+              QStringLiteral("Office PC 正在被控制，连上后会断开那边的会话"));
+
+    // Canceling must not launch clientCore
+    cancel->click();
+    EXPECT_TRUE(dlg->isHidden());
+    EXPECT_TRUE(cores.connections().isEmpty());
+
+    // Confirming launches clientCore cleanly
+    busyBtn->click();
+    ASSERT_FALSE(dlg->isHidden());
+    confirm->click();
+    EXPECT_TRUE(dlg->isHidden());
+    ASSERT_TRUE(waitUntil([&] { return !cores.connections().isEmpty(); }));
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+
+    // busy=0 entry connects directly without prompting
+    auto *idleBtn = home->connectButton(QStringLiteral("192_0_2_1_44100"));
+    ASSERT_NE(idleBtn, nullptr);
+    idleBtn->click();
+    EXPECT_TRUE(dlg->isHidden());
+    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() >= 2; }));
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    window.close();
+
+    // English translation covers busy confirmation prompt without Chinese leftovers
+    const struct English {
+        English() { ashdesk::useLanguage(2); }
+        ~English() { ashdesk::useLanguage(1); }
+    } english;
+    QSettings enSettings(iniPath, QSettings::IniFormat);
+    ashdesk::MainWindow enWindow(enSettings, cores.directory.path(), cores.directory.filePath("data"));
+    enWindow.show();
+    auto *enHome = control<ashdesk::DeviceCollectionView>(enWindow, "homeDevices");
+    ASSERT_TRUE(waitUntil([&] {
+        auto *lbl = enHome->findChild<QLabel *>(QStringLiteral("deviceStatus-192_0_2_2_44100"));
+        return lbl && lbl->text() == QStringLiteral("In session");
+    }));
+    auto *enBusyBtn = enHome->connectButton(QStringLiteral("192_0_2_2_44100"));
+    ASSERT_NE(enBusyBtn, nullptr);
+    enBusyBtn->click();
+    auto *enDlg = control<QWidget>(enWindow, "busyConfirmDialog");
+    ASSERT_FALSE(enDlg->isHidden());
+    expectNoChinese({
+        control<QLabel>(*enDlg, "busyConfirmBody")->text(),
+        control<QPushButton>(*enDlg, "busyConfirmCancel")->text(),
+        control<QPushButton>(*enDlg, "busyConfirmConnect")->text(),
+    });
+    control<QPushButton>(*enDlg, "busyConfirmCancel")->click();
+    enWindow.close();
+}
+
 // 列表比一次能问的 16 个多（未命名的最多 12 条，起了别名、分了组的不限）：分批问，第 17 条以后的也标上状态
 TEST(DesktopRecent, ProbesEntriesBeyondSixteenInBatches) {
     const FakeCores cores;

@@ -185,7 +185,9 @@ private:
     QString effectiveLocalNumber() const;
     QString directIpBlockedMessage(const QString &host) const;
     // totp：主机要二次验证时用户填的动态码，空 = 不带
-    void connectToAddress(const QString &address, const QString &totp = {});
+    void connectToAddress(const QString &address, const QString &totp = {}, bool skipBusyConfirm = false);
+    bool confirmConnectIfBusy(const QString &displayTarget, const QString &probeKey,
+                              std::function<void()> onConfirmed, bool forceBusy = false);
     void connectToCrossServer(const NumberTarget &target, const QString &totp = {}, bool allowUnkeyed = false);
     // 按号码连（号码连接设计 N3 / N4）。target 里没有密码：先不带密码试一次，对方信任过这台设备就直接连上；
     // 核心说要密码（error=30）或对方不再信任这台设备（29），clientFinished 里问到密码再带着它来一次
@@ -965,6 +967,11 @@ private:
     ImportConfigDialog *importConfigDialog_ = nullptr;
     GlassPanel *crossServerConfirmSheet_ = nullptr;
     CrossServerConfirmDialog *crossServerConfirmDialog_ = nullptr;
+    GlassPanel *busyConfirmSheet_ = nullptr;
+    QLabel *busyConfirmBody_ = nullptr;
+    QPushButton *busyConfirmCancel_ = nullptr;
+    QPushButton *busyConfirmConnect_ = nullptr;
+    std::function<void()> pendingBusyAction_;
     // 琥珀、红、蓝信息三种警示/状态图标，跟着主题换色
     QIcon warnIcon_, errorIcon_, infoIcon_, alertIcon_;
     // 遮罩打开前焦点在哪，关上时还回去
