@@ -874,6 +874,10 @@ TEST(DesktopArguments, LocalImeDefaultAndModeLinkage) {
     EXPECT_TRUE(settings.value("input/localIme").toBool());
     EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).localIme);
 
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
     window.close();
 }
 
