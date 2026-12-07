@@ -98,8 +98,7 @@ struct DesktopOptions {
     bool hostControl = false;
     // 会话结束后锁定这台电脑（--lock-on-end），默认关
     bool lockAfterSession = false;
-    // 主机自己插一块虚拟屏来采集（--capture idd），要装虚拟屏驱动
-    bool virtualDisplay = false;
+    // 无头与虚拟屏生命周期由主机按需自动管理（B2-01）：界面保留命令行兼容能力，不暴露手动开关
     int language = 0;
     // 主机二次验证：0 关、1 配对时、2 配对和每次会话
     int totp = 0;

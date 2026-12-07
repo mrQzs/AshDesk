@@ -147,6 +147,9 @@ struct MainWindowTestAccess {
             w.importConfigDialog_->setFilePicker(std::move(picker));
         }
     }
+    static void triggerDriverFailureForTest(MainWindow &w, const QString &driver, int code) {
+        w.driverInstalled(driver, code);
+    }
 };
 } // namespace ashdesk
 
@@ -3120,7 +3123,7 @@ TEST(DesktopNavigation, SettingsSplitIntoBasicFiveAndAdvancedSevenSubsectionsAnd
     const struct Section {
         QString name;
         QStringList controls;
-    } basic[]{{QStringLiteral("画质"), {"fps", "bitrate", "virtualDisplay", "metered", "textTiles"}},
+    } basic[]{{QStringLiteral("画质"), {"fps", "bitrate", "screenSourceChip", "metered", "textTiles"}},
               {QStringLiteral("音频"), {"audio", "microphone"}},
               {QStringLiteral("外观"), {"theme", "material", "language", "reduceTransparency", "reduceMotion"}},
               {QStringLiteral("快捷键"), {"keyBtn-full", "keyBtn-toggle", "keysResetAll"}},
@@ -8038,54 +8041,43 @@ TEST(DesktopNetdiag, FirewallQueryAnswersForAProgramWithoutARule) {
 #endif
 }
 
-TEST(DesktopDrivers, VirtualDisplaySwitchPersistsAndAddsCaptureIddToTheHostArguments) {
-    ashdesk::DesktopOptions options;
+TEST(DesktopDrivers, ScreenSourceDefaultsToAutoAndShowsStatusRow) {
+    const ashdesk::DesktopOptions options;
     EXPECT_FALSE(ashdesk::hostArguments(options).contains("--capture"));
-    options.virtualDisplay = true;
-    const QStringList host = ashdesk::hostArguments(options);
-    ASSERT_TRUE(host.contains("--capture"));
-    EXPECT_EQ(host[host.indexOf("--capture") + 1], "idd");
     EXPECT_FALSE(ashdesk::clientArguments({"192.0.2.1", 44100}, options).contains("--capture"));
 
     QTemporaryDir directory;
     const QString path = directory.filePath("desktop.ini");
-    {
-        QSettings settings(path, QSettings::IniFormat);
-        ashdesk::MainWindow window(settings, directory.path());
-        auto *toggle = control<QCheckBox>(window, "virtualDisplay");
-        EXPECT_FALSE(toggle->isChecked());
-        toggle->click();
-        EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).virtualDisplay);
-        window.close();
-    }
-    QSettings restored(path, QSettings::IniFormat);
-    ashdesk::MainWindow reopened(restored, directory.path());
-    auto *toggle = control<QCheckBox>(reopened, "virtualDisplay");
-    EXPECT_TRUE(toggle->isChecked());
-    toggle->click();
-    EXPECT_FALSE(ashdesk::DesktopOptions::load(restored).virtualDisplay);
+    QSettings settings(path, QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, directory.path());
+    EXPECT_EQ(window.findChild<QCheckBox *>("virtualDisplay"), nullptr);
+    auto *chip = control<QLabel>(window, "screenSourceChip");
+    EXPECT_EQ(chip->text(), QStringLiteral("现在：真实屏幕"));
+    EXPECT_TRUE(control<QLabel>(window, "virtualDisplayNote")->text().contains(QStringLiteral("Ctrl+Alt+F4")));
+    window.close();
 }
 
 TEST(DesktopDrivers, MissingDriverIsOfferedOncePerHostRunAndWithoutAnInstallScriptTheCommandIsShown) {
     const FakeCores cores;
+    cores.write("need-vdisplay.txt", "1");
     QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
     ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
     window.show();
     auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
     auto *start = control<QPushButton>(window, "startHost");
     auto *message = control<QLabel>(window, "message");
-    control<QCheckBox>(window, "virtualDisplay")->click();
     control<QPushButton>(window, "nav0")->click();
     DriverPrompts prompts(window, {QMessageBox::Cancel, QMessageBox::Yes}, "driver-prompt");
 
-    // 假主机带着 --capture idd 起来，报缺虚拟屏驱动后退出。第一次问：取消，界面什么都不做
+    // 假主机报缺虚拟屏驱动后退出。第一次问：取消，界面什么都不做，同时状态行切到缺驱动提示
     start->click();
     ASSERT_TRUE(waitUntil([&] { return prompts.seen.size() == 1 && !host->busy(); }));
     ASSERT_EQ(cores.calls().size(), 1);
-    EXPECT_TRUE(cores.calls()[0].contains("--capture idd")) << cores.calls()[0].toStdString();
     EXPECT_TRUE(prompts.seen[0].contains(QStringLiteral("虚拟屏驱动还没有安装，现在安装？")));
     EXPECT_TRUE(prompts.seen[0].contains(QStringLiteral("安装")));
     EXPECT_FALSE(message->text().contains("install.ps1")) << message->text().toStdString();
+    EXPECT_EQ(control<QLabel>(window, "screenSourceChip")->text(), QStringLiteral("没有上线"));
+    EXPECT_FALSE(control<QPushButton>(window, "screenSourceInstall")->isHidden());
     // 同一次主机运行里再报一遍（真主机重试打开采集时会）不再问；界面不认识的驱动不问
     host->consume("@ui need driver=vdisplay\n@ui need driver=usb\n");
     QTest::qWait(150);
@@ -8117,6 +8109,98 @@ TEST(DesktopDrivers, MissingDriverIsOfferedOncePerHostRunAndWithoutAnInstallScri
     ASSERT_TRUE(waitUntil([&] { return prompts.seen.size() == 3; }));
     EXPECT_TRUE(prompts.seen[2].contains(QStringLiteral("虚拟声卡驱动还没有安装，放不出对方的麦克风。现在安装？")));
     window.close();
+}
+
+TEST(DesktopDrivers, ScreenSourceRowReflectsAllStatesAndFailureLogDialog) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "startHost")->click();
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("主机运行中"); }));
+
+    control<QPushButton>(window, "nav2")->click();
+    control<QPushButton>(window, "basicNav0")->click();
+    auto *chip = control<QLabel>(window, "screenSourceChip");
+    auto *banner = control<QWidget>(window, "screenSourceBanner");
+    auto *bannerText = control<QLabel>(window, "screenSourceBannerText");
+    auto *adminBtn = control<QPushButton>(window, "screenSourceRestartAdmin");
+    auto *whyBtn = control<QPushButton>(window, "screenSourceWhy");
+
+    host->consume("@ui source kind=real\n");
+    EXPECT_EQ(chip->text(), QStringLiteral("现在：真实屏幕"));
+    EXPECT_TRUE(banner->isHidden());
+
+    host->consume("@ui source kind=virtual\n");
+    EXPECT_EQ(chip->text(), QStringLiteral("现在：虚拟屏"));
+    EXPECT_TRUE(banner->isHidden());
+
+    host->consume("@ui need admin=vdisplay\n");
+    EXPECT_EQ(chip->text(), QStringLiteral("没有上线"));
+    EXPECT_FALSE(banner->isHidden());
+    EXPECT_EQ(bannerText->text(), QStringLiteral("虚拟屏要以管理员身份运行 AshDesk 才能使用"));
+    EXPECT_TRUE(adminBtn->isVisible());
+
+    host->consume("@ui need reboot=vdisplay\n");
+    EXPECT_TRUE(bannerText->text().contains(QStringLiteral("需要重启电脑")));
+    EXPECT_FALSE(adminBtn->isVisible());
+
+    host->consume("@ui need screen=1\n");
+    EXPECT_TRUE(bannerText->text().contains(QStringLiteral("采不到屏幕")));
+
+    host->consume("@ui source kind=offline drv=wait\n");
+    EXPECT_EQ(chip->text(), QStringLiteral("正在等待驱动就绪…"));
+
+    // Relaunch elevation must reject non-absolute paths
+    EXPECT_FALSE(ashdesk::relaunchElevated(QStringLiteral("relative.exe"), {}));
+
+    // Verify failure banner + "看原因" dialog renders log path and copies to clipboard
+    ashdesk::MainWindowTestAccess::triggerDriverFailureForTest(window, QStringLiteral("vdisplay"), 1603);
+    EXPECT_EQ(chip->text(), QStringLiteral("没有上线"));
+    EXPECT_TRUE(bannerText->text().contains(QStringLiteral("1603")));
+    ASSERT_TRUE(whyBtn->isVisible());
+    whyBtn->click();
+    auto *whyDlg = control<QWidget>(window, "driverWhyDialog");
+    ASSERT_FALSE(whyDlg->isHidden());
+    EXPECT_TRUE(control<QLabel>(*whyDlg, "driverWhyBody")->text().contains(QStringLiteral("driver-install.log")));
+    control<QPushButton>(*whyDlg, "copyDriverLogPath")->click();
+    EXPECT_TRUE(QGuiApplication::clipboard()->text().endsWith(QStringLiteral("driver-install.log")));
+    control<QPushButton>(*whyDlg, "closeDriverWhy")->click();
+    EXPECT_TRUE(whyDlg->isHidden());
+
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+
+    // English mode screen source + why dialog pass expectNoChinese
+    const struct English {
+        English() { ashdesk::useLanguage(2); }
+        ~English() { ashdesk::useLanguage(1); }
+    } english;
+    QSettings enSettings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow enWindow(enSettings, cores.directory.path(), cores.directory.filePath("data"));
+    enWindow.show();
+    control<QPushButton>(enWindow, "nav2")->click();
+    control<QPushButton>(enWindow, "basicNav0")->click();
+    ashdesk::MainWindowTestAccess::triggerDriverFailureForTest(enWindow, QStringLiteral("vdisplay"), 1603);
+    expectNoChinese({
+        control<QLabel>(enWindow, "screenSourceChip")->text(),
+        control<QLabel>(enWindow, "screenSourceBannerText")->text(),
+        control<QPushButton>(enWindow, "screenSourceWhy")->text(),
+        control<QPushButton>(enWindow, "screenSourceRetry")->text(),
+    });
+    control<QPushButton>(enWindow, "screenSourceWhy")->click();
+    auto *enWhy = control<QWidget>(enWindow, "driverWhyDialog");
+    expectNoChinese({
+        control<QLabel>(*enWhy, "driverWhyTitle")->text(),
+        control<QLabel>(*enWhy, "driverWhyBody")->text(),
+        control<QPushButton>(*enWhy, "copyDriverLogPath")->text(),
+        control<QPushButton>(*enWhy, "openDriverLog")->text(),
+        control<QPushButton>(*enWhy, "closeDriverWhy")->text(),
+    });
+    control<QPushButton>(*enWhy, "closeDriverWhy")->click();
+    enWindow.close();
 }
 
 TEST(DesktopDrivers, InstallCommandRunsTheScriptOfTheInstallDirectoryWithQuotedPaths) {

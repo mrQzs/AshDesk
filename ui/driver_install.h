@@ -52,4 +52,7 @@ QString quotedArgument(const QString &argument);
 // 没启动起来（用户在 UAC 里点了“否”，或者不是 Windows）返回 false，done 不会被调
 bool runElevated(const ElevatedCommand &command, QObject *context, const std::function<void(int)> &done);
 
+// 经 UAC 提权以管理员身份重新启动主程序（必须传入绝对路径）
+bool relaunchElevated(const QString &executablePath, const QStringList &arguments);
+
 } // namespace ashdesk

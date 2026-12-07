@@ -46,6 +46,8 @@ param(
     # The updater only takes packages signed with the key built into it and waits while a session is active.
     [string]$UpdateManifest,
     [switch]$SkipOpenH264,
+    # Optional path for driver install transcript log (created only when -Drivers is non-empty and not -DryRun).
+    [string]$LogFile = (Join-Path $env:ProgramData 'AshDesk\logs\driver-install.log'),
     # Only Invoke-Main gets -WhatIf: under "powershell -File" the script scope is the global scope,
     # where a WhatIfPreference would also leak into every module imported on the way.
     [Alias('WhatIf')][switch]$DryRun
@@ -484,4 +486,22 @@ function Register-AshUpdateTask {
 }
 
 # Dot-sourcing (". .\install.ps1") only defines the functions, for testing single steps.
-if ($MyInvocation.InvocationName -ne '.') { Invoke-Main -WhatIf:$DryRun }
+if ($MyInvocation.InvocationName -ne '.') {
+    $wantedDrivers = Get-DriverNames $Drivers
+    $logActive = ($wantedDrivers.Count -gt 0) -and (-not $DryRun) -and (-not [string]::IsNullOrWhiteSpace($LogFile))
+    if ($logActive) {
+        $logDir = Split-Path -Parent $LogFile
+        if ($logDir) { New-Item -ItemType Directory -Force $logDir | Out-Null }
+        Start-Transcript -Path $LogFile -Force | Out-Null
+    }
+    try {
+        Invoke-Main -WhatIf:$DryRun
+    } catch {
+        if ($logActive) { Write-Error $_ -ErrorAction Continue }
+        throw
+    } finally {
+        if ($logActive) {
+            try { Stop-Transcript | Out-Null } catch {}
+        }
+    }
+}

@@ -86,7 +86,6 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     options.yuv444 = settings.value("quality/yuv444", false).toBool();
     options.hostControl = settings.value("security/hostControl", false).toBool();
     options.lockAfterSession = settings.value("host/lockAfterSession", false).toBool();
-    options.virtualDisplay = settings.value("host/virtualDisplay", false).toBool();
     options.language = std::clamp(settings.value("appearance/language", 0).toInt(), 0, 2);
     options.totp = std::clamp(settings.value("security/totp", 0).toInt(), 0, 2);
     options.rendezvous = settings.value("network/rendezvous").toString();
@@ -170,7 +169,6 @@ void DesktopOptions::save(QSettings &settings) const {
     settings.setValue("quality/yuv444", yuv444);
     settings.setValue("security/hostControl", hostControl);
     settings.setValue("host/lockAfterSession", lockAfterSession);
-    settings.setValue("host/virtualDisplay", virtualDisplay);
     settings.setValue("appearance/language", language);
     settings.setValue("security/totp", totp);
     settings.setValue("network/rendezvous", rendezvous);
@@ -891,7 +889,6 @@ QStringList hostArguments(const DesktopOptions &options, Pairing pairing, const 
     if (options.totp != 0) arguments << "--totp" << (options.totp == 1 ? "pair" : "session");
     if (pairing != Pairing::None) arguments << (pairing == Pairing::Device ? "--pair" : "--pair-temp");
     if (!options.forwardAllow.isEmpty() && validForwardAllow(options.forwardAllow)) arguments << "--forward-allow" << options.forwardAllow;
-    if (options.virtualDisplay) arguments << "--capture" << "idd";
     arguments << "--fps" << QString::number(options.fps);
     arguments << "--bitrate" << QString::number(options.bitrate);
     // 混合模式默认开（核心自己的默认就是开），只在用户关掉时带选项

@@ -214,4 +214,31 @@ bool runElevated(const ElevatedCommand &command, QObject *context, const std::fu
 #endif
 }
 
+bool relaunchElevated(const QString &executablePath, const QStringList &arguments) {
+#ifdef Q_OS_WIN
+    const QFileInfo fi(executablePath.trimmed());
+    if (!fi.isAbsolute() || !fi.exists()) {
+        return false;
+    }
+    const std::wstring program = QDir::toNativeSeparators(fi.absoluteFilePath()).toStdWString();
+    QStringList quotedArgs;
+    quotedArgs.reserve(arguments.size());
+    for (const QString &arg : arguments) {
+        quotedArgs << quotedArgument(arg);
+    }
+    const std::wstring params = quotedArgs.join(u' ').toStdWString();
+    SHELLEXECUTEINFOW launch{};
+    launch.cbSize = sizeof launch;
+    launch.lpVerb = L"runas";
+    launch.lpFile = program.c_str();
+    launch.lpParameters = params.empty() ? nullptr : params.c_str();
+    launch.nShow = SW_SHOWNORMAL;
+    return ShellExecuteExW(&launch) != FALSE;
+#else
+    Q_UNUSED(executablePath);
+    Q_UNUSED(arguments);
+    return false;
+#endif
+}
+
 } // namespace ashdesk

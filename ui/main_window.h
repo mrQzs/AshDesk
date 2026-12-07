@@ -132,6 +132,10 @@ private:
     void buildShortcutsSection(QVBoxLayout *shortcuts);
     void refreshShortcutsUi();
     void refreshVirtualDisplayNote();
+    void updateScreenSourceUi();
+    void showDriverFailureWhy(int code, const QDateTime &when);
+    void restartAsAdministrator();
+    static QString driverInstallLogPath();
     void attemptShortcutUpdate(const QString &id, const QString &spec);
     void applyShortcutChange(bool clientChanged, bool hostChanged);
     void syncHotkeysToHost();
@@ -674,6 +678,34 @@ private:
     QList<ShortcutUiRow> shortcutRows_;
     QSet<QString> hostBusyKeys_;
     QPushButton *keysResetAll_ = nullptr;
+    enum class ScreenSourceState {
+        Real,
+        Virtual,
+        Offline,
+        NeedDriver,
+        Installing,
+        InstallFailed,
+        InstallReady,
+        NeedAdmin,
+        NeedReboot,
+        Waiting,
+    };
+    ScreenSourceState screenSourceState_ = ScreenSourceState::Real;
+    int lastDriverFailCode_ = 0;
+    QDateTime lastDriverFailTime_;
+    QLabel *sourceChip_ = nullptr;
+    QFrame *sourceBanner_ = nullptr;
+    IconView *sourceBannerIcon_ = nullptr;
+    QLabel *sourceBannerText_ = nullptr;
+    QPushButton *sourceInstallBtn_ = nullptr;
+    QPushButton *sourceRetryBtn_ = nullptr;
+    QPushButton *sourceWhyBtn_ = nullptr;
+    QPushButton *sourceRestartAdminBtn_ = nullptr;
+    GlassPanel *driverWhySheet_ = nullptr;
+    QLabel *driverWhyBody_ = nullptr;
+    QPushButton *copyDriverLogPath_ = nullptr;
+    QPushButton *openDriverLog_ = nullptr;
+    QPushButton *closeDriverWhy_ = nullptr;
     QLabel *virtualDisplayNote_ = nullptr;
     struct ClientForwardRow {
         QWidget *container = nullptr;
@@ -773,7 +805,6 @@ private:
     QFrame *wolPowerNote_ = nullptr;
     IconView *wolPowerNoteIcon_ = nullptr;
     QCheckBox *numberHost_ = nullptr;
-    QCheckBox *virtualDisplay_ = nullptr;
     QCheckBox *tempPassword_ = nullptr;
     QComboBox *tempLength_ = nullptr;
     QCheckBox *tempKeep_ = nullptr;

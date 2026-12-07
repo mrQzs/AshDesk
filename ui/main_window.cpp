@@ -718,6 +718,19 @@ QFrame#serviceNote[tone=err] { background: @dangerSoft; border-color: @dangerLin
 QLabel#serviceNoteText { font-size: 13px; font-weight: 500; color: @warnText; }
 QLabel#serviceNoteText[tone=info], QLabel#serviceInstallInfoText, QLabel#qualityServiceNoteText { font-size: 13px; font-weight: 500; color: @accentText; }
 QLabel#serviceNoteText[tone=err] { color: @dangerText; }
+QLabel#screenSourceChip { background: @hover; color: @muted; border-radius: 9px; padding: 2px 9px; font-size: 12px; font-weight: 500; }
+QLabel#screenSourceChip[tone=neutral] { background: @hover; color: @muted; }
+QLabel#screenSourceChip[tone=ok] { background: @goodSoft; color: @goodText; }
+QLabel#screenSourceChip[tone=warn] { background: @warnSoft; color: @warnText; }
+QLabel#screenSourceChip[tone=err] { background: @dangerSoft; color: @dangerText; }
+QFrame#screenSourceBanner { border-radius: 10px; border: 1px solid @line; background: @warnNote; }
+QFrame#screenSourceBanner[tone=info] { background: @accentSoft; border-color: @infoLine; }
+QFrame#screenSourceBanner[tone=warn] { background: @warnNote; border-color: @warnLine; }
+QFrame#screenSourceBanner[tone=err] { background: @dangerSoft; border-color: @dangerLine; }
+QLabel#screenSourceBannerText { font-size: 13px; font-weight: 500; color: @warnText; }
+QLabel#screenSourceBannerText[tone=info] { color: @accentText; }
+QLabel#screenSourceBannerText[tone=warn] { color: @warnText; }
+QLabel#screenSourceBannerText[tone=err] { color: @dangerText; }
 QLabel#fieldLabel { color: @muted; font-size: 13px; }
 QLabel#codeLabel, QLabel#codeHint { color: @muted; font-size: 12px; }
 QLineEdit#passwordEdit { background: @content; border-radius: 10px; padding: 0 44px 0 12px; min-height: 40px; max-height: 40px; }
@@ -1928,13 +1941,52 @@ QWidget *MainWindow::buildBasicSettings() {
     hostGroup->addWidget(
         makeTwoLineSettingRow(tr("文字无损清晰"), tr("文字单独走无损编码，代码、表格、网页上的字不发虚"), textTiles_).row);
 
-    virtualDisplay_ = toggleSwitch("virtualDisplay", tr("主机使用虚拟屏"), options_.virtualDisplay);
+    auto *sourceSub = label(tr("默认用虚拟屏；这台电脑接着显示器时改用真实屏幕"));
+    sourceSub->setProperty("role", "subtitle");
+    sourceChip_ = label(tr("现在：真实屏幕"), "screenSourceChip");
+    settingsSubRow(hostGroup, tr("画面来源"), sourceSub, sourceChip_);
+
     virtualDisplayNote_ = label({}, "muted");
     virtualDisplayNote_->setObjectName("virtualDisplayNote");
     refreshVirtualDisplayNote();
-    virtualDisplay_->setAccessibleDescription(virtualDisplayNote_->text());
-    hostGroup->addWidget(virtualDisplay_);
     hostGroup->addWidget(virtualDisplayNote_);
+
+    sourceBanner_ = new QFrame;
+    sourceBanner_->setObjectName("screenSourceBanner");
+    {
+        auto *sbLayout = new QVBoxLayout(sourceBanner_);
+        sbLayout->setContentsMargins(12, 10, 12, 10);
+        sbLayout->setSpacing(8);
+        auto *topRow = new QHBoxLayout;
+        topRow->setSpacing(8);
+        sourceBannerIcon_ = new IconView(16);
+        sourceBannerText_ = label({}, "screenSourceBannerText");
+        sourceBannerText_->setWordWrap(true);
+        topRow->addWidget(sourceBannerIcon_, 0, Qt::AlignTop);
+        topRow->addWidget(sourceBannerText_, 1);
+        sbLayout->addLayout(topRow);
+        auto *btnRow = new QHBoxLayout;
+        btnRow->setSpacing(8);
+        btnRow->addStretch(1);
+        sourceInstallBtn_ = button(tr("安装"), "screenSourceInstall");
+        sourceRetryBtn_ = button(tr("重试"), "screenSourceRetry");
+        sourceWhyBtn_ = button(tr("看原因"), "screenSourceWhy");
+        sourceRestartAdminBtn_ = button(tr("以管理员身份重启"), "screenSourceRestartAdmin");
+        btnRow->addWidget(sourceInstallBtn_);
+        btnRow->addWidget(sourceRetryBtn_);
+        btnRow->addWidget(sourceWhyBtn_);
+        btnRow->addWidget(sourceRestartAdminBtn_);
+        sbLayout->addLayout(btnRow);
+    }
+    sourceBanner_->hide();
+    hostGroup->addWidget(sourceBanner_);
+    connect(sourceInstallBtn_, &QPushButton::clicked, this, [this] { installDriver(QStringLiteral("vdisplay")); });
+    connect(sourceRetryBtn_, &QPushButton::clicked, this, [this] { installDriver(QStringLiteral("vdisplay")); });
+    connect(sourceWhyBtn_, &QPushButton::clicked, this, [this] {
+        showDriverFailureWhy(lastDriverFailCode_, lastDriverFailTime_);
+    });
+    connect(sourceRestartAdminBtn_, &QPushButton::clicked, this, &MainWindow::restartAsAdministrator);
+    updateScreenSourceUi();
 
     qualityServiceNote_ = new QFrame;
     qualityServiceNote_->setObjectName("qualityServiceNote");
@@ -2922,7 +2974,7 @@ void MainWindow::bindSettings() {
     for (auto *control : {port_})
         connect(control, &QSpinBox::valueChanged, this, [this] { saveOptions(); });
     for (auto *control : {reduceTransparency_, reduceMotion_, audio_, microphone_, clipboard_, files_, allowCurtain_,
-                          viewOnly_, metered_, textTiles_, hostControl_, numberHost_, virtualDisplay_,
+                          viewOnly_, metered_, textTiles_, hostControl_, numberHost_,
                           wsSwitch_, disableUdpSwitch_, insecureTlsSwitch_, lanDiscSwitch_}) {
         if (control) connect(control, &QCheckBox::toggled, this, [this] { saveOptions(); });
     }
@@ -3090,7 +3142,7 @@ void MainWindow::bindSettings() {
         }
         syncHostSettings();
     });
-    for (auto *control : {audio_, clipboard_, files_, allowCurtain_, textTiles_, hostControl_, numberHost_, virtualDisplay_})
+    for (auto *control : {audio_, clipboard_, files_, allowCurtain_, textTiles_, hostControl_, numberHost_})
         connect(control, &QCheckBox::toggled, this, &MainWindow::syncHostSettings);
     connect(defaultPermsPicker_, &PermissionPresetPicker::permissionsChanged, this, [this](uint8_t) {
         saveOptions();
@@ -3839,7 +3891,6 @@ void MainWindow::saveOptions() {
     options_.hostControl = hostControl_->isChecked();
     options_.lockAfterSession = lockAfterSession_->isChecked();
     options_.numberHost = numberHost_->isChecked();
-    options_.virtualDisplay = virtualDisplay_->isChecked();
     options_.totp = totp_->currentIndex();
     options_.confirm = confirm_->currentIndex();
     if (reconfirm_) options_.reconfirm = std::clamp(reconfirm_->currentIndex(), 0, 2);
@@ -4123,6 +4174,7 @@ void MainWindow::applyTheme() {
     if (proxyAuthIcon_) proxyAuthIcon_->setIcon(alertIcon_);
     if (tcpOnlyNoteIcon_) tcpOnlyNoteIcon_->setIcon(infoIcon_);
     if (insecureTlsNoteIcon_) insecureTlsNoteIcon_->setIcon(warnIcon_);
+    updateScreenSourceUi();
     if (wakeFailedDialog_) wakeFailedDialog_->setColors(warnText, text, muted);
     if (pairingDialog_) {
         pairingDialog_->applyTheme(line, accent, text, text, muted, warnText, dangerText, goodText);
@@ -6032,6 +6084,49 @@ void MainWindow::buildSecuritySheets() {
             if (action) action();
         });
     }
+
+    // 22. 驱动安装失败「看原因」日志浮层（B2-01 / DS-30）
+    driverWhySheet_ = addSheet(modalOverlay_, "driverWhyDialog", 460);
+    allSheets_.append(driverWhySheet_);
+    {
+        auto *layout = sheetLayout(driverWhySheet_);
+        auto *title = label(tr("虚拟屏驱动安装失败"), "driverWhyTitle");
+        title->setProperty("role", "sheetTitle");
+        title->setWordWrap(true);
+        layout->addWidget(title);
+
+        driverWhyBody_ = label({}, "driverWhyBody");
+        driverWhyBody_->setProperty("role", "sheetBody");
+        driverWhyBody_->setWordWrap(true);
+        layout->addWidget(driverWhyBody_);
+
+        auto *actions = new QHBoxLayout;
+        actions->setSpacing(8);
+        actions->addStretch(1);
+        copyDriverLogPath_ = button(tr("复制日志路径"), "copyDriverLogPath");
+        openDriverLog_ = button(tr("打开日志"), "openDriverLog");
+        closeDriverWhy_ = button(tr("关闭"), "closeDriverWhy");
+        closeDriverWhy_->setProperty("role", "primary");
+        actions->addWidget(copyDriverLogPath_);
+        actions->addWidget(openDriverLog_);
+        actions->addWidget(closeDriverWhy_);
+        layout->addLayout(actions);
+
+        connect(copyDriverLogPath_, &QPushButton::clicked, this, [this] {
+            if (QClipboard *cb = QGuiApplication::clipboard()) {
+                cb->setText(driverInstallLogPath());
+            }
+            message(tr("已复制日志路径"));
+        });
+        connect(openDriverLog_, &QPushButton::clicked, this, [this] {
+            const QString logPath = driverInstallLogPath();
+            const QString target = QFileInfo::exists(logPath) ? logPath : QFileInfo(logPath).absolutePath();
+            if (!QDesktopServices::openUrl(QUrl::fromLocalFile(target))) {
+                message(tr("未能打开日志文件，请手动查看：%1").arg(logPath));
+            }
+        });
+        connect(closeDriverWhy_, &QPushButton::clicked, this, &MainWindow::closeOverlay);
+    }
 }
 
 void MainWindow::buildShortcutsSection(QVBoxLayout *shortcuts) {
@@ -6233,9 +6328,135 @@ void MainWindow::refreshVirtualDisplayNote() {
                              ? tr("用虚拟屏时，这台电脑的屏幕会关掉，会话结束后恢复。")
                              : tr("用虚拟屏时，这台电脑的屏幕会关掉，会话结束后恢复。按 %1 随时恢复").arg(realText);
     virtualDisplayNote_->setText(text);
-    if (virtualDisplay_) {
-        virtualDisplay_->setAccessibleDescription(text);
+}
+
+QString MainWindow::driverInstallLogPath() {
+    const QString programData = qEnvironmentVariable("ProgramData");
+    const QString base = programData.isEmpty() ? QStringLiteral("C:/ProgramData") : QDir::fromNativeSeparators(programData);
+    return QDir::toNativeSeparators(base + QStringLiteral("/AshDesk/logs/driver-install.log"));
+}
+
+void MainWindow::updateScreenSourceUi() {
+    if (!sourceChip_ || !sourceBanner_ || !sourceBannerText_) return;
+    QString chipText = tr("现在：真实屏幕");
+    const char *chipTone = "neutral";
+    const char *bannerTone = "info";
+    bool showBanner = false;
+    QString bannerText;
+    const QIcon *bannerIcon = &infoIcon_;
+    bool showInstall = false;
+    bool showRetry = false;
+    bool showWhy = false;
+    bool showAdmin = false;
+
+    switch (screenSourceState_) {
+    case ScreenSourceState::Real:
+        chipText = tr("现在：真实屏幕");
+        chipTone = "neutral";
+        break;
+    case ScreenSourceState::Virtual:
+        chipText = tr("现在：虚拟屏");
+        chipTone = "ok";
+        break;
+    case ScreenSourceState::Offline:
+        chipText = tr("没有上线");
+        chipTone = "err";
+        bannerTone = "err";
+        showBanner = true;
+        bannerIcon = &alertIcon_;
+        bannerText = tr("这个会话里采不到屏幕，本机没有上线。远程桌面会话里会这样；主机由系统服务运行时不受影响");
+        break;
+    case ScreenSourceState::NeedDriver:
+        chipText = tr("没有上线");
+        chipTone = "warn";
+        bannerTone = "warn";
+        showBanner = true;
+        bannerIcon = &warnIcon_;
+        bannerText = tr("虚拟屏驱动还没有安装，现在安装？");
+        if (!driverCertificate(installDirectory(), QStringLiteral("vdisplay")).isEmpty()) {
+            bannerText += tr("驱动是开发版自签的，安装时会把它的签名证书加进本机信任的证书。");
+        }
+        showInstall = true;
+        break;
+    case ScreenSourceState::Installing:
+        chipText = tr("正在安装驱动…");
+        chipTone = "neutral";
+        break;
+    case ScreenSourceState::InstallFailed:
+        chipText = tr("没有上线");
+        chipTone = "err";
+        bannerTone = "err";
+        showBanner = true;
+        bannerIcon = &alertIcon_;
+        bannerText = tr("驱动安装失败（退出码 %1）").arg(lastDriverFailCode_);
+        showWhy = true;
+        showRetry = true;
+        break;
+    case ScreenSourceState::InstallReady:
+        chipText = tr("现在：真实屏幕");
+        chipTone = "ok";
+        bannerTone = "info";
+        showBanner = true;
+        bannerIcon = &infoIcon_;
+        bannerText = tr("驱动已安装，下次有人连进来时用虚拟屏");
+        break;
+    case ScreenSourceState::NeedAdmin:
+        chipText = tr("没有上线");
+        chipTone = "warn";
+        bannerTone = "warn";
+        showBanner = true;
+        bannerIcon = &warnIcon_;
+        bannerText = tr("虚拟屏要以管理员身份运行 AshDesk 才能使用");
+        showAdmin = true;
+        break;
+    case ScreenSourceState::NeedReboot:
+        chipText = tr("没有上线");
+        chipTone = "warn";
+        bannerTone = "warn";
+        showBanner = true;
+        bannerIcon = &warnIcon_;
+        bannerText = tr("虚拟屏驱动已安装，但设备还没启动（可能需要重启电脑）。启动后会自动用上，不用重新安装");
+        break;
+    case ScreenSourceState::Waiting:
+        chipText = tr("正在等待驱动就绪…");
+        chipTone = "neutral";
+        break;
     }
+
+    sourceChip_->setText(chipText);
+    setStyleProperty(sourceChip_, "tone", QLatin1String(chipTone));
+
+    if (sourceBannerIcon_) sourceBannerIcon_->setIcon(*bannerIcon);
+    sourceBannerText_->setText(bannerText);
+    setStyleProperty(sourceBanner_, "tone", QLatin1String(bannerTone));
+    setStyleProperty(sourceBannerText_, "tone", QLatin1String(bannerTone));
+    sourceInstallBtn_->setVisible(showInstall);
+    sourceRetryBtn_->setVisible(showRetry);
+    sourceWhyBtn_->setVisible(showWhy);
+    sourceRestartAdminBtn_->setVisible(showAdmin);
+    sourceBanner_->setVisible(showBanner);
+}
+
+void MainWindow::showDriverFailureWhy(int code, const QDateTime &when) {
+    if (closing_ || !driverWhySheet_ || !driverWhyBody_ || !closeDriverWhy_) return;
+    const QString stamp = (when.isValid() ? when : QDateTime::currentDateTime()).toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+    driverWhyBody_->setText(
+        tr("退出码 %1 · %2\n日志文件：%3").arg(code).arg(stamp, driverInstallLogPath()));
+    driverWhySheet_->setAccessibleName(tr("虚拟屏驱动安装失败"));
+    showSheet(driverWhySheet_);
+    closeDriverWhy_->setFocus(Qt::OtherFocusReason);
+}
+
+void MainWindow::restartAsAdministrator() {
+    if (relaunchElevated(QCoreApplication::applicationFilePath(), QCoreApplication::arguments().mid(1))) {
+        exiting_ = true;
+        closing_ = true;
+        if (host_.busy()) host_.stop();
+        if (client_.busy()) client_.stop();
+        QCoreApplication::quit();
+        return;
+    }
+    message(tr("已取消管理员重启，虚拟屏暂不可用"));
 }
 
 void MainWindow::refreshShortcutsUi() {
@@ -6988,18 +7209,47 @@ void MainWindow::hostMessage(const CoreMessage &message) {
             }
             syncHotkeysToHost();
         }
+    } else if (message.topic == "source") {
+        const QString kind = message.value("kind");
+        const QString drv = message.value("drv");
+        if (drv == QLatin1String("missing")) {
+            screenSourceState_ = ScreenSourceState::NeedDriver;
+        } else if (drv == QLatin1String("admin")) {
+            screenSourceState_ = ScreenSourceState::NeedAdmin;
+        } else if (drv == QLatin1String("reboot")) {
+            screenSourceState_ = ScreenSourceState::NeedReboot;
+        } else if (drv == QLatin1String("wait")) {
+            screenSourceState_ = ScreenSourceState::Waiting;
+        } else if (kind == QLatin1String("virtual")) {
+            screenSourceState_ = ScreenSourceState::Virtual;
+        } else if (kind == QLatin1String("offline")) {
+            screenSourceState_ = ScreenSourceState::Offline;
+        } else {
+            screenSourceState_ = ScreenSourceState::Real;
+        }
+        updateScreenSourceUi();
     } else if (message.topic == "need" && message.value("admin") == "vdisplay") {
         // 驱动在，是主机没有管理员权限：再装一遍也没用，只说明原因
+        screenSourceState_ = ScreenSourceState::NeedAdmin;
+        updateScreenSourceUi();
         this->message(tr("虚拟屏要以管理员身份运行 AshDesk 才能使用"));
     } else if (message.topic == "need" && message.value("reboot") == "vdisplay") {
         // 驱动装了但设备没启动（更新驱动包后待重启、被禁用）：不是没装，别弹重装，只说明原因
+        screenSourceState_ = ScreenSourceState::NeedReboot;
+        updateScreenSourceUi();
         this->message(tr("虚拟屏驱动已安装，但设备还没启动（可能需要重启电脑）。启动后会自动用上，不用重新安装"));
     } else if (message.topic == "need" && message.value("screen") == "1") {
         // 主机随后就退出：不说的话主页上只是没有号码，看不出为什么
+        screenSourceState_ = ScreenSourceState::Offline;
+        updateScreenSourceUi();
         this->message(tr("这个会话里采不到屏幕，本机没有上线。远程桌面会话里会这样；主机由系统服务运行时不受影响"));
     } else if (message.topic == "need") {
         // 对话框自己转事件循环，不能在核心的状态信号里直接开
         const QString driver = message.value("driver");
+        if (driver == QLatin1String("vdisplay")) {
+            screenSourceState_ = ScreenSourceState::NeedDriver;
+            updateScreenSourceUi();
+        }
         QTimer::singleShot(0, this, [this, driver] { offerDriver(driver); });
     }
     showStatus();
@@ -7029,11 +7279,21 @@ void MainWindow::installDriver(const QString &driver) {
     }
     const bool started = runElevated(driverInstallCommand(directory, driver), this,
                                      [this, driver](int code) { driverInstalled(driver, code); });
+    if (started && driver == QLatin1String("vdisplay")) {
+        screenSourceState_ = ScreenSourceState::Installing;
+        updateScreenSourceUi();
+    }
     message(started ? tr("正在安装驱动…") : tr("驱动安装没有启动"));
 }
 
 void MainWindow::driverInstalled(const QString &driver, int code) {
     if (code != 0) {
+        if (driver == QLatin1String("vdisplay")) {
+            lastDriverFailCode_ = code;
+            lastDriverFailTime_ = QDateTime::currentDateTime();
+            screenSourceState_ = ScreenSourceState::InstallFailed;
+            updateScreenSourceUi();
+        }
         message(tr("驱动安装失败（退出码 %1）。在管理员 PowerShell 里运行安装目录的 %2 可以看到原因")
                     .arg(code)
                     .arg(QStringLiteral("install.ps1 -Drivers ") + driver));
@@ -7042,10 +7302,14 @@ void MainWindow::driverInstalled(const QString &driver, int code) {
     installedDrivers_ << driver;
     // 虚拟屏：主机就是因为缺它才退出的，照原样再启动一次；虚拟声卡要到主机下次启动才用得上
     // 服务的主机：没有亮着的屏时每次开流都会去插，下一次连进来就用上了
-    if (driver == "vdisplay" && !host_.busy()) {
-        startHost(hostPairing_);
-    } else if (driver == "vdisplay" && host_.attached()) {
-        message(tr("驱动已安装，下次有人连进来时用虚拟屏"));
+    if (driver == "vdisplay") {
+        screenSourceState_ = ScreenSourceState::InstallReady;
+        updateScreenSourceUi();
+        if (!host_.busy()) {
+            startHost(hostPairing_);
+        } else {
+            message(tr("驱动已安装，下次有人连进来时用虚拟屏"));
+        }
     } else {
         message(tr("驱动已安装，下次启动主机时生效"));
     }

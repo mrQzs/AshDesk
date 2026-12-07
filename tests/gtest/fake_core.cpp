@@ -616,7 +616,7 @@ int run(int argc, char **argv) {
     if (has(argc, argv, "--connect")) {
         return connectByNumber(argc, argv);
     }
-    if (valueOf(argc, argv, "--capture") == "idd") {
+    if (valueOf(argc, argv, "--capture") == "idd" || std::ifstream("need-vdisplay.txt").good()) {
         line("@ui need driver=vdisplay");
         return 1;
     }

@@ -3802,6 +3802,72 @@
         <source>1 小时</source>
         <translation>1 hour</translation>
     </message>
+    <message>
+        <source>画面来源</source>
+        <translation>Screen source</translation>
+    </message>
+    <message>
+        <source>默认用虚拟屏；这台电脑接着显示器时改用真实屏幕</source>
+        <translation>Virtual screen by default; switches to your real display when one is connected</translation>
+    </message>
+    <message>
+        <source>现在：真实屏幕</source>
+        <translation>Now: Real screen</translation>
+    </message>
+    <message>
+        <source>现在：虚拟屏</source>
+        <translation>Now: Virtual screen</translation>
+    </message>
+    <message>
+        <source>没有上线</source>
+        <translation>Offline</translation>
+    </message>
+    <message>
+        <source>正在等待驱动就绪…</source>
+        <translation>Waiting for driver…</translation>
+    </message>
+    <message>
+        <source>看原因</source>
+        <translation>See why</translation>
+    </message>
+    <message>
+        <source>以管理员身份重启</source>
+        <translation>Restart as administrator</translation>
+    </message>
+    <message>
+        <source>驱动安装失败（退出码 %1）</source>
+        <translation>Driver installation failed (exit code %1)</translation>
+    </message>
+    <message>
+        <source>虚拟屏驱动安装失败</source>
+        <translation>Virtual display driver installation failed</translation>
+    </message>
+    <message>
+        <source>退出码 %1 · %2
+日志文件：%3</source>
+        <translation>Exit code %1 · %2
+Log file: %3</translation>
+    </message>
+    <message>
+        <source>复制日志路径</source>
+        <translation>Copy log path</translation>
+    </message>
+    <message>
+        <source>打开日志</source>
+        <translation>Open log</translation>
+    </message>
+    <message>
+        <source>已复制日志路径</source>
+        <translation>Log path copied</translation>
+    </message>
+    <message>
+        <source>未能打开日志文件，请手动查看：%1</source>
+        <translation>Couldn&apos;t open the log file. Check it manually: %1</translation>
+    </message>
+    <message>
+        <source>已取消管理员重启，虚拟屏暂不可用</source>
+        <translation>Administrator restart canceled; virtual screen is unavailable</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::PairingDialog</name>
