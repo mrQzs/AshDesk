@@ -1,5 +1,6 @@
 #include "ashdesk_version.h"
 #include "audio_devices.h"
+#include "config_import_dialog.h"
 #include "connection_history.h"
 #include "controls.h"
 #include "core_process.h"
@@ -45,6 +46,7 @@
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QNetworkDatagram>
+#include <QPlainTextEdit>
 #include <QWheelEvent>
 #include <QPushButton>
 #include <QProcess>
@@ -138,6 +140,12 @@ struct MainWindowTestAccess {
     static const WakeController &wakeController(const MainWindow &w) { return w.wakeController_; }
     static bool manageGroupsVisible(const MainWindow &w) {
         return w.manageGroupsSheet_ && !w.manageGroupsSheet_->isHidden();
+    }
+    static void setConfigFilePicker(MainWindow &w, std::function<QString()> picker) {
+        w.configFilePicker_ = picker;
+        if (w.importConfigDialog_) {
+            w.importConfigDialog_->setFilePicker(std::move(picker));
+        }
     }
 };
 } // namespace ashdesk
@@ -13980,6 +13988,333 @@ TEST(DesktopServerKey, HostAndServicePipePropagateWrongServerKeyState) {
 
     host->stop();
     ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
+TEST(DesktopConfigImport, ParsesEncodedKeyValueJsonAndIniConfigsAndRejectsCorruptedPayloads) {
+    ashdesk::DesktopOptions base;
+    base.rendezvous = QStringLiteral("rv.corp.example:44200");
+    base.relayServer = QStringLiteral("relay.corp.example:44200");
+    base.serverKey = QStringLiteral("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+    base.accountServer = QStringLiteral("https://api.corp.example");
+
+    const QString encoded = ashdesk::encodeConfigString(base);
+    EXPECT_TRUE(encoded.startsWith(QStringLiteral("ashcfg1_")));
+    EXPECT_FALSE(encoded.contains(u'+'));
+    EXPECT_FALSE(encoded.contains(u'/'));
+    EXPECT_FALSE(encoded.contains(u'='));
+
+    ashdesk::ServerConfigPatch patch;
+    ASSERT_TRUE(ashdesk::parseConfigString(encoded, patch));
+    EXPECT_EQ(patch.rendezvous, base.rendezvous);
+    EXPECT_EQ(patch.relayServer, base.relayServer);
+    EXPECT_EQ(patch.serverKey, base.serverKey);
+    EXPECT_EQ(patch.accountServer, base.accountServer);
+    EXPECT_EQ(ashdesk::abbreviateServerKey(base.serverKey), QStringLiteral("AAAAAAAA…AAAA="));
+
+    // key=value format & clearing rendezvous clears serverKey
+    ashdesk::ServerConfigPatch kvPatch;
+    ASSERT_TRUE(ashdesk::parseConfigString(
+        QStringLiteral("host=rv2.example:44200,key=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="), kvPatch));
+    EXPECT_EQ(kvPatch.rendezvous, QStringLiteral("rv2.example:44200"));
+    EXPECT_EQ(kvPatch.serverKey, QStringLiteral("BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="));
+    EXPECT_FALSE(kvPatch.relayServer.has_value());
+
+    ashdesk::ServerConfigPatch builtinPatch;
+    ASSERT_TRUE(ashdesk::parseConfigString(QStringLiteral("{\"rv\":\"\"}"), builtinPatch));
+    EXPECT_EQ(builtinPatch.rendezvous, QString());
+    EXPECT_EQ(builtinPatch.serverKey, QString());
+
+    // Config files: JSON, INI, and oversized/invalid rejection
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE(tmpDir.isValid());
+    const QString jsonFile = tmpDir.filePath(QStringLiteral("srv.json"));
+    {
+        QFile f(jsonFile);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        f.write("{\"host\":\"rv-file.example:44200\",\"relay\":\"[2001:db8::1]:44200\",\"api\":\"api.example:8443\"}");
+    }
+    ashdesk::ServerConfigPatch filePatch;
+    ASSERT_TRUE(ashdesk::parseConfigFile(jsonFile, filePatch));
+    EXPECT_EQ(filePatch.rendezvous, QStringLiteral("rv-file.example:44200"));
+    EXPECT_EQ(filePatch.relayServer, QStringLiteral("[2001:db8::1]:44200"));
+    EXPECT_EQ(filePatch.accountServer, QStringLiteral("api.example:8443"));
+
+    const QString iniFile = tmpDir.filePath(QStringLiteral("srv.ini"));
+    {
+        QSettings ini(iniFile, QSettings::IniFormat);
+        ini.setValue(QStringLiteral("network/rendezvous"), QStringLiteral("rv-ini.example:44200"));
+        ini.setValue(QStringLiteral("network/serverKey"), QStringLiteral("CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC="));
+        ini.sync();
+    }
+    ashdesk::ServerConfigPatch iniPatch;
+    ASSERT_TRUE(ashdesk::parseConfigFile(iniFile, iniPatch));
+    EXPECT_EQ(iniPatch.rendezvous, QStringLiteral("rv-ini.example:44200"));
+    EXPECT_EQ(iniPatch.serverKey, QStringLiteral("CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC="));
+
+    const QString bigFile = tmpDir.filePath(QStringLiteral("too_big.json"));
+    {
+        QFile f(bigFile);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        f.write(QByteArray(65 * 1024, 'a'));
+    }
+    EXPECT_FALSE(ashdesk::parseConfigFile(bigFile, filePatch));
+
+    // Reject truncated, unknown B2 fields (proxy/transport/allow_insecure_tls), bad port, bad key, empty object
+    EXPECT_FALSE(ashdesk::parseConfigString(encoded.left(encoded.size() - 3), patch));
+    EXPECT_FALSE(ashdesk::parseConfigString(QStringLiteral("{}"), patch));
+    EXPECT_FALSE(ashdesk::parseConfigString(QStringLiteral("{\"rv\":\"rv.example\",\"proxy\":\"socks5://127.0.0.1:1080\"}"), patch));
+    EXPECT_FALSE(ashdesk::parseConfigString(QStringLiteral("{\"rv\":\"rv.example\",\"transport\":\"ws\"}"), patch));
+    EXPECT_FALSE(ashdesk::parseConfigString(QStringLiteral("{\"rv\":\"rv.example\",\"allow_insecure_tls\":\"1\"}"), patch));
+    EXPECT_FALSE(ashdesk::parseConfigString(QStringLiteral("{\"rv\":\"rv.example:99999\"}"), patch));
+    EXPECT_FALSE(ashdesk::parseConfigString(QStringLiteral("{\"rv\":\"rv.example\",\"key\":\"not-a-valid-key\"}"), patch));
+}
+
+TEST(DesktopConfigImport, ExtractsConfigFromRenamedExecutableIgnoringBrowserDuplicateSuffixes) {
+    ashdesk::DesktopOptions seed;
+    seed.rendezvous = QStringLiteral("rv-rename.example:44200");
+    seed.serverKey = QStringLiteral("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+    const QString ashcfg = ashdesk::encodeConfigString(seed);
+
+    ashdesk::ServerConfigPatch out;
+    ASSERT_TRUE(ashdesk::extractConfigFromName(
+        QStringLiteral("C:/Users/İsmail/下载目录/ashdesk--%1-- (1).exe").arg(ashcfg), out));
+    EXPECT_EQ(out.rendezvous, seed.rendezvous);
+    EXPECT_EQ(out.serverKey, seed.serverKey);
+
+    ashdesk::ServerConfigPatch kvOut;
+    ASSERT_TRUE(ashdesk::extractConfigFromName(
+        QStringLiteral("ashdesk-host=rv-kv.example:44200,key=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB= (2) - 副本.exe"),
+        kvOut));
+    EXPECT_EQ(kvOut.rendezvous, QStringLiteral("rv-kv.example:44200"));
+    EXPECT_EQ(kvOut.serverKey, QStringLiteral("BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="));
+
+    ashdesk::ServerConfigPatch bundleOut;
+    bool fromPreset = false;
+    ASSERT_TRUE(ashdesk::discoverLaunchConfigPatch(
+        QStringLiteral("/Users/İsmail/桌面/AshDesk--%1--.app/Contents/MacOS/AshDesk").arg(ashcfg),
+        QString(), bundleOut, fromPreset));
+    EXPECT_FALSE(fromPreset);
+    EXPECT_EQ(bundleOut.rendezvous, seed.rendezvous);
+
+    // P-A102-1 Option A: launch sheet opens on Step 2 confirm, and dismissing once writes digest so it never nags again
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath(QStringLiteral("desktop.ini")), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    ASSERT_TRUE(window.offerConfigPatch(out, false));
+    auto *dlg = window.findChild<ashdesk::ImportConfigDialog *>(QStringLiteral("importConfigDialogContent"));
+    ASSERT_NE(dlg, nullptr);
+    EXPECT_TRUE(dlg->isVisible());
+    EXPECT_EQ(dlg->currentStep(), 1);
+    EXPECT_EQ(control<QLabel>(*dlg, "importConfirmHeading")->text(), QStringLiteral("会改这些设置，其他不变："));
+    control<QPushButton>(*dlg, "importConfirmCancel")->click();
+    EXPECT_FALSE(dlg->isVisible());
+    EXPECT_FALSE(settings.value(QStringLiteral("network/appliedPresetHash")).toString().isEmpty());
+    EXPECT_FALSE(window.offerConfigPatch(out, false));
+    window.close();
+}
+
+TEST(DesktopConfigImport, ImportDialogPreviewsDiffPreservesUnmentionedSettingsAndReconnectsHost) {
+    const FakeCores cores;
+    const QString iniPath = cores.directory.filePath(QStringLiteral("desktop.ini"));
+    QSettings settings(iniPath, QSettings::IniFormat);
+    settings.setValue(QStringLiteral("network/rendezvous"), QStringLiteral("old-rv.example:44200"));
+    settings.setValue(QStringLiteral("network/relayServer"), QStringLiteral("keep-relay.example:44200"));
+    settings.setValue(QStringLiteral("network/serverKey"), QStringLiteral("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="));
+    settings.setValue(QStringLiteral("network/accountServer"), QStringLiteral("https://keep-api.example"));
+
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return host->busy(); }));
+    const qsizetype callsBefore = cores.calls().size();
+
+    control<QPushButton>(window, "importConfig")->click();
+    auto *dlg = window.findChild<ashdesk::ImportConfigDialog *>(QStringLiteral("importConfigDialogContent"));
+    ASSERT_NE(dlg, nullptr);
+    ASSERT_TRUE(dlg->isVisible());
+    EXPECT_EQ(dlg->currentStep(), 0);
+
+    // Invalid string -> red border + inline error
+    auto *paste = control<QPlainTextEdit>(*dlg, "importConfigPaste");
+    paste->setPlainText(QStringLiteral("ashcfg1_broken_truncated"));
+    control<QPushButton>(*dlg, "importNext")->click();
+    EXPECT_EQ(dlg->currentStep(), 0);
+    EXPECT_TRUE(paste->property("invalid").toBool());
+    EXPECT_EQ(control<QLabel>(*dlg, "importConfigError")->text(),
+              QStringLiteral("看不懂这段配置。确认复制完整，或者改用配置文件"));
+
+    // Valid partial patch (rv + key only)
+    const QString newKey = QStringLiteral("12345678ABCDEFGHIJKLMNOPQRSTUVWXYZ0123ABCDE=");
+    ashdesk::ServerConfigPatch partial;
+    partial.rendezvous = QStringLiteral("new-rv.example:44200");
+    partial.serverKey = newKey;
+    const QString partialStr = ashdesk::encodeConfigPatch(partial);
+    paste->setPlainText(partialStr);
+    EXPECT_FALSE(paste->property("invalid").toBool());
+    control<QPushButton>(*dlg, "importNext")->click();
+    ASSERT_EQ(dlg->currentStep(), 1);
+    EXPECT_EQ(control<QLabel>(*dlg, "importConfirmHeading")->text(), QStringLiteral("会改这些设置，其他不变："));
+    EXPECT_NE(dlg->findChild<QFrame *>(QStringLiteral("importDiffRow-0")), nullptr);
+    EXPECT_NE(dlg->findChild<QFrame *>(QStringLiteral("importDiffRow-1")), nullptr);
+    EXPECT_EQ(dlg->findChild<QFrame *>(QStringLiteral("importDiffRow-2")), nullptr);
+    EXPECT_EQ(control<QLabel>(*dlg, "importDiffTo-1")->text(), QStringLiteral("12345678…BCDE="));
+    EXPECT_TRUE(control<QLabel>(*dlg, "importDiffFrom-0")->font().strikeOut());
+
+    // Back -> Next -> Import
+    control<QPushButton>(*dlg, "importBack")->click();
+    EXPECT_EQ(dlg->currentStep(), 0);
+    control<QPushButton>(*dlg, "importNext")->click();
+    ASSERT_EQ(dlg->currentStep(), 1);
+    control<QPushButton>(*dlg, "importConfirm")->click();
+    ASSERT_EQ(dlg->currentStep(), 2);
+    EXPECT_EQ(control<QLabel>(*dlg, "importDoneStatus")->text(),
+              QStringLiteral("已导入 2 项设置，正在重新连接服务器"));
+    control<QPushButton>(*dlg, "importDone")->click();
+    EXPECT_FALSE(dlg->isVisible());
+
+    // Unmentioned fields kept intact; network widgets updated; running host restarted with new --rendezvous and --server-key
+    EXPECT_EQ(control<QLineEdit>(window, "rendezvous")->text(), QStringLiteral("new-rv.example:44200"));
+    EXPECT_EQ(control<QLineEdit>(window, "relayServer")->text(), QStringLiteral("keep-relay.example:44200"));
+    EXPECT_EQ(control<QLineEdit>(window, "serverKey")->text(), newKey);
+    EXPECT_EQ(control<QLineEdit>(window, "accountServer")->text(), QStringLiteral("https://keep-api.example"));
+    ASSERT_TRUE(waitUntil([&] {
+        const QStringList all = cores.calls();
+        for (qsizetype i = callsBefore; i < all.size(); ++i) {
+            if (all.at(i).contains(QStringLiteral("--rendezvous new-rv.example:44200")) &&
+                all.at(i).contains(QStringLiteral("--server-key ") + newKey)) {
+                return true;
+            }
+        }
+        return false;
+    }));
+
+    // Identical patch shows no-op message + Done button
+    control<QPushButton>(window, "importConfig")->click();
+    paste->setPlainText(partialStr);
+    control<QPushButton>(*dlg, "importNext")->click();
+    ASSERT_EQ(dlg->currentStep(), 1);
+    EXPECT_EQ(control<QLabel>(*dlg, "importConfirmHeading")->text(),
+              QStringLiteral("当前已经是这套设置，无需改动"));
+    EXPECT_EQ(control<QPushButton>(*dlg, "importConfirm")->text(), QStringLiteral("完成"));
+    control<QPushButton>(*dlg, "importConfirm")->click();
+    EXPECT_FALSE(dlg->isVisible());
+
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
+TEST(DesktopCrossServer, CrossServerTargetConnectsOnceWithoutModifyingSavedSettings) {
+    // Unit parsing & error cases (+ preserved, %3D decoded, @public?key rejected)
+    ashdesk::NumberTarget parsed;
+    QString err;
+    ASSERT_TRUE(ashdesk::parseCrossServerTarget(
+        QStringLiteral("482 113 905@rv.example:44200?key=YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXoxMjM0NTY%3D&relay=[2001:db8::1]:44200"),
+        parsed, err));
+    EXPECT_EQ(parsed.number, QStringLiteral("482113905"));
+    EXPECT_EQ(parsed.server, QStringLiteral("rv.example:44200"));
+    EXPECT_EQ(parsed.serverKey, QStringLiteral("YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXoxMjM0NTY="));
+    EXPECT_EQ(parsed.relay, QStringLiteral("[2001:db8::1]:44200"));
+
+    ashdesk::NumberTarget plusKey;
+    ASSERT_TRUE(ashdesk::parseCrossServerTarget(
+        QStringLiteral("482113905@rv.example?key=A+B/CDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcde="), plusKey, err));
+    EXPECT_TRUE(plusKey.serverKey.contains(u'+'));
+
+    EXPECT_FALSE(ashdesk::parseCrossServerTarget(QStringLiteral("482113905@public?key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="),
+                                                 parsed, err));
+    EXPECT_EQ(err, QStringLiteral("服务器密钥格式不对"));
+
+    const FakeCores cores;
+    const QString iniPath = cores.directory.filePath(QStringLiteral("desktop.ini"));
+    const QString keyA = QStringLiteral("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+    const QString keyB = QStringLiteral("BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=");
+    QSettings settings(iniPath, QSettings::IniFormat);
+    settings.setValue(QStringLiteral("network/rendezvous"), QStringLiteral("a.example:44200"));
+    settings.setValue(QStringLiteral("network/serverKey"), keyA);
+
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("987 654 321@b.example:44200?key=") + keyB);
+    control<QPushButton>(window, "connect")->click();
+
+    ASSERT_TRUE(waitUntil([&] { return !cores.connections().isEmpty(); }));
+    const QString conn1 = cores.connections().last();
+    EXPECT_TRUE(conn1.contains(QStringLiteral("--connect 987654321@b.example:44200")));
+    EXPECT_TRUE(conn1.contains(QStringLiteral("--server-key ") + keyB));
+    EXPECT_EQ(control<QLabel>(window, "connectingTitle")->text(), QStringLiteral("987 654 321@b.example:44200"));
+    EXPECT_FALSE(control<QLabel>(window, "connectingTitle")->text().contains(keyB));
+
+    control<QPushButton>(window, "cancelConnect")->click();
+    ASSERT_TRUE(waitUntil([&] { return !control<ashdesk::CoreProcess>(window, "clientCore")->busy(); }));
+
+    // Global desktop.ini remains unchanged on server A
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).rendezvous, QStringLiteral("a.example:44200"));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).serverKey, keyA);
+
+    // @public uses built-in rendezvous and omits A's --server-key
+    const qsizetype beforePub = cores.connections().size();
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("987654321@public"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() > beforePub; }));
+    const QString connPub = cores.connections().last();
+    EXPECT_TRUE(connPub.contains(QStringLiteral("--connect 987654321@5.253.17.21:44200")));
+    EXPECT_FALSE(connPub.contains(QStringLiteral("--server-key")));
+    control<QPushButton>(window, "cancelConnect")->click();
+    ASSERT_TRUE(waitUntil([&] { return !control<ashdesk::CoreProcess>(window, "clientCore")->busy(); }));
+    window.close();
+}
+
+TEST(DesktopCrossServer, CrossServerWithoutKeyShowsWarningAndRequiresConfirmation) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath(QStringLiteral("desktop.ini")), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("network/rendezvous"), QStringLiteral("a.example:44200"));
+    settings.setValue(QStringLiteral("network/serverKey"), QStringLiteral("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="));
+
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto *addr = control<QLineEdit>(window, "address");
+    auto *errLbl = control<QLabel>(window, "addressError");
+    auto *connBtn = control<QPushButton>(window, "connect");
+    addr->setText(QStringLiteral("987 654 321@b.example:44200"));
+    EXPECT_FALSE(errLbl->isHidden());
+    EXPECT_EQ(errLbl->text(), QStringLiteral("未填写服务器密钥，不校验服务器身份"));
+    EXPECT_TRUE(errLbl->property("warn").toBool());
+    EXPECT_TRUE(connBtn->isEnabled());
+
+    // Clicking connect opens D-6 modal without launching adrd_client
+    connBtn->click();
+    auto *confirmDlg = window.findChild<ashdesk::CrossServerConfirmDialog *>(QStringLiteral("crossServerConfirmDialogContent"));
+    ASSERT_NE(confirmDlg, nullptr);
+    EXPECT_TRUE(confirmDlg->isVisible());
+    EXPECT_EQ(control<QLabel>(*confirmDlg, "crossServerConfirmTitle")->text(),
+              QStringLiteral("不校验服务器身份继续连接？"));
+    EXPECT_TRUE(cores.connections().isEmpty());
+
+    // Cancel aborts launch
+    control<QPushButton>(*confirmDlg, "crossServerConfirmCancel")->click();
+    EXPECT_FALSE(confirmDlg->isVisible());
+    EXPECT_TRUE(cores.connections().isEmpty());
+
+    // Continue launches adrd_client without --server-key
+    connBtn->click();
+    ASSERT_TRUE(confirmDlg->isVisible());
+    control<QPushButton>(*confirmDlg, "crossServerConfirmContinue")->click();
+    EXPECT_FALSE(confirmDlg->isVisible());
+    ASSERT_TRUE(waitUntil([&] { return !cores.connections().isEmpty(); }));
+    const QString conn = cores.connections().last();
+    EXPECT_TRUE(conn.contains(QStringLiteral("--connect 987654321@b.example:44200")));
+    EXPECT_FALSE(conn.contains(QStringLiteral("--server-key")));
+    control<QPushButton>(window, "cancelConnect")->click();
+    ASSERT_TRUE(waitUntil([&] { return !control<ashdesk::CoreProcess>(window, "clientCore")->busy(); }));
     window.close();
 }
 

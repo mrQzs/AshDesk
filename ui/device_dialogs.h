@@ -27,8 +27,8 @@ class AddDeviceSheet final : public QWidget {
 public:
     explicit AddDeviceSheet(QWidget *parent = nullptr);
 
-    void resetForOpen(const DeviceBook *book, int defaultPort);
-    void setColors(const QColor &dangerColor);
+    void resetForOpen(const DeviceBook *book, int defaultPort, const DesktopOptions *options = nullptr);
+    void setColors(const QColor &dangerColor, const QColor &warnColor = {});
     QWidget *defaultFocusWidget() const;
 
 signals:
@@ -40,7 +40,10 @@ private:
     void submit();
 
     const DeviceBook *book_ = nullptr;
+    const DesktopOptions *options_ = nullptr;
     int defaultPort_ = 44100;
+    QColor dangerColor_;
+    QColor warnColor_;
     AddTargetValidation lastValidation_;
 
     QLineEdit *targetEdit_ = nullptr;

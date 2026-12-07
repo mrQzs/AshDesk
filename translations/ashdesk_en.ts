@@ -1053,6 +1053,106 @@
         <source>重命名与分组</source>
         <translation>Rename &amp; group</translation>
     </message>
+    <message>
+        <source>内置服务器</source>
+        <translation>Built-in server</translation>
+    </message>
+    <message>
+        <source>自动</source>
+        <translation>Auto</translation>
+    </message>
+    <message>
+        <source>未填写</source>
+        <translation>Not set</translation>
+    </message>
+    <message>
+        <source>默认</source>
+        <translation>Default</translation>
+    </message>
+    <message>
+        <source>信令服务器</source>
+        <translation>Signaling server</translation>
+    </message>
+    <message>
+        <source>中继服务器</source>
+        <translation>Relay server</translation>
+    </message>
+    <message>
+        <source>服务器密钥</source>
+        <translation>Server key</translation>
+    </message>
+    <message>
+        <source>账号服务器</source>
+        <translation>Account server</translation>
+    </message>
+    <message>
+        <source>服务器密钥格式不对</source>
+        <translation>Invalid server key format</translation>
+    </message>
+    <message>
+        <source>导入配置</source>
+        <translation>Import configuration</translation>
+    </message>
+    <message>
+        <source>配置字符串</source>
+        <translation>Configuration string</translation>
+    </message>
+    <message>
+        <source>粘贴别人发来的配置</source>
+        <translation>Paste the configuration you were sent</translation>
+    </message>
+    <message>
+        <source>看不懂这段配置。确认复制完整，或者改用配置文件</source>
+        <translation>Couldn&apos;t read this configuration. Make sure you copied all of it, or use the file instead.</translation>
+    </message>
+    <message>
+        <source>选择文件…</source>
+        <translation>Choose file…</translation>
+    </message>
+    <message>
+        <source>下一步</source>
+        <translation>Next</translation>
+    </message>
+    <message>
+        <source>返回</source>
+        <translation>Back</translation>
+    </message>
+    <message>
+        <source>导入</source>
+        <translation>Import</translation>
+    </message>
+    <message>
+        <source>已导入 %1 项设置，正在重新连接服务器</source>
+        <translation>Imported %1 settings. Reconnecting to the server.</translation>
+    </message>
+    <message>
+        <source>选择配置文件</source>
+        <translation>Choose configuration file</translation>
+    </message>
+    <message>
+        <source>AshDesk 配置 (*.ashcfg *.json *.ini *.txt);;所有文件 (*)</source>
+        <translation>AshDesk Configuration (*.ashcfg *.json *.ini *.txt);;All Files (*)</translation>
+    </message>
+    <message>
+        <source>当前已经是这套设置，无需改动</source>
+        <translation>Already using these settings. Nothing to change.</translation>
+    </message>
+    <message>
+        <source>会改这些设置，其他不变：</source>
+        <translation>These settings will change. Nothing else will:</translation>
+    </message>
+    <message>
+        <source>不校验服务器身份继续连接？</source>
+        <translation>Connect without checking server identity?</translation>
+    </message>
+    <message>
+        <source>未填写服务器密钥，不校验服务器身份</source>
+        <translation>No server key. The server&apos;s identity isn&apos;t checked.</translation>
+    </message>
+    <message>
+        <source>继续连接</source>
+        <translation>Continue</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::CodeInput</name>
@@ -3457,6 +3557,22 @@
     <message>
         <source>默认</source>
         <translation>Default</translation>
+    </message>
+    <message>
+        <source>粘贴配置字符串或选配置文件，导入前会列出改动</source>
+        <translation>Paste a configuration string or choose a file. You&apos;ll see the changes first.</translation>
+    </message>
+    <message>
+        <source>导入配置…</source>
+        <translation>Import configuration…</translation>
+    </message>
+    <message>
+        <source>导入配置</source>
+        <translation>Import configuration</translation>
+    </message>
+    <message>
+        <source>不校验服务器身份继续连接？</source>
+        <translation>Connect without checking server identity?</translation>
     </message>
 </context>
 <context>

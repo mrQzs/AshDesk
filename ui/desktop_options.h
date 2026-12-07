@@ -260,7 +260,57 @@ QString parsePassword(const QString &text);
 struct NumberTarget {
     QString number;
     QString password;
+    QString server;
+    QString relay;
+    QString serverKey;
+    bool publicServer = false;
 };
+
+struct ServerConfigPatch {
+    std::optional<QString> rendezvous;
+    std::optional<QString> relayServer;
+    std::optional<QString> serverKey;
+    std::optional<QString> accountServer;
+
+    bool empty() const {
+        return !rendezvous.has_value() && !relayServer.has_value() && !serverKey.has_value() &&
+               !accountServer.has_value();
+    }
+    bool operator==(const ServerConfigPatch &other) const {
+        return rendezvous == other.rendezvous && relayServer == other.relayServer &&
+               serverKey == other.serverKey && accountServer == other.accountServer;
+    }
+    bool operator!=(const ServerConfigPatch &other) const { return !(*this == other); }
+};
+
+struct ConfigChangeItem {
+    QString label;
+    QString oldDisplay;
+    QString newDisplay;
+    bool operator==(const ConfigChangeItem &other) const {
+        return label == other.label && oldDisplay == other.oldDisplay && newDisplay == other.newDisplay;
+    }
+    bool operator!=(const ConfigChangeItem &other) const { return !(*this == other); }
+};
+
+bool validServerKey(const QString &key);
+QString abbreviateServerKey(const QString &key);
+QString encodeConfigString(const DesktopOptions &options);
+QString encodeConfigPatch(const ServerConfigPatch &patch);
+bool parseConfigString(const QString &text, ServerConfigPatch &patch);
+bool parseConfigFile(const QString &filePath, ServerConfigPatch &patch);
+bool extractConfigFromName(const QString &fileOrDirName, ServerConfigPatch &patch);
+QString configPatchDigest(const ServerConfigPatch &patch);
+QList<ConfigChangeItem> computeConfigChanges(const DesktopOptions &current, const ServerConfigPatch &patch);
+void applyConfigPatch(DesktopOptions &options, const ServerConfigPatch &patch);
+bool discoverLaunchConfigPatch(const QString &applicationFilePath, const QString &presetFilePath,
+                               ServerConfigPatch &patch, bool &fromServicePreset);
+bool serviceMatchesServerOptions(const QString &serviceCmdLine, const DesktopOptions &options);
+
+bool parseCrossServerTarget(const QString &text, NumberTarget &target, QString &error);
+bool crossServerNeedsKeyWarning(const NumberTarget &target, const DesktopOptions &options);
+QString canonicalCrossServerTarget(const NumberTarget &target);
+QString formatConnectTargetDisplay(const QString &rawTarget);
 // 号码和连接密码写在一起（对方点一下本机号码复制出来的就是这样）：一共 15 / 17 / 19 位数字，前 9 位是号码、后 6 / 8 / 10 位是密码。
 // 数字之间可以夹着空格、标点和文字，全角数字当半角；带着地址里才有的 . : @ / 就不是。是的话返回 true
 bool parseNumberTarget(const QString &text, NumberTarget &target);

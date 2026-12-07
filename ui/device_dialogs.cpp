@@ -133,14 +133,19 @@ AddDeviceSheet::AddDeviceSheet(QWidget *parent) : QWidget(parent) {
     connect(nameEdit_, &QLineEdit::returnPressed, this, &AddDeviceSheet::submit);
 }
 
-void AddDeviceSheet::setColors(const QColor &dangerColor) {
+void AddDeviceSheet::setColors(const QColor &dangerColor, const QColor &warnColor) {
+    dangerColor_ = dangerColor;
+    warnColor_ = warnColor.isValid() ? warnColor : dangerColor;
     if (errorIcon_) {
-        errorIcon_->setIcon(lineIcon(QStringLiteral("alert"), dangerColor));
+        const bool isWarn = errorBanner_ && errorBanner_->property("tone").toString() == QLatin1String("warn");
+        errorIcon_->setIcon(lineIcon(isWarn ? QStringLiteral("warning") : QStringLiteral("alert"),
+                                     isWarn ? warnColor_ : dangerColor_));
     }
 }
 
-void AddDeviceSheet::resetForOpen(const DeviceBook *book, int defaultPort) {
+void AddDeviceSheet::resetForOpen(const DeviceBook *book, int defaultPort, const DesktopOptions *options) {
     book_ = book;
+    options_ = options;
     defaultPort_ = defaultPort;
     lastValidation_ = {};
     targetEdit_->clear();
@@ -153,9 +158,13 @@ void AddDeviceSheet::resetForOpen(const DeviceBook *book, int defaultPort) {
         }
     }
     groupCombo_->setCurrentIndex(0);
+    errorBanner_->setProperty("tone", QStringLiteral("err"));
     errorBanner_->hide();
+    errorLabel_->setProperty("tone", QStringLiteral("err"));
     errorLabel_->clear();
     targetEdit_->setProperty("invalid", false);
+    repolish(errorBanner_);
+    repolish(errorLabel_);
     repolish(targetEdit_);
     confirmBtn_->setEnabled(false);
 }
@@ -170,8 +179,29 @@ void AddDeviceSheet::revalidate() {
     }
     lastValidation_ = validateAddDeviceTarget(targetEdit_->text(), defaultPort_, *book_);
     const bool hasErr = !lastValidation_.error.isEmpty();
-    errorLabel_->setText(lastValidation_.error);
-    errorBanner_->setVisible(hasErr);
+    bool hasWarn = false;
+    QString bannerMsg = lastValidation_.error;
+    if (!hasErr && lastValidation_.valid && options_ && targetEdit_->text().contains(u'@')) {
+        NumberTarget xTarget;
+        QString err;
+        if (parseCrossServerTarget(targetEdit_->text(), xTarget, err) && crossServerNeedsKeyWarning(xTarget, *options_)) {
+            hasWarn = true;
+            bannerMsg = QCoreApplication::translate("ashdesk", "未填写服务器密钥，不校验服务器身份");
+        }
+    }
+    errorLabel_->setText(bannerMsg);
+    const QString tone = hasWarn ? QStringLiteral("warn") : QStringLiteral("err");
+    if (errorBanner_->property("tone").toString() != tone) {
+        errorBanner_->setProperty("tone", tone);
+        errorLabel_->setProperty("tone", tone);
+        repolish(errorBanner_);
+        repolish(errorLabel_);
+    }
+    if (errorIcon_) {
+        errorIcon_->setIcon(lineIcon(hasWarn ? QStringLiteral("warning") : QStringLiteral("alert"),
+                                     hasWarn ? warnColor_ : dangerColor_));
+    }
+    errorBanner_->setVisible(hasErr || hasWarn);
     if (targetEdit_->property("invalid").toBool() != hasErr) {
         targetEdit_->setProperty("invalid", hasErr);
         repolish(targetEdit_);
