@@ -111,6 +111,11 @@ struct DesktopOptions {
     QString serverKey;
     // 账号服务器地址（供配置分发与后续账号同步读取，空 = 默认）
     QString accountServer;
+    // AshDesk 联网代理（0 不使用、1 SOCKS5、2 HTTP、3 HTTPS；真凭据仅存于数据目录 proxy.dpapi）
+    int proxyType = 0;
+    QString proxyAddress;
+    QString proxyUsername;
+    bool proxyPasswordSaved = false;
     // 号码连接（号码连接设计 N3）：启动主机时向信令服务器登记本机号码，并开连接密码
     bool numberHost = true;
     // 有人来连时：0 凭据（连接密码、固定密码、已配对的设备、共享密钥）对了就直接连，不在本机问（默认，用户 11-26 定的）；
@@ -162,6 +167,13 @@ enum class Pairing { None, Device, Temporary };
 
 // 认 主机[:端口]。认不出时 error 说是端口不在 1～65535，还是写法不对
 bool parseEndpoint(const QString &text, int defaultPort, Endpoint &endpoint, QString &error);
+// AshDesk 联网代理地址校验（必填 1..65535 端口，支持 主机:端口 与 [IPv6]:端口，禁止协议头/空白/路径/查询串）
+QString proxySchemeName(int proxyType);
+bool validProxyAddress(const QString &text, QString *normalized = nullptr, QString *error = nullptr);
+std::optional<int> stripProxySchemePrefix(QString &addressText);
+bool isProxyActive(const DesktopOptions &options);
+bool isLoopbackHost(const QString &host);
+void appendProxyArguments(QStringList &arguments, const DesktopOptions &options, const QString &proxyStorePath = {});
 // totp：主机要二次验证时用户输入的验证码，空 = 不带；myNumber：本机 9 位设备代码（可选，供对方访问白名单校验）。
 // options.language 定下的界面语言不是中文时带 --lang en（判定同 useLanguage）
 QStringList clientArguments(const Endpoint &endpoint, const DesktopOptions &options, const QString &totp = {},
@@ -334,7 +346,7 @@ QString asciiDigits(const QString &text);
 // 问到密码或动态码就能再连：「输入密码」浮层上说的原因
 enum class PasswordReason { Needed, Wrong, Replaced, Spent, Untrusted, Format, KindOff, CodeNeeded, CodeWrong };
 // 再问密码也没用：「连接失败」浮层上说的原因
-enum class FailureReason { OnlyTrusted, NotAllowed, PeerOff, RateLimited, Rejected, Offline, AddressSilent, SignalSilent, PeerSilent, Handshake, KeyWrong, Display };
+enum class FailureReason { OnlyTrusted, NotAllowed, PeerOff, RateLimited, Rejected, Offline, AddressSilent, SignalSilent, PeerSilent, Handshake, KeyWrong, ProxyDown, ProxyAuth, Display };
 // 客户端核心退出以后接着做什么：问密码、说明为什么连不上，或者什么都不做（std::monostate，好好退出的）
 using ClientFailure = std::variant<std::monostate, PasswordReason, FailureReason>;
 // exitCode：核心的退出码（3 = 被拒，要人改了再连；没起来是 -1）；errorCode：它最后报的 @ui error=，没报过是 0；

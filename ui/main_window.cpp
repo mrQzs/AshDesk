@@ -362,6 +362,9 @@ constexpr Failure kFailures[] = {
     {FailureReason::KeyWrong, QT_TRANSLATE_NOOP("ashdesk", "服务器密钥不对"),
      QT_TRANSLATE_NOOP("ashdesk", "已停止连接。核对高级设置里的服务器密钥，或者问服务器管理员要正确的密钥。"),
      false, false, false},
+    {FailureReason::ProxyDown, QT_TRANSLATE_NOOP("ashdesk", "连不上代理"), nullptr, false, false, false},
+    {FailureReason::ProxyAuth, QT_TRANSLATE_NOOP("ashdesk", "代理认证失败"),
+     QT_TRANSLATE_NOOP("ashdesk", "代理不接受这组用户名和密码。"), false, false, false},
     {FailureReason::Display, QT_TRANSLATE_NOOP("ashdesk", "本机没法显示画面"),
      QT_TRANSLATE_NOOP("ashdesk", "解码或显示出错，诊断里能看到原因。"), false, false, true}};
 
@@ -642,8 +645,8 @@ QWidget#dialogIcon[tone=error] { background: @dangerSoft; }
 QLineEdit#serverKey { font-family: "Cascadia Mono", "SF Mono", Consolas, monospace; }
 QFrame#passwordReason, QFrame#importWarning, QFrame#wolPowerNote, QFrame#serverKeyMissingNote { background: @warnNote; border-radius: 10px; }
 QLabel#passwordReasonText, QLabel#importWarningText, QLabel#wolPowerNoteText, QLabel#serverKeyMissingNoteText { color: @warnText; font-size: 13px; font-weight: 500; }
-QFrame#serverKeyErrorNote { background: @dangerSoft; border: 1px solid @dangerLine; border-radius: 10px; }
-QLabel#serverKeyErrorNoteText { color: @dangerText; font-size: 13px; font-weight: 500; }
+QFrame#serverKeyErrorNote, QFrame#proxyDownNote, QFrame#proxyAuthNote { background: @dangerSoft; border: 1px solid @dangerLine; border-radius: 10px; }
+QLabel#serverKeyErrorNoteText, QLabel#proxyDownNoteText, QLabel#proxyAuthNoteText { color: @dangerText; font-size: 13px; font-weight: 500; }
 QFrame#whitelistEmptyBanner { background: @warnNote; border: 1px solid @warnLine; border-radius: 10px; }
 QLabel#whitelistEmptyNote { color: @warnText; font-size: 13px; font-weight: 500; }
 QLabel#sheetTitle { font-size: 16px; font-weight: 600; }
@@ -1091,6 +1094,8 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
             if (const QString skey = effectiveServerKey(probeSelf->options_); !skey.isEmpty()) {
                 args << QStringLiteral("--server-key") << skey;
             }
+            appendProxyArguments(args, probeSelf->options_,
+                                 QDir::toNativeSeparators(QDir(probeSelf->dataDirectory_).filePath(QStringLiteral("proxy.dpapi"))));
             args << QStringLiteral("--ui-control");
             probeSelf->runCoreTool(
                 probeSelf->coreProgram(false), args,
@@ -1459,7 +1464,7 @@ QWidget *MainWindow::buildHome() {
     auto *routes = new QHBoxLayout(route);
     routes->setContentsMargins(3, 3, 3, 3);
     routes->setSpacing(2);
-    auto *routeGroup = new QButtonGroup(route);
+    routeGroup_ = new QButtonGroup(route);
     const QList<QPair<QString, QString>> routeChoices{
         {tr("自动"), "routeAuto"}, {tr("仅直连"), "routeDirect"}, {tr("仅中转"), "routeRelay"}};
     for (int i = 0; i < routeChoices.size(); ++i) {
@@ -1468,10 +1473,14 @@ QWidget *MainWindow::buildHome() {
         choice->setChecked(i == 0);
         choice->setEnabled(i == 0);
         if (i > 0) choice->setToolTip(tr("功能稍后做"));
-        routeGroup->addButton(choice);
+        routeGroup_->addButton(choice, i);
         routes->addWidget(choice);
+        if (i == 0) routeAuto_ = choice;
+        else if (i == 1) routeDirect_ = choice;
+        else routeRelay_ = choice;
     }
     option(tr("线路"), route);
+    updateRouteLockState();
     // 只管这一次连接，不存进设置；回到主页时照「默认仅查看」摆（showPage）
     connectViewOnly_ = toggleSwitch("connectViewOnly", {}, options_.viewOnly);
     connectViewOnly_->setAccessibleName(tr("仅查看"));
@@ -2057,6 +2066,75 @@ QWidget *MainWindow::buildAdvancedSettings() {
     }
     wolPowerNote_->hide();
     lanGroup->addWidget(wolPowerNote_);
+
+    QVBoxLayout *proxyGroup = settingsGroup(sections[int(AdvancedSection::Network)], "netProxyGroup", tr("AshDesk 联网代理"));
+    {
+        const SegmentedControl typeSeg = makeSegmentedControl(
+            QStringLiteral("proxyType"), tr("代理类型"),
+            {{0, tr("不使用"), QStringLiteral("proxyOff"), {}},
+             {1, QStringLiteral("SOCKS5"), QStringLiteral("proxySocks5"), {}},
+             {2, QStringLiteral("HTTP"), QStringLiteral("proxyHttp"), {}},
+             {3, QStringLiteral("HTTPS"), QStringLiteral("proxyHttps"), {}}},
+            options_.proxyType, true);
+        proxyTypeGroup_ = typeSeg.group;
+        auto *typeSub = label(tr("AshDesk 连服务器和对方时走的代理，和端口转发里的 SOCKS5 端口无关"));
+        typeSub->setProperty("role", "subtitle");
+        settingsSubRow(proxyGroup, tr("代理类型"), typeSub, typeSeg.frame);
+
+        proxyAddressEdit_ = textField("proxyAddress", options_.proxyAddress, tr("主机:端口，如 127.0.0.1:1080"));
+        proxyAddressEdit_->setAccessibleName(tr("代理地址"));
+        settingsRow(proxyGroup, tr("代理地址"), proxyAddressEdit_);
+
+        proxyDownNote_ = new QFrame;
+        proxyDownNote_->setObjectName("proxyDownNote");
+        {
+            auto *noteLayout = new QHBoxLayout(proxyDownNote_);
+            noteLayout->setContentsMargins(12, 8, 12, 8);
+            noteLayout->setSpacing(8);
+            proxyDownIcon_ = new IconView(16);
+            proxyDownNoteText_ = label({}, "proxyDownNoteText");
+            proxyDownNoteText_->setWordWrap(true);
+            noteLayout->addWidget(proxyDownIcon_, 0, Qt::AlignTop);
+            noteLayout->addWidget(proxyDownNoteText_, 1);
+        }
+        proxyDownNote_->hide();
+        proxyGroup->addWidget(proxyDownNote_);
+
+        auto *authRow = new QWidget;
+        auto *authLayout = new QHBoxLayout(authRow);
+        authLayout->setContentsMargins(0, 0, 0, 0);
+        authLayout->setSpacing(8);
+        proxyUserEdit_ = textField("proxyUsername", options_.proxyUsername, tr("用户名（可选）"));
+        proxyUserEdit_->setAccessibleName(tr("代理用户名"));
+        proxyUserEdit_->setMaxLength(255);
+        proxyPassEdit_ = textField("proxyPassword", {}, tr("密码"));
+        proxyPassEdit_->setAccessibleName(tr("代理密码"));
+        proxyPassEdit_->setEchoMode(QLineEdit::Password);
+        proxyPassEdit_->setMaxLength(255);
+        proxyPassClear_ = button(tr("清除密码"), "proxyPasswordClear");
+        proxyPassClear_->setVisible(false);
+        authLayout->addWidget(proxyUserEdit_, 1);
+        authLayout->addWidget(proxyPassEdit_, 1);
+        authLayout->addWidget(proxyPassClear_);
+        settingsRow(proxyGroup, tr("认证"), authRow);
+
+        proxyAuthNote_ = new QFrame;
+        proxyAuthNote_->setObjectName("proxyAuthNote");
+        {
+            auto *noteLayout = new QHBoxLayout(proxyAuthNote_);
+            noteLayout->setContentsMargins(12, 8, 12, 8);
+            noteLayout->setSpacing(8);
+            proxyAuthIcon_ = new IconView(16);
+            proxyAuthNoteText_ = label(tr("代理认证失败，检查用户名和密码"), "proxyAuthNoteText");
+            proxyAuthNoteText_->setWordWrap(true);
+            noteLayout->addWidget(proxyAuthIcon_, 0, Qt::AlignTop);
+            noteLayout->addWidget(proxyAuthNoteText_, 1);
+        }
+        proxyAuthNote_->hide();
+        proxyGroup->addWidget(proxyAuthNote_);
+
+        updateProxyUiState();
+    }
     connect(allowWakeOnLan_, &QCheckBox::toggled, this, &MainWindow::toggleAllowWakeOnLan);
     port_ = spinBox("port", 1, 65535, options_.port, {});
     settingsRow(sections[int(AdvancedSection::Transport)], tr("默认 UDP 端口"), port_);
@@ -2749,6 +2827,72 @@ void MainWindow::bindSettings() {
     }
     if (accountServer_) {
         connect(accountServer_, &QLineEdit::textChanged, this, [this] { saveOptions(); });
+    }
+    if (proxyTypeGroup_) {
+        connect(proxyTypeGroup_, &QButtonGroup::idClicked, this, [this](int id) {
+            const int prevType = options_.proxyType;
+            options_.proxyType = std::clamp(id, 0, 3);
+            proxyDownAddr_.clear();
+            proxyAuthFailed_ = false;
+            saveOptions();
+            updateProxyUiState();
+            updateRouteLockState();
+            if (prevType == 0 && options_.proxyType != 0) {
+                refreshProxySecretStatus();
+            }
+            syncHostSettings();
+        });
+    }
+    if (proxyAddressEdit_) {
+        connect(proxyAddressEdit_, &QLineEdit::textChanged, this, [this](const QString &raw) {
+            proxyDownAddr_.clear();
+            QString clean = raw;
+            if (const std::optional<int> inferred = stripProxySchemePrefix(clean)) {
+                options_.proxyType = *inferred;
+                if (proxyTypeGroup_) {
+                    if (QAbstractButton *btn = proxyTypeGroup_->button(*inferred)) btn->setChecked(true);
+                }
+                const QSignalBlocker blocker(proxyAddressEdit_);
+                proxyAddressEdit_->setText(clean);
+            }
+            saveOptions();
+            updateProxyUiState();
+            updateRouteLockState();
+        });
+        connect(proxyAddressEdit_, &QLineEdit::editingFinished, this, [this] {
+            if (options_.proxyType == 0 || validProxyAddress(proxyAddressEdit_->text())) {
+                syncHostSettings();
+            }
+        });
+    }
+    if (proxyUserEdit_) {
+        connect(proxyUserEdit_, &QLineEdit::textChanged, this, [this] {
+            proxyAuthFailed_ = false;
+            saveOptions();
+            updateProxyUiState();
+        });
+        connect(proxyUserEdit_, &QLineEdit::editingFinished, this, [this] { syncHostSettings(); });
+    }
+    if (proxyPassEdit_) {
+        connect(proxyPassEdit_, &QLineEdit::textChanged, this, [this] {
+            if (!proxyPassEdit_->text().isEmpty()) {
+                proxyAuthFailed_ = false;
+                updateProxyUiState();
+            }
+        });
+        connect(proxyPassEdit_, &QLineEdit::editingFinished, this, [this] {
+            const QString secret = proxyPassEdit_->text();
+            if (secret.isEmpty()) return;
+            proxyPassEdit_->clear();
+            commitProxyPassword(secret);
+        });
+    }
+    if (proxyPassClear_) {
+        connect(proxyPassClear_, &QPushButton::clicked, this, [this] {
+            proxyAuthFailed_ = false;
+            if (proxyPassEdit_) proxyPassEdit_->clear();
+            commitProxyPassword(QStringLiteral(""));
+        });
     }
 
     connect(fpsGroup_, &QButtonGroup::idClicked, this, [this](int id) {
@@ -3565,6 +3709,11 @@ void MainWindow::saveOptions() {
         options_.serverKey = serverKey_->text().trimmed();
     }
     if (accountServer_) options_.accountServer = accountServer_->text().trimmed();
+    if (proxyTypeGroup_ && proxyTypeGroup_->checkedId() >= 0) {
+        options_.proxyType = std::clamp(proxyTypeGroup_->checkedId(), 0, 3);
+    }
+    if (proxyAddressEdit_) options_.proxyAddress = proxyAddressEdit_->text().trimmed();
+    if (proxyUserEdit_) options_.proxyUsername = proxyUserEdit_->text().trimmed();
     probeController_.setCustomRendezvousServer(!isBuiltInServer(options_.rendezvous));
     options_.whitelistOn = whitelistToggle_->isChecked();
     if (allowWakeOnLan_) options_.wakeOnLan = allowWakeOnLan_->isChecked();
@@ -3823,6 +3972,8 @@ void MainWindow::applyTheme() {
     if (wolPowerNoteIcon_) wolPowerNoteIcon_->setIcon(warnIcon_);
     if (serverKeyMissingIcon_) serverKeyMissingIcon_->setIcon(warnIcon_);
     if (serverKeyErrorIcon_) serverKeyErrorIcon_->setIcon(alertIcon_);
+    if (proxyDownIcon_) proxyDownIcon_->setIcon(alertIcon_);
+    if (proxyAuthIcon_) proxyAuthIcon_->setIcon(alertIcon_);
     if (wakeFailedDialog_) wakeFailedDialog_->setColors(warnText, text, muted);
     if (pairingDialog_) {
         pairingDialog_->applyTheme(line, accent, text, text, muted, warnText, dangerText, goodText);
@@ -3882,6 +4033,9 @@ void MainWindow::showPage(int index) {
         }
     }
     if (index == kAdvancedSettingsPage) {
+        if (advStack_ && advStack_->currentIndex() == int(AdvancedSection::Network)) {
+            refreshProxySecretStatus();
+        }
         if (isSecuritySectionVisible()) {
             queryHostWhitelist();
         }
@@ -4370,6 +4524,10 @@ void MainWindow::connectToAddress(const QString &address, const QString &totp) {
         return;
     }
     if (!authenticationReady() || (client_.busy() && !canReplaceEndedClient())) return;
+    if (isProxyActive(options_) && !isLoopbackHost(endpoint.host)) {
+        message(tr("已开启联网代理，暂不支持按 IP 地址直连非本机设备，请改用 9 位设备代码连接"));
+        return;
+    }
     // 没存过共享密钥、也没选密钥文件：按号码认，号码从对方的发现应答拿，要密码就问（docs/CrossDesk借鉴设计.md CD10）
     if (options_.authentication != 1 && !QFileInfo::exists(QDir(dataDirectory_).filePath("psk.dpapi"))) {
         connectDirect(endpoint, {}, totp);
@@ -4841,7 +4999,13 @@ void MainWindow::buildFailureSheet() {
         closeOverlay();
         forgetCredentials();
         openAdvancedSection(AdvancedSection::Network);
-        if (serverKey_ && serverKey_->isEnabled()) {
+        if (lastFailureReason_ == FailureReason::ProxyDown && proxyAddressEdit_) {
+            proxyAddressEdit_->setFocus(Qt::OtherFocusReason);
+            proxyAddressEdit_->selectAll();
+        } else if (lastFailureReason_ == FailureReason::ProxyAuth && proxyPassEdit_) {
+            proxyPassEdit_->setFocus(Qt::OtherFocusReason);
+            proxyPassEdit_->selectAll();
+        } else if (serverKey_ && serverKey_->isEnabled()) {
             serverKey_->setFocus(Qt::OtherFocusReason);
             serverKey_->selectAll();
         }
@@ -5932,24 +6096,33 @@ void MainWindow::showFailure(FailureReason reason) {
     const QString name = reason == FailureReason::AddressSilent ? QString() : pendingName();
     const QString displayTarget = formatConnectTargetDisplay(pendingAddress_);
     failureTarget_->setText(name.isEmpty() ? displayTarget : name + QStringLiteral(" · ") + displayTarget);
-    failureBody_->setText(reason != FailureReason::RateLimited ? QCoreApplication::translate("ashdesk", failure.body)
-                          : clientErrorWait_ > kLongestWaitInSeconds
-                              ? tr("试得太频繁，约 %1 分钟后再试。").arg(qRound(clientErrorWait_ / 60.0))
-                              : tr("试得太频繁，%n 秒后再试。", nullptr, clientErrorWait_));
     const bool isGlobalKeyWrong = reason == FailureReason::KeyWrong && pendingCrossTarget_.server.isEmpty();
+    const bool isProxyDown = reason == FailureReason::ProxyDown;
+    const bool isProxyAuth = reason == FailureReason::ProxyAuth;
+    lastFailureReason_ = reason;
     if (isGlobalKeyWrong) {
         serverKeyWrong_ = true;
         updateServerKeyState();
     }
+    QString bodyText = reason != FailureReason::RateLimited ? QCoreApplication::translate("ashdesk", failure.body)
+                     : clientErrorWait_ > kLongestWaitInSeconds
+                         ? tr("试得太频繁，约 %1 分钟后再试。").arg(qRound(clientErrorWait_ / 60.0))
+                         : tr("试得太频繁，%n 秒后再试。", nullptr, clientErrorWait_);
+    if (isProxyDown) {
+        const QString addr = !proxyDownAddr_.isEmpty() ? proxyDownAddr_ : options_.proxyAddress.trimmed();
+        bodyText = tr("代理 %1 没有回应。检查代理地址，或者先不用代理。").arg(addr);
+    }
+    failureBody_->setText(bodyText);
+    const bool openNetSettings = isGlobalKeyWrong || isProxyDown || isProxyAuth;
     failureSheet_->setAccessibleName(failureTitle_->text());
     failureSheet_->setAccessibleDescription(failureBody_->text());
     retryConnect_->setVisible(failure.retry);
     openDiagnostics_->setVisible(failure.diagnose);
-    openKeySettings_->setVisible(isGlobalKeyWrong);
+    openKeySettings_->setVisible(openNetSettings);
     showSheet(failureSheet_);
     QPushButton *focus = failure.retry ? retryConnect_
                          : failure.diagnose ? openDiagnostics_
-                         : isGlobalKeyWrong ? openKeySettings_
+                         : openNetSettings  ? openKeySettings_
                                             : closeFailure_;
     focus->setFocus(Qt::OtherFocusReason);
 }
@@ -6175,6 +6348,16 @@ void MainWindow::clientMessage(const CoreMessage &message) {
         clientErrorCode_ = message.value("error").toInt();
         clientError_ = message.value("text");
         clientErrorWait_ = clientErrorCode_ == kRateLimited ? retryWaitSeconds(message.value("wait"), clientError_) : 0;
+        if (clientErrorCode_ == 37) {
+            proxyDownAddr_ = message.value("proxy").trimmed();
+            if (proxyDownAddr_.isEmpty()) proxyDownAddr_ = options_.proxyAddress.trimmed();
+            proxyAuthFailed_ = false;
+            updateProxyUiState();
+        } else if (clientErrorCode_ == 38) {
+            proxyAuthFailed_ = true;
+            proxyDownAddr_.clear();
+            updateProxyUiState();
+        }
         if (clientErrorCode_ == kSessionEnded || previousError == kSessionEnded) {
             updateProcesses();
             return;
@@ -6306,6 +6489,22 @@ void MainWindow::hostMessage(const CoreMessage &message) {
     } else if (message.topic == "server-key") {
         serverKeyWrong_ = (message.value("ok") == QLatin1String("0"));
         updateServerKeyState();
+    } else if (message.topic == "proxy") {
+        if (message.value("ok") == QLatin1String("1")) {
+            proxyDownAddr_.clear();
+            proxyAuthFailed_ = false;
+        } else if (message.value("ok") == QLatin1String("0")) {
+            const QString reason = message.value("reason");
+            if (reason == QLatin1String("down")) {
+                proxyDownAddr_ = message.value("addr").trimmed();
+                if (proxyDownAddr_.isEmpty()) proxyDownAddr_ = options_.proxyAddress.trimmed();
+                proxyAuthFailed_ = false;
+            } else if (reason == QLatin1String("auth")) {
+                proxyAuthFailed_ = true;
+                proxyDownAddr_.clear();
+            }
+        }
+        updateProxyUiState();
     } else if (message.topic == "whitelist-item") {
         if (whitelistQueryPending_) {
             whitelistQueried_.append(message.value("rule"));
@@ -8088,7 +8287,9 @@ void MainWindow::pairedChanged(const CoreMessage &result) {
 
 MainWindow::NetdiagInputs MainWindow::currentNetdiagInputs() const {
     return {options_.port, options_.numberHost ? signalServer(options_) : options_.rendezvous.trimmed(),
-            options_.relayServer.trimmed(), effectiveServerKey(options_)};
+            options_.relayServer.trimmed(), effectiveServerKey(options_),
+            options_.proxyType, options_.proxyAddress.trimmed(), options_.proxyUsername.trimmed(),
+            options_.proxyPasswordSaved};
 }
 
 void MainWindow::setNetdiagVerdict(const QString &level, const QString &text) {
@@ -8152,6 +8353,8 @@ void MainWindow::runNetdiag() {
     if (!lastNetdiagInputs_.serverKey.isEmpty()) {
         arguments << "--server-key" << lastNetdiagInputs_.serverKey;
     }
+    appendProxyArguments(arguments, options_,
+                         QDir::toNativeSeparators(QDir(dataDirectory_).filePath(QStringLiteral("proxy.dpapi"))));
     runHostTool(
         arguments,
         [this, server](const CoreMessage &diag) {
@@ -9030,6 +9233,149 @@ void MainWindow::applyImportedServerConfig(const ServerConfigPatch &patch, bool 
     syncProbeTargets(true);
     if (importConfigDialog_) {
         importConfigDialog_->showDone(static_cast<int>(changes.size()));
+    }
+}
+
+void MainWindow::updateProxyUiState() {
+    if (!proxyAddressEdit_ || !proxyUserEdit_ || !proxyPassEdit_) return;
+    const int ptype = std::clamp(options_.proxyType, 0, 3);
+    const bool enabled = ptype != 0;
+
+    proxyAddressEdit_->setEnabled(enabled);
+    proxyUserEdit_->setEnabled(enabled);
+    proxyPassEdit_->setEnabled(enabled);
+
+    if (ptype == 1) {
+        proxyAddressEdit_->setPlaceholderText(tr("主机:端口，如 127.0.0.1:1080"));
+    } else if (ptype == 2) {
+        proxyAddressEdit_->setPlaceholderText(tr("主机:端口，如 127.0.0.1:8080"));
+    } else if (ptype == 3) {
+        proxyAddressEdit_->setPlaceholderText(tr("主机:端口，如 proxy.example.com:443"));
+    } else {
+        proxyAddressEdit_->setPlaceholderText(tr("主机:端口，如 127.0.0.1:1080"));
+    }
+
+    proxyPassEdit_->setPlaceholderText(
+        options_.proxyPasswordSaved ? tr("已保存（输入新密码可替换）") : tr("密码"));
+    if (proxyPassClear_) {
+        proxyPassClear_->setVisible(enabled && options_.proxyPasswordSaved);
+    }
+
+    QString addrErr;
+    const QString rawAddr = proxyAddressEdit_->text().trimmed();
+    const bool badSyntax = enabled && !rawAddr.isEmpty() && !validProxyAddress(rawAddr, nullptr, &addrErr);
+    const bool downErr = enabled && !badSyntax && !proxyDownAddr_.isEmpty();
+    const bool addrInvalid = badSyntax || downErr;
+    setStyleFlag(proxyAddressEdit_, "invalid", addrInvalid);
+    setStyleFlag(proxyAddressEdit_, "error", addrInvalid);
+    if (proxyDownNote_ && proxyDownNoteText_) {
+        if (badSyntax) {
+            proxyDownNoteText_->setText(addrErr);
+            proxyDownNote_->show();
+        } else if (downErr) {
+            proxyDownNoteText_->setText(tr("连不上代理 %1，AshDesk 现在连不上服务器").arg(proxyDownAddr_));
+            proxyDownNote_->show();
+        } else {
+            proxyDownNote_->hide();
+        }
+    }
+
+    const bool authInvalid = enabled && proxyAuthFailed_;
+    setStyleFlag(proxyUserEdit_, "invalid", authInvalid);
+    setStyleFlag(proxyPassEdit_, "invalid", authInvalid);
+    if (proxyAuthNote_) {
+        proxyAuthNote_->setVisible(authInvalid);
+    }
+}
+
+void MainWindow::updateRouteLockState() {
+    if (!routeAuto_ || !routeDirect_ || !routeRelay_) return;
+    if (isProxyActive(options_)) {
+        routeRelay_->setChecked(true);
+        const QString tip = tr("已开启联网代理，连接固定走中转");
+        for (QPushButton *btn : {routeAuto_, routeDirect_, routeRelay_}) {
+            btn->setEnabled(false);
+            btn->setToolTip(tip);
+        }
+    } else {
+        routeAuto_->setChecked(true);
+        routeAuto_->setEnabled(true);
+        routeAuto_->setToolTip(QString());
+        routeDirect_->setEnabled(false);
+        routeDirect_->setToolTip(tr("功能稍后做"));
+        routeRelay_->setEnabled(false);
+        routeRelay_->setToolTip(tr("功能稍后做"));
+    }
+}
+
+void MainWindow::refreshProxySecretStatus() {
+    if (proxySecretPending_) return;
+    const QString storePath = QDir(dataDirectory_).filePath(QStringLiteral("proxy.dpapi"));
+    if (options_.proxyType == 0 && !options_.proxyPasswordSaved && !QFileInfo::exists(storePath)) {
+        return;
+    }
+    const QString clientProg = coreProgram(false);
+    if (!QFileInfo(clientProg).isExecutable()) return;
+    proxySecretPending_ = true;
+    const QPointer<MainWindow> self(this);
+    auto *tool = new CoreProcess(this);
+    connect(tool, &CoreProcess::message, this, [self](const CoreMessage &msg) {
+        if (!self || msg.topic != "proxy-secret") return;
+        const bool saved = (msg.value("set") == QLatin1String("1"));
+        if (self->options_.proxyPasswordSaved != saved) {
+            self->options_.proxyPasswordSaved = saved;
+            self->options_.save(self->settings_);
+        }
+        self->updateProxyUiState();
+    });
+    connect(tool, &CoreProcess::finished, this, [self, tool](int) {
+        tool->deleteLater();
+        if (!self) return;
+        self->proxySecretPending_ = false;
+    });
+    if (!tool->start(clientProg, {QStringLiteral("--proxy-secret-status"), QDir::toNativeSeparators(dataDirectory_),
+                                  QStringLiteral("--ui-control")})) {
+        tool->deleteLater();
+        proxySecretPending_ = false;
+    }
+}
+
+void MainWindow::commitProxyPassword(const QString &secret) {
+    const QString clientProg = coreProgram(false);
+    if (!QFileInfo(clientProg).isExecutable()) {
+        message(tr("找不到核心程序"));
+        return;
+    }
+    const QPointer<MainWindow> self(this);
+    const bool clearing = secret.isEmpty();
+    auto *tool = new CoreProcess(this);
+    QString errReason;
+    auto errState = std::make_shared<QString>();
+    auto setState = std::make_shared<std::optional<bool>>();
+    connect(tool, &CoreProcess::message, this, [errState, setState](const CoreMessage &msg) {
+        if (msg.topic != "proxy-secret") return;
+        *setState = (msg.value("set") == QLatin1String("1"));
+        *errState = msg.value("error");
+    });
+    connect(tool, &CoreProcess::launched, tool, [tool, secret] { tool->send(secret); });
+    connect(tool, &CoreProcess::finished, this, [self, tool, clearing, errState, setState](int code) {
+        tool->deleteLater();
+        if (!self) return;
+        if (code == 0 && setState->has_value()) {
+            self->options_.proxyPasswordSaved = **setState;
+            self->options_.save(self->settings_);
+            self->updateProxyUiState();
+            self->syncHostSettings();
+            if (clearing) self->message(tr("已清除代理密码"));
+            else self->message(tr("设置已保存"));
+        } else {
+            self->message(*errState == QLatin1String("range") ? tr("代理密码过长") : tr("代理密码保存失败"));
+        }
+    });
+    if (!tool->start(clientProg, {QStringLiteral("--proxy-secret-set"), QDir::toNativeSeparators(dataDirectory_),
+                                  QStringLiteral("--ui-control")})) {
+        tool->deleteLater();
+        message(tr("代理密码保存失败"));
     }
 }
 

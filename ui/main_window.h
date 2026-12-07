@@ -379,8 +379,15 @@ private:
         QString server;
         QString relay;
         QString serverKey;
+        int proxyType = 0;
+        QString proxyAddress;
+        QString proxyUsername;
+        bool proxyPasswordSaved = false;
         bool operator==(const NetdiagInputs &other) const {
-            return port == other.port && server == other.server && relay == other.relay && serverKey == other.serverKey;
+            return port == other.port && server == other.server && relay == other.relay &&
+                   serverKey == other.serverKey && proxyType == other.proxyType &&
+                   proxyAddress == other.proxyAddress && proxyUsername == other.proxyUsername &&
+                   proxyPasswordSaved == other.proxyPasswordSaved;
         }
         bool operator!=(const NetdiagInputs &other) const { return !(*this == other); }
     };
@@ -395,6 +402,10 @@ private:
     void openImportConfigDialog();
     void applyImportedServerConfig(const ServerConfigPatch &patch, bool fromServicePreset, const QString &presetDigest);
     void dismissImportPresetDigest(const QString &presetDigest);
+    void updateProxyUiState();
+    void updateRouteLockState();
+    void refreshProxySecretStatus();
+    void commitProxyPassword(const QString &secret);
 
     QSettings &settings_;
     DesktopOptions options_;
@@ -426,6 +437,10 @@ private:
     // 地址栏下面正报着错：报着错时每改一个字都再校验一次，改对或删空就收起
     bool addressErrorShown_ = false;
     bool addressWarnShown_ = false;
+    FailureReason lastFailureReason_ = FailureReason::Display;
+    QString proxyDownAddr_;
+    bool proxyAuthFailed_ = false;
+    bool proxySecretPending_ = false;
     // 点了「取消」、客户端核心还没退出
     bool userCancelled_ = false;
     // 主机核心报来的本机号码、当前的连接密码；主机停了就清空
@@ -602,6 +617,21 @@ private:
     QFrame *serverKeyErrorNote_ = nullptr;
     IconView *serverKeyErrorIcon_ = nullptr;
     bool serverKeyWrong_ = false;
+    QButtonGroup *proxyTypeGroup_ = nullptr;
+    QLineEdit *proxyAddressEdit_ = nullptr;
+    QFrame *proxyDownNote_ = nullptr;
+    IconView *proxyDownIcon_ = nullptr;
+    QLabel *proxyDownNoteText_ = nullptr;
+    QLineEdit *proxyUserEdit_ = nullptr;
+    QLineEdit *proxyPassEdit_ = nullptr;
+    QPushButton *proxyPassClear_ = nullptr;
+    QFrame *proxyAuthNote_ = nullptr;
+    IconView *proxyAuthIcon_ = nullptr;
+    QLabel *proxyAuthNoteText_ = nullptr;
+    QButtonGroup *routeGroup_ = nullptr;
+    QPushButton *routeAuto_ = nullptr;
+    QPushButton *routeDirect_ = nullptr;
+    QPushButton *routeRelay_ = nullptr;
     struct ShortcutUiRow {
         QString id;
         bool host = false;

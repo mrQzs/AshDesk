@@ -329,6 +329,7 @@ int connectByNumber(int argc, char **argv) {
         std::getline(std::cin, password);
         std::ofstream("stdin.txt", std::ios::app) << password << '\n';
     }
+    if (printLines("proxy-error.txt", "@ui ") > 0) return 3;
     std::string known;
     std::ifstream("known.txt") >> known;
     if (known == "broken") {                     // 核心自己出了错（真客户端取不到数据目录时就是这样）：什么都不报，以 1 退出
@@ -435,6 +436,51 @@ int run(int argc, char **argv) {
     if (has(argc, argv, "--totp-reset")) {
         reply("totp-reset.txt", "@ui totp-reset ok=1");
         return std::ifstream("totp-reset-fail.txt").good() ? 1 : 0;
+    }
+    if (const std::string dir = valueOf(argc, argv, "--proxy-secret-set"); !dir.empty()) {
+        std::string secret;
+        std::getline(std::cin, secret);
+        if (!secret.empty() && secret.back() == '\r') secret.pop_back();
+        std::ofstream("stdin.txt", std::ios::app) << secret << '\n';
+        if (secret.size() > 255) {
+            line("@ui proxy-secret set=0 error=range");
+            return 2;
+        }
+        if (std::ifstream("proxy-secret-store.txt").good()) {
+            line("@ui proxy-secret set=0 error=store");
+            return 1;
+        }
+        const std::filesystem::path store = std::filesystem::path(dir) / "proxy.dpapi";
+        std::error_code ec;
+        if (secret.empty()) {
+            std::filesystem::remove(store, ec);
+            line("@ui proxy-secret set=0");
+            return 0;
+        }
+        std::filesystem::create_directories(dir, ec);
+        std::ofstream out(store, std::ios::binary | std::ios::trunc);
+        if (!out.good()) {
+            line("@ui proxy-secret set=0 error=store");
+            return 1;
+        }
+        out << "ADPX1:" << secret;
+        if (!out.good()) {
+            line("@ui proxy-secret set=0 error=store");
+            return 1;
+        }
+        line("@ui proxy-secret set=1");
+        return 0;
+    }
+    if (const std::string dir = valueOf(argc, argv, "--proxy-secret-status"); !dir.empty()) {
+        if (std::ifstream("proxy-secret-store.txt").good()) {
+            line("@ui proxy-secret set=0 error=store");
+            return 0;
+        }
+        const std::filesystem::path store = std::filesystem::path(dir) / "proxy.dpapi";
+        std::error_code ec;
+        const bool exists = std::filesystem::exists(store, ec) && !ec;
+        line(exists ? "@ui proxy-secret set=1" : "@ui proxy-secret set=0");
+        return 0;
     }
     if (has(argc, argv, "--totp-setup")) {
         if (std::ifstream("totp-fail.txt").good()) return 1;

@@ -14319,6 +14319,255 @@ TEST(DesktopCrossServer, CrossServerWithoutKeyShowsWarningAndRequiresConfirmatio
     window.close();
 }
 
+TEST(DesktopProxy, ArgumentsAndServiceBoundary) {
+    ashdesk::DesktopOptions offOpts;
+    EXPECT_FALSE(ashdesk::isProxyActive(offOpts));
+    EXPECT_FALSE(ashdesk::hostArguments(offOpts).contains(QStringLiteral("--proxy")));
+    EXPECT_FALSE(ashdesk::numberArguments({QStringLiteral("482113905"), {}}, offOpts).contains(QStringLiteral("--proxy")));
+    EXPECT_FALSE(ashdesk::clientArguments({QStringLiteral("192.0.2.10"), 44100}, offOpts).contains(QStringLiteral("--proxy")));
+    EXPECT_FALSE(ashdesk::directArguments({QStringLiteral("192.0.2.10"), 44100}, false, offOpts).contains(QStringLiteral("--proxy")));
+
+    // Valid & invalid proxy address formats
+    QString norm, err;
+    EXPECT_TRUE(ashdesk::validProxyAddress(QStringLiteral("127.0.0.1:1080"), &norm, &err));
+    EXPECT_EQ(norm, QStringLiteral("127.0.0.1:1080"));
+    EXPECT_TRUE(ashdesk::validProxyAddress(QStringLiteral("[::1]:8080"), &norm, &err));
+    EXPECT_EQ(norm, QStringLiteral("[::1]:8080"));
+    EXPECT_FALSE(ashdesk::validProxyAddress(QStringLiteral("127.0.0.1"), &norm, &err));
+    EXPECT_FALSE(ashdesk::validProxyAddress(QStringLiteral("socks5://127.0.0.1:1080"), &norm, &err));
+    EXPECT_FALSE(ashdesk::validProxyAddress(QStringLiteral("127.0.0.1:65536"), &norm, &err));
+
+    // SOCKS5 / HTTP / HTTPS + username + stored password
+    for (int ptype : {1, 2, 3}) {
+        ashdesk::DesktopOptions opts;
+        opts.proxyType = ptype;
+        opts.proxyAddress = (ptype == 3) ? QStringLiteral("proxy.example.com:443") : QStringLiteral("127.0.0.1:1080");
+        opts.proxyUsername = QStringLiteral("alice");
+        opts.proxyPasswordSaved = true;
+        ASSERT_TRUE(ashdesk::isProxyActive(opts));
+
+        const QString expectedUri = ashdesk::proxySchemeName(ptype) + QStringLiteral("://") + opts.proxyAddress;
+        for (const QStringList &args : {
+                 ashdesk::clientArguments({QStringLiteral("127.0.0.1"), 44100}, opts),
+                 ashdesk::numberArguments({QStringLiteral("482113905"), {}}, opts),
+                 ashdesk::directArguments({QStringLiteral("127.0.0.1"), 44100}, false, opts),
+                 ashdesk::hostArguments(opts),
+             }) {
+            const qsizetype pxIdx = args.indexOf(QStringLiteral("--proxy"));
+            ASSERT_GE(pxIdx, 0);
+            EXPECT_EQ(args.value(pxIdx + 1), expectedUri);
+            const qsizetype uIdx = args.indexOf(QStringLiteral("--proxy-user"));
+            ASSERT_GE(uIdx, 0);
+            EXPECT_EQ(args.value(uIdx + 1), QStringLiteral("alice"));
+            EXPECT_TRUE(args.contains(QStringLiteral("--proxy-pass-stored")));
+        }
+
+        // Stored proxy secret cannot run under LocalSystem service; passwordless proxy works normally
+        EXPECT_FALSE(ashdesk::serviceHostArguments(opts, QStringLiteral("C:/ProgramData/AshDesk")).has_value());
+        opts.proxyPasswordSaved = false;
+        const auto svcArgs = ashdesk::serviceHostArguments(opts, QStringLiteral("C:/ProgramData/AshDesk"));
+        ASSERT_TRUE(svcArgs.has_value());
+        EXPECT_TRUE(svcArgs->contains(QStringLiteral("--proxy")));
+    }
+
+    // Netdiag and Probe pass --proxy*
+    const FakeCores cores;
+    cores.write("netdiag.txt", "@ui diag item=verdict value=tcp level=info reason=proxy\n");
+    cores.write("probe.txt", "@ui probe addr=482113905@5.253.17.21:44200 online=1 busy=0\n");
+    const QString iniPath = cores.directory.filePath(QStringLiteral("desktop.ini"));
+    {
+        ashdesk::DeviceBook book;
+        book.upsertManual(QStringLiteral("482113905"), 44100, QStringLiteral("ProxyPeer"), {});
+        QSettings initSettings(iniPath, QSettings::IniFormat);
+        initSettings.setValue(QStringLiteral("meta/version"), ashdesk::kSettingsVersion);
+        ASSERT_TRUE(book.save(initSettings));
+    }
+    QSettings settings(iniPath, QSettings::IniFormat);
+    settings.setValue(QStringLiteral("network/proxyType"), 1);
+    settings.setValue(QStringLiteral("network/proxyAddress"), QStringLiteral("127.0.0.1:1080"));
+    settings.setValue(QStringLiteral("network/proxyUsername"), QStringLiteral("alice"));
+    settings.setValue(QStringLiteral("network/proxyPasswordSaved"), true);
+
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav6")->click();
+    control<QPushButton>(window, "netdiag")->click();
+    ASSERT_TRUE(waitUntil([&] {
+        return std::any_of(cores.calls().cbegin(), cores.calls().cend(), [](const QString &call) {
+            return call.contains(QStringLiteral("--netdiag")) &&
+                   call.contains(QStringLiteral("--proxy socks5://127.0.0.1:1080")) &&
+                   call.contains(QStringLiteral("--proxy-user alice")) &&
+                   call.contains(QStringLiteral("--proxy-pass-stored"));
+        });
+    }));
+    control<QPushButton>(window, "nav0")->click();
+    ashdesk::MainWindowTestAccess::probeController(window).probeNow(
+        {QStringLiteral("482113905@5.253.17.21:44200")}, ashdesk::ProbeController::ProbeReason::ManualRefresh);
+    ASSERT_TRUE(waitUntil([&] {
+        return std::any_of(cores.probes().cbegin(), cores.probes().cend(), [](const QString &call) {
+            return call.contains(QStringLiteral("--proxy socks5://127.0.0.1:1080")) &&
+                   call.contains(QStringLiteral("--proxy-pass-stored"));
+        });
+    }));
+    window.close();
+}
+
+TEST(DesktopProxy, SettingsUiAndSecretPipe) {
+    const FakeCores cores;
+    const QString iniPath = cores.directory.filePath(QStringLiteral("desktop.ini"));
+    QSettings settings(iniPath, QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto *routeAuto = control<QPushButton>(window, "routeAuto");
+    auto *routeRelay = control<QPushButton>(window, "routeRelay");
+    EXPECT_TRUE(routeAuto->isChecked());
+    EXPECT_TRUE(routeAuto->isEnabled());
+
+    control<QPushButton>(window, "nav3")->click();
+    auto *pxOff = control<QPushButton>(window, "proxyOff");
+    auto *pxHttp = control<QPushButton>(window, "proxyHttp");
+    auto *pxHttps = control<QPushButton>(window, "proxyHttps");
+    auto *pxAddr = control<QLineEdit>(window, "proxyAddress");
+    auto *pxUser = control<QLineEdit>(window, "proxyUsername");
+    auto *pxPass = control<QLineEdit>(window, "proxyPassword");
+    auto *pxClear = control<QPushButton>(window, "proxyPasswordClear");
+    auto *pxDownNote = control<QFrame>(window, "proxyDownNote");
+
+    EXPECT_TRUE(pxOff->isChecked());
+    EXPECT_FALSE(pxAddr->isEnabled());
+    EXPECT_FALSE(pxUser->isEnabled());
+    EXPECT_FALSE(pxPass->isEnabled());
+    EXPECT_TRUE(pxClear->isHidden());
+
+    pxHttp->click();
+    EXPECT_TRUE(pxAddr->isEnabled());
+    EXPECT_EQ(pxAddr->placeholderText(), QStringLiteral("主机:端口，如 127.0.0.1:8080"));
+    pxHttps->click();
+    EXPECT_EQ(pxAddr->placeholderText(), QStringLiteral("主机:端口，如 proxy.example.com:443"));
+
+    // Invalid proxy address shows red border + inline error
+    pxAddr->setText(QStringLiteral("127.0.0.1"));
+    EXPECT_TRUE(pxAddr->property("invalid").toBool());
+    EXPECT_FALSE(pxDownNote->isHidden());
+
+    // Valid address clears error, locks home route to 仅中转, and strips pasted socks5:// scheme
+    pxAddr->setText(QStringLiteral("socks5://127.0.0.1:1080"));
+    EXPECT_EQ(pxAddr->text(), QStringLiteral("127.0.0.1:1080"));
+    EXPECT_TRUE(control<QPushButton>(window, "proxySocks5")->isChecked());
+    EXPECT_FALSE(pxAddr->property("invalid").toBool());
+    EXPECT_TRUE(pxDownNote->isHidden());
+    EXPECT_TRUE(routeRelay->isChecked());
+    EXPECT_FALSE(routeAuto->isEnabled());
+    EXPECT_FALSE(routeRelay->isEnabled());
+
+    // Non-loopback direct IP connection blocked while proxy active
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("198.51.100.42:44100"));
+    control<QPushButton>(window, "connect")->click();
+    EXPECT_TRUE(cores.connections().isEmpty());
+
+    // Password goes via stdin to --proxy-secret-set, never into argv or desktop.ini
+    pxUser->setText(QStringLiteral("bob"));
+    pxPass->setText(QStringLiteral("SuperSecretPx!"));
+    emit pxPass->editingFinished();
+    ASSERT_TRUE(waitUntil([&] {
+        return !pxClear->isHidden() && pxPass->placeholderText() == QStringLiteral("已保存（输入新密码可替换）");
+    }));
+    EXPECT_TRUE(pxPass->text().isEmpty());
+    EXPECT_TRUE(cores.typed().contains(QStringLiteral("SuperSecretPx!")));
+    for (const QString &call : cores.calls()) {
+        EXPECT_FALSE(call.contains(QStringLiteral("SuperSecretPx!")));
+    }
+    QFile iniFile(iniPath);
+    ASSERT_TRUE(iniFile.open(QIODevice::ReadOnly));
+    EXPECT_FALSE(iniFile.readAll().contains("SuperSecretPx!"));
+
+    // Clear password removes proxy.dpapi and resets placeholder
+    pxClear->click();
+    ASSERT_TRUE(waitUntil([&] {
+        return pxClear->isHidden() && pxPass->placeholderText() == QStringLiteral("密码");
+    }));
+
+    pxOff->click();
+    EXPECT_TRUE(routeAuto->isChecked());
+    EXPECT_TRUE(routeAuto->isEnabled());
+    window.close();
+}
+
+TEST(DesktopProxy, ProxyDownAndAuthErrorStates) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath(QStringLiteral("desktop.ini")), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("network/proxyType"), 1);
+    settings.setValue(QStringLiteral("network/proxyAddress"), QStringLiteral("127.0.0.1:1080"));
+    settings.setValue(QStringLiteral("network/proxyUsername"), QStringLiteral("alice"));
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    // 1. Client @ui error=37 -> ProxyDown failure card -> 去设置 focuses proxyAddress and lights red banner
+    cores.write("presence.txt", "@ui error=37 proxy=127.0.0.1:1080 text=proxy\\sdown\n");
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("482 113 905"));
+    control<QPushButton>(window, "connect")->click();
+
+    auto *failed = control<QWidget>(window, "connectFailedDialog");
+    ASSERT_TRUE(waitUntil([&] { return failed->isVisible(); }));
+    EXPECT_EQ(control<QLabel>(*failed, "dialogTitle")->text(), QStringLiteral("连不上代理"));
+    EXPECT_EQ(control<QLabel>(*failed, "failBody")->text(),
+              QStringLiteral("代理 127.0.0.1:1080 没有回应。检查代理地址，或者先不用代理。"));
+    auto *openBtn = control<QPushButton>(*failed, "openKeySettings");
+    ASSERT_TRUE(openBtn->isVisible());
+    openBtn->click();
+    EXPECT_FALSE(failed->isVisible());
+
+    auto *pxAddr = control<QLineEdit>(window, "proxyAddress");
+    auto *pxDownNote = control<QFrame>(window, "proxyDownNote");
+    EXPECT_TRUE(pxAddr->property("invalid").toBool());
+    EXPECT_FALSE(pxDownNote->isHidden());
+    EXPECT_EQ(control<QLabel>(*pxDownNote, "proxyDownNoteText")->text(),
+              QStringLiteral("连不上代理 127.0.0.1:1080，AshDesk 现在连不上服务器"));
+
+    pxAddr->setText(QStringLiteral("127.0.0.1:1081"));
+    EXPECT_FALSE(pxAddr->property("invalid").toBool());
+    EXPECT_TRUE(pxDownNote->isHidden());
+
+    // 2. Client @ui error=38 -> ProxyAuth failure card -> 去设置 lights proxyAuthNote; editing user clears
+    cores.write("presence.txt", "@ui error=38 text=proxy\\sauth\n");
+    control<QPushButton>(window, "nav0")->click();
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return failed->isVisible(); }));
+    EXPECT_EQ(control<QLabel>(*failed, "dialogTitle")->text(), QStringLiteral("代理认证失败"));
+    EXPECT_EQ(control<QLabel>(*failed, "failBody")->text(),
+              QStringLiteral("代理不接受这组用户名和密码。"));
+    openBtn->click();
+
+    auto *pxUser = control<QLineEdit>(window, "proxyUsername");
+    auto *pxAuthNote = control<QFrame>(window, "proxyAuthNote");
+    EXPECT_TRUE(pxUser->property("invalid").toBool());
+    EXPECT_FALSE(pxAuthNote->isHidden());
+    EXPECT_EQ(control<QLabel>(*pxAuthNote, "proxyAuthNoteText")->text(),
+              QStringLiteral("代理认证失败，检查用户名和密码"));
+
+    pxUser->setText(QStringLiteral("charlie"));
+    EXPECT_FALSE(pxUser->property("invalid").toBool());
+    EXPECT_TRUE(pxAuthNote->isHidden());
+
+    // 3. Host @ui proxy ok=0 / ok=1 propagation
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return host->busy(); }));
+    host->consume("@ui proxy ok=0 reason=down addr=127.0.0.1:1081\n");
+    EXPECT_FALSE(pxDownNote->isHidden());
+    host->consume("@ui proxy ok=0 reason=auth\n");
+    EXPECT_TRUE(pxDownNote->isHidden());
+    EXPECT_FALSE(pxAuthNote->isHidden());
+    host->consume("@ui proxy ok=1\n");
+    EXPECT_TRUE(pxAuthNote->isHidden());
+
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && std::strcmp(argv[1], "--process-fixture") == 0) {
         std::puts("ready");

@@ -93,6 +93,10 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     options.relayServer = settings.value("network/relay").toString().trimmed();
     options.serverKey = settings.value("network/serverKey").toString().trimmed();
     options.accountServer = settings.value("network/accountServer").toString().trimmed();
+    options.proxyType = std::clamp(settings.value("network/proxyType", 0).toInt(), 0, 3);
+    options.proxyAddress = settings.value("network/proxyAddress").toString().trimmed();
+    options.proxyUsername = settings.value("network/proxyUsername").toString().trimmed();
+    options.proxyPasswordSaved = settings.value("network/proxyPasswordSaved", false).toBool();
     options.numberHost = settings.value("host/number", true).toBool();
     // 11-26 起三档，存在 security/confirmMode。以前的 security/confirm 只有两档（0 电脑前有人时询问、1 每次都询问）：
     // 选过“每次都询问”的照旧，其余按新的默认（不问）
@@ -168,6 +172,10 @@ void DesktopOptions::save(QSettings &settings) const {
     settings.setValue("network/relay", relayServer.trimmed());
     settings.setValue("network/serverKey", serverKey.trimmed());
     settings.setValue("network/accountServer", accountServer.trimmed());
+    settings.setValue("network/proxyType", std::clamp(proxyType, 0, 3));
+    settings.setValue("network/proxyAddress", proxyAddress.trimmed());
+    settings.setValue("network/proxyUsername", proxyUsername.trimmed());
+    settings.setValue("network/proxyPasswordSaved", proxyPasswordSaved);
     settings.setValue("host/number", numberHost);
     settings.setValue("security/confirmMode", confirm);
     settings.remove("security/confirm");
@@ -301,6 +309,7 @@ void addClientOptions(QStringList &arguments, const DesktopOptions &options, con
     if (!hotkeys.isEmpty()) arguments << "--hotkeys" << hotkeys;
     arguments << "--kbd-mode" << (options.kbdMode == 0 ? "scancode" : "unicode");
     if (options.localIme) arguments << "--local-ime";
+    appendProxyArguments(arguments, options);
 }
 
 void addSwapCtrlCmdOption(QStringList &arguments, const DesktopOptions &options, const QString &peerTarget) {
@@ -496,7 +505,8 @@ constexpr std::pair<int, FailureReason> kFailureReasons[] = {
     {23, FailureReason::RateLimited},   {4, FailureReason::Rejected},        {26, FailureReason::Offline},
     {33, FailureReason::AddressSilent}, {27, FailureReason::SignalSilent},   {24, FailureReason::PeerSilent},
     {3, FailureReason::PeerSilent},     {1, FailureReason::Handshake},       {10, FailureReason::Handshake},
-    {28, FailureReason::Handshake},     {36, FailureReason::KeyWrong}};
+    {28, FailureReason::Handshake},     {36, FailureReason::KeyWrong},        {37, FailureReason::ProxyDown},
+    {38, FailureReason::ProxyAuth}};
 constexpr int kSecondsPerMinute = 60;
 
 } // namespace
@@ -877,13 +887,15 @@ QStringList hostArguments(const DesktopOptions &options, Pairing pairing, const 
     if (!options.wakeOnLan) arguments << "--no-wol";
     const QString hostHotkeys = serializeHotkeysArg(options.shortcutsWin, ShortcutPlatform::Windows, true);
     if (!hostHotkeys.isEmpty()) arguments << "--hotkeys" << hostHotkeys;
+    appendProxyArguments(arguments, options);
     return arguments;
 }
 
 std::optional<QStringList> serviceHostArguments(const DesktopOptions &options, const QString &directory) {
     const QDir data(directory);
     QStringList arguments = hostArguments(options, Pairing::None, HostStore{false, QDir::toNativeSeparators(data.filePath("number.txt"))});
-    if (directory.isEmpty() || arguments.contains("--psk-stored") || arguments.contains("--totp")) {
+    if (directory.isEmpty() || arguments.contains("--psk-stored") || arguments.contains("--totp") ||
+        arguments.contains("--proxy-pass-stored")) {
         return std::nullopt;
     }
     arguments.removeAll("--ui-control");
@@ -2172,6 +2184,135 @@ QString formatConnectTargetDisplay(const QString &rawTarget) {
     QString digits;
     const QString formattedLeft = (parseNumber(left, digits) == 1) ? groupDigits(digits) : left.trimmed();
     return formattedLeft + u'@' + host;
+}
+
+QString proxySchemeName(int proxyType) {
+    switch (proxyType) {
+    case 1: return QStringLiteral("socks5");
+    case 2: return QStringLiteral("http");
+    case 3: return QStringLiteral("https");
+    default: return {};
+    }
+}
+
+std::optional<int> stripProxySchemePrefix(QString &addressText) {
+    const QString s = addressText.trimmed();
+    const struct {
+        QLatin1String prefix;
+        int type;
+    } prefixes[] = {
+        {QLatin1String("socks5h://"), 1},
+        {QLatin1String("socks5://"), 1},
+        {QLatin1String("https://"), 3},
+        {QLatin1String("http://"), 2},
+    };
+    for (const auto &entry : prefixes) {
+        if (s.startsWith(entry.prefix, Qt::CaseInsensitive)) {
+            addressText = s.mid(entry.prefix.size()).trimmed();
+            return entry.type;
+        }
+    }
+    return std::nullopt;
+}
+
+bool validProxyAddress(const QString &text, QString *normalized, QString *error) {
+    const QString s = text.trimmed();
+    const QString formatErr = QCoreApplication::translate("ashdesk", "写成 主机:端口，如 127.0.0.1:1080；IPv6 写成 [::1]:1080");
+    const QString portErr = QCoreApplication::translate("ashdesk", "端口要在 1～65535 之间");
+    auto fail = [&](const QString &msg) {
+        if (error) *error = msg;
+        return false;
+    };
+
+    if (s.isEmpty() || s.contains(QLatin1String("://")) || s.contains(u'/') || s.contains(u'?') ||
+        s.contains(u'#') || s.contains(u'@') || s.contains(u'%')) {
+        return fail(formatErr);
+    }
+    for (const QChar c : s) {
+        if (c.isSpace() || c < QChar(0x21) || c > QChar(0x7E)) {
+            return fail(formatErr);
+        }
+    }
+
+    QString hostPart;
+    QString portPart;
+    if (s.startsWith(u'[')) {
+        const qsizetype close = s.indexOf(u']');
+        if (close <= 1 || close + 1 >= s.size() || s.at(close + 1) != u':') {
+            return fail(formatErr);
+        }
+        hostPart = s.mid(1, close - 1);
+        portPart = s.mid(close + 2);
+        QHostAddress addr;
+        if (!addr.setAddress(hostPart) || addr.protocol() != QAbstractSocket::IPv6Protocol) {
+            return fail(formatErr);
+        }
+    } else {
+        const qsizetype colon = s.lastIndexOf(u':');
+        if (colon <= 0 || s.left(colon).contains(u':')) {
+            return fail(formatErr);
+        }
+        hostPart = s.left(colon);
+        portPart = s.mid(colon + 1);
+        if (hostPart.size() > 255 || hostPart.contains(u'*') || hostPart.contains(u'[') || hostPart.contains(u']')) {
+            return fail(formatErr);
+        }
+        Endpoint ep;
+        QString epErr;
+        if (!parseEndpoint(hostPart, 1080, ep, epErr)) {
+            return fail(formatErr);
+        }
+    }
+
+    bool ok = false;
+    const int port = portPart.toInt(&ok);
+    if (portPart.isEmpty() || !std::all_of(portPart.cbegin(), portPart.cend(), [](QChar c) { return c >= u'0' && c <= u'9'; }) ||
+        !ok || port < 1 || port > 65535) {
+        return fail(portErr);
+    }
+
+    if (normalized) {
+        Endpoint normEp;
+        QString normErr;
+        if (parseEndpoint(s, port, normEp, normErr)) {
+            *normalized = normEp.address();
+        } else {
+            *normalized = s;
+        }
+    }
+    if (error) error->clear();
+    return true;
+}
+
+bool isProxyActive(const DesktopOptions &options) {
+    return options.proxyType >= 1 && options.proxyType <= 3 && validProxyAddress(options.proxyAddress);
+}
+
+bool isLoopbackHost(const QString &host) {
+    const QString h = host.trimmed();
+    if (h.compare(QLatin1String("localhost"), Qt::CaseInsensitive) == 0) {
+        return true;
+    }
+    QHostAddress addr;
+    return addr.setAddress(h) && addr.isLoopback();
+}
+
+void appendProxyArguments(QStringList &arguments, const DesktopOptions &options, const QString &proxyStorePath) {
+    const QString scheme = proxySchemeName(options.proxyType);
+    QString normAddr;
+    if (scheme.isEmpty() || !validProxyAddress(options.proxyAddress, &normAddr)) {
+        return;
+    }
+    arguments << QStringLiteral("--proxy") << (scheme + QStringLiteral("://") + normAddr);
+    if (!options.proxyUsername.trimmed().isEmpty()) {
+        arguments << QStringLiteral("--proxy-user") << options.proxyUsername.trimmed();
+    }
+    if (options.proxyPasswordSaved) {
+        arguments << QStringLiteral("--proxy-pass-stored");
+        if (!proxyStorePath.trimmed().isEmpty()) {
+            arguments << QStringLiteral("--proxy-store") << proxyStorePath.trimmed();
+        }
+    }
 }
 
 } // namespace ashdesk

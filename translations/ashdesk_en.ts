@@ -1157,6 +1157,22 @@
         <source>地址写法不对</source>
         <translation>Invalid address format</translation>
     </message>
+    <message>
+        <source>写成 主机:端口，如 127.0.0.1:1080；IPv6 写成 [::1]:1080</source>
+        <translation>Enter host:port, e.g. 127.0.0.1:1080; for IPv6 use [::1]:1080</translation>
+    </message>
+    <message>
+        <source>连不上代理</source>
+        <translation>Can&apos;t reach the proxy</translation>
+    </message>
+    <message>
+        <source>代理认证失败</source>
+        <translation>Proxy sign-in failed</translation>
+    </message>
+    <message>
+        <source>代理不接受这组用户名和密码。</source>
+        <translation>The proxy didn&apos;t accept this username and password.</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::CodeInput</name>
@@ -3577,6 +3593,98 @@
     <message>
         <source>不校验服务器身份继续连接？</source>
         <translation>Connect without checking server identity?</translation>
+    </message>
+    <message>
+        <source>AshDesk 联网代理</source>
+        <translation>AshDesk network proxy</translation>
+    </message>
+    <message>
+        <source>代理类型</source>
+        <translation>Proxy type</translation>
+    </message>
+    <message>
+        <source>不使用</source>
+        <translation>Off</translation>
+    </message>
+    <message>
+        <source>AshDesk 连服务器和对方时走的代理，和端口转发里的 SOCKS5 端口无关</source>
+        <translation>The proxy AshDesk uses to reach servers and other devices. Not the SOCKS5 port in Port forwarding.</translation>
+    </message>
+    <message>
+        <source>主机:端口，如 127.0.0.1:1080</source>
+        <translation>host:port, e.g. 127.0.0.1:1080</translation>
+    </message>
+    <message>
+        <source>主机:端口，如 127.0.0.1:8080</source>
+        <translation>host:port, e.g. 127.0.0.1:8080</translation>
+    </message>
+    <message>
+        <source>主机:端口，如 proxy.example.com:443</source>
+        <translation>host:port, e.g. proxy.example.com:443</translation>
+    </message>
+    <message>
+        <source>代理地址</source>
+        <translation>Proxy address</translation>
+    </message>
+    <message>
+        <source>用户名（可选）</source>
+        <translation>Username (optional)</translation>
+    </message>
+    <message>
+        <source>代理用户名</source>
+        <translation>Proxy username</translation>
+    </message>
+    <message>
+        <source>代理密码</source>
+        <translation>Proxy password</translation>
+    </message>
+    <message>
+        <source>清除密码</source>
+        <translation>Clear password</translation>
+    </message>
+    <message>
+        <source>认证</source>
+        <translation>Sign-in</translation>
+    </message>
+    <message>
+        <source>代理认证失败，检查用户名和密码</source>
+        <translation>Proxy sign-in failed. Check the username and password.</translation>
+    </message>
+    <message>
+        <source>已保存（输入新密码可替换）</source>
+        <translation>Saved (enter a new password to replace)</translation>
+    </message>
+    <message>
+        <source>连不上代理 %1，AshDesk 现在连不上服务器</source>
+        <translation>Can&apos;t reach proxy %1. AshDesk can&apos;t reach the server.</translation>
+    </message>
+    <message>
+        <source>代理 %1 没有回应。检查代理地址，或者先不用代理。</source>
+        <translation>Proxy %1 isn&apos;t responding. Check the address, or turn the proxy off for now.</translation>
+    </message>
+    <message>
+        <source>已开启联网代理，连接固定走中转</source>
+        <translation>Network proxy is on, so connections always use a relay</translation>
+    </message>
+    <message>
+        <source>已开启联网代理，暂不支持按 IP 地址直连非本机设备，请改用 9 位设备代码连接</source>
+        <translation>Direct IP connections to remote devices aren&apos;t supported while a network proxy is on. Use a 9-digit device code instead.</translation>
+    </message>
+    <message>
+        <source>找不到核心程序</source>
+        <translation>Core program not found</translation>
+    </message>
+    <message>
+        <source>已清除代理密码</source>
+        <translation>Proxy password cleared</translation>
+    </message>
+    <message>
+        <source>代理密码过长</source>
+        <translation>Proxy password is too long</translation>
+    </message>
+    <message>
+        <source>代理密码保存失败</source>
+        <translation>Couldn&apos;t save proxy password</translation>
     </message>
 </context>
 <context>
