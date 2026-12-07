@@ -1497,16 +1497,52 @@
         <translation>AshDesk tray menu</translation>
     </message>
     <message>
-        <source>显示窗口</source>
-        <translation>Show window</translation>
+        <source>显示主窗口</source>
+        <translation>Show main window</translation>
+    </message>
+    <message>
+        <source>查看会话</source>
+        <translation>View session</translation>
+    </message>
+    <message>
+        <source>信任这台设备…</source>
+        <translation>Trust this device…</translation>
+    </message>
+    <message>
+        <source>收回权限…</source>
+        <translation>Revoke permissions…</translation>
+    </message>
+    <message>
+        <source>%1 正在控制 · %2</source>
+        <translation>%1 controlling · %2</translation>
+    </message>
+    <message>
+        <source>主机运行中 · %1</source>
+        <translation>Host running · %1</translation>
+    </message>
+    <message>
+        <source>AshDesk · 1 个会话 · %1 正在控制</source>
+        <translation>AshDesk · 1 session · %1 controlling</translation>
+    </message>
+    <message>
+        <source>AshDesk · 主机没在运行，别人连不进来</source>
+        <translation>AshDesk · The host isn&apos;t running. Nobody can connect.</translation>
+    </message>
+    <message>
+        <source>AshDesk · 已关闭远程控制，别人连不进来</source>
+        <translation>AshDesk · Remote control is off. Nobody can connect.</translation>
+    </message>
+    <message>
+        <source>AshDesk · 主机运行中 · %1</source>
+        <translation>AshDesk · Host running · %1</translation>
+    </message>
+    <message>
+        <source>AshDesk · 主机运行中</source>
+        <translation>AshDesk · Host running</translation>
     </message>
     <message>
         <source>断开当前会话</source>
         <translation>Disconnect current session</translation>
-    </message>
-    <message>
-        <source>收回权限</source>
-        <translation>Revoke permissions</translation>
     </message>
     <message>
         <source>退出</source>

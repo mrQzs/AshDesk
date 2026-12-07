@@ -372,7 +372,7 @@ TwoLineSettingRow makeTwoLineSettingRow(const QString &titleText, const QString 
 class HostStatusDot final : public QWidget {
     Q_OBJECT
 public:
-    enum class State { Ok, Err, Off };
+    enum class State { Ok, Warn, Err, Off };
     explicit HostStatusDot(QWidget *parent = nullptr);
     void setState(State state);
     State state() const { return state_; }

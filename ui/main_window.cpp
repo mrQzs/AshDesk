@@ -58,6 +58,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <QUrlQuery>
+#include <QWidgetAction>
 #include <QVBoxLayout>
 #include <QVersionNumber>
 #if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
@@ -602,6 +603,14 @@ QPushButton[role=permSummary] { border-radius: 8px; padding: 0 10px; min-height:
 QPushButton[role=rowMore] { background: transparent; border: 0; border-radius: 8px; padding: 0; min-width: 32px; max-width: 32px; min-height: 28px; max-height: 28px; }
 QPushButton[role=rowMore]:hover { background: @hover; }
 QPushButton[role=rowMore][focusVisible=true] { border: 2px solid @ring; min-width: 28px; max-width: 28px; min-height: 24px; max-height: 24px; }
+QMenu#trayMenu { background: @solidPop; border: 1px solid @strong; border-radius: 16px; padding: 6px; min-width: 276px; max-width: 288px; }
+QMenu#trayMenu::item { border-radius: 9px; padding: 7px 12px; min-height: 22px; }
+QMenu#trayMenu::item:selected { background: @hover; }
+QMenu#trayMenu::item:disabled { color: @muted; }
+QMenu#trayMenu::separator { height: 1px; background: @line; margin: 4px 8px; }
+QLabel#trayHeaderTitle { font-weight: 600; font-size: 13px; }
+QLabel#trayHostStateLabel, QLabel#traySessionLabel { color: @muted; font-size: 12px; }
+QLabel#trayHostStateLabel[offline=true] { color: @faint; }
 QFrame#historyPopup { background: @solidPop; border: 1px solid @strong; border-radius: 14px; }
 QLabel#historyCaption { color: @muted; font-size: 12px; padding: 4px 10px 2px 10px; }
 QPushButton#historyItem { background: transparent; border: 0; border-radius: 9px; padding: 0; min-height: 44px; max-height: 44px; }
@@ -1046,6 +1055,9 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     connect(&updateController_, &UpdateController::verifyFailed, this, &MainWindow::showUpdateVerifyAlert);
     connect(&updateController_, &UpdateController::stagedReady, this, &MainWindow::onUpdateStagedReady);
     updateController_.setInitialPreferences(options_.autoCheckUpdate, options_.autoUpdateAfterSession);
+#ifdef Q_OS_MACOS
+    qApp->installEventFilter(this);
+#endif
 
     applyTheme();
     syncUpdateUi();
@@ -1060,6 +1072,9 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
 }
 
 MainWindow::~MainWindow() {
+#ifdef Q_OS_MACOS
+    if (qApp) qApp->removeEventFilter(this);
+#endif
     if (totpProcess_) {
         totpProcess_->disconnect(this);
         if (totpProcess_->state() != QProcess::NotRunning) {
@@ -1220,18 +1235,8 @@ QWidget *MainWindow::buildHome() {
 
     card->addWidget(localNumber_);
     localNumber_->hide();
-    connect(copyNumber_, &QPushButton::clicked, this, [this] {
-        const QString codeText = groupDigits(hostNumber_);
-        QGuiApplication::clipboard()->setText(codeText);
-        if (copyBothTip_) copyBothTip_->hideTip();
-        if (copyCodeTip_) copyCodeTip_->showMessage(tr("设备代码已复制"), 2000);
-    });
-    connect(copyBoth_, &QPushButton::clicked, this, [this] {
-        const QString shareText = tr("设备代码 %1，密码 %2").arg(groupDigits(hostNumber_), groupDigits(hostPassword_));
-        QGuiApplication::clipboard()->setText(shareText);
-        if (copyCodeTip_) copyCodeTip_->hideTip();
-        if (copyBothTip_) copyBothTip_->showMessage(tr("设备代码和密码已复制"), 2000);
-    });
+    connect(copyNumber_, &QPushButton::clicked, this, &MainWindow::copyDeviceCode);
+    connect(copyBoth_, &QPushButton::clicked, this, &MainWindow::copyCodeAndPassword);
     connect(showPassword_, &QPushButton::toggled, this, [this] { showLocal(); });
     connect(newPassword_, &QPushButton::clicked, this, [this] { host_.send(QStringLiteral("password new")); });
     connect(noPasswordBtn_, &QPushButton::clicked, this, [this] { openAdvancedSection(AdvancedSection::Security); });
@@ -2320,6 +2325,25 @@ QWidget *MainWindow::buildAccount() {
     return page;
 }
 
+void MainWindow::copyDeviceCode() {
+    if (hostNumber_.isEmpty()) return;
+    QGuiApplication::clipboard()->setText(groupDigits(hostNumber_));
+    if (copyBothTip_) copyBothTip_->hideTip();
+    if (copyCodeTip_) copyCodeTip_->showMessage(tr("设备代码已复制"), 2000);
+}
+
+void MainWindow::copyCodeAndPassword() {
+    if (hostNumber_.isEmpty()) return;
+    if (hostPassword_.isEmpty()) {
+        copyDeviceCode();
+        return;
+    }
+    const QString shareText = tr("设备代码 %1，密码 %2").arg(groupDigits(hostNumber_), groupDigits(hostPassword_));
+    QGuiApplication::clipboard()->setText(shareText);
+    if (copyCodeTip_) copyCodeTip_->hideTip();
+    if (copyBothTip_) copyBothTip_->showMessage(tr("设备代码和密码已复制"), 2000);
+}
+
 void MainWindow::buildTray() {
     if (!QSystemTrayIcon::isSystemTrayAvailable()) return;
     tray_ = new QSystemTrayIcon(trayIcon(false), this);
@@ -2327,15 +2351,102 @@ void MainWindow::buildTray() {
     auto *menu = new QMenu(this);
     menu->setObjectName("trayMenu");
     menu->setAccessibleName(tr("AshDesk 托盘菜单"));
-    QAction *show = menu->addAction(tr("显示窗口"));
+
+#ifdef Q_OS_MACOS
+    trayHeader_ = menu->addAction(QStringLiteral("AshDesk"));
+    trayHeader_->setObjectName("trayHeader");
+    trayHeader_->setEnabled(false);
+#else
+    {
+        auto *headerWidget = new QWidget;
+        headerWidget->setObjectName("trayHeaderWidget");
+        auto *hl = new QHBoxLayout(headerWidget);
+        hl->setContentsMargins(10, 8, 10, 8);
+        hl->setSpacing(10);
+        trayHeaderBrand_ = new IconView(28, headerWidget);
+        auto *textCol = new QVBoxLayout;
+        textCol->setContentsMargins(0, 0, 0, 0);
+        textCol->setSpacing(2);
+        auto *brandTitle = label(QStringLiteral("AshDesk"), "trayHeaderTitle");
+        auto *stateRow = new QHBoxLayout;
+        stateRow->setContentsMargins(0, 0, 0, 0);
+        stateRow->setSpacing(6);
+        trayHeaderDot_ = new HostStatusDot(headerWidget);
+        trayHostStateLabel_ = label({}, "trayHostStateLabel");
+        stateRow->addWidget(trayHeaderDot_, 0, Qt::AlignVCenter);
+        stateRow->addWidget(trayHostStateLabel_, 1, Qt::AlignVCenter);
+        textCol->addWidget(brandTitle);
+        textCol->addLayout(stateRow);
+        hl->addWidget(trayHeaderBrand_, 0, Qt::AlignVCenter);
+        hl->addLayout(textCol, 1);
+
+        auto *wa = new QWidgetAction(menu);
+        wa->setObjectName("trayHeader");
+        wa->setDefaultWidget(headerWidget);
+        wa->setEnabled(false);
+        menu->addAction(wa);
+        trayHeader_ = wa;
+    }
+#endif
+    menu->addSeparator();
+
+    QAction *show = menu->addAction(tr("显示主窗口"));
     show->setObjectName("trayShow");
+    trayCopy_ = menu->addAction(tr("复制设备代码"));
+    trayCopy_->setObjectName("trayCopy");
+    connect(trayCopy_, &QAction::triggered, this, [this] {
+        if (!hostPassword_.isEmpty()) copyCodeAndPassword();
+        else copyDeviceCode();
+    });
+
+    traySessionSep_ = menu->addSeparator();
+    traySessionSep_->setObjectName("traySessionSep");
+#ifdef Q_OS_MACOS
+    traySessionHeader_ = menu->addAction(QString());
+    traySessionHeader_->setObjectName("traySessionHeader");
+    traySessionHeader_->setEnabled(false);
+#else
+    {
+        auto *secWidget = new QWidget;
+        secWidget->setObjectName("traySessionWidget");
+        auto *sl = new QHBoxLayout(secWidget);
+        sl->setContentsMargins(12, 6, 12, 4);
+        sl->setSpacing(6);
+        traySessionDot_ = new HostStatusDot(secWidget);
+        traySessionDot_->setState(HostStatusDot::State::Warn);
+        traySessionLabel_ = label({}, "traySessionLabel");
+        sl->addWidget(traySessionDot_, 0, Qt::AlignVCenter);
+        sl->addWidget(traySessionLabel_, 1, Qt::AlignVCenter);
+
+        auto *wa = new QWidgetAction(menu);
+        wa->setObjectName("traySessionHeader");
+        wa->setDefaultWidget(secWidget);
+        wa->setEnabled(false);
+        menu->addAction(wa);
+        traySessionHeader_ = wa;
+    }
+#endif
+    trayViewSession_ = menu->addAction(tr("查看会话"));
+    trayViewSession_->setObjectName("trayViewSession");
+    connect(trayViewSession_, &QAction::triggered, this, [this] {
+        restoreFromTray();
+        showPage(kHomePage);
+    });
+    trayTrust_ = menu->addAction(tr("信任这台设备…"));
+    trayTrust_->setObjectName("trayTrust");
+    trayPermissions_ = menu->addMenu(tr("收回权限…"));
+    trayPermissions_->setObjectName("trayPermissions");
+    trayPermissions_->setAccessibleName(tr("收回权限…"));
     trayDisconnect_ = menu->addAction(tr("断开当前会话"));
     trayDisconnect_->setObjectName("trayDisconnect");
-    trayTrust_ = menu->addAction(tr("信任这台设备"));
-    trayTrust_->setObjectName("trayTrust");
-    trayPermissions_ = menu->addMenu(tr("收回权限"));
-    trayPermissions_->setObjectName("trayPermissions");
-    trayPermissions_->setAccessibleName(tr("收回权限"));
+
+    menu->addSeparator();
+    trayAllowRemote_ = menu->addAction(tr("允许远程控制"));
+    trayAllowRemote_->setObjectName("trayAllowRemote");
+    trayAllowRemote_->setCheckable(true);
+    trayAllowRemote_->setChecked(hostAccepting_);
+    connect(trayAllowRemote_, &QAction::triggered, this, &MainWindow::setRemoteControlAllowed);
+
     menu->addSeparator();
     trayUpdate_ = menu->addAction(tr("有新版本，重启并更新"));
     trayUpdate_->setObjectName("trayUpdate");
@@ -2346,6 +2457,7 @@ void MainWindow::buildTray() {
     });
     QAction *quit = menu->addAction(tr("退出"));
     quit->setObjectName("trayQuit");
+
     tray_->setContextMenu(menu);
     connect(show, &QAction::triggered, this, &MainWindow::restoreFromTray);
     connect(trayDisconnect_, &QAction::triggered, this, [this] { host_.send(QStringLiteral("disconnect")); });
@@ -2355,18 +2467,38 @@ void MainWindow::buildTray() {
         trustPeer();
     });
     connect(quit, &QAction::triggered, this, [this] {
-        restoreFromTray();
+        if (client_.busy() || (host_.busy() && !host_.attached())) {
+            restoreFromTray();
+        }
         exiting_ = true;
         close();
         exiting_ = false;
     });
+    trayDurationTimer_.setInterval(1000);
+    connect(&trayDurationTimer_, &QTimer::timeout, this, &MainWindow::updateTraySessionDuration);
+    connect(menu, &QMenu::aboutToShow, this, [this] {
+        updateTraySessionDuration();
+        if (hostPhase_ == QLatin1String("stream") && !trayDurationTimer_.isActive()) {
+            trayDurationTimer_.start();
+        }
+    });
+    connect(menu, &QMenu::aboutToHide, this, [this] { trayDurationTimer_.stop(); });
     connect(tray_, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
-        if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick) restoreFromTray();
+        if (reason == QSystemTrayIcon::Trigger) {
+            if (!lastTrayClick_.isValid() || lastTrayClick_.elapsed() >= 300) {
+                lastTrayClick_.restart();
+                restoreFromTray();
+            }
+        } else if (reason == QSystemTrayIcon::DoubleClick) {
+            lastTrayClick_.restart();
+            restoreFromTray();
+        }
     });
 }
 
 void MainWindow::restoreFromTray() {
     inTray_ = false;
+    QGuiApplication::setQuitOnLastWindowClosed(true);
     setWindowState(windowState() & ~Qt::WindowMinimized);
     show();
     raise();
@@ -3432,6 +3564,8 @@ void MainWindow::applyTheme() {
     }
     railStatus_->setMutedColor(muted);
     logo_->setIcon(brandIcon(dark));
+    if (trayHeaderBrand_) trayHeaderBrand_->setIcon(brandIcon(dark));
+    if (trayHeaderDot_) trayHeaderDot_->setMutedColor(muted);
     historyButton_->setIcon(lineIcon("clock", muted, text));
     addressErrorIcon_->setIcon(lineIcon("alert", dangerText));
     fixedPassErrorIcon_->setIcon(lineIcon("alert", dangerText));
@@ -3683,6 +3817,18 @@ bool MainWindow::focusNextPrevChild(bool next) {
 }
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
+#ifdef Q_OS_MACOS
+    if (watched == qApp) {
+        if (event->type() == QEvent::ApplicationActivate ||
+            (event->type() == QEvent::ApplicationStateChange &&
+             QGuiApplication::applicationState() == Qt::ApplicationActive)) {
+            if (inTray_ && isHidden() && !closing_) {
+                restoreFromTray();
+            }
+        }
+        return QMainWindow::eventFilter(watched, event);
+    }
+#endif
     if (watched && watched == updateToast_) {
         if ((event->type() == QEvent::Enter || event->type() == QEvent::FocusIn) && updateToastTimer_.isActive()) {
             const int rem = updateToastTimer_.remainingTime();
@@ -5661,7 +5807,13 @@ void MainWindow::clientMessage(const CoreMessage &message) {
 
 void MainWindow::hostMessage(const CoreMessage &message) {
     if (message.topic == "phase") {
+        const bool wasStream = hostPhase_ == QLatin1String("stream");
         hostPhase_ = message.value("phase");
+        if (!wasStream && hostPhase_ == QLatin1String("stream")) {
+            hostSessionClock_.restart();
+        } else if (hostPhase_ != QLatin1String("stream")) {
+            hostSessionClock_.invalidate();
+        }
         hostPeer_ = message.value("peer");
         hostPeerName_ = message.value("name");
         hostGranted_ = hostPerms_ = permissions(message.value("perms"));
@@ -6281,6 +6433,7 @@ void MainWindow::tempReported(const CoreMessage &temp) {
     }
     showTemp();
     showLocal();
+    updateTray();
 }
 
 void MainWindow::showTemp() {
@@ -6413,6 +6566,11 @@ void MainWindow::updateAllowRemoteControl() {
     allowRemote_->setChecked(checked);
     allowRemote_->setEnabled(!serviceStarting && !closing_);
     allowRemote_->setToolTip(tr("允许远程控制本机"));
+    if (trayAllowRemote_) {
+        const QSignalBlocker trayBlock(trayAllowRemote_);
+        trayAllowRemote_->setChecked(checked);
+        trayAllowRemote_->setEnabled(!hostAcceptCapabilityTimedOut_ && host_.busy() && !serviceStarting && !closing_);
+    }
 }
 
 QString MainWindow::passwordsOffNotice() const {
@@ -6770,6 +6928,7 @@ void MainWindow::confirmClearHistory() {
 
 void MainWindow::clearHostSession() {
     hostPhase_.clear();
+    hostSessionClock_.invalidate();
     hostPerms_.clear();
     hostGranted_.clear();
     hostTrustDevice_.clear();
@@ -7583,13 +7742,116 @@ void MainWindow::showStatus() {
         closeOverlay();
     }
     railStatus_->setState(railState());
+    updateTray();
+}
+
+void MainWindow::updateTraySessionDuration() {
     if (!tray_) return;
-    trayTrust_->setVisible(!hostTrustDevice_.isEmpty());
-    trayDisconnect_->setEnabled(controlled);
-    trayPermissions_->setEnabled(controlled && !hostGranted_.isEmpty());
-    const QList<QAction *> revocable = trayPermissions_->actions();
-    for (QAction *action : revocable) action->setChecked(hostPerms_.contains(action->data().toString()));
-    tray_->setToolTip(QStringLiteral("AshDesk · ") + hostStatus_->text());
+    const bool controlled = hostPhase_ == QLatin1String("stream") && !(host_.attached() && serviceAgent_ == QLatin1String("0"));
+    if (!controlled) return;
+    const qint64 secs = hostSessionClock_.isValid() ? qMax<qint64>(0, hostSessionClock_.elapsed() / 1000) : 0;
+    const qint64 hours = secs / 3600;
+    const qint64 mins = (secs % 3600) / 60;
+    const qint64 remSecs = secs % 60;
+    const QString dur = hours > 0
+                            ? QStringLiteral("%1:%2:%3")
+                                  .arg(hours)
+                                  .arg(mins, 2, 10, QLatin1Char('0'))
+                                  .arg(remSecs, 2, 10, QLatin1Char('0'))
+                            : QStringLiteral("%1:%2")
+                                  .arg(mins, 2, 10, QLatin1Char('0'))
+                                  .arg(remSecs, 2, 10, QLatin1Char('0'));
+    const QString peer = hostPeerName_.trimmed().isEmpty() ? hostPeer_ : hostPeerName_.trimmed();
+    const QString lineText = tr("%1 正在控制 · %2").arg(peer, dur);
+    if (traySessionHeader_) traySessionHeader_->setText(lineText);
+    if (traySessionLabel_) traySessionLabel_->setText(lineText);
+}
+
+void MainWindow::updateTray() {
+    if (!tray_) return;
+    const bool service = host_.attached();
+    const bool serviceStarting = service && serviceAgent_ == QLatin1String("0");
+    const bool hostRunning = host_.busy() && !serviceStarting;
+    const bool controlled = hostRunning && hostPhase_ == QLatin1String("stream");
+
+    // 头部状态
+    QString headerState;
+    HostStatusDot::State headerDot = HostStatusDot::State::Off;
+    if (!hostRunning) {
+        headerDot = HostStatusDot::State::Err;
+        headerState = tr("主机没在运行，别人连不进来");
+    } else if (!hostAccepting_) {
+        headerDot = HostStatusDot::State::Off;
+        headerState = tr("已关闭远程控制，别人连不进来");
+    } else {
+        headerDot = HostStatusDot::State::Ok;
+        headerState = !hostNumber_.isEmpty() ? tr("主机运行中 · %1").arg(groupDigits(hostNumber_)) : tr("主机运行中");
+    }
+    if (trayHeader_) trayHeader_->setText(headerState);
+    if (trayHeaderDot_) trayHeaderDot_->setState(headerDot);
+    if (trayHostStateLabel_) {
+        trayHostStateLabel_->setText(headerState);
+        const bool offline = hostOnline_ == false;
+        if (trayHostStateLabel_->property("offline").toBool() != offline) {
+            trayHostStateLabel_->setProperty("offline", offline);
+            trayHostStateLabel_->style()->unpolish(trayHostStateLabel_);
+            trayHostStateLabel_->style()->polish(trayHostStateLabel_);
+        }
+    }
+
+    // 自适应复制项
+    if (trayCopy_) {
+        const bool hasCode = !hostNumber_.isEmpty();
+        trayCopy_->setEnabled(hasCode);
+        trayCopy_->setText(hasCode && !hostPassword_.isEmpty() ? tr("复制设备代码和密码") : tr("复制设备代码"));
+    }
+
+    // 被控会话四项动态分组（空闲时整组收起隐藏，保持 isEnabled 与 isVisible 一致）
+    if (traySessionSep_) traySessionSep_->setVisible(controlled);
+    if (traySessionHeader_) traySessionHeader_->setVisible(controlled);
+    if (trayViewSession_) {
+        trayViewSession_->setVisible(controlled);
+        trayViewSession_->setEnabled(controlled);
+    }
+    if (trayTrust_) trayTrust_->setVisible(controlled && !hostTrustDevice_.isEmpty());
+    if (trayPermissions_) {
+        trayPermissions_->menuAction()->setVisible(controlled);
+        trayPermissions_->setEnabled(controlled && !hostGranted_.isEmpty());
+        const QList<QAction *> revocable = trayPermissions_->actions();
+        for (QAction *action : revocable) action->setChecked(hostPerms_.contains(action->data().toString()));
+    }
+    if (trayDisconnect_) {
+        trayDisconnect_->setVisible(controlled);
+        trayDisconnect_->setEnabled(controlled);
+    }
+    if (controlled) {
+        updateTraySessionDuration();
+    }
+
+    if (trayAllowRemote_) {
+        const QSignalBlocker block(trayAllowRemote_);
+        trayAllowRemote_->setChecked(hostAccepting_);
+        trayAllowRemote_->setEnabled(!hostAcceptCapabilityTimedOut_ && hostRunning && !closing_);
+    }
+
+    // 事件驱动差量更新悬停提示
+    QString tip;
+    if (controlled) {
+        const QString peer = hostPeerName_.trimmed().isEmpty() ? hostPeer_ : hostPeerName_.trimmed();
+        tip = tr("AshDesk · 1 个会话 · %1 正在控制").arg(peer);
+    } else if (serviceStarting) {
+        tip = tr("AshDesk · 主机没在运行，别人连不进来");
+    } else if (!hostAccepting_) {
+        tip = tr("AshDesk · 已关闭远程控制，别人连不进来");
+    } else if (!hostNumber_.isEmpty()) {
+        tip = tr("AshDesk · 主机运行中 · %1").arg(groupDigits(hostNumber_));
+    } else {
+        tip = tr("AshDesk · 主机运行中");
+    }
+    if (tip != lastTrayTooltip_) {
+        lastTrayTooltip_ = tip;
+        tray_->setToolTip(tip);
+    }
     if (trayControlled_ != controlled) tray_->setIcon(trayIcon(controlled));
     trayControlled_ = controlled;
     tray_->setVisible(host_.busy());
@@ -8595,9 +8857,11 @@ void MainWindow::message(const QString &text) {
 }
 
 void MainWindow::closeEvent(QCloseEvent *event) {
-    if (tray_ && host_.busy() && !exiting_ && !closing_) {
+    if (tray_ && tray_->isVisible() && host_.busy() && !exiting_ && !closing_) {
         event->ignore();
+        settings_.setValue("window/geometry", saveGeometry());
         inTray_ = true;
+        QGuiApplication::setQuitOnLastWindowClosed(false);
         hide();
         return;
     }
@@ -8614,6 +8878,8 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         }
         return;
     }
+    QGuiApplication::setQuitOnLastWindowClosed(true);
+    if (tray_) tray_->hide();
     // 服务拉起的主机不归界面停：断开管道就走
     if (!totpPendingPath_.isEmpty()) {
         QFile::remove(totpPendingPath_);
@@ -8628,7 +8894,9 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     serviceTimer_.stop();
     lanDiscovery_.stopImmediately();
     host_.stop();
-    settings_.setValue("window/geometry", saveGeometry());
+    if (!isHidden()) {
+        settings_.setValue("window/geometry", saveGeometry());
+    }
     settings_.sync();
     event->accept();
 }

@@ -1514,7 +1514,10 @@ void HostStatusDot::paintEvent(QPaintEvent *) {
         return;
     }
     p.setPen(Qt::NoPen);
-    p.setBrush(state_ == State::Ok ? QColor(0x1F, 0xB2, 0x6B) : QColor(0xD9, 0x30, 0x36));
+    const QColor fill = state_ == State::Ok   ? QColor(0x1F, 0xB2, 0x6B)
+                        : state_ == State::Warn ? QColor(0xF5, 0xA5, 0x24)
+                                                : QColor(0xD9, 0x30, 0x36);
+    p.setBrush(fill);
     p.drawEllipse(QRectF(0.0, 0.0, 8.0, 8.0));
 }
 

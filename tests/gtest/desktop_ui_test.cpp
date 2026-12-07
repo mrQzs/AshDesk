@@ -15,6 +15,7 @@
 #include "manage_groups_dialog.h"
 #include "pairing_dialog.h"
 #include "security_dialogs.h"
+#include "single_instance.h"
 #include "update_controller.h"
 
 #include <gtest/gtest.h>
@@ -13054,6 +13055,152 @@ TEST(DesktopHomeCard, OldHostOrServiceWithoutAcceptReportDisablesSwitchWithoutFa
     EXPECT_TRUE(allow->toolTip().contains(QStringLiteral("版本太旧")));
     EXPECT_EQ(hostStatus->text(), QStringLiteral("主机运行中"));
     EXPECT_NE(rail->text(), QStringLiteral("已关闭"));
+
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
+TEST(DesktopSingleInstance, SecondLaunchAndConcurrentRaceActivateSinglePrimary) {
+    QTemporaryDir dir;
+    const QString cfgDir = dir.filePath(QStringLiteral("cfg"));
+    ashdesk::SingleInstance primary(cfgDir);
+    ASSERT_TRUE(primary.tryBecomePrimary());
+
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    QObject::connect(&primary, &ashdesk::SingleInstance::activated, &window, &ashdesk::MainWindow::restoreFromTray);
+    window.hide();
+    ASSERT_FALSE(window.isVisible());
+
+    ashdesk::SingleInstance secondary(cfgDir);
+    EXPECT_FALSE(secondary.tryBecomePrimary());
+    ASSERT_TRUE(waitUntil([&] { return window.isVisible(); }));
+    window.close();
+
+    // Concurrent race in a fresh directory: strictly one winner.
+    const QString raceDir = dir.filePath(QStringLiteral("race"));
+    ashdesk::SingleInstance a(raceDir);
+    ashdesk::SingleInstance b(raceDir);
+    const bool aWon = a.tryBecomePrimary();
+    const bool bWon = b.tryBecomePrimary();
+    EXPECT_NE(aWon, bWon);
+}
+
+TEST(DesktopTray, IdleMenuHidesControlledGroupAndSyncsAllowSwitchAndAdaptiveCopy) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto *tray = window.findChild<QSystemTrayIcon *>("tray");
+    if (!tray) GTEST_SKIP() << "no tray on this platform";
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    const CoreOutput hostOutput(host);
+
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] {
+        return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("主机运行中") &&
+               control<QLabel>(window, "localCode")->text() == QStringLiteral("123 456 789");
+    }));
+
+    EXPECT_TRUE(tray->isVisible());
+    EXPECT_EQ(tray->toolTip(), QStringLiteral("AshDesk · 主机运行中 · 123 456 789"));
+    auto *header = window.findChild<QAction *>("trayHeader");
+    ASSERT_NE(header, nullptr);
+    EXPECT_TRUE(header->text().contains(QStringLiteral("主机运行中 · 123 456 789")));
+
+    auto *copyAct = window.findChild<QAction *>("trayCopy");
+    ASSERT_NE(copyAct, nullptr);
+    EXPECT_TRUE(copyAct->isEnabled());
+    EXPECT_EQ(copyAct->text(), QStringLiteral("复制设备代码和密码"));
+    copyAct->trigger();
+    EXPECT_EQ(QGuiApplication::clipboard()->text(), QStringLiteral("设备代码 123 456 789，密码 1234 5678"));
+
+    for (const char *hiddenWhenIdle : {"trayViewSession", "trayTrust", "trayDisconnect"}) {
+        auto *act = window.findChild<QAction *>(QLatin1String(hiddenWhenIdle));
+        ASSERT_NE(act, nullptr) << hiddenWhenIdle;
+        EXPECT_FALSE(act->isVisible()) << hiddenWhenIdle;
+    }
+    auto *permsMenu = window.findChild<QMenu *>("trayPermissions");
+    ASSERT_NE(permsMenu, nullptr);
+    EXPECT_FALSE(permsMenu->menuAction()->isVisible());
+
+    // 关掉临时密码：自适应为「复制设备代码」
+    host->consume("@ui temp on=0 keep=0\n@ui password code=\n");
+    EXPECT_EQ(copyAct->text(), QStringLiteral("复制设备代码"));
+    copyAct->trigger();
+    EXPECT_EQ(QGuiApplication::clipboard()->text(), QStringLiteral("123 456 789"));
+
+    // 托盘关掉允许远程控制 -> 发送 accept off，同步主页开关并保留托盘可见
+    auto *trayAllow = window.findChild<QAction *>("trayAllowRemote");
+    ASSERT_NE(trayAllow, nullptr);
+    EXPECT_TRUE(trayAllow->isChecked());
+    trayAllow->trigger();
+    ASSERT_TRUE(waitUntil([&] {
+        return commandsSeen(hostOutput.text()).contains(QStringLiteral("accept off")) &&
+               !trayAllow->isChecked() &&
+               !control<QCheckBox>(window, "allowRemote")->isChecked();
+    }));
+    EXPECT_TRUE(tray->isVisible());
+    EXPECT_EQ(tray->toolTip(), QStringLiteral("AshDesk · 已关闭远程控制，别人连不进来"));
+    EXPECT_TRUE(header->text().contains(QStringLiteral("已关闭远程控制，别人连不进来")));
+
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
+TEST(DesktopTray, ControlledSessionShowsFourActionsCountsSessionAndSurvivesChildDialogInTray) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto *tray = window.findChild<QSystemTrayIcon *>("tray");
+    if (!tray) GTEST_SKIP() << "no tray on this platform";
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("主机运行中"); }));
+
+    // 收进托盘并在后台关闭一个无父级子模态窗：quitOnLastWindowClosed=false 守护不退出应用
+    window.close();
+    EXPECT_FALSE(window.isVisible());
+    EXPECT_FALSE(QGuiApplication::quitOnLastWindowClosed());
+    {
+        QDialog child;
+        QTimer::singleShot(0, &child, &QDialog::accept);
+        child.exec();
+    }
+    QTest::qWait(30);
+    EXPECT_TRUE(tray->isVisible());
+    EXPECT_TRUE(host->busy());
+
+    host->consume("@ui phase=stream peer=192.0.2.7:50000 name=MacBook-Pro perms=control,files trust=1 dev=00112233445566778899aabbccddeeff\n");
+    EXPECT_EQ(tray->toolTip(), QStringLiteral("AshDesk · 1 个会话 · MacBook-Pro 正在控制"));
+    auto *menu = window.findChild<QMenu *>("trayMenu");
+    ASSERT_NE(menu, nullptr);
+    emit menu->aboutToShow();
+    auto *secHeader = window.findChild<QAction *>("traySessionHeader");
+    ASSERT_NE(secHeader, nullptr);
+    EXPECT_TRUE(secHeader->isVisible());
+    EXPECT_TRUE(secHeader->text().contains(QStringLiteral("MacBook-Pro 正在控制 · 00:"))) << secHeader->text().toStdString();
+    emit menu->aboutToHide();
+
+    for (const char *visibleWhenControlled : {"trayViewSession", "trayTrust", "trayDisconnect"}) {
+        auto *act = window.findChild<QAction *>(QLatin1String(visibleWhenControlled));
+        ASSERT_NE(act, nullptr) << visibleWhenControlled;
+        EXPECT_TRUE(act->isVisible()) << visibleWhenControlled;
+    }
+    EXPECT_TRUE(window.findChild<QMenu *>("trayPermissions")->menuAction()->isVisible());
+
+    control<QPushButton>(window, "nav1")->click();
+    window.findChild<QAction *>("trayViewSession")->trigger();
+    EXPECT_TRUE(window.isVisible());
+    EXPECT_TRUE(QGuiApplication::quitOnLastWindowClosed());
+    EXPECT_EQ(control<QStackedWidget>(window, "pages")->currentIndex(), 0);
 
     host->stop();
     ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));

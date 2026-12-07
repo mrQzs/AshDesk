@@ -12,6 +12,7 @@
 #include "manage_groups_dialog.h"
 #include "update_controller.h"
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QHash>
 #include <QIcon>
 #include <QMainWindow>
@@ -73,6 +74,8 @@ public:
     // 重启后没人登录都能连，靠的是它）。只问一次，以后在高级设置 → 安全 → 系统服务里装卸
     void offerService();
     void setRemoteControlAllowed(bool allowed);
+public slots:
+    void restoreFromTray();
 
 protected:
     void closeEvent(QCloseEvent *event) override;
@@ -148,7 +151,10 @@ private:
     bool isHistorySectionVisible() const;
     void applyQueriedWhitelist(bool on, const QStringList &rules);
     void buildTray();
-    void restoreFromTray();
+    void updateTray();
+    void updateTraySessionDuration();
+    void copyDeviceCode();
+    void copyCodeAndPassword();
     void bindSettings();
     void saveOptions();
     // 被控端设置（主机的启动参数）变了就让它生效：界面自己起的主机重启（会话里先问），接着的是系统服务的主机时
@@ -511,10 +517,25 @@ private:
     bool exiting_ = false;
     bool trayControlled_ = false;
     QSystemTrayIcon *tray_ = nullptr;
+    QAction *trayHeader_ = nullptr;
+    IconView *trayHeaderBrand_ = nullptr;
+    HostStatusDot *trayHeaderDot_ = nullptr;
+    QLabel *trayHostStateLabel_ = nullptr;
+    QAction *trayCopy_ = nullptr;
+    QAction *traySessionSep_ = nullptr;
+    QAction *traySessionHeader_ = nullptr;
+    HostStatusDot *traySessionDot_ = nullptr;
+    QLabel *traySessionLabel_ = nullptr;
+    QAction *trayViewSession_ = nullptr;
     QAction *trayDisconnect_ = nullptr;
     QAction *trayTrust_ = nullptr;
     QMenu *trayPermissions_ = nullptr;
+    QAction *trayAllowRemote_ = nullptr;
     QAction *trayUpdate_ = nullptr;
+    QTimer trayDurationTimer_;
+    QElapsedTimer hostSessionClock_;
+    QElapsedTimer lastTrayClick_;
+    QString lastTrayTooltip_;
     int appearance_ = -1;
     GlassSurface *surface_ = nullptr;
     GlassPanel *status_ = nullptr;
