@@ -109,6 +109,40 @@ QString serviceCommandLine(const QString &name) {
 #endif
 }
 
+ServiceInspection inspectService(const QString &name) {
+#ifdef Q_OS_WIN
+    SC_HANDLE manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    if (manager == nullptr) {
+        return {};
+    }
+    ServiceInspection inspection;
+    SC_HANDLE service = OpenServiceW(manager, name.toStdWString().c_str(), SERVICE_QUERY_CONFIG | SERVICE_QUERY_STATUS);
+    if (service != nullptr) {
+        inspection.installed = true;
+        DWORD need = 0;
+        if (QueryServiceConfigW(service, nullptr, 0, &need) == FALSE && GetLastError() == ERROR_INSUFFICIENT_BUFFER) {
+            std::vector<QUERY_SERVICE_CONFIGW> buffer(need / sizeof(QUERY_SERVICE_CONFIGW) + 1);
+            QUERY_SERVICE_CONFIGW *const config = buffer.data();
+            const auto size = static_cast<DWORD>(buffer.size() * sizeof(QUERY_SERVICE_CONFIGW));
+            if (QueryServiceConfigW(service, config, size, &need) != FALSE && config->lpBinaryPathName != nullptr) {
+                inspection.commandLine = QString::fromWCharArray(config->lpBinaryPathName);
+            }
+        }
+        SERVICE_STATUS_PROCESS status{};
+        DWORD bytes = 0;
+        if (QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&status), sizeof status, &bytes) != FALSE) {
+            inspection.running = (status.dwCurrentState == SERVICE_RUNNING);
+        }
+        CloseServiceHandle(service);
+    }
+    CloseServiceHandle(manager);
+    return inspection;
+#else
+    Q_UNUSED(name);
+    return {};
+#endif
+}
+
 QString serviceProgram(const QString &commandLine) {
     const QString line = commandLine.trimmed();
     return line.startsWith(u'"') ? line.mid(1).section(u'"', 0, 0) : line.section(u' ', 0, 0);

@@ -33,6 +33,13 @@ ElevatedCommand serviceUninstallCommand(const QString &directory);
 bool serviceInstalled(const QString &name);
 // 服务登记的命令行（服务管理器里的 binPath）；没装或查不到返回空串
 QString serviceCommandLine(const QString &name);
+// 一次查询服务的安装态、运行态和登记的命令行（DS-07：区分未安装 / 运行中 / 已停止 / 用的是另一份）
+struct ServiceInspection {
+    bool installed = false;
+    bool running = false;
+    QString commandLine;
+};
+ServiceInspection inspectService(const QString &name);
 // binPath 里的程序路径：adrd_svc install 写的是 "<目录>\adrd_svc.exe" service；没加引号的就到第一个空格为止
 QString serviceProgram(const QString &commandLine);
 // 服务是不是从界面所在的这一份跑的：比程序所在的目录和界面程序的目录（不分大小写、不管斜杠方向）
