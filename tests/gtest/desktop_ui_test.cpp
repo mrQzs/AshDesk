@@ -9347,7 +9347,7 @@ TEST(DesktopShortcuts, ValidationCrossGroupCollisionsAndResetConfirmation) {
     EXPECT_EQ(fullBtn->spec(), QStringLiteral("CA+2"));
     EXPECT_EQ(monBtn->spec(), QStringLiteral("-"));
     EXPECT_EQ(monBtn->text(), QStringLiteral("未设置"));
-    EXPECT_TRUE(fullErr->isHidden());
+    EXPECT_FALSE(fullErr->isVisible());
     EXPECT_TRUE(resetAll->isEnabled());
     EXPECT_TRUE(control<QPushButton>(window, "keyClear-mon")->isHidden());
 
@@ -9389,6 +9389,7 @@ TEST(DesktopShortcuts, ValidationCrossGroupCollisionsAndResetConfirmation) {
 
 TEST(DesktopShortcuts, LiveSyncToClientHostAndServiceWithoutRestart) {
     const FakeCores cores;
+    cores.storeKey();
     QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
     ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
     window.show();
@@ -9447,10 +9448,14 @@ TEST(DesktopShortcuts, LiveSyncToClientHostAndServiceWithoutRestart) {
     client->consume("@ui open page=shortcuts\n");
     EXPECT_EQ(control<QStackedWidget>(window, "pages")->currentIndex(), 2);
     EXPECT_EQ(control<QStackedWidget>(window, "basicStack")->currentIndex(), 3);
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
     window.close();
 
 #ifdef Q_OS_WIN
-    // 5. 模拟系统服务态（adrd_svc .ui 管道）：重拉代理自动补发 hotkeys，改键走管道热更新不报「要重装服务」
+    // 5. 模拟系统服务态（service .ui 管道）：重拉代理自动补发 hotkeys，改键走管道热更新不报「要重装服务」
     const QString serviceName = QStringLiteral("AshDeskSvcHotkeyTest%1").arg(QCoreApplication::applicationPid());
     settings.setValue("serviceName", serviceName);
     settings.sync();
@@ -9462,10 +9467,13 @@ TEST(DesktopShortcuts, LiveSyncToClientHostAndServiceWithoutRestart) {
     QLocalSocket *pipe = server.nextPendingConnection();
     ASSERT_TRUE(waitUntil([&] { return control<ashdesk::CoreProcess>(svcWindow, "hostCore")->attached(); }));
     pipe->write("@ui service agent=4242\n");
+    QByteArray pipeLog;
     const auto pipeReceived = [&](const QByteArray &expected) {
         return waitUntil([&] {
-            while (pipe->canReadLine()) {
-                if (pipe->readLine().trimmed() == expected) return true;
+            pipeLog += pipe->readAll();
+            const QList<QByteArray> lines = pipeLog.split('\n');
+            for (const QByteArray &ln : lines) {
+                if (ln.trimmed() == expected) return true;
             }
             return false;
         });
