@@ -41,6 +41,7 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     options.textTiles = settings.value("quality/textTiles", true).toBool();
     options.yuv444 = settings.value("quality/yuv444", false).toBool();
     options.hostControl = settings.value("security/hostControl", false).toBool();
+    options.lockAfterSession = settings.value("host/lockAfterSession", false).toBool();
     options.virtualDisplay = settings.value("host/virtualDisplay", false).toBool();
     options.language = std::clamp(settings.value("appearance/language", 0).toInt(), 0, 2);
     options.totp = std::clamp(settings.value("security/totp", 0).toInt(), 0, 2);
@@ -75,6 +76,7 @@ void DesktopOptions::save(QSettings &settings) const {
     settings.setValue("quality/textTiles", textTiles);
     settings.setValue("quality/yuv444", yuv444);
     settings.setValue("security/hostControl", hostControl);
+    settings.setValue("host/lockAfterSession", lockAfterSession);
     settings.setValue("host/virtualDisplay", virtualDisplay);
     settings.setValue("appearance/language", language);
     settings.setValue("security/totp", totp);
@@ -460,6 +462,7 @@ QStringList hostArguments(const DesktopOptions &options, Pairing pairing, const 
     arguments << "--clip" << (options.clipboard ? "text" : "off");
     arguments << "--files" << (options.files ? "both" : "off");
     if (options.hostControl) arguments << "--inject";
+    if (options.lockAfterSession) arguments << "--lock-on-end";
     return arguments;
 }
 

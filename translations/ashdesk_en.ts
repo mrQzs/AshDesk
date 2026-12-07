@@ -489,6 +489,14 @@
         <translation>Settings saved. The new host settings take effect once the current session ends and the host restarts</translation>
     </message>
     <message>
+        <source>会话结束后锁定这台电脑</source>
+        <translation>Lock this computer after a session ends</translation>
+    </message>
+    <message>
+        <source>当前已生效；跨系统重启保留需在安全设置中重装系统服务</source>
+        <translation>Active for this session; reinstall the system service in Security settings to keep across reboots</translation>
+    </message>
+    <message>
         <source>文字无损清晰</source>
         <translation>Lossless text clarity</translation>
     </message>

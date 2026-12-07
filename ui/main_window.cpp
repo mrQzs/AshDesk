@@ -1370,7 +1370,8 @@ QWidget *MainWindow::buildAdvancedSettings() {
     numberHost_ = toggleSwitch("numberHost", tr("允许用设备代码连接"), options_.numberHost);
     clipboard_ = toggleSwitch("clipboard", tr("同步文本剪贴板"), options_.clipboard);
     files_ = toggleSwitch("files", tr("允许文件复制粘贴"), options_.files);
-    for (QCheckBox *option : {hostControl_, numberHost_, clipboard_, files_}) {
+    lockAfterSession_ = toggleSwitch("lockAfterSession", tr("会话结束后锁定这台电脑"), options_.lockAfterSession);
+    for (QCheckBox *option : {hostControl_, numberHost_, clipboard_, files_, lockAfterSession_}) {
         controlled->addWidget(option);
     }
     viewOnly_ = toggleSwitch("viewOnly", tr("默认仅查看"), options_.viewOnly);
@@ -1544,6 +1545,8 @@ void MainWindow::bindSettings() {
         if (validForwardAllow(withoutSpaces(forwardAllow_->text()), &problem)) syncHostSettings();
         else message(problem);
     });
+    // 会话结束后锁定这台电脑：不经过 syncHostSettings()，免重启实时下发（V6-03 M1）
+    connect(lockAfterSession_, &QCheckBox::toggled, this, &MainWindow::toggleLockAfterSession);
     const bool isFile = options_.authentication == 1;
     keyFile_->setEnabled(isFile);
     browseKey_->setEnabled(isFile);
@@ -1570,6 +1573,7 @@ void MainWindow::saveOptions() {
     options_.metered = metered_->isChecked();
     options_.textTiles = textTiles_->isChecked();
     options_.hostControl = hostControl_->isChecked();
+    options_.lockAfterSession = lockAfterSession_->isChecked();
     options_.numberHost = numberHost_->isChecked();
     options_.virtualDisplay = virtualDisplay_->isChecked();
     options_.totp = totp_->currentIndex();
@@ -2861,6 +2865,8 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         fixedReported(message);
     } else if (message.topic == "temp") {
         tempReported(message);
+    } else if (message.topic == "lock_on_end") {
+        lockOnEndReported(message);
     } else if (message.topic == "trusted") {
         showTrusted(message);
     } else if (message.topic == "device") {
@@ -3197,6 +3203,33 @@ void MainWindow::showTemp() {
     tempPassword_->setToolTip(tip);
     tempLength_->setToolTip(tip);
     tempKeep_->setToolTip(tip);
+}
+
+void MainWindow::toggleLockAfterSession(bool on) {
+    options_.lockAfterSession = on;
+    saveOptions();
+    if (!host_.busy()) {
+        return;
+    }
+    const QStringList next = hostArguments(options_, host_.attached() ? Pairing::None : hostPairing_, hostStore());
+    const bool changed = next != appliedHostArgs_;
+    if (!host_.attached()) {
+        appliedHostArgs_ = next;
+    }
+    host_.send(on ? QStringLiteral("lock-on-end on") : QStringLiteral("lock-on-end off"));
+    if (host_.attached() && changed) {
+        appliedHostArgs_ = next;
+        message(tr("当前已生效；跨系统重启保留需在安全设置中重装系统服务"));
+    }
+}
+
+void MainWindow::lockOnEndReported(const CoreMessage &reply) {
+    const bool on = reply.value("on") == "1";
+    if (lockAfterSession_->isChecked() == on) {
+        return;
+    }
+    const QSignalBlocker blocker(lockAfterSession_);
+    lockAfterSession_->setChecked(on);
 }
 
 QString MainWindow::passwordsOffNotice() const {

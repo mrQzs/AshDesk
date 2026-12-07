@@ -186,6 +186,10 @@ int serve(Passwords passwords = {false, true, false}) {
             reply("revoked.txt", "@ui revoked ok=1 id=" + command.substr(revoke.size(), kShortId));
         } else if (startsWith(command, "device-perm ")) {
             reply("device-perm.txt", "@ui device-perm ok=1");
+        } else if (command == "lock-on-end on") {
+            line("@ui lock_on_end on=1");
+        } else if (command == "lock-on-end off") {
+            line("@ui lock_on_end on=0");
         }
     }
     if (std::ifstream("nostop.txt").good()) {
@@ -349,6 +353,7 @@ int run(int argc, char **argv) {
     }
     if (has(argc, argv, "--pair")) line("@ui pair code=135792 ttl=600 temp=0");
     if (has(argc, argv, "--pair-temp")) line("@ui pair code=246801 ttl=600 temp=1");
+    if (has(argc, argv, "--lock-on-end")) line("@ui lock_on_end on=1");
     return serve(passwords);
 }
 

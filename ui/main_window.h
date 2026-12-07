@@ -187,6 +187,9 @@ private:
     // 高级设置 → 安全 → 临时密码那两个开关：开不开、用过以后换不换，跟着主机报的 @ui temp 走
     void showTemp();
     void tempReported(const CoreMessage &temp);
+    // V6-03 M1: 会话结束后锁定开关切换走实时管道下发并原地同步 appliedHostArgs_，不触发 syncHostSettings() 重启
+    void toggleLockAfterSession(bool on);
+    void lockOnEndReported(const CoreMessage &reply);
     // 临时密码关着、也没设固定密码时的一句提醒（别人只能用信任过的设备连进来）；不是这样时为空
     QString passwordsOffNotice() const;
     void showPairing(const CoreMessage &pairing);
@@ -398,6 +401,7 @@ private:
     QCheckBox *metered_ = nullptr;
     QCheckBox *textTiles_ = nullptr;
     QCheckBox *hostControl_ = nullptr;
+    QCheckBox *lockAfterSession_ = nullptr;
     QCheckBox *numberHost_ = nullptr;
     QCheckBox *virtualDisplay_ = nullptr;
     QCheckBox *tempPassword_ = nullptr;

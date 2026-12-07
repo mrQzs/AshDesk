@@ -37,6 +37,8 @@ struct DesktopOptions {
     // 设置页的开关等设计稿补上再加；会话里可以在工具栏临时开关
     bool yuv444 = false;
     bool hostControl = false;
+    // 会话结束后锁定这台电脑（--lock-on-end），默认关
+    bool lockAfterSession = false;
     // 主机自己插一块虚拟屏来采集（--capture idd），要装虚拟屏驱动
     bool virtualDisplay = false;
     int language = 0;
