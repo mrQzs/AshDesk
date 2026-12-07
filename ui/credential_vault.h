@@ -94,6 +94,11 @@ public:
         QString accountId;
         uint32_t secKeyEpoch = 0;
         QByteArray kSec;
+        CachedSecKey() = default;
+        CachedSecKey(const CachedSecKey &) = default;
+        CachedSecKey(CachedSecKey &&) noexcept = default;
+        CachedSecKey &operator=(const CachedSecKey &) = default;
+        CachedSecKey &operator=(CachedSecKey &&) noexcept = default;
         ~CachedSecKey();
         void wipe();
     };

@@ -5684,7 +5684,7 @@ void MainWindow::askPassword(PasswordReason reason) {
     QString noteText = noted ? QCoreApplication::translate("ashdesk", note->second) : QString();
     if (savedPasswordRejected_ &&
         (reason == PasswordReason::Wrong || reason == PasswordReason::KindOff || reason == PasswordReason::Format ||
-         reason == PasswordReason::Need)) {
+         reason == PasswordReason::Needed)) {
         noteText = tr("保存的固定密码已不对，请重新输入");
         noted = true;
     }
@@ -5737,12 +5737,13 @@ void MainWindow::submitPassword() {
     if (!submitPassword_->isEnabled()) return;
     const QString password = passwordField_->isHidden() ? QString() : parsePassword(passwordEdit_->text());
     const QString code = codeField_->isHidden() ? QString() : codeInput_->code();
-    const QString targetKey = !pendingNumber_.isEmpty() ? pendingNumber_ : canonicalTargetKey(pendingAddress_);
+    const QString targetKey = !pendingAddress_.isEmpty() ? canonicalTargetKey(pendingAddress_) : pendingNumber_;
     pendingRememberFixedPassword_ = !passwordField_->isHidden() && rememberPasswordCheck_ &&
                                     rememberPasswordCheck_->isEnabled() && rememberPasswordCheck_->isChecked() &&
                                     validFixedPassword(password);
     pendingRememberTargetKey_ = pendingRememberFixedPassword_ ? targetKey : QString();
     savedPasswordRejected_ = false;
+    autoTriedSavedPassword_ = false;
     closeOverlay();
     connectAgain(password, code);
 }
@@ -8770,8 +8771,13 @@ void MainWindow::clientFinished(int code) {
     showStatus();
     checkDeferredUpdateOnSessionEnd();
     if (const auto *asked = std::get_if<PasswordReason>(&failure)) {
-        const QString targetKey = !pendingNumber_.isEmpty() ? pendingNumber_ : canonicalTargetKey(pendingAddress_);
-        if ((*asked == PasswordReason::Need || *asked == PasswordReason::Untrusted) && !autoTriedSavedPassword_ &&
+        if (*asked == PasswordReason::Untrusted && pendingNumber_.isEmpty() && pendingDirect_.host.isEmpty()) {
+            // 按地址用共享密钥连、对方不再信任这台设备：问到密码或用已存固定密码前按号码认（--by-number）再连
+            QString error;
+            parseEndpoint(pendingAddress_, options_.port, pendingDirect_, error);
+        }
+        const QString targetKey = !pendingAddress_.isEmpty() ? canonicalTargetKey(pendingAddress_) : pendingNumber_;
+        if ((*asked == PasswordReason::Needed || *asked == PasswordReason::Untrusted) && !autoTriedSavedPassword_ &&
             credentialVault_) {
             if (const std::optional<QByteArray> saved = credentialVault_->fixedPassword(targetKey);
                 saved.has_value() && !saved->isEmpty()) {
@@ -8786,11 +8792,6 @@ void MainWindow::clientFinished(int code) {
         }
         // 密码不对这一类，刚才的密码作废；要动态码时密码已经对了，留着
         if (*asked != PasswordReason::CodeNeeded && *asked != PasswordReason::CodeWrong) wipe(lastPassword_);
-        if (*asked == PasswordReason::Untrusted && pendingNumber_.isEmpty() && pendingDirect_.host.isEmpty()) {
-            // 按地址用共享密钥连、对方不再信任这台设备：问到密码以后按号码认（--by-number）再连
-            QString error;
-            parseEndpoint(pendingAddress_, options_.port, pendingDirect_, error);
-        }
         askPassword(*asked);
         return;
     }

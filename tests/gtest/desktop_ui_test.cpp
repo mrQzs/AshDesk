@@ -17763,6 +17763,15 @@ TEST(DesktopCredentialVault, EnforcesNoDiskFallbackWithoutKeystoreAndReconnectsO
     EXPECT_EQ(control<QLabel>(window, "passwordReasonText")->text(), QStringLiteral("保存的固定密码已不对，请重新输入"));
     control<QPushButton>(window, "cancelPassword")->click();
 
+    // Remote disabled fixed password (error=32 KindOff) -> stops after 1 auto-try with rejection note
+    cores.write("wrong.txt", "@ui error=32 text=password\\skind\\soff\n");
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("123 456 789"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return !pwdSheet->isHidden(); }));
+    EXPECT_EQ(control<QLabel>(window, "passwordReasonText")->text(), QStringLiteral("保存的固定密码已不对，请重新输入"));
+    control<QPushButton>(window, "cancelPassword")->click();
+    cores.remove("wrong.txt");
+
     // Device menu "清除已保存的密码" removes entry from vault
     control<QPushButton>(window, "nav1")->click();
     QTest::qWait(20);
@@ -17778,6 +17787,38 @@ TEST(DesktopCredentialVault, EnforcesNoDiskFallbackWithoutKeystoreAndReconnectsO
     auto *clearBtn = control<QPushButton>(window, "rowMenuClearSavedPasswordBtn");
     clearBtn->click();
     EXPECT_FALSE(ashdesk::MainWindowTestAccess::credentialVault(window)->hasFixedPassword(QStringLiteral("123456789")));
+
+    // Verify ADCV / ADSK serialization roundtrip, purgeCloudSyncedEntries(), and UnavailableVaultKeystore behavior
+    {
+        auto *vault = ashdesk::MainWindowTestAccess::credentialVault(window);
+        vault->setFixedPassword(QStringLiteral("555666777"), QByteArrayLiteral("LocalKeep!"), false);
+        vault->setFixedPassword(QStringLiteral("888999000"), QByteArrayLiteral("CloudSecret!"), true);
+        EXPECT_TRUE(vault->saveCachedSecKey(QStringLiteral("acct-rt"), 2, QByteArray(32, '\x42')));
+        EXPECT_TRUE(vault->save());
+
+        ashdesk::CredentialVault reloaded(dataPath, std::make_unique<SharedMemoryVaultKeystore>(backing));
+        ASSERT_TRUE(reloaded.load());
+        EXPECT_EQ(reloaded.fixedPassword(QStringLiteral("555666777")), QByteArrayLiteral("LocalKeep!"));
+        EXPECT_EQ(reloaded.fixedPassword(QStringLiteral("888999000")), QByteArrayLiteral("CloudSecret!"));
+        const auto loadedKey = reloaded.loadCachedSecKey(QStringLiteral("acct-rt"));
+        ASSERT_TRUE(loadedKey.has_value());
+        EXPECT_EQ(loadedKey->secKeyEpoch, 2U);
+        EXPECT_EQ(loadedKey->kSec, QByteArray(32, '\x42'));
+
+        reloaded.purgeCloudSyncedEntries();
+        EXPECT_EQ(reloaded.fixedPassword(QStringLiteral("555666777")), QByteArrayLiteral("LocalKeep!"));
+        EXPECT_FALSE(reloaded.hasFixedPassword(QStringLiteral("888999000")));
+
+        reloaded.clearCachedSecKey();
+        EXPECT_FALSE(reloaded.loadCachedSecKey(QStringLiteral("acct-rt")).has_value());
+
+        auto unavailKs = std::make_shared<SharedMemoryVaultKeystore::Backing>();
+        unavailKs->available = false;
+        ashdesk::CredentialVault memOnly(dataPath, std::make_unique<SharedMemoryVaultKeystore>(unavailKs));
+        EXPECT_FALSE(memOnly.isPersistentAvailable());
+        EXPECT_FALSE(memOnly.saveCachedSecKey(QStringLiteral("acct-rt"), 1, QByteArray(32, '\x11')));
+        EXPECT_TRUE(unavailKs->secKeyBlob.isEmpty());
+    }
     window.close();
 }
 

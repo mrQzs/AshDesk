@@ -2,10 +2,12 @@
 
 #include "e2ee_crypto.h"
 
+#include <QCryptographicHash>
 #include <QDataStream>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QIODevice>
 #include <QSaveFile>
 #include <QUuid>
@@ -112,25 +114,31 @@ public:
     bool isPersistentAvailable() const override { return available_; }
 
     bool writeVaultBlob(const QString &dir, const QByteArray &blob) override {
-        return writeItem(QStringLiteral("com.ashdesk.AshDesk.credentials"), dir, blob);
+        return writeItem(QStringLiteral("com.ashdesk.AshDesk.credentials"), accountName(dir), blob);
     }
     std::optional<QByteArray> readVaultBlob(const QString &dir) override {
-        return readItem(QStringLiteral("com.ashdesk.AshDesk.credentials"), dir);
+        return readItem(QStringLiteral("com.ashdesk.AshDesk.credentials"), accountName(dir));
     }
     bool clearVaultBlob(const QString &dir) override {
-        return clearItem(QStringLiteral("com.ashdesk.AshDesk.credentials"), dir);
+        return clearItem(QStringLiteral("com.ashdesk.AshDesk.credentials"), accountName(dir));
     }
     bool writeSecKeyBlob(const QString &dir, const QByteArray &blob) override {
-        return writeItem(QStringLiteral("com.ashdesk.AshDesk.secrets-key"), dir, blob);
+        return writeItem(QStringLiteral("com.ashdesk.AshDesk.secrets-key"), accountName(dir), blob);
     }
     std::optional<QByteArray> readSecKeyBlob(const QString &dir) override {
-        return readItem(QStringLiteral("com.ashdesk.AshDesk.secrets-key"), dir);
+        return readItem(QStringLiteral("com.ashdesk.AshDesk.secrets-key"), accountName(dir));
     }
     bool clearSecKeyBlob(const QString &dir) override {
-        return clearItem(QStringLiteral("com.ashdesk.AshDesk.secrets-key"), dir);
+        return clearItem(QStringLiteral("com.ashdesk.AshDesk.secrets-key"), accountName(dir));
     }
 
 private:
+    static QString accountName(const QString &dir) {
+        const QString canonical = QFileInfo(dir).absoluteFilePath();
+        return QStringLiteral("vault_") +
+               QString::fromLatin1(
+                   QCryptographicHash::hash(canonical.toUtf8(), QCryptographicHash::Sha256).toHex().left(16));
+    }
     static CFStringRef toCf(const QString &s) {
         const QByteArray utf8 = s.toUtf8();
         return CFStringCreateWithBytes(kCFAllocatorDefault, reinterpret_cast<const UInt8 *>(utf8.constData()),
