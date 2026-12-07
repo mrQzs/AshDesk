@@ -7084,6 +7084,45 @@ TEST(DesktopPaired, RunningHostOwnsTheDeviceTableAndAnswersThroughTheControlPipe
     window.close();
 }
 
+TEST(DesktopPaired, PermSavedMessageRefreshesOpenDevicesPageWithoutToast) {
+    const FakeCores cores;
+    cores.write("devices.txt",
+                "@ui device id=00112233445566778899aabbccddeeff name=Studio perms=control paired=1762000000 temp=0\n");
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    auto *devicesView = control<ashdesk::DeviceCollectionView>(window, "allDevices");
+    auto *message = control<QLabel>(window, "message");
+
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("主机运行中"); }));
+
+    control<QPushButton>(window, "nav1")->click();
+    control<QPushButton>(window, "devTabPaired")->click();
+    ASSERT_TRUE(waitUntil([&] {
+        auto *btn = findChildWithPrefix<QPushButton>(*devicesView, QStringLiteral("devicePerms-dev_00112233"));
+        return btn && btn->text() == QStringLiteral("控制");
+    }));
+
+    const QString prevMessage = message->text();
+    cores.write("devices.txt",
+                "@ui device id=00112233445566778899aabbccddeeff name=Studio perms=control,files paired=1762000000 temp=0\n");
+    host->consume("@ui perm-saved id=00112233 perms=control,files\n");
+    ASSERT_TRUE(waitUntil([&] {
+        auto *btn = findChildWithPrefix<QPushButton>(*devicesView, QStringLiteral("devicePerms-dev_00112233"));
+        return btn && btn->text() == QStringLiteral("控制 · 传文件") &&
+               btn->toolTip() == QStringLiteral("控制、传文件");
+    }));
+    EXPECT_EQ(devicesView->itemCount(), 1);
+    EXPECT_EQ(message->text(), prevMessage);
+
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
 TEST(DesktopPaired, DevicePermissionsDialogPresetsAndNarrowLayout) {
     const FakeCores cores;
     const QByteArray laptop =
@@ -13728,6 +13767,48 @@ TEST(DesktopTray, MidSessionPermissionGrantSyncsToTrayMenu) {
     ASSERT_TRUE(waitUntil([&] {
         return hostOutput.text().contains("command pause toggle") && hostOutput.text().contains("command hbar perms");
     }));
+
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
+TEST(DesktopTray, RevokedPermissionSurvivesMidSessionGrantViaGrantedField) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto *tray = window.findChild<QSystemTrayIcon *>("tray");
+    if (!tray) GTEST_SKIP() << "no tray on this platform";
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    const CoreOutput hostOutput(host);
+    auto *permissions = window.findChild<QMenu *>("trayPermissions");
+    ASSERT_NE(permissions, nullptr);
+
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("主机运行中"); }));
+
+    host->consume("@ui phase=stream peer=192.0.2.7:50000 name=Laptop perms=control,audio\n");
+    ASSERT_EQ(permissions->actions().size(), 2);
+    QAction *audioAct = permissions->actions()[1];
+    EXPECT_EQ(audioAct->text(), QStringLiteral("声音"));
+    EXPECT_TRUE(audioAct->isChecked());
+    audioAct->trigger();
+    ASSERT_TRUE(waitUntil([&] { return hostOutput.text().contains("command perm -audio"); }));
+    host->consume("@ui stats fps=60 mbps=10.0 rtt_ms=1.0 loss=0.0 path=direct enc=1 cap=1 perms=control\n");
+
+    // Re-emitting phase=stream with granted= retains revoked audio while exposing newly granted files
+    host->consume("@ui phase=stream peer=192.0.2.7:50000 name=Laptop perms=control,files granted=control,files,audio\n");
+    ASSERT_EQ(permissions->actions().size(), 3);
+    EXPECT_EQ(permissions->actions()[0]->text(), QStringLiteral("控制"));
+    EXPECT_TRUE(permissions->actions()[0]->isChecked());
+    EXPECT_EQ(permissions->actions()[1]->text(), QStringLiteral("传文件"));
+    EXPECT_TRUE(permissions->actions()[1]->isChecked());
+    EXPECT_EQ(permissions->actions()[2]->text(), QStringLiteral("声音"));
+    EXPECT_FALSE(permissions->actions()[2]->isChecked());
+    permissions->actions()[2]->trigger();
+    ASSERT_TRUE(waitUntil([&] { return hostOutput.text().contains("command perm +audio"); }));
 
     host->stop();
     ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));

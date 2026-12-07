@@ -6993,7 +6993,9 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         }
         hostPeer_ = message.value("peer");
         hostPeerName_ = message.value("name");
-        hostGranted_ = hostPerms_ = permissions(message.value("perms"));
+        hostPerms_ = permissions(message.value("perms"));
+        const QString granted = message.value("granted");
+        hostGranted_ = granted.isEmpty() ? hostPerms_ : permissions(granted);
         // 信任入口只给带着设备号的：确认以后要把这一台的设备号带回去（trust 设备号）。trust=1 却不带 dev 的是旧版主机，
         // 它不认带设备号的 trust，不给入口
         hostTrustDevice_ = message.value("trust") == "1" ? message.value("dev") : QString();
@@ -7104,6 +7106,10 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         }
     } else if (message.topic == "trusted") {
         showTrusted(message);
+    } else if (message.topic == "perm-saved") {
+        if (pages_->currentIndex() == kDevicesPage) {
+            refreshPaired();
+        }
     } else if (message.topic == "device") {
         pairedListing_.append(message);
     } else if (message.topic == "devices") {
