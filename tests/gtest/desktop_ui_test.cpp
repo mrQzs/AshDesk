@@ -43,6 +43,7 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QMenu>
+#include <QStandardPaths>
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QNetworkDatagram>
@@ -149,6 +150,9 @@ struct MainWindowTestAccess {
     }
     static void triggerDriverFailureForTest(MainWindow &w, const QString &driver, int code) {
         w.driverInstalled(driver, code);
+    }
+    static void setSaveDirPicker(MainWindow &w, std::function<QString(bool isVideo)> picker) {
+        w.saveDirPicker_ = std::move(picker);
     }
 };
 } // namespace ashdesk
@@ -690,6 +694,114 @@ TEST(DesktopArguments, PassesPrefsFlagToClient) {
     EXPECT_FALSE(svc->contains(QStringLiteral("--prefs")));
     EXPECT_FALSE(ashdesk::identityArguments(true, directory.filePath("id.bin"), directory.path())
                      .contains(QStringLiteral("--prefs")));
+}
+
+TEST(DesktopArguments, SaveDirectoriesPersistForwardCliAndLocalize) {
+    QTemporaryDir directory;
+    QSettings settings(directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::DesktopOptions options = ashdesk::DesktopOptions::load(settings);
+    EXPECT_TRUE(options.screenshotDir.isEmpty());
+    EXPECT_TRUE(options.recordDir.isEmpty());
+    EXPECT_EQ(ashdesk::displaySaveDir({}, false), QDir::toNativeSeparators(QStringLiteral("图片/AshDesk")));
+    EXPECT_EQ(ashdesk::displaySaveDir({}, true), QDir::toNativeSeparators(QStringLiteral("视频/AshDesk")));
+    const QString picsDefault = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
+    if (!picsDefault.isEmpty()) {
+        EXPECT_EQ(ashdesk::displaySaveDir(QDir(picsDefault).filePath(QStringLiteral("AshDesk")), false),
+                  QDir::toNativeSeparators(QStringLiteral("图片/AshDesk")));
+    }
+    const QString moviesDefault = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
+    if (!moviesDefault.isEmpty()) {
+        EXPECT_EQ(ashdesk::displaySaveDir(QDir(moviesDefault).filePath(QStringLiteral("AshDesk")), true),
+                  QDir::toNativeSeparators(QStringLiteral("视频/AshDesk")));
+    }
+    EXPECT_EQ(ashdesk::displaySaveDir(QStringLiteral("  /tmp/ash_shots  "), false),
+              QDir::toNativeSeparators(QStringLiteral("/tmp/ash_shots")));
+
+    const QStringList defaultClient = ashdesk::clientArguments({"192.0.2.1", 44201}, options);
+    EXPECT_FALSE(defaultClient.contains(QStringLiteral("--shot-dir")));
+    EXPECT_FALSE(defaultClient.contains(QStringLiteral("--record-dir")));
+    EXPECT_FALSE(ashdesk::numberArguments({QStringLiteral("123456789"), {}}, options).contains(QStringLiteral("--shot-dir")));
+    EXPECT_FALSE(ashdesk::directArguments({"192.0.2.1", 44100}, false, options).contains(QStringLiteral("--record-dir")));
+
+    const QString shotDir = directory.filePath(QStringLiteral("sub/shots"));
+    const QString recordDir = directory.filePath(QStringLiteral("sub/videos"));
+    options.screenshotDir = shotDir;
+    options.recordDir = recordDir;
+    options.save(settings);
+    const ashdesk::DesktopOptions reloaded = ashdesk::DesktopOptions::load(settings);
+    EXPECT_EQ(reloaded.screenshotDir, shotDir);
+    EXPECT_EQ(reloaded.recordDir, recordDir);
+
+    const auto checkClientArgs = [&](const QStringList &args) {
+        const qsizetype shotIdx = args.indexOf(QStringLiteral("--shot-dir"));
+        ASSERT_GE(shotIdx, 0);
+        ASSERT_LT(shotIdx + 1, args.size());
+        EXPECT_EQ(args[shotIdx + 1], QDir::toNativeSeparators(shotDir));
+        const qsizetype recIdx = args.indexOf(QStringLiteral("--record-dir"));
+        ASSERT_GE(recIdx, 0);
+        ASSERT_LT(recIdx + 1, args.size());
+        EXPECT_EQ(args[recIdx + 1], QDir::toNativeSeparators(recordDir));
+    };
+    checkClientArgs(ashdesk::clientArguments({"192.0.2.1", 44201}, reloaded));
+    checkClientArgs(ashdesk::numberArguments({QStringLiteral("123456789"), {}}, reloaded));
+    checkClientArgs(ashdesk::directArguments({"192.0.2.1", 44100}, false, reloaded));
+    EXPECT_FALSE(ashdesk::hostArguments(reloaded).contains(QStringLiteral("--shot-dir")));
+    EXPECT_FALSE(ashdesk::hostArguments(reloaded).contains(QStringLiteral("--record-dir")));
+    const auto svc = ashdesk::serviceHostArguments(reloaded, directory.path());
+    ASSERT_TRUE(svc.has_value());
+    EXPECT_FALSE(svc->contains(QStringLiteral("--shot-dir")));
+    EXPECT_FALSE(svc->contains(QStringLiteral("--record-dir")));
+
+    {
+        QSettings uiSettings(directory.filePath("ui.ini"), QSettings::IniFormat);
+        ashdesk::MainWindow window(uiSettings, directory.path(), directory.filePath("data"));
+        window.show();
+        control<QPushButton>(window, "nav2")->click();
+        control<QPushButton>(window, "basicNav0")->click();
+        auto *shotLabel = control<QLabel>(window, "screenshotDirLabel");
+        auto *recLabel = control<QLabel>(window, "recordDirLabel");
+        ASSERT_NE(shotLabel, nullptr);
+        ASSERT_NE(recLabel, nullptr);
+        EXPECT_EQ(shotLabel->text(), QDir::toNativeSeparators(QStringLiteral("图片/AshDesk")));
+        EXPECT_EQ(recLabel->text(), QDir::toNativeSeparators(QStringLiteral("视频/AshDesk")));
+
+        const QString pickedShot = directory.filePath(QStringLiteral("custom_shots"));
+        const QString pickedRec = directory.filePath(QStringLiteral("custom_recs"));
+        ashdesk::MainWindowTestAccess::setSaveDirPicker(window, [&](bool isVideo) {
+            return isVideo ? pickedRec : pickedShot;
+        });
+
+        control<QPushButton>(window, "changeScreenshotDir")->click();
+        EXPECT_EQ(shotLabel->text(), QDir::toNativeSeparators(pickedShot));
+        EXPECT_EQ(control<QLabel>(window, "message")->text(), QStringLiteral("新开的会话生效"));
+
+        control<QPushButton>(window, "changeRecordDir")->click();
+        EXPECT_EQ(recLabel->text(), QDir::toNativeSeparators(pickedRec));
+        EXPECT_EQ(control<QLabel>(window, "message")->text(), QStringLiteral("新开的会话生效"));
+
+        const ashdesk::DesktopOptions savedUi = ashdesk::DesktopOptions::load(uiSettings);
+        EXPECT_EQ(savedUi.screenshotDir, pickedShot);
+        EXPECT_EQ(savedUi.recordDir, pickedRec);
+        window.close();
+    }
+
+    const struct English {
+        English() { ashdesk::useLanguage(2); }
+        ~English() { ashdesk::useLanguage(1); }
+    } english;
+    EXPECT_EQ(ashdesk::displaySaveDir({}, false), QDir::toNativeSeparators(QStringLiteral("Pictures/AshDesk")));
+    EXPECT_EQ(ashdesk::displaySaveDir({}, true), QDir::toNativeSeparators(QStringLiteral("Videos/AshDesk")));
+    QSettings enSettings(directory.filePath("en.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow enWindow(enSettings, directory.path(), directory.filePath("en_data"));
+    enWindow.show();
+    control<QPushButton>(enWindow, "nav2")->click();
+    control<QPushButton>(enWindow, "basicNav0")->click();
+    EXPECT_EQ(control<QLabel>(enWindow, "screenshotDirLabel")->text(),
+              QDir::toNativeSeparators(QStringLiteral("Pictures/AshDesk")));
+    EXPECT_EQ(control<QLabel>(enWindow, "recordDirLabel")->text(),
+              QDir::toNativeSeparators(QStringLiteral("Videos/AshDesk")));
+    expectNoChinese(screenTexts(enWindow));
+    enWindow.close();
 }
 
 TEST(DesktopArguments, LocalHostAndSwitchSidesPipeBridging) {

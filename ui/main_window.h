@@ -290,6 +290,8 @@ private:
     void acceptReported(const CoreMessage &reply);
     void updateAllowRemoteControl();
     void resetAcceptCapability();
+    void chooseSaveDir(bool isVideo);
+    void updateSaveDirLabels();
     // 临时密码关着、也没设固定密码时的一句提醒（别人只能用信任过的设备连进来）；不是这样时为空
     QString passwordsOffNotice() const;
     void showPairing(const CoreMessage &pairing);
@@ -801,6 +803,10 @@ private:
     QCheckBox *allowForceVirtual_ = nullptr;
     QCheckBox *viewOnly_ = nullptr;
     QCheckBox *metered_ = nullptr;
+    QLabel *shotDirLabel_ = nullptr;
+    QLabel *recordDirLabel_ = nullptr;
+    QPushButton *changeShotDirBtn_ = nullptr;
+    QPushButton *changeRecordDirBtn_ = nullptr;
     QCheckBox *textTiles_ = nullptr;
     QCheckBox *hostControl_ = nullptr;
     PermissionPresetPicker *defaultPermsPicker_ = nullptr;
@@ -1001,6 +1007,7 @@ private:
     std::function<QString(bool out)> identityFilePicker_;
     std::function<QString(const QString &suggestedName)> historyCsvPathPicker_;
     std::function<QString()> configFilePicker_;
+    std::function<QString(bool isVideo)> saveDirPicker_;
     GlassPanel *importConfigSheet_ = nullptr;
     ImportConfigDialog *importConfigDialog_ = nullptr;
     GlassPanel *crossServerConfirmSheet_ = nullptr;

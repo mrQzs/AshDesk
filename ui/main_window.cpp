@@ -2026,6 +2026,21 @@ QWidget *MainWindow::buildBasicSettings() {
     metered_ = toggleSwitch("metered", {}, options_.metered);
     clientGroup->addWidget(makeTwoLineSettingRow(tr("省流"), tr("用手机热点时降低码率"), metered_).row);
 
+    shotDirLabel_ = label({}, "screenshotDirLabel");
+    shotDirLabel_->setProperty("role", "subtitle");
+    changeShotDirBtn_ = button(tr("更改"), "changeScreenshotDir");
+    changeShotDirBtn_->setAccessibleName(tr("更改截图保存位置"));
+    settingsSubRow(clientGroup, tr("截图保存到"), shotDirLabel_, changeShotDirBtn_);
+    connect(changeShotDirBtn_, &QPushButton::clicked, this, [this] { chooseSaveDir(false); });
+
+    recordDirLabel_ = label({}, "recordDirLabel");
+    recordDirLabel_->setProperty("role", "subtitle");
+    changeRecordDirBtn_ = button(tr("更改"), "changeRecordDir");
+    changeRecordDirBtn_->setAccessibleName(tr("更改录像保存位置"));
+    settingsSubRow(clientGroup, tr("录像保存到"), recordDirLabel_, changeRecordDirBtn_);
+    connect(changeRecordDirBtn_, &QPushButton::clicked, this, [this] { chooseSaveDir(true); });
+    updateSaveDirLabels();
+
     QVBoxLayout *audio = sections[int(BasicSection::Audio)];
     audio->setSpacing(12);
     QVBoxLayout *audioHostGroup = settingsGroup(audio, "audioHostGroup", tr("被控时（别人连我）"), &audioHostGroup_);
@@ -3946,6 +3961,40 @@ void MainWindow::saveOptions() {
     if (settings_.status() != QSettings::NoError) message(tr("设置保存失败，请检查配置目录权限"));
     else if (languageChanged) message(tr("重新打开 AshDesk 后切换语言"));
     else message(tr("设置已保存"));
+}
+
+void MainWindow::updateSaveDirLabels() {
+    if (shotDirLabel_) {
+        const QString text = displaySaveDir(options_.screenshotDir, false);
+        shotDirLabel_->setText(text);
+        shotDirLabel_->setToolTip(text);
+    }
+    if (recordDirLabel_) {
+        const QString text = displaySaveDir(options_.recordDir, true);
+        recordDirLabel_->setText(text);
+        recordDirLabel_->setToolTip(text);
+    }
+}
+
+void MainWindow::chooseSaveDir(bool isVideo) {
+    QString initialDir = isVideo ? options_.recordDir.trimmed() : options_.screenshotDir.trimmed();
+    if (initialDir.isEmpty()) {
+        initialDir = QStandardPaths::writableLocation(
+            isVideo ? QStandardPaths::MoviesLocation : QStandardPaths::PicturesLocation);
+    }
+    const QString picked = saveDirPicker_
+                               ? saveDirPicker_(isVideo)
+                               : QFileDialog::getExistingDirectory(
+                                     this, isVideo ? tr("更改录像保存位置") : tr("更改截图保存位置"), initialDir);
+    const QString clean = picked.trimmed();
+    if (clean.isEmpty()) return;
+    if (isVideo) options_.recordDir = clean;
+    else options_.screenshotDir = clean;
+    updateSaveDirLabels();
+    saveOptions();
+    if (settings_.status() == QSettings::NoError) {
+        message(tr("新开的会话生效"));
+    }
 }
 
 void MainWindow::commitBitrateIfChanged() {

@@ -89,6 +89,9 @@ struct DesktopOptions {
     bool localIme = true;
     bool viewOnly = false;
     bool metered = false;
+    // V6-05：控制别人时截图与录像保存目录（空 = 使用系统默认 图片\AshDesk / 视频\AshDesk）
+    QString screenshotDir;
+    QString recordDir;
     // 混合模式（引擎 docs/混合模式-视频与无损文字tile.md）：画面照旧视频编码，像文字的 tile 再用无损编码随帧发一份。
     // 默认开；关掉就是纯视频（--no-text-tiles），文字边缘会跟着色度采样和量化发虚
     bool textTiles = true;
@@ -403,6 +406,9 @@ void rememberRecent(QList<RecentConnection> &recent, const QString &address);
 
 // 按 DesktopOptions::language（0 跟随系统、1 中文、2 English）装界面和 Qt 自带对话框的翻译，可重复调用
 void useLanguage(int language);
+
+// 格式化截图 / 录像保存位置展示文案（空时返回本地化默认路径：图片\AshDesk / 视频\AshDesk）
+QString displaySaveDir(const QString &customDir, bool isVideo);
 
 // ---------------- 设备与会话权限（8 位掩码与三档预设） ----------------
 enum class PermPreset { Full, ViewOnly, Custom };

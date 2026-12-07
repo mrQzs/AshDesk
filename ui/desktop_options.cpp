@@ -15,6 +15,7 @@
 #include <QLocale>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QStandardPaths>
 #include <QTcpServer>
 #include <QTranslator>
 #include <QUrl>
@@ -83,6 +84,8 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     if (!options.localIme) options.kbdMode = 0;
     options.viewOnly = settings.value("security/viewOnly", false).toBool();
     options.metered = settings.value("quality/metered", false).toBool();
+    options.screenshotDir = settings.value("quality/screenshotDir").toString().trimmed();
+    options.recordDir = settings.value("quality/recordDir").toString().trimmed();
     options.textTiles = settings.value("quality/textTiles", true).toBool();
     options.yuv444 = settings.value("quality/yuv444", false).toBool();
     options.hostControl = settings.value("security/hostControl", false).toBool();
@@ -167,6 +170,8 @@ void DesktopOptions::save(QSettings &settings) const {
     settings.setValue("input/localIme", localIme);
     settings.setValue("security/viewOnly", viewOnly);
     settings.setValue("quality/metered", metered);
+    settings.setValue("quality/screenshotDir", screenshotDir.trimmed());
+    settings.setValue("quality/recordDir", recordDir.trimmed());
     settings.setValue("quality/textTiles", textTiles);
     settings.setValue("quality/yuv444", yuv444);
     settings.setValue("security/hostControl", hostControl);
@@ -301,6 +306,12 @@ void addClientOptions(QStringList &arguments, const DesktopOptions &options, con
     arguments << "--clip" << (options.clipboard ? "text" : "off");
     arguments << "--files" << (options.files ? "both" : "off");
     arguments << "--metered" << (options.metered ? "on" : "auto");
+    if (!options.screenshotDir.trimmed().isEmpty()) {
+        arguments << QStringLiteral("--shot-dir") << QDir::toNativeSeparators(options.screenshotDir.trimmed());
+    }
+    if (!options.recordDir.trimmed().isEmpty()) {
+        arguments << QStringLiteral("--record-dir") << QDir::toNativeSeparators(options.recordDir.trimmed());
+    }
     constexpr std::array<const char *, 3> kQualityPresets{"clear", "balanced", "smooth"};
     arguments << "--preset" << kQualityPresets[static_cast<size_t>(std::clamp(options.qualityPreset, 0, 2))];
     if (!options.audio) arguments << "--no-audio";
@@ -2364,6 +2375,26 @@ void appendLocalHostOptions(QStringList &arguments, const QString &localHost, co
     arguments << QStringLiteral("--local-host") << cleanHost;
     const QString cleanName = localName.trimmed().isEmpty() ? QStringLiteral("AshDesk") : localName.trimmed();
     arguments << QStringLiteral("--local-name") << cleanName;
+}
+
+QString displaySaveDir(const QString &customDir, bool isVideo) {
+    const QString clean = customDir.trimmed();
+    const QString defaultParent = QStandardPaths::writableLocation(
+        isVideo ? QStandardPaths::MoviesLocation : QStandardPaths::PicturesLocation);
+    const QString defaultFull = defaultParent.isEmpty()
+                                    ? QString()
+                                    : QDir::cleanPath(QDir(defaultParent).filePath(QStringLiteral("AshDesk")));
+    const QString normCustom = QDir::cleanPath(QDir::fromNativeSeparators(clean));
+#ifdef Q_OS_WIN
+    const Qt::CaseSensitivity cs = Qt::CaseInsensitive;
+#else
+    const Qt::CaseSensitivity cs = Qt::CaseSensitive;
+#endif
+    if (!clean.isEmpty() && (defaultFull.isEmpty() || QString::compare(normCustom, defaultFull, cs) != 0)) {
+        return QDir::toNativeSeparators(clean);
+    }
+    return QDir::toNativeSeparators(isVideo ? QCoreApplication::translate("ashdesk", "视频/AshDesk")
+                                            : QCoreApplication::translate("ashdesk", "图片/AshDesk"));
 }
 
 } // namespace ashdesk
