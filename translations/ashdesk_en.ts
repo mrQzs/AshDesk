@@ -877,6 +877,58 @@
             <numerusform>The %n devices inside will become Ungrouped.</numerusform>
         </translation>
     </message>
+    <message>
+        <source>设备代码是 9 位数字；地址写成 主机 或 主机:端口；IPv6 要带端口时加方括号，如 [2001:db8::1]:44100</source>
+        <translation>A device code has 9 digits. Write an address as host or host:port. Put IPv6 in brackets when you add a port, e.g. [2001:db8::1]:44100</translation>
+    </message>
+    <message>
+        <source>这台设备已经在列表里</source>
+        <translation>This device is already in the list</translation>
+    </message>
+    <message>
+        <source>从列表移除</source>
+        <translation>Remove from list</translation>
+    </message>
+    <message>
+        <source>信任期限…</source>
+        <translation>Trust period…</translation>
+    </message>
+    <message>
+        <source>分组</source>
+        <translation>Group</translation>
+    </message>
+    <message>
+        <source>可选，默认用设备代码</source>
+        <translation>Optional, defaults to device code</translation>
+    </message>
+    <message>
+        <source>名称</source>
+        <translation>Name</translation>
+    </message>
+    <message>
+        <source>如 482 113 905 或 192.168.1.23</source>
+        <translation>e.g. 482 113 905 or 192.168.1.23</translation>
+    </message>
+    <message>
+        <source>撤销配对</source>
+        <translation>Revoke pairing</translation>
+    </message>
+    <message>
+        <source>权限…</source>
+        <translation>Permissions…</translation>
+    </message>
+    <message>
+        <source>添加</source>
+        <translation>Add</translation>
+    </message>
+    <message>
+        <source>添加设备</source>
+        <translation>Add device</translation>
+    </message>
+    <message>
+        <source>重命名与分组</source>
+        <translation>Rename &amp; group</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::CodeInput</name>
@@ -3069,6 +3121,42 @@
     <message>
         <source>首页设备分类</source>
         <translation>Home device filter</translation>
+    </message>
+    <message>
+        <source>之后仍可用设备代码重新连接。</source>
+        <translation>You can still reconnect later using its device code.</translation>
+    </message>
+    <message>
+        <source>从列表移除「%1」？</source>
+        <translation>Remove “%1” from the list?</translation>
+    </message>
+    <message>
+        <source>同时会撤销配对，对方再连接这台电脑需要输入密码。</source>
+        <translation>This also revokes the pairing, so they'll need a password to connect to this computer.</translation>
+    </message>
+    <message>
+        <source>已撤销与「%1」的配对</source>
+        <translation>Revoked pairing with “%1”</translation>
+    </message>
+    <message>
+        <source>已移除「%1」</source>
+        <translation>Removed “%1”</translation>
+    </message>
+    <message>
+        <source>撤销与「%1」的配对？</source>
+        <translation>Revoke pairing with “%1”?</translation>
+    </message>
+    <message>
+        <source>撤销后，对方再连接这台电脑需要输入密码，已设置的权限会清除。</source>
+        <translation>After revoking, they'll need a password to connect to this computer, and their permissions will be cleared.</translation>
+    </message>
+    <message>
+        <source>撤销配对</source>
+        <translation>Revoke pairing</translation>
+    </message>
+    <message>
+        <source>撤销配对失败</source>
+        <translation>Failed to revoke pairing</translation>
     </message>
 </context>
 <context>

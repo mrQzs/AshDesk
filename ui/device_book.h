@@ -86,6 +86,19 @@ struct NormalizedDeviceKey {
 // - Direct host / host:port / bare IPv6 / [IPv6]:port normalize to lowercase host:port via parseEndpoint.
 NormalizedDeviceKey normalizeDeviceKey(const QString &raw, int defaultPort = 44100);
 
+struct AddTargetValidation {
+    bool valid = false;
+    bool isCode = false;
+    QString key;            // "482113905" or lowercase "host:port" / "[ipv6]:port"
+    QString connectTarget;  // "482113905" or "host:port" / "[ipv6]:port"
+    QString defaultName;    // "482 113 905", bare host, or "[ipv6]:port"
+    QString error;          // empty when valid or raw.trimmed().isEmpty()
+};
+
+// DS-24 validation for Add Device (9-digit code before endpoint/decimal-IPv4, bare IPv6, bracketed IPv6-only,
+// 1..65535 port diagnostics, and explicit-entry duplicate check).
+AddTargetValidation validateAddDeviceTarget(const QString &raw, int defaultPort, const DeviceBook &book);
+
 // Search predicate ignoring whitespace and hyphens, case-insensitive across display name, custom/remote/engine names,
 // canonical key, displayId, and connectTarget.
 bool matchesDeviceSearch(const DeviceRecord &record, const QString &query);

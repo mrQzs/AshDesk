@@ -329,21 +329,22 @@ void expectNoChinese(QStringList texts) {
 }
 
 void addDevice(ashdesk::MainWindow &window, const QString &name, const QString &address, bool checkInvalid = false) {
-    QTimer::singleShot(0, &window, [&] {
-        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-        ASSERT_NE(dialog, nullptr);
-        auto *actions = dialog->findChild<QDialogButtonBox *>();
-        auto *addressInput = control<QLineEdit>(*dialog, "deviceAddress");
-        if (checkInvalid) {
-            actions->button(QDialogButtonBox::Save)->click();
-            EXPECT_TRUE(dialog->isVisible());
-            EXPECT_FALSE(control<QLabel>(*dialog, "deviceError")->text().isEmpty());
-        }
-        control<QLineEdit>(*dialog, "deviceName")->setText(name);
-        addressInput->setText(address);
-        actions->button(QDialogButtonBox::Save)->click();
-    });
     control<QPushButton>(window, "addDevice")->click();
+    auto *sheet = control<ashdesk::AddDeviceSheet>(window, "addDeviceSheet");
+    ASSERT_TRUE(sheet->isVisible());
+    auto *targetEdit = control<QLineEdit>(*sheet, "addTargetEdit");
+    auto *nameEdit = control<QLineEdit>(*sheet, "addNameEdit");
+    auto *confirmBtn = control<QPushButton>(*sheet, "confirmAddBtn");
+    if (checkInvalid) {
+        targetEdit->setText(QStringLiteral("bad target"));
+        EXPECT_FALSE(confirmBtn->isEnabled());
+        EXPECT_TRUE(control<QWidget>(*sheet, "addErrorBanner")->isVisible());
+    }
+    targetEdit->setText(address);
+    nameEdit->setText(name);
+    ASSERT_TRUE(confirmBtn->isEnabled());
+    confirmBtn->click();
+    EXPECT_FALSE(sheet->isVisible());
 }
 
 template<typename T>
@@ -354,29 +355,28 @@ T *findChildWithPrefix(QWidget &root, const QString &prefix) {
     return nullptr;
 }
 
-QAction *openAndFindMoreAction(QPushButton *moreBtn, const QString &actionNameOrPrefix, bool byPrefix = false) {
+QPushButton *openAndFindRowMenuButton(QWidget &window, QPushButton *moreBtn, const char *buttonName) {
     if (!moreBtn) {
         ADD_FAILURE() << "Missing moreBtn";
         return nullptr;
     }
     moreBtn->click();
-    QAction *found = byPrefix ? findChildWithPrefix<QAction>(*moreBtn, actionNameOrPrefix)
-                              : moreBtn->findChild<QAction *>(actionNameOrPrefix);
-    if (!found) {
-        for (QMenu *menu : moreBtn->findChildren<QMenu *>()) {
-            menu->close();
-        }
+    QTest::qWait(10);
+    auto *menu = window.findChild<ashdesk::DeviceRowMenu *>("deviceRowMenu");
+    if (!menu || !menu->isVisible()) {
+        ADD_FAILURE() << "DeviceRowMenu did not open";
+        return nullptr;
     }
-    return found;
+    return menu->findChild<QPushButton *>(buttonName);
 }
 
-bool triggerMoreAction(QPushButton *moreBtn, const QString &actionNameOrPrefix, bool byPrefix = false) {
-    QAction *act = openAndFindMoreAction(moreBtn, actionNameOrPrefix, byPrefix);
-    if (!act) return false;
-    act->trigger();
-    for (QMenu *menu : moreBtn->findChildren<QMenu *>()) {
-        menu->close();
+bool triggerRowMenuItem(QWidget &window, QPushButton *moreBtn, const char *buttonName) {
+    QPushButton *btn = openAndFindRowMenuButton(window, moreBtn, buttonName);
+    if (!btn) {
+        if (auto *menu = window.findChild<ashdesk::DeviceRowMenu *>("deviceRowMenu")) menu->hide();
+        return false;
     }
+    btn->click();
     QTest::qWait(10);
     return true;
 }
@@ -1836,16 +1836,20 @@ TEST(DesktopRecent, OldListMigratesAndAliasesAndGroupsPersist) {
         legacy.setValue("connections/recent", QStringList{"192.0.2.1:44100", "[2001:db8::2]:44201", "192.0.2.3:44100"});
     }
     ASSERT_TRUE(ashdesk::prepareSettings(path).isEmpty());
-    const auto editEntry = [](QWidget &window, ashdesk::DeviceCollectionView *view, const QString &key,
+    const auto editEntry = [](ashdesk::MainWindow &window, ashdesk::DeviceCollectionView *view, const QString &key,
                               const QString &alias, const QString &group) {
-        QTimer::singleShot(0, &window, [alias, group] {
-            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-            ASSERT_NE(dialog, nullptr);
-            if (!alias.isNull()) control<QLineEdit>(*dialog, "deviceAliasEdit")->setText(alias);
-            if (!group.isNull()) control<QComboBox>(*dialog, "deviceGroupCombo")->setCurrentText(group);
-            dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
-        });
-        ASSERT_TRUE(triggerMoreAction(view->moreButton(key), QStringLiteral("renameGroupAction")));
+        ASSERT_TRUE(triggerRowMenuItem(window, view->moreButton(key), "rowMenuRenameBtn"));
+        auto *sheet = control<ashdesk::RenameDeviceSheet>(window, "renameDeviceSheet");
+        ASSERT_TRUE(sheet->isVisible());
+        if (!alias.isNull()) control<QLineEdit>(*sheet, "renNameEdit")->setText(alias);
+        if (!group.isNull()) {
+            auto *combo = control<QComboBox>(*sheet, "renGroupCombo");
+            const int idx = combo->findData(group);
+            ASSERT_GE(idx, 0);
+            combo->setCurrentIndex(idx);
+        }
+        control<QPushButton>(*sheet, "saveRenBtn")->click();
+        EXPECT_FALSE(sheet->isVisible());
     };
     {
         QSettings settings(path, QSettings::IniFormat);
@@ -1859,6 +1863,7 @@ TEST(DesktopRecent, OldListMigratesAndAliasesAndGroupsPersist) {
         EXPECT_NE(all->rowWidget("[2001:db8::2]:44201"), nullptr);
         EXPECT_NE(all->rowWidget("192.0.2.3:44100"), nullptr);
 
+        ASSERT_TRUE(ashdesk::MainWindowTestAccess::deviceBook(window).addGroup(QStringLiteral("家里")));
         editEntry(window, all, QStringLiteral("[2001:db8::2]:44201"), QStringLiteral(" Laptop "), {});
         editEntry(window, all, QStringLiteral("192.0.2.3:44100"), {}, QStringLiteral("家里"));
         editEntry(window, all, QStringLiteral("192.0.2.1:44100"), {}, QStringLiteral("家里"));
@@ -2424,11 +2429,11 @@ TEST(DesktopLanguage, EnglishCoversLiveStatusTrayPairedDevicesDiagnosticsAndDial
     EXPECT_TRUE(enMore->isVisible());
     collect();
     snapshot(window, "en-paired-small");
-    auto *enPermAct = openAndFindMoreAction(enMore, QStringLiteral("permAction-00112233"));
+    auto *enPermAct = openAndFindRowMenuButton(window, enMore, "rowMenuPermBtn");
     ASSERT_NE(enPermAct, nullptr);
     EXPECT_EQ(enPermAct->text(), QStringLiteral("Permissions…"));
-    enPermAct->trigger();
-    for (QMenu *menu : enMore->findChildren<QMenu *>()) menu->close();
+    enPermAct->click();
+    QTest::qWait(10);
     auto *enPermDlg = window.findChild<QWidget *>("devicePermDialog");
     ASSERT_TRUE(enPermDlg && enPermDlg->isVisible());
     enPermDlg->findChild<QCheckBox *>("permCheck-audio")->click();
@@ -2436,13 +2441,15 @@ TEST(DesktopLanguage, EnglishCoversLiveStatusTrayPairedDevicesDiagnosticsAndDial
     ASSERT_TRUE(waitUntil([&] { return allDevices->isEnabled(); }));
     collect();
     cores.write("devices.txt", {});
-    answer(QMessageBox::Yes);
-    ASSERT_TRUE(triggerMoreAction(moreBtn(), QStringLiteral("revokeAction-00112233")));
+    ASSERT_TRUE(triggerRowMenuItem(window, moreBtn(), "rowMenuUnpairBtn"));
+    auto *dangerSheet = control<ashdesk::ConfirmDangerSheet>(window, "deviceDangerSheet");
+    ASSERT_TRUE(dangerSheet->isVisible());
+    dangerSheet->confirmButton()->click();
     ASSERT_TRUE(waitUntil([&] {
-        return control<QLabel>(window, "message")->text() == QStringLiteral("Unpaired Laptop") &&
+        return control<QLabel>(window, "message")->text() == QStringLiteral("Revoked pairing with “Laptop”") &&
                findChildWithPrefix<QPushButton>(*allDevices, QStringLiteral("deviceMore-dev_00112233")) == nullptr;
     }));
-    EXPECT_EQ(control<QLabel>(window, "message")->text(), "Unpaired Laptop");
+    EXPECT_EQ(control<QLabel>(window, "message")->text(), QStringLiteral("Revoked pairing with “Laptop”"));
     collect();
     // 在跑的主机对吊销的另外两种答复（N4）
     for (const char *report : {"@ui revoked ok=0 id=00112233 error=store\n", "@ui revoked ok=0 error=none\n"}) {
@@ -2578,26 +2585,33 @@ TEST(DesktopWidgets, DeviceValidationUpdateAndRemovalPersistWithoutTruncatingOth
         control<QPushButton>(window, "nav1")->click();
         addDevice(window, "Workstation", "192.0.2.1", true);
         addDevice(window, "Laptop", "[2001:db8::2]:44201");
-        addDevice(window, "Studio", "192.0.2.1:44100");
+        // DS-24: 重复添加同地址应拦截提示而非静默覆盖，改名通过重命名弹窗完成
+        control<QPushButton>(window, "addDevice")->click();
+        auto *addSheet = control<ashdesk::AddDeviceSheet>(window, "addDeviceSheet");
+        control<QLineEdit>(*addSheet, "addTargetEdit")->setText(QStringLiteral("192.0.2.1:44100"));
+        EXPECT_FALSE(control<QPushButton>(*addSheet, "confirmAddBtn")->isEnabled());
+        EXPECT_EQ(control<QLabel>(*addSheet, "addErrorLabel")->text(), QStringLiteral("这台设备已经在列表里"));
+        control<QPushButton>(*addSheet, "cancelAddBtn")->click();
+
         auto *all = control<ashdesk::DeviceCollectionView>(window, "allDevices");
+        ASSERT_TRUE(triggerRowMenuItem(window, all->moreButton(QStringLiteral("192.0.2.1:44100")), "rowMenuRenameBtn"));
+        auto *renSheet = control<ashdesk::RenameDeviceSheet>(window, "renameDeviceSheet");
+        control<QLineEdit>(*renSheet, "renNameEdit")->setText(QStringLiteral("Studio"));
+        control<QPushButton>(*renSheet, "saveRenBtn")->click();
+
         ASSERT_EQ(all->itemCount(), 2);
         EXPECT_EQ(control<QLabel>(*all, "deviceName-192_0_2_1_44100")->text(), "Studio");
         EXPECT_EQ(control<QLabel>(*all, "deviceName-_2001_db8__2__44201")->text(), "Laptop");
-        QTimer::singleShot(0, &window, [] {
-            auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-            ASSERT_NE(dialog, nullptr);
-            dialog->button(QMessageBox::Cancel)->click();
-        });
-        ASSERT_TRUE(triggerMoreAction(all->moreButton(QStringLiteral("192.0.2.1:44100")),
-                                      QStringLiteral("removeDeviceAction")));
+
+        ASSERT_TRUE(triggerRowMenuItem(window, all->moreButton(QStringLiteral("192.0.2.1:44100")), "rowMenuRemoveBtn"));
+        auto *danger = control<ashdesk::ConfirmDangerSheet>(window, "deviceDangerSheet");
+        ASSERT_TRUE(danger->isVisible());
+        danger->cancelButton()->click();
         EXPECT_EQ(all->itemCount(), 2);
-        QTimer::singleShot(0, &window, [] {
-            auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-            ASSERT_NE(dialog, nullptr);
-            dialog->button(QMessageBox::Yes)->click();
-        });
-        ASSERT_TRUE(triggerMoreAction(all->moreButton(QStringLiteral("192.0.2.1:44100")),
-                                      QStringLiteral("removeDeviceAction")));
+
+        ASSERT_TRUE(triggerRowMenuItem(window, all->moreButton(QStringLiteral("192.0.2.1:44100")), "rowMenuRemoveBtn"));
+        ASSERT_TRUE(danger->isVisible());
+        danger->confirmButton()->click();
         ASSERT_EQ(all->itemCount(), 1);
         window.close();
     }
@@ -4410,18 +4424,16 @@ TEST(DesktopService, HostRunByTheServiceIsShownAndDrivenThroughItsPipe) {
     EXPECT_TRUE(received("pair open"));
     control<QPushButton>(window, "closePairing")->click();
     EXPECT_TRUE(received("pair close"));
-    QTimer::singleShot(0, &window, [] {
-        auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-        ASSERT_NE(dialog, nullptr);
-        dialog->button(QMessageBox::Yes)->click();
-    });
-    ASSERT_TRUE(triggerMoreAction(svcMoreBtn(), QStringLiteral("revokeAction-00112233")));
+    ASSERT_TRUE(triggerRowMenuItem(window, svcMoreBtn(), "rowMenuUnpairBtn"));
+    auto *svcDanger = control<ashdesk::ConfirmDangerSheet>(window, "deviceDangerSheet");
+    ASSERT_TRUE(svcDanger->isVisible());
+    svcDanger->confirmButton()->click();
     EXPECT_TRUE(received("revoke 00112233445566778899aabbccddeeff"));
     pipe->write("@ui revoked ok=1 id=00112233\n");
     EXPECT_TRUE(received("devices"));
     pipe->write("@ui devices n=0\n");
     ASSERT_TRUE(waitUntil([&] { return svcMoreBtn() == nullptr; }));
-    EXPECT_EQ(message->text(), QStringLiteral("已解除配对 Laptop"));
+    EXPECT_EQ(message->text(), QStringLiteral("已撤销与「Laptop」的配对"));
     EXPECT_TRUE(cores.calls().isEmpty());
     // 服务换了代理：两种密码的设置清掉，等新代理报；设备页开着就按新代理的设备表重画
     pipe->write("@ui service agent=4244\n");
@@ -6611,14 +6623,12 @@ TEST(DesktopPaired, DevicesPageListsPairedDevicesAndChangesGoThroughTheHostCore)
     EXPECT_TRUE(cores.calls().contains("--device-perm 00112233445566778899aabbccddeeff view"));
 
     list("view", {});
-    QTimer::singleShot(0, &window, [] {
-        auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-        ASSERT_NE(dialog, nullptr);
-        dialog->button(QMessageBox::Yes)->click();
-    });
-    ASSERT_TRUE(triggerMoreAction(moreBtn("ffeeddcc"), QStringLiteral("revokeAction-ffeeddcc")));
+    ASSERT_TRUE(triggerRowMenuItem(window, moreBtn("ffeeddcc"), "rowMenuUnpairBtn"));
+    auto *danger = control<ashdesk::ConfirmDangerSheet>(window, "deviceDangerSheet");
+    ASSERT_TRUE(danger->isVisible());
+    danger->confirmButton()->click();
     ASSERT_TRUE(waitUntil([&] { return allDevices->isEnabled() && permBtn("ffeeddcc") == nullptr; }));
-    EXPECT_TRUE(messageIs(QStringLiteral("已解除配对 Phone")));
+    EXPECT_TRUE(messageIs(QStringLiteral("已撤销与「Phone」的配对")));
     EXPECT_NE(permBtn("00112233"), nullptr);
     EXPECT_TRUE(cores.calls().contains("--revoke ffeeddccbbaa99887766554433221100 --ui-control"));
 
@@ -6669,12 +6679,10 @@ TEST(DesktopPaired, RunningHostOwnsTheDeviceTableAndAnswersThroughTheControlPipe
         return waitUntil([&] { return allDevices->isEnabled(); });
     };
     const auto revoke = [&](const char *prefix, const QString &outcome) {
-        QTimer::singleShot(0, &window, [] {
-            auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-            ASSERT_NE(dialog, nullptr);
-            dialog->button(QMessageBox::Yes)->click();
-        });
-        if (!triggerMoreAction(moreBtn(prefix), QStringLiteral("revokeAction-%1").arg(prefix))) return false;
+        if (!triggerRowMenuItem(window, moreBtn(prefix), "rowMenuUnpairBtn")) return false;
+        auto *danger = control<ashdesk::ConfirmDangerSheet>(window, "deviceDangerSheet");
+        if (!danger->isVisible()) return false;
+        danger->confirmButton()->click();
         return waitUntil([&] {
             return moreBtn(prefix) ? moreBtn(prefix)->isEnabled() : true;
         }) && waitUntil([&] { return message->text() == outcome; });
@@ -6708,7 +6716,7 @@ TEST(DesktopPaired, RunningHostOwnsTheDeviceTableAndAnswersThroughTheControlPipe
 
     // 吊销：确认以后发 revoke（设备号是完整的）
     list("control,clipboard", false);
-    ASSERT_TRUE(revoke("ffeeddcc", QStringLiteral("已解除配对 Phone")));
+    ASSERT_TRUE(revoke("ffeeddcc", QStringLiteral("已撤销与「Phone」的配对")));
     EXPECT_TRUE(sent("revoke ffeeddccbbaa99887766554433221100"));
     EXPECT_EQ(permBtn("ffeeddcc"), nullptr);
     EXPECT_NE(permBtn("00112233"), nullptr);
@@ -6729,7 +6737,7 @@ TEST(DesktopPaired, RunningHostOwnsTheDeviceTableAndAnswersThroughTheControlPipe
     control<QPushButton>(window, "nav1")->click();
     ASSERT_TRUE(waitUntil([&] { return permBtn("00112233") && permBtn("00112233")->text() == QStringLiteral("控制"); }));
     EXPECT_TRUE(cores.calls().contains("--devices --ui-control"));
-    ASSERT_TRUE(revoke("00112233", QStringLiteral("已解除配对 书房 笔记本")));
+    ASSERT_TRUE(revoke("00112233", QStringLiteral("已撤销与「书房 笔记本」的配对")));
     EXPECT_TRUE(cores.calls().contains("--revoke 00112233445566778899aabbccddeeff --ui-control"));
     window.close();
 }
@@ -6795,7 +6803,7 @@ TEST(DesktopPaired, DevicePermissionsDialogPresetsAndNarrowLayout) {
         ASSERT_NE(moreBtn(), nullptr) << width;
         EXPECT_TRUE(moreBtn()->isVisible()) << width;
     }
-    ASSERT_TRUE(triggerMoreAction(moreBtn(), QStringLiteral("permAction-00112233")));
+    ASSERT_TRUE(triggerRowMenuItem(window, moreBtn(), "rowMenuPermBtn"));
     ASSERT_TRUE(permDlg->isVisible());
     permDlg->findChild<QPushButton *>("presetFull")->click();
     list("control,files,clipboard,audio,mic,curtain,forward,restart");
@@ -6811,7 +6819,8 @@ TEST(DesktopPaired, DevicePermissionsDialogPresetsAndNarrowLayout) {
         ASSERT_NE(permBtn(), nullptr) << width;
         EXPECT_TRUE(permBtn()->isVisible()) << width;
         EXPECT_TRUE(moreBtn()->isVisible()) << width;
-        EXPECT_EQ(openAndFindMoreAction(moreBtn(), QStringLiteral("permAction-00112233")), nullptr) << width;
+        EXPECT_EQ(openAndFindRowMenuButton(window, moreBtn(), "rowMenuPermBtn"), nullptr) << width;
+        if (auto *menu = window.findChild<ashdesk::DeviceRowMenu *>("deviceRowMenu")) menu->hide();
     }
     EXPECT_EQ(permBtn()->text(), QStringLiteral("完全访问"));
     control<QPushButton>(window, "stopHost")->click();
@@ -9209,11 +9218,12 @@ TEST(DesktopTrustedDevices, PairedRowDisplaysStatesAndTrustPeriodDialogRenewsExp
     EXPECT_EQ(tempLbl->text(), QStringLiteral("只配这一次 · 连一次或 10 分钟内没连就失效"));
     auto *permMore = findChildWithPrefix<QPushButton>(*allDevices, QStringLiteral("deviceMore-dev_00112233"));
     auto *tempMore = findChildWithPrefix<QPushButton>(*allDevices, QStringLiteral("deviceMore-dev_ffeeddcc"));
-    EXPECT_NE(openAndFindMoreAction(permMore, QStringLiteral("revokeAction-00112233")), nullptr);
-    for (QMenu *m : permMore->findChildren<QMenu *>()) m->close();
-    EXPECT_EQ(openAndFindMoreAction(tempMore, QStringLiteral("trustAction-ffeeddcc")), nullptr);
+    EXPECT_NE(openAndFindRowMenuButton(window, permMore, "rowMenuUnpairBtn"), nullptr);
+    if (auto *menu = window.findChild<ashdesk::DeviceRowMenu *>("deviceRowMenu")) menu->hide();
+    EXPECT_EQ(openAndFindRowMenuButton(window, tempMore, "rowMenuTrustBtn"), nullptr);
+    if (auto *menu = window.findChild<ashdesk::DeviceRowMenu *>("deviceRowMenu")) menu->hide();
 
-    ASSERT_TRUE(triggerMoreAction(permMore, QStringLiteral("trustAction-00112233")));
+    ASSERT_TRUE(triggerRowMenuItem(window, permMore, "rowMenuTrustBtn"));
     auto *dlg = control<QWidget>(window, "trustPeriodDialog");
     ASSERT_FALSE(dlg->isHidden());
     EXPECT_EQ(control<QLabel>(*dlg, "trustPeriodCurrent")->text(), QStringLiteral("现在：信任已到期，再连要输密码"));
@@ -9246,8 +9256,9 @@ TEST(DesktopTrustedDevices, PairedRowDisplaysStatesAndTrustPeriodDialogRenewsExp
     control<QPushButton>(window, "startHost")->click();
     auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
     ASSERT_TRUE(waitUntil([&] { return host->busy() && control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
-    ASSERT_TRUE(triggerMoreAction(findChildWithPrefix<QPushButton>(*allDevices, QStringLiteral("deviceMore-dev_00112233")),
-                                  QStringLiteral("trustAction-00112233")));
+    ASSERT_TRUE(triggerRowMenuItem(window,
+                                   findChildWithPrefix<QPushButton>(*allDevices, QStringLiteral("deviceMore-dev_00112233")),
+                                   "rowMenuTrustBtn"));
     EXPECT_TRUE(skipSwitch->isChecked());
     combo->setCurrentIndex(0);
     skipSwitch->click();
@@ -9344,7 +9355,7 @@ TEST(DesktopTrustedDevices, EnglishCoversTrustedDeviceStatesAndDialogs) {
     expectNoChinese(screenTexts(window));
 
     auto *moreFirst = findChildWithPrefix<QPushButton>(window, QStringLiteral("deviceMore-dev_00000000"));
-    ASSERT_TRUE(triggerMoreAction(moreFirst, QStringLiteral("trustAction-00000000")));
+    ASSERT_TRUE(triggerRowMenuItem(window, moreFirst, "rowMenuTrustBtn"));
     expectNoChinese(screenTexts(window));
     control<QPushButton>(window, "cancelTrustPeriod")->click();
 
@@ -12012,14 +12023,15 @@ TEST(DesktopDeviceBook, GroupFilterMenuAndManageGroupsDialogLifecycle) {
         addDevice(window, QStringLiteral("Home Box"), QStringLiteral("192.0.2.88:44100"));
 
         auto *all = control<ashdesk::DeviceCollectionView>(window, "allDevices");
-        // 将 Office PC 分配到分组「公司」
-        QTimer::singleShot(0, &window, [] {
-            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-            ASSERT_NE(dialog, nullptr);
-            control<QComboBox>(*dialog, "deviceGroupCombo")->setCurrentText(QStringLiteral("公司"));
-            dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
-        });
-        ASSERT_TRUE(triggerMoreAction(all->moreButton(QStringLiteral("482113905")), QStringLiteral("renameGroupAction")));
+        // 先创建分组「公司」，再通过重命名弹窗将 Office PC 分配到分组「公司」
+        ASSERT_TRUE(ashdesk::MainWindowTestAccess::deviceBook(window).addGroup(QStringLiteral("公司")));
+        ASSERT_TRUE(triggerRowMenuItem(window, all->moreButton(QStringLiteral("482113905")), "rowMenuRenameBtn"));
+        auto *renSheet = control<ashdesk::RenameDeviceSheet>(window, "renameDeviceSheet");
+        auto *renCombo = control<QComboBox>(*renSheet, "renGroupCombo");
+        const int idx = renCombo->findData(QStringLiteral("公司"));
+        ASSERT_GE(idx, 0);
+        renCombo->setCurrentIndex(idx);
+        control<QPushButton>(*renSheet, "saveRenBtn")->click();
 
         // 打开分组筛选菜单，选「公司」仅筛出 Office PC
         control<QPushButton>(window, "groupFilterBtn")->click();
@@ -12118,6 +12130,369 @@ TEST(DesktopDeviceBook, NarrowLayout760BreakpointAnd640NoOverflowAcrossAllTabsAn
         }
     }
     window.close();
+}
+
+TEST(AddTargetValidationTest, RecognisesNineDigitCodeFirstBlocksDecimalIpv4AndChecksIpv6PortsAndDuplicates) {
+    ashdesk::DeviceBook book;
+    book.upsertManual(QStringLiteral("987654321"), 44100, QStringLiteral("Existing Code"), {});
+    book.upsertManual(QStringLiteral("10.0.0.5"), 44100, QStringLiteral("Existing Host"), {});
+
+    // 1. Empty -> valid=false, error=""
+    const auto emptyVal = ashdesk::validateAddDeviceTarget(QStringLiteral("   "), 44100, book);
+    EXPECT_FALSE(emptyVal.valid);
+    EXPECT_TRUE(emptyVal.error.isEmpty());
+
+    // 2. 9-digit device code (spaced/unspaced/full-width) before decimal IPv4
+    const auto codeVal = ashdesk::validateAddDeviceTarget(QStringLiteral("４８２-１１３ ９０５"), 44100, book);
+    EXPECT_TRUE(codeVal.valid);
+    EXPECT_TRUE(codeVal.isCode);
+    EXPECT_EQ(codeVal.key, QStringLiteral("482113905"));
+    EXPECT_EQ(codeVal.connectTarget, QStringLiteral("482113905"));
+    EXPECT_EQ(codeVal.defaultName, QStringLiteral("482 113 905"));
+
+    // 3. Invalid pure digit strings NEVER fall through to decimal IPv4
+    for (const char *badDigits : {"12345", "012345678", "1234567890", "012 345 678"}) {
+        const auto res = ashdesk::validateAddDeviceTarget(QString::fromLatin1(badDigits), 44100, book);
+        EXPECT_FALSE(res.valid) << badDigits;
+        EXPECT_TRUE(res.error.contains(QStringLiteral("设备代码是 9 位数字"))) << badDigits;
+    }
+
+    // 4. Bare IPv6, bracketed IPv6, rejected bracketed IPv4/host, rejected %zone
+    const auto bareV6 = ashdesk::validateAddDeviceTarget(QStringLiteral("2001:db8::1"), 44100, book);
+    EXPECT_TRUE(bareV6.valid);
+    EXPECT_EQ(bareV6.key, QStringLiteral("[2001:db8::1]:44100"));
+    EXPECT_EQ(bareV6.defaultName, QStringLiteral("2001:db8::1"));
+
+    const auto portV6 = ashdesk::validateAddDeviceTarget(QStringLiteral("[2001:db8::1]:44200"), 44100, book);
+    EXPECT_TRUE(portV6.valid);
+    EXPECT_EQ(portV6.key, QStringLiteral("[2001:db8::1]:44200"));
+    EXPECT_EQ(portV6.defaultName, QStringLiteral("[2001:db8::1]:44200"));
+
+    for (const char *badAddr : {"2001:db8::1:44100", "[192.168.1.1]:44100", "[nas]:44100", "fe80::1%eth0", "[fe80::1%251]:44100"}) {
+        const auto res = ashdesk::validateAddDeviceTarget(QString::fromLatin1(badAddr), 44100, book);
+        EXPECT_FALSE(res.valid) << badAddr;
+        EXPECT_TRUE(res.error.contains(QStringLiteral("IPv6 要带端口时加方括号"))) << badAddr;
+    }
+
+    // 5. Out-of-range ports
+    for (const char *badPort : {"192.168.1.23:0", "192.168.1.23:70000", "[2001:db8::1]:0", "[2001:db8::1]:65536"}) {
+        const auto res = ashdesk::validateAddDeviceTarget(QString::fromLatin1(badPort), 44100, book);
+        EXPECT_FALSE(res.valid) << badPort;
+        EXPECT_EQ(res.error, QStringLiteral("端口要在 1～65535 之间")) << badPort;
+    }
+
+    // 6. Duplicate detection
+    const auto dupCode = ashdesk::validateAddDeviceTarget(QStringLiteral("987 654 321"), 44100, book);
+    EXPECT_FALSE(dupCode.valid);
+    EXPECT_EQ(dupCode.error, QStringLiteral("这台设备已经在列表里"));
+
+    const auto dupHost = ashdesk::validateAddDeviceTarget(QStringLiteral("10.0.0.5:44100"), 44100, book);
+    EXPECT_FALSE(dupHost.valid);
+    EXPECT_EQ(dupHost.error, QStringLiteral("这台设备已经在列表里"));
+}
+
+TEST(DesktopDeviceActions, AddDeviceRecognisesNineDigitCodeFirstAndValidatesIpv6PortsAndDuplicates) {
+    const FakeCores cores;
+    cores.write("probe.txt", "@ui probe addr=482113905@ashdesk.net:44100 online=1 name=OfficeNode busy=0\n"
+                             "@ui probe addr=[2001:db8::2]:44100 online=1 busy=0\n");
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    ashdesk::MainWindowTestAccess::deviceBook(window).addGroup(QStringLiteral("公司"));
+
+    control<QPushButton>(window, "nav1")->click();
+    control<QPushButton>(window, "addDevice")->click();
+    auto *sheet = control<ashdesk::AddDeviceSheet>(window, "addDeviceSheet");
+    ASSERT_TRUE(sheet->isVisible());
+    auto *target = control<QLineEdit>(*sheet, "addTargetEdit");
+    auto *errBanner = control<QWidget>(*sheet, "addErrorBanner");
+    auto *errLabel = control<QLabel>(*sheet, "addErrorLabel");
+    auto *confirmBtn = control<QPushButton>(*sheet, "confirmAddBtn");
+
+    // 初始为空无报错且「添加」禁用
+    EXPECT_TRUE(errBanner->isHidden());
+    EXPECT_FALSE(confirmBtn->isEnabled());
+
+    // 1. 格式错误（含短纯数字、0开头、未加括号带端口 IPv6、给 IPv4 套方括号）
+    for (const char *bad : {"12345", "012 345 678", "2001:db8::1:44100", "[192.168.1.1]:44100"}) {
+        target->setText(QString::fromLatin1(bad));
+        EXPECT_TRUE(errBanner->isVisible()) << bad;
+        EXPECT_TRUE(errLabel->text().contains(QStringLiteral("设备代码是 9 位数字"))) << bad;
+        EXPECT_FALSE(confirmBtn->isEnabled()) << bad;
+    }
+
+    // 2. 端口越界精确报错
+    for (const char *badPort : {"192.168.1.23:70000", "[2001:db8::1]:0"}) {
+        target->setText(QString::fromLatin1(badPort));
+        EXPECT_EQ(errLabel->text(), QStringLiteral("端口要在 1～65535 之间")) << badPort;
+        EXPECT_FALSE(confirmBtn->isEnabled()) << badPort;
+    }
+
+    // 3. 输入 "482 113 905"（不填名称，选组 "公司"）添加后立即探测
+    target->setText(QStringLiteral("482 113 905"));
+    EXPECT_TRUE(errBanner->isHidden());
+    EXPECT_TRUE(confirmBtn->isEnabled());
+    auto *groupCombo = control<QComboBox>(*sheet, "addGroupCombo");
+    const int grpIdx = groupCombo->findData(QStringLiteral("公司"));
+    ASSERT_GE(grpIdx, 0);
+    groupCombo->setCurrentIndex(grpIdx);
+    confirmBtn->click();
+    EXPECT_FALSE(sheet->isVisible());
+
+    auto *all = control<ashdesk::DeviceCollectionView>(window, "allDevices");
+    ASSERT_EQ(all->itemCount(), 1);
+    EXPECT_EQ(control<QLabel>(*all, "deviceName-482113905")->text(), QStringLiteral("482 113 905"));
+    EXPECT_EQ(ashdesk::MainWindowTestAccess::deviceBook(window).findByKey(QStringLiteral("482113905"))->group,
+              QStringLiteral("公司"));
+    ASSERT_TRUE(waitUntil([&] {
+        return !cores.probes().isEmpty() && cores.probes().constLast().contains(QStringLiteral("482113905@"));
+    }));
+
+    // 4. 重复输入 "482113905" 拦截
+    control<QPushButton>(window, "addDevice")->click();
+    target->setText(QStringLiteral("482113905"));
+    EXPECT_EQ(errLabel->text(), QStringLiteral("这台设备已经在列表里"));
+    EXPECT_FALSE(confirmBtn->isEnabled());
+
+    // 5. 裸 IPv6 "2001:db8::2" 自动规整，再次输入 "[2001:db8::2]:44100" 命中重复
+    target->setText(QStringLiteral("2001:db8::2"));
+    EXPECT_TRUE(confirmBtn->isEnabled());
+    confirmBtn->click();
+    ASSERT_NE(all->rowWidget(QStringLiteral("[2001:db8::2]:44100")), nullptr);
+
+    control<QPushButton>(window, "addDevice")->click();
+    target->setText(QStringLiteral("[2001:db8::2]:44100"));
+    EXPECT_EQ(errLabel->text(), QStringLiteral("这台设备已经在列表里"));
+    EXPECT_FALSE(confirmBtn->isEnabled());
+    control<QPushButton>(*sheet, "cancelAddBtn")->click();
+    window.close();
+}
+
+TEST(DesktopDeviceActions, RenameAndGroupSheetUpdatesBothHomeAndDevicesViewsAndBlocksBlankName) {
+    QTemporaryDir dir;
+    const QString iniPath = dir.filePath(QStringLiteral("desktop.ini"));
+    {
+        QSettings settings(iniPath, QSettings::IniFormat);
+        ashdesk::MainWindow window(settings, dir.path());
+        window.show();
+        ashdesk::MainWindowTestAccess::deviceBook(window).addGroup(QStringLiteral("工作室"));
+        ashdesk::MainWindowTestAccess::deviceBook(window).rememberConnect(QStringLiteral("482113905"), 44100);
+        window.findChild<QPushButton *>("nav1")->click();
+
+        auto *all = control<ashdesk::DeviceCollectionView>(window, "allDevices");
+        ASSERT_TRUE(triggerRowMenuItem(window, all->moreButton(QStringLiteral("482113905")), "rowMenuRenameBtn"));
+        auto *sheet = control<ashdesk::RenameDeviceSheet>(window, "renameDeviceSheet");
+        ASSERT_TRUE(sheet->isVisible());
+        auto *nameEdit = control<QLineEdit>(*sheet, "renNameEdit");
+        auto *saveBtn = control<QPushButton>(*sheet, "saveRenBtn");
+        auto *combo = control<QComboBox>(*sheet, "renGroupCombo");
+
+        nameEdit->setText(QStringLiteral("   "));
+        EXPECT_FALSE(saveBtn->isEnabled());
+
+        nameEdit->setText(QStringLiteral("渲染主机"));
+        EXPECT_TRUE(saveBtn->isEnabled());
+        const int idx = combo->findData(QStringLiteral("工作室"));
+        ASSERT_GE(idx, 0);
+        combo->setCurrentIndex(idx);
+        saveBtn->click();
+        EXPECT_FALSE(sheet->isVisible());
+
+        EXPECT_EQ(control<QLabel>(*all, "deviceName-482113905")->text(), QStringLiteral("渲染主机"));
+        control<QPushButton>(window, "nav0")->click();
+        auto *home = control<ashdesk::DeviceCollectionView>(window, "homeDevices");
+        EXPECT_EQ(control<QLabel>(*home, "deviceName-482113905")->text(), QStringLiteral("渲染主机"));
+        window.close();
+    }
+
+    QSettings reopenedSettings(iniPath, QSettings::IniFormat);
+    ashdesk::MainWindow reopened(reopenedSettings, dir.path());
+    const auto *rec = ashdesk::MainWindowTestAccess::deviceBook(reopened).findByKey(QStringLiteral("482113905"));
+    ASSERT_NE(rec, nullptr);
+    EXPECT_EQ(rec->customName, QStringLiteral("渲染主机"));
+    EXPECT_EQ(rec->group, QStringLiteral("工作室"));
+}
+
+TEST(DesktopDeviceActions, RowMenuFlipsUpwardNearScrollBottomAndAdaptsItemsToPairedAndNarrowState) {
+    const FakeCores cores;
+    const QString devId = QStringLiteral("00112233445566778899aabbccddeeff");
+    cores.write("devices.txt",
+                "@ui device id=00112233445566778899aabbccddeeff name=PairedBox perms=control paired=1762000000 temp=0\n");
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.resize(900, 480);
+    window.show();
+
+    auto &book = ashdesk::MainWindowTestAccess::deviceBook(window);
+    for (int i = 1; i <= 8; ++i) {
+        book.upsertManual(QStringLiteral("192.0.2.%1:44100").arg(i), 44100, QStringLiteral("Node-%1").arg(i), {});
+    }
+    control<QPushButton>(window, "nav1")->click();
+    auto *all = control<ashdesk::DeviceCollectionView>(window, "allDevices");
+    ASSERT_TRUE(waitUntil([&] { return findChildWithPrefix<QPushButton>(*all, QStringLiteral("deviceMore-dev_00112233")) != nullptr; }));
+
+    // 滚到底部点最后一行 ⋯：菜单应向上翻转防裁剪且仍在滚动视口之上
+    auto *vbar = all->scrollArea()->verticalScrollBar();
+    ASSERT_GT(vbar->maximum(), 0);
+    vbar->setValue(vbar->maximum());
+    QCoreApplication::processEvents();
+    QTest::qWait(20);
+
+    auto *lastMore = all->moreButton(QStringLiteral("192.0.2.8:44100"));
+    ASSERT_NE(lastMore, nullptr);
+    lastMore->click();
+    QTest::qWait(10);
+    auto *menu = window.findChild<ashdesk::DeviceRowMenu *>("deviceRowMenu");
+    ASSERT_NE(menu, nullptr);
+    ASSERT_TRUE(menu->isVisible());
+    EXPECT_TRUE(menu->isFlippedUp());
+    EXPECT_LT(menu->geometry().top(), lastMore->mapToGlobal(QPoint(0, 0)).y());
+    // 未配对行：无撤销配对、无信任期限、无权限…
+    EXPECT_NE(menu->findChild<QPushButton *>("rowMenuRenameBtn"), nullptr);
+    EXPECT_NE(menu->findChild<QPushButton *>("rowMenuRemoveBtn"), nullptr);
+    EXPECT_EQ(menu->findChild<QPushButton *>("rowMenuUnpairBtn"), nullptr);
+    EXPECT_EQ(menu->findChild<QPushButton *>("rowMenuTrustBtn"), nullptr);
+    EXPECT_EQ(menu->findChild<QPushButton *>("rowMenuPermBtn"), nullptr);
+    menu->hide();
+
+    // 窄窗 640×480 下已配对行 ⋯ 菜单动态展示 权限… / 信任期限… / 撤销配对 / 从列表移除
+    window.resize(640, 480);
+    QTest::qWait(30);
+    vbar->setValue(0);
+    QCoreApplication::processEvents();
+    auto *pairedMore = findChildWithPrefix<QPushButton>(*all, QStringLiteral("deviceMore-dev_00112233"));
+    ASSERT_NE(pairedMore, nullptr);
+    pairedMore->click();
+    QTest::qWait(10);
+    EXPECT_NE(menu->findChild<QPushButton *>("rowMenuPermBtn"), nullptr);
+    EXPECT_NE(menu->findChild<QPushButton *>("rowMenuTrustBtn"), nullptr);
+    EXPECT_NE(menu->findChild<QPushButton *>("rowMenuUnpairBtn"), nullptr);
+    EXPECT_NE(menu->findChild<QPushButton *>("rowMenuRemoveBtn"), nullptr);
+    menu->hide();
+    window.close();
+}
+
+TEST(DesktopDeviceActions, UnpairKeepsBookEntryWhileRemovingPairedDeviceRevokesFirstAndFailsClosedOnStoreError) {
+    // 1. 通讯录设备绑定已配对状态：撤销配对保留记录（变“未配对”）；从列表移除必须先 revoke 成功，error=store 时 Fail-Closed 保留记录
+    {
+        const FakeCores cores;
+        const QString id1 = QStringLiteral("00112233445566778899aabbccddeeff");
+        const QString id2 = QStringLiteral("ffeeddccbbaa99887766554433221100");
+        const QByteArray bothDevices =
+            "@ui device id=00112233445566778899aabbccddeeff name=482113905 perms=control paired=1762000000 temp=0\n"
+            "@ui device id=ffeeddccbbaa99887766554433221100 name=192.0.2.66:44100 perms=control paired=1762000000 temp=0\n";
+        cores.write("devices.txt", bothDevices);
+        QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+        ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+        window.show();
+
+        auto &book = ashdesk::MainWindowTestAccess::deviceBook(window);
+        book.upsertManual(QStringLiteral("482113905"), 44100, QStringLiteral("OfficeNode"), {});
+        book.bindPairedId(QStringLiteral("482113905"), id1);
+        book.upsertManual(QStringLiteral("192.0.2.66:44100"), 44100, QStringLiteral("RenderBox"), {});
+        book.bindPairedId(QStringLiteral("192.0.2.66:44100"), id2);
+
+        control<QPushButton>(window, "startHost")->click();
+        auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+        const CoreOutput hostOutput(host);
+        ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+
+        control<QPushButton>(window, "nav1")->click();
+        auto *all = control<ashdesk::DeviceCollectionView>(window, "allDevices");
+        ASSERT_TRUE(waitUntil([&] { return all->permButton(QStringLiteral("482113905")) != nullptr; }));
+
+        // 撤销 OfficeNode 配对 -> 确认正文正确、发 revoke、成功后变“未配对”且保留在列表中
+        cores.write("devices.txt",
+                    "@ui device id=ffeeddccbbaa99887766554433221100 name=192.0.2.66:44100 perms=control paired=1762000000 temp=0\n");
+        ASSERT_TRUE(triggerRowMenuItem(window, all->moreButton(QStringLiteral("482113905")), "rowMenuUnpairBtn"));
+        auto *danger = control<ashdesk::ConfirmDangerSheet>(window, "deviceDangerSheet");
+        EXPECT_EQ(danger->bodyLabel()->text(), QStringLiteral("撤销后，对方再连接这台电脑需要输入密码，已设置的权限会清除。"));
+        danger->confirmButton()->click();
+        ASSERT_TRUE(waitUntil([&] {
+            return control<QLabel>(window, "message")->text() == QStringLiteral("已撤销与「OfficeNode」的配对");
+        }));
+        EXPECT_NE(all->rowWidget(QStringLiteral("482113905")), nullptr);
+        EXPECT_NE(all->findChild<QLabel *>("deviceUnpaired-482113905"), nullptr);
+        EXPECT_TRUE(commandsSeen(hostOutput.text()).contains(QStringLiteral("revoke ") + id1));
+
+        // 对 RenderBox 点「从列表移除」-> 确认正文含连带撤配对警示；注入 error=store -> Fail-Closed 保留记录且行恢复可点
+        cores.write("revoked.txt", "@ui revoked ok=0 id=ffeeddcc error=store\n");
+        ASSERT_TRUE(triggerRowMenuItem(window, all->moreButton(QStringLiteral("192.0.2.66:44100")), "rowMenuRemoveBtn"));
+        EXPECT_EQ(danger->bodyLabel()->text(), QStringLiteral("同时会撤销配对，对方再连接这台电脑需要输入密码。"));
+        danger->confirmButton()->click();
+        ASSERT_TRUE(waitUntil([&] {
+            return control<QLabel>(window, "message")->text() ==
+                       QStringLiteral("已撤销配对，但设备表没能保存，主机重启后这台设备会回来") &&
+                   all->moreButton(QStringLiteral("192.0.2.66:44100")) &&
+                   all->moreButton(QStringLiteral("192.0.2.66:44100"))->isEnabled();
+        }));
+        EXPECT_TRUE(book.containsKey(QStringLiteral("192.0.2.66:44100")));
+        EXPECT_NE(all->rowWidget(QStringLiteral("192.0.2.66:44100")), nullptr);
+
+        // 恢复正常 ok=1 -> 再移除 RenderBox，先发 revoke 后彻底从 DeviceBook 移除
+        cores.remove("revoked.txt");
+        cores.write("devices.txt", {});
+        ASSERT_TRUE(triggerRowMenuItem(window, all->moreButton(QStringLiteral("192.0.2.66:44100")), "rowMenuRemoveBtn"));
+        danger->confirmButton()->click();
+        ASSERT_TRUE(waitUntil([&] {
+            return control<QLabel>(window, "message")->text() == QStringLiteral("已移除「RenderBox」") &&
+                   !book.containsKey(QStringLiteral("192.0.2.66:44100"));
+        }));
+        EXPECT_TRUE(commandsSeen(hostOutput.text()).contains(QStringLiteral("revoke ") + id2));
+
+        control<QPushButton>(window, "stopHost")->click();
+        ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+        window.close();
+    }
+
+    // 2. 系统服务 agent=0（重拉代理期）点移除：立即前置拦截、不发死命令、保留记录并恢复行可点
+#ifdef Q_OS_WIN
+    {
+        const FakeCores cores;
+        QLocalServer service;
+        const QString svcName = QStringLiteral("AshDeskSvcTestD2D4_%1").arg(QCoreApplication::applicationPid());
+        QLocalServer::removeServer(svcName + QStringLiteral(".ui"));
+        ASSERT_TRUE(service.listen(svcName + QStringLiteral(".ui")));
+
+        QPointer<QLocalSocket> pipe;
+        QByteArray pipeReceived;
+        QObject::connect(&service, &QLocalServer::newConnection, &service, [&] {
+            pipe = service.nextPendingConnection();
+            QObject::connect(pipe, &QLocalSocket::readyRead, pipe, [&] { pipeReceived += pipe->readAll(); });
+        });
+
+        QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+        settings.setValue("serviceName", svcName);
+        ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+        window.show();
+        ASSERT_TRUE(waitUntil([&] {
+            return pipe != nullptr && control<ashdesk::CoreProcess>(window, "hostCore")->attached();
+        }));
+
+        const QString id = QStringLiteral("00112233445566778899aabbccddeeff");
+        pipe->write("@ui service agent=1001\n@ui device id=00112233445566778899aabbccddeeff name=SvcPeer perms=control paired=1762000000 temp=0\n@ui devices n=1\n");
+        control<QPushButton>(window, "nav1")->click();
+        auto *all = control<ashdesk::DeviceCollectionView>(window, "allDevices");
+        ASSERT_TRUE(waitUntil([&] { return findChildWithPrefix<QPushButton>(*all, QStringLiteral("deviceMore-dev_00112233")) != nullptr; }));
+
+        // 切至 agent=0 重拉期后点「从列表移除」
+        pipeReceived.clear();
+        pipe->write("@ui service agent=0\n");
+        QTest::qWait(30);
+        ASSERT_TRUE(triggerRowMenuItem(window,
+                                       findChildWithPrefix<QPushButton>(*all, QStringLiteral("deviceMore-dev_00112233")),
+                                       "rowMenuRemoveBtn"));
+        control<ashdesk::ConfirmDangerSheet>(window, "deviceDangerSheet")->confirmButton()->click();
+
+        EXPECT_EQ(control<QLabel>(window, "message")->text(), QStringLiteral("主机正在启动，稍后再试"));
+        EXPECT_FALSE(QString::fromUtf8(pipeReceived).contains(QStringLiteral("revoke ")));
+        EXPECT_NE(ashdesk::MainWindowTestAccess::deviceBook(window).findByPairedId(id), nullptr);
+        auto *moreAfter = findChildWithPrefix<QPushButton>(*all, QStringLiteral("deviceMore-dev_00112233"));
+        ASSERT_NE(moreAfter, nullptr);
+        EXPECT_TRUE(moreAfter->isEnabled());
+        window.close();
+    }
+#endif
 }
 
 int main(int argc, char **argv) {

@@ -20,15 +20,12 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDesktopServices>
-#include <QDialog>
-#include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFocusEvent>
 #include <QFontDatabase>
-#include <QFormLayout>
 #include <QGraphicsDropShadowEffect>
 #include <QHostInfo>
 #include <QKeyEvent>
@@ -707,6 +704,11 @@ QPushButton[role=star]:hover, QPushButton[role=addLan]:hover { background: @hove
 QPushButton[role=groupSelect] { min-height: 32px; padding: 0 12px; border-radius: 10px; }
 QPushButton[role=menuitemradio] { background: transparent; border: 0; border-radius: 8px; padding: 6px 10px; text-align: left; font-weight: 500; }
 QPushButton[role=menuitemradio]:hover { background: @hover; }
+QPushButton[role=menuitem] { background: transparent; border: 0; border-radius: 8px; padding: 6px 10px; text-align: left; font-weight: 500; }
+QPushButton[role=menuitem]:hover { background: @hover; }
+QPushButton[role=menuitem][danger=true] { color: @dangerText; }
+QFrame#addErrorBanner { background: @dangerSoft; border: 1px solid @dangerLine; border-radius: 10px; }
+QLabel#addErrorLabel { color: @dangerText; font-size: 13px; font-weight: 500; }
 QLineEdit#homeSearch, QLineEdit#devSearch { min-height: 32px; max-height: 32px; border-radius: 10px; min-width: 120px; }
 QToolTip { background: @field; color: @text; border: 1px solid @strong; padding: 4px 6px; }
 QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
@@ -1344,6 +1346,26 @@ QWidget *MainWindow::buildDevices() {
     auto *listPanel = panel<QVBoxLayout>(layout, 18, {8, 6, 8, 6}, 1);
     devicesView_ = new DeviceCollectionView(DeviceCollectionView::Mode::FullDevices);
     listPanel->addWidget(devicesView_, 1);
+
+    deviceRowMenu_ = new DeviceRowMenu(this);
+    deviceRowMenu_->hide();
+    connect(devicesView_->scrollArea()->verticalScrollBar(), &QScrollBar::valueChanged, this, [this] {
+        if (deviceRowMenu_) deviceRowMenu_->hide();
+    });
+    connect(deviceRowMenu_, &DeviceRowMenu::renameRequested, this, &MainWindow::promptRenameAndGroup);
+    connect(deviceRowMenu_, &DeviceRowMenu::permissionsRequested, this, [this](const QString &key) {
+        const DeviceRecord *rec = deviceBook_.findByKey(key);
+        if (!rec || !rec->paired) return;
+        returnToPairingAfterPerm_ = false;
+        openDevicePermissionsDialog(rec->paired->id, rec->displayName(), formatPermSpec(rec->paired->permsMask));
+    });
+    connect(deviceRowMenu_, &DeviceRowMenu::trustPeriodRequested, this, [this](const QString &key) {
+        const DeviceRecord *rec = deviceBook_.findByKey(key);
+        if (!rec || !rec->paired || rec->paired->temp) return;
+        openTrustPeriodDialog(rec->paired->id, rec->displayName(), rec->paired->expiresUnix, rec->paired->skipTotp);
+    });
+    connect(deviceRowMenu_, &DeviceRowMenu::unpairRequested, this, &MainWindow::promptUnpairDevice);
+    connect(deviceRowMenu_, &DeviceRowMenu::removeRequested, this, &MainWindow::promptRemoveDevice);
 
     connect(devTabGroup_, &QButtonGroup::idToggled, this, [this](int id, bool checked) {
         if (!checked || devTab_ == id) return;
@@ -3254,11 +3276,13 @@ void MainWindow::applyTheme() {
     if (devicesView_) devicesView_->setColors(text, muted, starGold);
     if (groupFilterMenu_) groupFilterMenu_->setColors(accentText, text);
     if (manageGroupsDialog_) manageGroupsDialog_->setColors(text, muted);
+    if (addDeviceDialog_) addDeviceDialog_->setColors(dangerText);
     setProperty("darkTheme", dark);
 }
 
 void MainWindow::showPage(int index) {
     closeHistoryPopup();
+    if (deviceRowMenu_) deviceRowMenu_->hide();
     // 每次回到主页，「仅查看」照设置里的「默认仅查看」摆（正在连的那次不动）。先拨再切页：开关看不见时不滑
     if (index == kHomePage && pages_->currentIndex() != kHomePage && !client_.busy()) {
         connectViewOnly_->setChecked(options_.viewOnly);
@@ -3403,6 +3427,13 @@ void MainWindow::keyPressEvent(QKeyEvent *event) {
             closePairingSheet();
         } else if (manageGroupsSheet_ && !manageGroupsSheet_->isHidden()) {
             deviceBook_.save(settings_);
+            closeOverlay();
+        } else if (dangerConfirmSheet_ && !dangerConfirmSheet_->isHidden()) {
+            pendingDangerAction_ = nullptr;
+            closeOverlay();
+        } else if (addDeviceSheet_ && !addDeviceSheet_->isHidden()) {
+            closeOverlay();
+        } else if (renameDeviceSheet_ && !renameDeviceSheet_->isHidden()) {
             closeOverlay();
         } else if (updateConflictSheet_ && !updateConflictSheet_->isHidden()) {
             closeOverlay();
@@ -4703,6 +4734,67 @@ void MainWindow::buildSecuritySheets() {
         connect(manageGroupsDialog_, &ManageGroupsDialog::doneRequested, this, [this] {
             deviceBook_.save(settings_);
             closeOverlay();
+        });
+    }
+
+    // 15. 添加设备浮层（UI-D2/D4 / DS-24）
+    addDeviceSheet_ = addSheet(modalOverlay_, "addDevicePanel", 420);
+    allSheets_.append(addDeviceSheet_);
+    {
+        auto *layout = sheetLayout(addDeviceSheet_);
+        addDeviceDialog_ = new AddDeviceSheet;
+        layout->addWidget(addDeviceDialog_);
+        connect(addDeviceDialog_, &AddDeviceSheet::canceled, this, &MainWindow::closeOverlay);
+        connect(addDeviceDialog_, &AddDeviceSheet::addConfirmed, this,
+                [this](const AddTargetValidation &validated, const QString &customName, const QString &group) {
+                    const QString cleanCustom =
+                        (customName == validated.defaultName) ? QString() : customName.trimmed();
+                    const QString key = deviceBook_.upsertManual(validated.connectTarget, options_.port, cleanCustom, group);
+                    closeOverlay();
+                    if (key.isEmpty()) return;
+                    deviceBook_.save(settings_);
+                    refreshDeviceViews();
+                    probeRecent({validated.connectTarget});
+                    message(settings_.status() == QSettings::NoError ? tr("设备已添加到列表") : tr("设备保存失败"));
+                });
+    }
+
+    // 16. 重命名与分组浮层（UI-D2/D4）
+    renameDeviceSheet_ = addSheet(modalOverlay_, "renameDevicePanel", 420);
+    allSheets_.append(renameDeviceSheet_);
+    {
+        auto *layout = sheetLayout(renameDeviceSheet_);
+        renameDeviceDialog_ = new RenameDeviceSheet;
+        layout->addWidget(renameDeviceDialog_);
+        connect(renameDeviceDialog_, &RenameDeviceSheet::canceled, this, &MainWindow::closeOverlay);
+        connect(renameDeviceDialog_, &RenameDeviceSheet::renameSaved, this,
+                [this](const QString &key, const QString &customName, const QString &group) {
+                    deviceBook_.renameAndGroup(key, customName, group);
+                    deviceBook_.save(settings_);
+                    closeOverlay();
+                    refreshDeviceViews();
+                    if (settings_.status() != QSettings::NoError) {
+                        message(tr("保存失败，请检查配置目录权限"));
+                    }
+                });
+    }
+
+    // 17. 危险二次确认浮层（UI-D2/D4：撤销配对 / 从列表移除）
+    dangerConfirmSheet_ = addSheet(modalOverlay_, "dangerConfirmPanel", 420);
+    allSheets_.append(dangerConfirmSheet_);
+    {
+        auto *layout = sheetLayout(dangerConfirmSheet_);
+        dangerConfirmDialog_ = new ConfirmDangerSheet;
+        dangerConfirmDialog_->setObjectName(QStringLiteral("deviceDangerSheet"));
+        layout->addWidget(dangerConfirmDialog_);
+        connect(dangerConfirmDialog_, &ConfirmDangerSheet::canceled, this, [this] {
+            pendingDangerAction_ = nullptr;
+            closeOverlay();
+        });
+        connect(dangerConfirmDialog_, &ConfirmDangerSheet::confirmed, this, [this] {
+            const auto action = std::exchange(pendingDangerAction_, {});
+            closeOverlay();
+            if (action) action();
         });
     }
 }
@@ -6504,8 +6596,13 @@ void MainWindow::runIdentityTransfer(bool out, const QString &file, const QStrin
 // 给“最近”列表标在线状态（借鉴设计 M1）：让客户端核心往每个地址发一个发现请求（adrd_client --probe），
 // 主机在就回名字和是不是正在被控。列表每次重排、每次回到主页都重问。一次最多问 kProbeLimit 个，多的分批，
 // 一批回来了再问下一批。这一轮还没问完又要问：列表和这一轮的一样就不用再问，变了就等这轮问完按新列表再问一轮
-void MainWindow::probeRecent() {
+void MainWindow::probeRecent(const QStringList &priorityTargets) {
     QStringList addresses;
+    for (const QString &target : priorityTargets) {
+        if (!target.trimmed().isEmpty()) {
+            addresses << probeAddress(target.trimmed());
+        }
+    }
     const auto collectFrom = [&](BookTab tab) {
         for (const DeviceRecord &rec : deviceBook_.query(tab)) {
             if (!rec.connectTarget.isEmpty()) {
@@ -7491,50 +7588,12 @@ void MainWindow::updateProcesses() {
 }
 
 void MainWindow::addDevice() {
-    QDialog dialog(this);
-    dialog.setObjectName("deviceDialog");
-    dialog.setWindowTitle(tr("添加设备"));
-    dialog.setMinimumWidth(360);
-    auto *layout = new QVBoxLayout(&dialog);
-    auto *form = new QFormLayout;
-    auto *name = new QLineEdit;
-    name->setObjectName("deviceName");
-    auto *address = new QLineEdit;
-    address->setObjectName("deviceAddress");
-    form->addRow(tr("名称"), name);
-    form->addRow(tr("地址"), address);
-    layout->addLayout(form);
-    auto *error = label({}, "deviceError");
-    layout->addWidget(error);
-    auto *actions = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
-    actions->button(QDialogButtonBox::Save)->setText(tr("保存"));
-    actions->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
-    layout->addWidget(actions);
-    NormalizedDeviceKey normalized;
-    connect(actions, &QDialogButtonBox::accepted, &dialog, [&] {
-        normalized = normalizeDeviceKey(address->text(), options_.port);
-        if (!normalized.valid) {
-            Endpoint dummy;
-            QString reason;
-            if (!parseEndpoint(address->text(), options_.port, dummy, reason) && reason.isEmpty()) {
-                reason = tr("请输入 9 位设备码或主机地址");
-            }
-            error->setText(reason.isEmpty() ? tr("请输入 9 位设备码或主机地址") : reason);
-            address->setFocus();
-            return;
-        }
-        dialog.accept();
-    });
-    connect(actions, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    if (dialog.exec() != QDialog::Accepted) return;
-    const DeviceRecord *existing = deviceBook_.findByKey(normalized.key);
-    const QString group = existing ? existing->group : QString();
-    const QString key = deviceBook_.upsertManual(normalized.connectTarget, options_.port, name->text().trimmed(), group);
-    if (key.isEmpty()) return;
-    deviceBook_.save(settings_);
-    refreshDeviceViews();
-    probeRecent();
-    message(settings_.status() == QSettings::NoError ? tr("设备已添加到列表") : tr("设备保存失败"));
+    if (closing_ || !addDeviceSheet_ || !addDeviceDialog_) return;
+    addDeviceDialog_->resetForOpen(&deviceBook_, options_.port);
+    showSheet(addDeviceSheet_);
+    if (QWidget *focusTarget = addDeviceDialog_->defaultFocusWidget()) {
+        focusTarget->setFocus(Qt::OtherFocusReason);
+    }
 }
 
 QString MainWindow::canonicalTargetKey(const QString &raw) const {
@@ -7668,176 +7727,97 @@ void MainWindow::openManageGroupsDialog() {
     }
 }
 
-void MainWindow::openRowMoreMenu(const QString &key, const QPoint &globalPos, QWidget *anchorButton) {
+void MainWindow::openRowMoreMenu(const QString &key, const QPoint &, QWidget *anchorButton) {
     const DeviceRecord *rec = deviceBook_.findByKey(key);
-    if (!rec) return;
-    auto *menu = new QMenu(anchorButton ? anchorButton : this);
-    menu->setAttribute(Qt::WA_DeleteOnClose);
-    menu->setObjectName(rec->paired ? QStringLiteral("moreMenu-") + rec->paired->id.left(8)
-                                    : QStringLiteral("rowMoreMenu"));
-    const bool inDevicesNarrow = devicesView_ && anchorButton && devicesView_->isAncestorOf(anchorButton) &&
-                                  devicesView_->isNarrowMode();
-    if (rec->paired && inDevicesNarrow) {
-        QAction *permAct = menu->addAction(tr("权限…"));
-        permAct->setObjectName(QStringLiteral("permAction-") + rec->paired->id.left(8));
-        const QString id = rec->paired->id;
-        const QString name = rec->displayName();
-        const QString permsSpec = formatPermSpec(rec->paired->permsMask);
-        connect(permAct, &QAction::triggered, this, [this, id, name, permsSpec] {
-            returnToPairingAfterPerm_ = false;
-            openDevicePermissionsDialog(id, name, permsSpec);
-        });
-    }
-    if (rec->paired && !rec->paired->temp) {
-        QAction *trustAct = menu->addAction(tr("信任期限…"));
-        trustAct->setObjectName(QStringLiteral("trustAction-") + rec->paired->id.left(8));
-        const QString id = rec->paired->id;
-        const QString name = rec->displayName();
-        const qint64 expiresUnix = rec->paired->expiresUnix;
-        const bool skipTotp = rec->paired->skipTotp;
-        connect(trustAct, &QAction::triggered, this, [this, id, name, expiresUnix, skipTotp] {
-            openTrustPeriodDialog(id, name, expiresUnix, skipTotp);
-        });
-    }
-    QAction *renameGroupAct = menu->addAction(tr("重命名 / 分组…"));
-    renameGroupAct->setObjectName(QStringLiteral("renameGroupAction"));
-    connect(renameGroupAct, &QAction::triggered, this, [this, key] { promptRenameAndGroup(key); });
-
-    QAction *favAct = menu->addAction(rec->favorite ? tr("取消收藏") : tr("收藏"));
-    favAct->setObjectName(QStringLiteral("favoriteAction"));
-    const bool nextFav = !rec->favorite;
-    connect(favAct, &QAction::triggered, this, [this, key, nextFav] {
-        deviceBook_.setFavorite(key, nextFav);
-        deviceBook_.save(settings_);
-        refreshDeviceViews();
-    });
-
-    const bool canRemove =
-        !rec->isInboundOnly() && (rec->addedManually || rec->favorite || rec->lastConnectedAt > 0 ||
-                                  !rec->customName.isEmpty() || !rec->group.isEmpty());
-    if (rec->paired || canRemove) {
-        menu->addSeparator();
-    }
-    if (rec->paired) {
-        QAction *unpairAct = menu->addAction(tr("解除配对…"));
-        unpairAct->setObjectName(QStringLiteral("revokeAction-") + rec->paired->id.left(8));
-        connect(unpairAct, &QAction::triggered, this, [this, key] { promptUnpairDevice(key); });
-    }
-    if (canRemove) {
-        QAction *removeAct = menu->addAction(tr("从列表移除"));
-        removeAct->setObjectName(QStringLiteral("removeDeviceAction"));
-        connect(removeAct, &QAction::triggered, this, [this, key] { promptRemoveDevice(key); });
-    }
-    menu->popup(globalPos);
+    if (!rec || !deviceRowMenu_) return;
+    const bool inDevices = devicesView_ && anchorButton && devicesView_->isAncestorOf(anchorButton);
+    const bool showPermissions = inDevices && devicesView_->isNarrowMode();
+    QWidget *viewport = inDevices ? devicesView_->scrollArea()->viewport()
+                                  : (homeDevicesView_ ? homeDevicesView_->scrollArea()->viewport() : nullptr);
+    deviceRowMenu_->openForRecord(*rec, showPermissions, anchorButton, viewport);
 }
 
 void MainWindow::promptRenameAndGroup(const QString &key) {
+    if (closing_ || !renameDeviceSheet_ || !renameDeviceDialog_) return;
     const DeviceRecord *rec = deviceBook_.findByKey(key);
     if (!rec) return;
-    QDialog dialog(this);
-    dialog.setObjectName("editDeviceDialog");
-    dialog.setWindowTitle(tr("重命名 / 分组"));
-    dialog.setMinimumWidth(360);
-    auto *layout = new QVBoxLayout(&dialog);
-    auto *form = new QFormLayout;
-    auto *aliasEdit = new QLineEdit(rec->customName);
-    aliasEdit->setObjectName("deviceAliasEdit");
-    aliasEdit->setPlaceholderText(!rec->remoteName.isEmpty() ? rec->remoteName : rec->displayId());
-    auto *groupCombo = new QComboBox;
-    groupCombo->setObjectName("deviceGroupCombo");
-    groupCombo->setEditable(true);
-    if (groupCombo->lineEdit()) groupCombo->lineEdit()->setMaxLength(int(kMaxGroupNameLength));
-    groupCombo->addItem(tr("未分组"), QString());
-    for (const QString &g : deviceBook_.groups()) {
-        groupCombo->addItem(g, g);
-    }
-    if (rec->group.isEmpty()) {
-        groupCombo->setCurrentIndex(0);
-    } else {
-        const int idx = groupCombo->findData(rec->group);
-        if (idx >= 0) groupCombo->setCurrentIndex(idx);
-        else groupCombo->setCurrentText(rec->group);
-    }
-    form->addRow(tr("别名"), aliasEdit);
-    form->addRow(tr("分组"), groupCombo);
-    layout->addLayout(form);
-    auto *errorLabel = label({}, "editDeviceError");
-    layout->addWidget(errorLabel);
-    auto *actions = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
-    actions->button(QDialogButtonBox::Save)->setText(tr("保存"));
-    actions->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
-    layout->addWidget(actions);
-
-    QString targetGroup;
-    connect(actions, &QDialogButtonBox::accepted, &dialog, [&] {
-        const int idx = groupCombo->currentIndex();
-        const QString text = groupCombo->currentText().trimmed();
-        if ((idx == 0 && text == tr("未分组")) || text.isEmpty() ||
-            text.compare(QStringLiteral("未分组"), Qt::CaseInsensitive) == 0 ||
-            text.compare(QStringLiteral("Ungrouped"), Qt::CaseInsensitive) == 0) {
-            targetGroup.clear();
-            dialog.accept();
-            return;
-        }
-        if (!deviceBook_.groups().contains(text)) {
-            QString err;
-            if (!deviceBook_.addGroup(text, &err)) {
-                errorLabel->setText(err);
-                groupCombo->setFocus();
-                return;
-            }
-        }
-        targetGroup = text;
-        dialog.accept();
-    });
-    connect(actions, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    if (dialog.exec() != QDialog::Accepted) return;
-
-    deviceBook_.renameAndGroup(key, aliasEdit->text().trimmed(), targetGroup);
-    deviceBook_.save(settings_);
-    refreshDeviceViews();
-    if (settings_.status() != QSettings::NoError) {
-        message(tr("保存失败，请检查配置目录权限"));
+    renameDeviceDialog_->resetForOpen(*rec, deviceBook_.groups());
+    showSheet(renameDeviceSheet_);
+    if (QWidget *focusTarget = renameDeviceDialog_->defaultFocusWidget()) {
+        focusTarget->setFocus(Qt::OtherFocusReason);
     }
 }
 
 void MainWindow::promptUnpairDevice(const QString &key) {
+    if (closing_ || !dangerConfirmSheet_ || !dangerConfirmDialog_) return;
     const DeviceRecord *rec = deviceBook_.findByKey(key);
     if (!rec || !rec->paired || !revokeGuard_) return;
     const QString pairedId = rec->paired->id;
     const QString displayName = rec->displayName();
     const bool removeOnSuccess = rec->isInboundOnly();
-    if (!confirm(this, tr("解除配对"), tr("解除与 %1 的配对？它之后无法再连接本机。").arg(displayName),
-                 tr("解除配对"))) {
-        return;
-    }
-    const QPointer<MainWindow> self(this);
-    revokeGuard_->revokePairedAsync(
-        key, pairedId, removeOnSuccess, [self, displayName](bool ok, const QString &code, const QString &msg) {
-            if (!self) return;
-            if (ok) {
-                self->deviceBook_.save(self->settings_);
-                self->message(code == QLatin1String("none") ? tr("设备表里已经没有这台设备")
-                                                           : tr("已解除配对 %1").arg(displayName));
-                self->refreshPaired();
-            } else {
-                self->message(msg.isEmpty() ? tr("解除配对失败") : msg);
-                self->refreshDeviceViews();
-            }
-        });
+    dangerConfirmDialog_->setPrompt(
+        tr("撤销与「%1」的配对？").arg(displayName),
+        tr("撤销后，对方再连接这台电脑需要输入密码，已设置的权限会清除。"),
+        tr("撤销配对"));
+    pendingDangerAction_ = [this, key, pairedId, displayName, removeOnSuccess] {
+        if (!revokeGuard_) return;
+        const QPointer<MainWindow> self(this);
+        revokeGuard_->revokePairedAsync(
+            key, pairedId, removeOnSuccess, [self, displayName](bool ok, const QString &code, const QString &msg) {
+                if (!self) return;
+                if (ok) {
+                    self->deviceBook_.save(self->settings_);
+                    self->message(code == QLatin1String("none") ? tr("设备表里已经没有这台设备")
+                                                               : tr("已撤销与「%1」的配对").arg(displayName));
+                    self->refreshPaired();
+                } else {
+                    self->message(msg.isEmpty() ? tr("撤销配对失败") : msg);
+                    self->refreshDeviceViews();
+                }
+            });
+    };
+    showSheet(dangerConfirmSheet_);
+    dangerConfirmDialog_->cancelButton()->setFocus(Qt::OtherFocusReason);
 }
 
 void MainWindow::promptRemoveDevice(const QString &key) {
+    if (closing_ || !dangerConfirmSheet_ || !dangerConfirmDialog_) return;
     const DeviceRecord *rec = deviceBook_.findByKey(key);
     if (!rec) return;
-    if (!confirm(this, tr("从列表移除"), tr("移除 %1？不会吊销该设备的远程权限。").arg(rec->displayName()),
-                 tr("移除"))) {
-        return;
-    }
-    deviceBook_.removeRecord(key);
-    deviceBook_.save(settings_);
-    refreshDeviceViews();
-    message(settings_.status() == QSettings::NoError ? tr("已移除收藏") : tr("设备保存失败"));
+    const QString displayName = rec->displayName();
+    const std::optional<PairedState> paired = rec->paired;
+    dangerConfirmDialog_->setPrompt(
+        tr("从列表移除「%1」？").arg(displayName),
+        paired ? tr("同时会撤销配对，对方再连接这台电脑需要输入密码。")
+               : tr("之后仍可用设备代码重新连接。"),
+        tr("移除"));
+    pendingDangerAction_ = [this, key, displayName, paired] {
+        if (!paired) {
+            deviceBook_.removeRecord(key);
+            deviceBook_.save(settings_);
+            refreshDeviceViews();
+            message(settings_.status() == QSettings::NoError ? tr("已移除「%1」").arg(displayName)
+                                                             : tr("设备保存失败"));
+            return;
+        }
+        if (!revokeGuard_) return;
+        const QPointer<MainWindow> self(this);
+        revokeGuard_->revokePairedAsync(
+            key, paired->id, true, [self, displayName](bool ok, const QString &, const QString &msg) {
+                if (!self) return;
+                if (ok) {
+                    self->deviceBook_.save(self->settings_);
+                    self->refreshPaired();
+                    self->message(tr("已移除「%1」").arg(displayName));
+                } else {
+                    // Fail-Closed：撤销失败（agent=0 / 超时 / error=store）时保留列表记录与配对状态，解锁该行
+                    self->message(msg.isEmpty() ? tr("撤销配对失败") : msg);
+                    self->refreshDeviceViews();
+                }
+            });
+    };
+    showSheet(dangerConfirmSheet_);
+    dangerConfirmDialog_->cancelButton()->setFocus(Qt::OtherFocusReason);
 }
 
 void MainWindow::exportDiagnostics() {

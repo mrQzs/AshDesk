@@ -6,6 +6,7 @@
 #include "desktop_options.h"
 #include "device_book.h"
 #include "device_collection_view.h"
+#include "device_dialogs.h"
 #include "driver_install.h"
 #include "manage_groups_dialog.h"
 #include "update_controller.h"
@@ -291,7 +292,7 @@ private:
     void updateTotpButton();
     QString totpStorePath() const;
     bool isConnectionSheetVisible() const;
-    void probeRecent();
+    void probeRecent(const QStringList &priorityTargets = {});
     void probeNextBatch();
     void showRecentStatus(const CoreMessage &probe);
     // 已配对设备：主机在跑（自己起的或接着系统服务的）时设备表在它手里，列表、吊销、改权限都经控制管道问它
@@ -747,6 +748,14 @@ private:
     QPushButton *confirmResetShortcuts_ = nullptr;
     GlassPanel *manageGroupsSheet_ = nullptr;
     ManageGroupsDialog *manageGroupsDialog_ = nullptr;
+    GlassPanel *addDeviceSheet_ = nullptr;
+    AddDeviceSheet *addDeviceDialog_ = nullptr;
+    GlassPanel *renameDeviceSheet_ = nullptr;
+    RenameDeviceSheet *renameDeviceDialog_ = nullptr;
+    GlassPanel *dangerConfirmSheet_ = nullptr;
+    ConfirmDangerSheet *dangerConfirmDialog_ = nullptr;
+    std::function<void()> pendingDangerAction_;
+    DeviceRowMenu *deviceRowMenu_ = nullptr;
     GlassPanel *clearHistorySheet_ = nullptr;
     QPushButton *cancelClearHistory_ = nullptr;
     QPushButton *confirmClearHistory_ = nullptr;

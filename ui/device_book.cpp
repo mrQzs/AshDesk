@@ -2,6 +2,7 @@
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QHostAddress>
 #include <QRegularExpression>
 #include <QSet>
 #include <QTimer>
@@ -180,6 +181,68 @@ NormalizedDeviceKey normalizeDeviceKey(const QString &raw, int defaultPort) {
         return {true, false, canonical.toLower(), canonical};
     }
     return {};
+}
+
+AddTargetValidation validateAddDeviceTarget(const QString &raw, int defaultPort, const DeviceBook &book) {
+    const QString s = raw.trimmed();
+    if (s.isEmpty()) {
+        return {};
+    }
+
+    const QString formatError = QCoreApplication::translate(
+        "ashdesk", "设备代码是 9 位数字；地址写成 主机 或 主机:端口；IPv6 要带端口时加方括号，如 [2001:db8::1]:44100");
+    const QString duplicateError = QCoreApplication::translate("ashdesk", "这台设备已经在列表里");
+
+    // 1. 先认 9 位设备代码，阻断纯数字流入 parseEndpoint / QUrl 后被系统解析器按十进制 IPv4 误连
+    QString digits;
+    const int num = parseNumber(s, digits);
+    if (num > 0) {
+        if (book.hasExplicitEntry(digits)) {
+            return {false, true, digits, digits, groupDigits(digits), duplicateError};
+        }
+        return {true, true, digits, digits, groupDigits(digits), {}};
+    }
+    if (num < 0) {
+        return {false, false, {}, {}, {}, formatError};
+    }
+
+    // 2. 带方括号的输入仅允许合法无 %zone 作用域的 IPv6 字面量
+    if (s.startsWith(u'[')) {
+        const qsizetype close = s.indexOf(u']');
+        if (close <= 1) {
+            return {false, false, {}, {}, {}, formatError};
+        }
+        const QString inside = s.mid(1, close - 1);
+        if (inside.contains(u'%')) {
+            return {false, false, {}, {}, {}, formatError};
+        }
+        QHostAddress ip;
+        if (!ip.setAddress(inside) || ip.protocol() != QAbstractSocket::IPv6Protocol) {
+            return {false, false, {}, {}, {}, formatError};
+        }
+        const QString tail = s.mid(close + 1);
+        if (!tail.isEmpty() && !tail.startsWith(u':')) {
+            return {false, false, {}, {}, {}, formatError};
+        }
+    } else if (s.contains(u'%')) {
+        return {false, false, {}, {}, {}, formatError};
+    }
+
+    // 3. 交给 parseEndpoint 校验直连地址与 1..65535 端口范围
+    Endpoint ep;
+    QString epErr;
+    if (!parseEndpoint(s, defaultPort, ep, epErr)) {
+        const QString portError = QCoreApplication::translate("ashdesk", "端口要在 1～65535 之间");
+        return {false, false, {}, {}, {}, epErr == portError ? portError : formatError};
+    }
+
+    const QString canonical = ep.address();
+    const QString key = canonical.toLower();
+    if (book.hasExplicitEntry(key)) {
+        return {false, false, key, canonical, {}, duplicateError};
+    }
+    const QString defName = ep.port == defaultPort ? ep.host : canonical;
+    return {true, false, key, canonical, defName, {}};
 }
 
 bool matchesDeviceSearch(const DeviceRecord &record, const QString &query) {
