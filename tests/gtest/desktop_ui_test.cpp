@@ -5300,11 +5300,11 @@ TEST(DesktopFailure, ClassificationCoversEveryCodeOnEveryPath) {
     }
     // 问了也没用的：哪种连法、退出码是几都一样
     const std::pair<int, FailureReason> failures[]{
-        {21, FailureReason::OnlyTrusted}, {23, FailureReason::RateLimited},   {4, FailureReason::Rejected},
-        {26, FailureReason::Offline},     {33, FailureReason::AddressSilent}, {27, FailureReason::SignalSilent},
-        {24, FailureReason::PeerSilent},  {3, FailureReason::PeerSilent},     {1, FailureReason::Handshake},
-        {10, FailureReason::Handshake},   {28, FailureReason::Handshake},     {11, FailureReason::Display},
-        {12, FailureReason::Display},     {13, FailureReason::Display}};
+        {21, FailureReason::OnlyTrusted}, {34, FailureReason::NotAllowed},   {23, FailureReason::RateLimited},
+        {4, FailureReason::Rejected},     {26, FailureReason::Offline},      {33, FailureReason::AddressSilent},
+        {27, FailureReason::SignalSilent},{24, FailureReason::PeerSilent},   {3, FailureReason::PeerSilent},
+        {1, FailureReason::Handshake},    {10, FailureReason::Handshake},    {28, FailureReason::Handshake},
+        {11, FailureReason::Display},     {12, FailureReason::Display},      {13, FailureReason::Display}};
     for (const auto &[error, reason] : failures) {
         for (const bool numbered : {true, false}) {
             EXPECT_EQ(ashdesk::classifyClientFailure(kRejected, error, numbered, false), ClientFailure(reason)) << error;
@@ -5532,6 +5532,8 @@ TEST(DesktopFailure, SheetSaysWhyWithTheDesignCopyToneAndButtons) {
     } cases[]{
         {"error=21 text=x", QStringLiteral("对方只接受已信任的设备"), QStringLiteral("对方没开临时密码和固定密码，只有已信任的设备能连。"),
          "warn", false, false},
+        {"error=34 text=x", QStringLiteral("对方不接受这台设备"),
+         QStringLiteral("对方只允许指定的设备或网络连进来。可以把本机的设备代码发给对方，请对方加上。"), "warn", false, false},
         {"error=23 wait=45 text=x", QStringLiteral("要等一会儿再试"), QStringLiteral("试得太频繁，45 秒后再试。"), "warn", false, false},
         {"error=4 text=x", QStringLiteral("对方拒绝了"), QStringLiteral("对方点了拒绝，或者没有及时确认。"), "warn", false, false},
         {"error=26 text=x", QStringLiteral("找不到对方"), QStringLiteral("对方不在线，或者设备代码不对。"), "warn", false, false},
@@ -8225,6 +8227,235 @@ TEST(DesktopLockAfterSession, ServicePipeSendsLockOnEndAndShowsNonBlockingNotice
     EXPECT_FALSE(pipe->canReadLine());
 }
 #endif
+
+TEST(DesktopWhitelist, ValidationMatchesEngineSampleTableAndNormalizesFullWidthDigits) {
+    for (const char *valid : {"192.168.1.0/24", "10.0.0.1", "0.0.0.0/0", "0.0.0.0", "2001:db8::/32", "::1",
+                              "::ffff:192.168.1.0/120", "482 113 905", "482 113 *", "* 905", "482 * 05", "*"}) {
+        EXPECT_EQ(ashdesk::whitelistSourceError(QString::fromUtf8(valid)), QString()) << valid;
+    }
+    EXPECT_EQ(ashdesk::whitelistSourceError(QStringLiteral("４８２ １１３ *")), QString());
+    EXPECT_EQ(ashdesk::normalizeWhitelistRule(QStringLiteral("  ４８２ １１３ *  ")), QStringLiteral("482 113 *"));
+
+    const QString ipv4Err = QStringLiteral("IP 地址每段 0～255，网段 /0～/32");
+    for (const char *bad4 : {"10.0.0.300", "192.168.1.0/33", "010.0.0.1", "192.168.1.0/01", "192.168.1"}) {
+        EXPECT_EQ(ashdesk::whitelistSourceError(QString::fromUtf8(bad4)), ipv4Err) << bad4;
+    }
+
+    EXPECT_EQ(ashdesk::whitelistSourceError(QStringLiteral("2001:db8::/129")), QStringLiteral("IPv6 网段 /0～/128"));
+    EXPECT_EQ(ashdesk::whitelistSourceError(QStringLiteral("2001:db8::/")), QStringLiteral("IPv6 网段 /0～/128"));
+
+    const QString syntaxErr = QStringLiteral("写成 IP、网段（如 192.168.1.0/24）或设备代码（可以用 *）");
+    for (const char *badSyntax :
+         {"", ":::::", "[::1]", "fe80::1%eth0", "012 345 678", "12345678", "123456789*", "0*", "example.com"}) {
+        EXPECT_EQ(ashdesk::whitelistSourceError(QString::fromUtf8(badSyntax)), syntaxErr) << badSyntax;
+    }
+}
+
+TEST(DesktopWhitelist, SecuritySectionShowsEmptyWarningValidatesOnBlurSyncsHostAndKeepsRulesAcrossToggle) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "startHost")->click();
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    ASSERT_TRUE(waitUntil([&] { return host->busy() && control<QPushButton>(window, "copyNumber")->text() == QStringLiteral("123 456 789"); }));
+
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav3")->click();
+    auto *toggle = control<QCheckBox>(window, "whitelistToggle");
+    auto *section = control<QWidget>(window, "whitelistSection");
+    auto *emptyNote = control<QLabel>(window, "whitelistEmptyNote");
+    auto *addBtn = control<QPushButton>(window, "addWhitelistRule");
+    EXPECT_FALSE(toggle->isChecked());
+    EXPECT_TRUE(section->isHidden());
+
+    toggle->click();
+    EXPECT_TRUE(toggle->isChecked());
+    EXPECT_FALSE(section->isHidden());
+    EXPECT_FALSE(emptyNote->isHidden());
+    EXPECT_EQ(emptyNote->text(), QStringLiteral("列表是空的，现在谁都连不进来"));
+    ASSERT_TRUE(waitUntil([&] { return ashdesk::MainWindowTestAccess::hostLogText(window).contains("command whitelist apply on"); }));
+
+    addBtn->click();
+    auto *source0 = control<QLineEdit>(window, "whitelistSource-0");
+    auto *err0 = control<QLabel>(window, "whitelistError-0");
+    EXPECT_TRUE(err0->isHidden());
+    EXPECT_FALSE(source0->property("invalid").toBool());
+
+    const qsizetype logLenBeforeInvalid = ashdesk::MainWindowTestAccess::hostLogText(window).size();
+    source0->setText("10.0.0.300");
+    QTest::keyClick(source0, Qt::Key_Return);
+    EXPECT_FALSE(err0->isHidden());
+    EXPECT_EQ(err0->text(), QStringLiteral("IP 地址每段 0～255，网段 /0～/32"));
+    EXPECT_TRUE(source0->property("invalid").toBool());
+    EXPECT_FALSE(emptyNote->isHidden());
+    QTest::qWait(50);
+    EXPECT_FALSE(ashdesk::MainWindowTestAccess::hostLogText(window).mid(logLenBeforeInvalid).contains("whitelist"));
+
+    const qsizetype logLenBeforeValid = ashdesk::MainWindowTestAccess::hostLogText(window).size();
+    source0->setText("482 113 *");
+    QTest::keyClick(source0, Qt::Key_Return);
+    EXPECT_TRUE(err0->isHidden());
+    EXPECT_FALSE(source0->property("invalid").toBool());
+    EXPECT_TRUE(emptyNote->isHidden());
+    ASSERT_TRUE(waitUntil([&] {
+        const QString tail = ashdesk::MainWindowTestAccess::hostLogText(window).mid(logLenBeforeValid);
+        const qsizetype c = tail.indexOf("command whitelist clear");
+        const qsizetype a = tail.indexOf("command whitelist add 482 113 *");
+        const qsizetype p = tail.indexOf("command whitelist apply on");
+        return c >= 0 && a > c && p > a;
+    }));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).whitelistOn, true);
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).whitelist, (QStringList{"482 113 *"}));
+
+    const qsizetype logLenBeforeOff = ashdesk::MainWindowTestAccess::hostLogText(window).size();
+    toggle->click();
+    EXPECT_FALSE(toggle->isChecked());
+    EXPECT_TRUE(section->isHidden());
+    ASSERT_TRUE(waitUntil([&] {
+        const QString tail = ashdesk::MainWindowTestAccess::hostLogText(window).mid(logLenBeforeOff);
+        return tail.contains("command whitelist apply off");
+    }));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).whitelistOn, false);
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).whitelist, (QStringList{"482 113 *"}));
+
+    toggle->click();
+    EXPECT_TRUE(toggle->isChecked());
+    EXPECT_FALSE(section->isHidden());
+    EXPECT_TRUE(emptyNote->isHidden());
+    EXPECT_EQ(control<QLineEdit>(window, "whitelistSource-0")->text(), QStringLiteral("482 113 *"));
+
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
+TEST(DesktopWhitelist, MaxLimitDisablesAddButtonAndDeleteUpdatesEmptyState) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav3")->click();
+    control<QCheckBox>(window, "whitelistToggle")->click();
+    auto *addBtn = control<QPushButton>(window, "addWhitelistRule");
+    auto *emptyNote = control<QLabel>(window, "whitelistEmptyNote");
+
+    for (int i = 0; i < ashdesk::kMaxWhitelistRules; ++i) {
+        addBtn->click();
+    }
+    EXPECT_FALSE(addBtn->isEnabled());
+    EXPECT_EQ(addBtn->toolTip(), QStringLiteral("最多添加 64 条来源规则"));
+
+    control<QPushButton>(window, "whitelistDelete-0")->click();
+    EXPECT_TRUE(addBtn->isEnabled());
+    EXPECT_TRUE(addBtn->toolTip().isEmpty());
+    EXPECT_FALSE(emptyNote->isHidden());
+    window.close();
+}
+
+TEST(DesktopWhitelist, ClientForwardsMyNumberAndShowsNotAllowedFailureCard) {
+    const ashdesk::DesktopOptions options;
+    const ashdesk::Endpoint endpoint{"192.0.2.9", 44100};
+    const ashdesk::NumberTarget target{"987654321", "12345678"};
+    EXPECT_TRUE(ashdesk::clientArguments(endpoint, options, {}, "482 113 905").contains("--my-number"));
+    EXPECT_TRUE(ashdesk::clientArguments(endpoint, options, {}, "482 113 905").contains("482113905"));
+    EXPECT_TRUE(ashdesk::numberArguments(target, options, {}, "482113905").contains("--my-number"));
+    EXPECT_TRUE(ashdesk::directArguments(endpoint, false, options, {}, "482113905").contains("--my-number"));
+    EXPECT_FALSE(ashdesk::clientArguments(endpoint, options, {}, "012345678").contains("--my-number"));
+
+    const FakeCores cores;
+    cores.storeKey();
+    QDir().mkpath(cores.directory.filePath("data"));
+    {
+        QFile numberFile(cores.directory.filePath("data/number.txt"));
+        ASSERT_TRUE(numberFile.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        numberFile.write("482113905\n");
+    }
+    cores.write("reject.txt", "@ui error=34 text=not\\sallowed\n");
+
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QLineEdit>(window, "address")->setText("192.0.2.9:44100");
+    control<QPushButton>(window, "connect")->click();
+
+    auto *sheet = control<QWidget>(window, "connectFailedDialog");
+    ASSERT_TRUE(waitUntil([&] { return sheet->isVisible(); }));
+    EXPECT_EQ(control<QLabel>(*sheet, "dialogTitle")->text(), QStringLiteral("对方不接受这台设备"));
+    EXPECT_EQ(control<QLabel>(*sheet, "failBody")->text(),
+              QStringLiteral("对方只允许指定的设备或网络连进来。可以把本机的设备代码发给对方，请对方加上。"));
+    EXPECT_EQ(control<QWidget>(*sheet, "dialogIcon")->property("tone").toString(), "warn");
+    EXPECT_FALSE(control<QPushButton>(*sheet, "retryConnect")->isVisible());
+    EXPECT_FALSE(control<QPushButton>(*sheet, "openDiagnostics")->isVisible());
+    ASSERT_FALSE(cores.connections().isEmpty());
+    EXPECT_TRUE(cores.connections().constLast().contains("--my-number 482113905"))
+        << cores.connections().constLast().toStdString();
+    control<QPushButton>(*sheet, "closeFail")->click();
+    window.close();
+}
+
+#ifdef Q_OS_WIN
+TEST(DesktopWhitelist, ServicePipeQueriesOnSecurityNavigationAndRefreshesUi) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    const QString service = QStringLiteral("AshDeskWlSvcTest%1").arg(QCoreApplication::applicationPid());
+    settings.setValue("serviceName", service);
+    QLocalServer server;
+    ASSERT_TRUE(server.listen(service + ".ui"));
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    ASSERT_TRUE(waitUntil([&] { return server.hasPendingConnections(); }));
+    QLocalSocket *pipe = server.nextPendingConnection();
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    ASSERT_TRUE(waitUntil([&] { return host->attached(); }));
+    const auto received = [&](const QByteArray &line) {
+        return waitUntil([&] { return pipe->canReadLine(); }) && pipe->readLine() == line + '\n';
+    };
+
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav3")->click();
+    EXPECT_TRUE(received("whitelist query"));
+
+    pipe->write("@ui whitelist-item rule=192.168.1.0/24\n@ui whitelist-item rule=482\\s113\\s*\n@ui whitelist on=1 n=2 ok=1\n");
+    auto *toggle = control<QCheckBox>(window, "whitelistToggle");
+    ASSERT_TRUE(waitUntil([&] { return toggle->isChecked() && window.findChild<QLineEdit *>("whitelistSource-1") != nullptr; }));
+    EXPECT_EQ(control<QLineEdit>(window, "whitelistSource-0")->text(), QStringLiteral("192.168.1.0/24"));
+    EXPECT_EQ(control<QLineEdit>(window, "whitelistSource-1")->text(), QStringLiteral("482 113 *"));
+    EXPECT_TRUE(control<QLabel>(window, "whitelistEmptyNote")->isHidden());
+    QTest::qWait(50);
+    EXPECT_FALSE(pipe->canReadLine());
+    window.close();
+}
+#endif
+
+TEST(DesktopWhitelist, EnglishCoversWhitelistLabelsAndErrors) {
+    const struct English {
+        English() { ashdesk::useLanguage(2); }
+        ~English() { ashdesk::useLanguage(1); }
+    } english;
+    QTemporaryDir directory;
+    QSettings settings(directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, directory.path());
+    window.show();
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav3")->click();
+    control<QCheckBox>(window, "whitelistToggle")->click();
+    control<QPushButton>(window, "addWhitelistRule")->click();
+    auto *source0 = control<QLineEdit>(window, "whitelistSource-0");
+    source0->setText("10.0.0.300");
+    QTest::keyClick(source0, Qt::Key_Return);
+
+    QStringList texts = screenTexts(window);
+    texts << control<QLabel>(window, "whitelistError-0")->text()
+          << control<QPushButton>(window, "whitelistDelete-0")->accessibleName()
+          << ashdesk::whitelistSourceError(QStringLiteral("2001:db8::/129"))
+          << ashdesk::whitelistSourceError(QStringLiteral(":::::"))
+          << QCoreApplication::translate("ashdesk", "对方不接受这台设备")
+          << QCoreApplication::translate("ashdesk", "对方只允许指定的设备或网络连进来。可以把本机的设备代码发给对方，请对方加上。");
+    expectNoChinese(texts);
+    window.close();
+}
 
 int main(int argc, char **argv) {
     if (argc > 1 && std::strcmp(argv[1], "--process-fixture") == 0) {

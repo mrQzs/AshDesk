@@ -20,6 +20,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFocusEvent>
@@ -331,6 +332,8 @@ struct Failure {
 constexpr Failure kFailures[] = {
     {FailureReason::OnlyTrusted, QT_TRANSLATE_NOOP("ashdesk", "对方只接受已信任的设备"),
      QT_TRANSLATE_NOOP("ashdesk", "对方没开临时密码和固定密码，只有已信任的设备能连。"), true, false, false},
+    {FailureReason::NotAllowed, QT_TRANSLATE_NOOP("ashdesk", "对方不接受这台设备"),
+     QT_TRANSLATE_NOOP("ashdesk", "对方只允许指定的设备或网络连进来。可以把本机的设备代码发给对方，请对方加上。"), true, false, false},
     {FailureReason::RateLimited, QT_TRANSLATE_NOOP("ashdesk", "要等一会儿再试"), nullptr, true, false, false},
     {FailureReason::Rejected, QT_TRANSLATE_NOOP("ashdesk", "对方拒绝了"), QT_TRANSLATE_NOOP("ashdesk", "对方点了拒绝，或者没有及时确认。"),
      true, false, false},
@@ -533,6 +536,8 @@ QWidget#dialogIcon[tone=warn] { background: @warnSoft; }
 QWidget#dialogIcon[tone=error] { background: @dangerSoft; }
 QFrame#passwordReason, QFrame#importWarning { background: @warnNote; border-radius: 10px; }
 QLabel#passwordReasonText, QLabel#importWarningText { color: @warnText; font-size: 13px; font-weight: 500; }
+QFrame#whitelistEmptyBanner { background: @warnNote; border: 1px solid @warnLine; border-radius: 10px; }
+QLabel#whitelistEmptyNote { color: @warnText; font-size: 13px; font-weight: 500; }
 QLabel#sheetTitle { font-size: 16px; font-weight: 600; }
 QLabel#sheetBody { color: @muted; font-size: 13px; }
 QLabel#totpSecret { font-size: 14px; font-weight: 600; }
@@ -1255,6 +1260,63 @@ QWidget *MainWindow::buildAdvancedSettings() {
     connect(totpSetup_, &QPushButton::clicked, this, &MainWindow::setupTotp);
     updateTotpButton();
 
+    auto *whitelistSub = label(tr("多一道限制：来访者仍然要密码或已配对"));
+    whitelistSub->setProperty("role", "subtitle");
+    whitelistToggle_ = toggleSwitch("whitelistToggle", {}, options_.whitelistOn);
+    whitelistToggle_->setAccessibleName(tr("只允许这些来源连接"));
+    whitelistToggle_->setAccessibleDescription(whitelistSub->text());
+    settingsSubRow(incoming, tr("只允许这些来源连接"), whitelistSub, whitelistToggle_);
+
+    whitelistSection_ = new QWidget;
+    whitelistSection_->setObjectName("whitelistSection");
+    auto *wlLayout = new QVBoxLayout(whitelistSection_);
+    wlLayout->setContentsMargins(0, 4, 0, 0);
+    wlLayout->setSpacing(8);
+
+    whitelistEmptyBanner_ = new QFrame;
+    whitelistEmptyBanner_->setObjectName("whitelistEmptyBanner");
+    auto *emptyLayout = new QHBoxLayout(whitelistEmptyBanner_);
+    emptyLayout->setContentsMargins(12, 8, 12, 8);
+    emptyLayout->setSpacing(8);
+    whitelistEmptyIcon_ = new IconView(16);
+    whitelistEmptyNote_ = label(tr("列表是空的，现在谁都连不进来"), "whitelistEmptyNote");
+    emptyLayout->addWidget(whitelistEmptyIcon_, 0, Qt::AlignTop);
+    emptyLayout->addWidget(whitelistEmptyNote_, 1);
+    wlLayout->addWidget(whitelistEmptyBanner_);
+
+    whitelistRulesLayout_ = new QVBoxLayout;
+    whitelistRulesLayout_->setContentsMargins(0, 0, 0, 0);
+    whitelistRulesLayout_->setSpacing(8);
+    wlLayout->addLayout(whitelistRulesLayout_);
+
+    addWhitelistRule_ = iconButton(tr("添加来源"), "addWhitelistRule", "", "plus");
+    wlLayout->addWidget(addWhitelistRule_, 0, Qt::AlignLeft);
+    incoming->addWidget(whitelistSection_);
+
+    connect(addWhitelistRule_, &QPushButton::clicked, this, [this] {
+        if (whitelistRows_.size() < kMaxWhitelistRules) {
+            addWhitelistRow({}, true);
+        }
+    });
+    connect(whitelistToggle_, &QCheckBox::toggled, this, [this](bool on) {
+        options_.whitelistOn = on;
+        options_.save(settings_);
+        whitelistSection_->setVisible(on);
+        updateWhitelistState();
+        if (host_.busy()) {
+            syncWhitelistToHost();
+        }
+        message(settings_.status() != QSettings::NoError ? tr("设置保存失败，请检查配置目录权限") : tr("设置已保存"));
+    });
+    for (const QString &raw : std::as_const(options_.whitelist)) {
+        const QString rule = normalizeWhitelistRule(raw);
+        if (!rule.isEmpty() && whitelistRows_.size() < kMaxWhitelistRules && whitelistSourceError(rule).isEmpty()) {
+            addWhitelistRow(rule, false);
+        }
+    }
+    whitelistSection_->setVisible(options_.whitelistOn);
+    updateWhitelistState();
+
     serviceLayout_ = settingsGroup(security, "secServiceGroup", tr("系统服务"), &serviceSection_);
     {
         auto *row = new QHBoxLayout;
@@ -1508,8 +1570,12 @@ QWidget *MainWindow::buildAdvancedSettings() {
     connect(netdiag_, &QPushButton::clicked, this, &MainWindow::runNetdiag);
     connect(pack, &QPushButton::clicked, this, &MainWindow::exportDiagnostics);
     if (auto *advStack = page->findChild<QStackedWidget *>("advStack")) {
+        advStack_ = advStack;
         connect(advStack, &QStackedWidget::currentChanged, this, [this](int index) {
-            if (index == int(AdvancedSection::Security)) showService();
+            if (index == int(AdvancedSection::Security)) {
+                showService();
+                queryHostWhitelist();
+            }
         });
     }
     for (QVBoxLayout *section : sections) {
@@ -2083,6 +2149,218 @@ void MainWindow::revalidateAllowForwarding(bool syncHost) {
     }
 }
 
+void MainWindow::addWhitelistRow(const QString &rule, bool focusInput) {
+    WhitelistRow row;
+    row.container = new QWidget;
+    auto *outer = new QVBoxLayout(row.container);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(4);
+
+    auto *line = new QHBoxLayout;
+    line->setContentsMargins(0, 0, 0, 0);
+    line->setSpacing(6);
+
+    row.source = new QLineEdit(rule);
+    row.source->setMinimumWidth(0);
+    row.source->setPlaceholderText(tr("IP、网段或设备代码，如 192.168.1.0/24、482 113 *"));
+    row.source->setAccessibleName(tr("允许的来源"));
+
+    row.remove = button({}, {}, "rowDelete");
+    row.remove->setIconSize(QSize(kButtonIcon, kButtonIcon));
+    const QColor muted = forwardMutedColor_.isValid() ? forwardMutedColor_ : palette().color(QPalette::PlaceholderText);
+    const QColor text = forwardTextColor_.isValid() ? forwardTextColor_ : palette().color(QPalette::WindowText);
+    row.remove->setIcon(lineIcon("trash", text, {}, muted));
+
+    line->addWidget(row.source, 1);
+    line->addWidget(row.remove);
+    outer->addLayout(line);
+
+    row.error = label({}, {});
+    row.error->setProperty("role", "fieldError");
+    row.error->hide();
+    outer->addWidget(row.error);
+
+    QWidget *container = row.container;
+    QLineEdit *sourceEdit = row.source;
+    QPushButton *removeButton = row.remove;
+
+    const auto syncAccessible = [sourceEdit, removeButton] {
+        const QString val = sourceEdit->text().trimmed();
+        removeButton->setAccessibleName(tr("删除来源 %1").arg(val.isEmpty() ? tr("空") : val));
+    };
+    syncAccessible();
+
+    connect(sourceEdit, &QLineEdit::editingFinished, this, [this, container] {
+        for (WhitelistRow &item : whitelistRows_) {
+            if (item.container == container) {
+                item.touched = true;
+                break;
+            }
+        }
+        revalidateWhitelist(true);
+    });
+    connect(sourceEdit, &QLineEdit::textChanged, this, [this, container, syncAccessible] {
+        syncAccessible();
+        for (const WhitelistRow &item : std::as_const(whitelistRows_)) {
+            if (item.container == container && item.hasError) {
+                revalidateWhitelist(true);
+                break;
+            }
+        }
+    });
+    connect(removeButton, &QPushButton::clicked, this, [this, container] { removeWhitelistRow(container); });
+
+    whitelistRows_.append(row);
+    whitelistRulesLayout_->addWidget(container);
+    reindexWhitelistRows();
+    updateWhitelistState();
+    if (focusInput) {
+        sourceEdit->setFocus(Qt::OtherFocusReason);
+    }
+}
+
+void MainWindow::removeWhitelistRow(QWidget *container) {
+    for (qsizetype i = 0; i < whitelistRows_.size(); ++i) {
+        if (whitelistRows_[i].container == container) {
+            WhitelistRow &row = whitelistRows_[i];
+            whitelistRulesLayout_->removeWidget(container);
+            container->hide();
+            container->setObjectName({});
+            row.source->setObjectName({});
+            row.remove->setObjectName({});
+            row.error->setObjectName({});
+            container->setParent(nullptr);
+            container->deleteLater();
+            whitelistRows_.removeAt(i);
+            break;
+        }
+    }
+    reindexWhitelistRows();
+    updateWhitelistState();
+    revalidateWhitelist(true);
+}
+
+void MainWindow::reindexWhitelistRows() {
+    for (qsizetype i = 0; i < whitelistRows_.size(); ++i) {
+        WhitelistRow &row = whitelistRows_[i];
+        row.container->setObjectName(QStringLiteral("whitelistRule-%1").arg(i));
+        row.source->setObjectName(QStringLiteral("whitelistSource-%1").arg(i));
+        row.remove->setObjectName(QStringLiteral("whitelistDelete-%1").arg(i));
+        row.error->setObjectName(QStringLiteral("whitelistError-%1").arg(i));
+    }
+}
+
+void MainWindow::updateWhitelistState() {
+    bool hasValidRule = false;
+    for (const WhitelistRow &row : std::as_const(whitelistRows_)) {
+        const QString rule = normalizeWhitelistRule(row.source->text());
+        if (!rule.isEmpty() && whitelistSourceError(rule).isEmpty()) {
+            hasValidRule = true;
+            break;
+        }
+    }
+    whitelistEmptyBanner_->setVisible(!hasValidRule);
+    whitelistEmptyNote_->setVisible(!hasValidRule);
+    const bool atLimit = whitelistRows_.size() >= kMaxWhitelistRules;
+    addWhitelistRule_->setEnabled(!atLimit);
+    addWhitelistRule_->setToolTip(atLimit ? tr("最多添加 64 条来源规则") : QString());
+}
+
+void MainWindow::revalidateWhitelist(bool syncHost) {
+    QStringList validRules;
+    bool anyError = false;
+    for (WhitelistRow &row : whitelistRows_) {
+        const QString rule = normalizeWhitelistRule(row.source->text());
+        QString err;
+        if (row.touched || !rule.isEmpty()) {
+            err = whitelistSourceError(rule);
+        }
+        setStyleFlag(row.source, "invalid", !err.isEmpty());
+        row.error->setText(err);
+        row.error->setVisible(!err.isEmpty());
+        row.hasError = !err.isEmpty();
+        if (!err.isEmpty()) {
+            anyError = true;
+        } else if (!rule.isEmpty()) {
+            validRules.append(rule);
+        }
+    }
+    updateWhitelistState();
+    if (anyError) {
+        return;
+    }
+    if (options_.whitelist != validRules) {
+        options_.whitelist = validRules;
+        options_.save(settings_);
+        if (syncHost && host_.busy()) {
+            syncWhitelistToHost();
+        }
+        message(settings_.status() != QSettings::NoError ? tr("设置保存失败，请检查配置目录权限") : tr("设置已保存"));
+    }
+}
+
+void MainWindow::syncWhitelistToHost() {
+    if (!host_.busy()) {
+        return;
+    }
+    host_.send(QStringLiteral("whitelist clear"));
+    for (const QString &raw : std::as_const(options_.whitelist)) {
+        const QString rule = normalizeWhitelistRule(raw);
+        if (!rule.isEmpty() && whitelistSourceError(rule).isEmpty()) {
+            host_.send(QStringLiteral("whitelist add %1").arg(rule));
+        }
+    }
+    host_.send(options_.whitelistOn ? QStringLiteral("whitelist apply on") : QStringLiteral("whitelist apply off"));
+}
+
+void MainWindow::queryHostWhitelist() {
+    if (!host_.attached()) {
+        return;
+    }
+    whitelistQueryPending_ = true;
+    whitelistQueried_.clear();
+    host_.send(QStringLiteral("whitelist query"));
+}
+
+bool MainWindow::isSecuritySectionVisible() const {
+    return pages_ && pages_->currentIndex() == kAdvancedSettingsPage && advStack_ &&
+           advStack_->currentIndex() == int(AdvancedSection::Security);
+}
+
+void MainWindow::applyQueriedWhitelist(bool on, const QStringList &rules) {
+    QStringList validRules;
+    for (const QString &raw : rules) {
+        const QString rule = normalizeWhitelistRule(raw);
+        if (!rule.isEmpty() && validRules.size() < kMaxWhitelistRules && whitelistSourceError(rule).isEmpty()) {
+            validRules.append(rule);
+        }
+    }
+    options_.whitelistOn = on;
+    options_.whitelist = validRules;
+    options_.save(settings_);
+    {
+        const QSignalBlocker blocker(whitelistToggle_);
+        whitelistToggle_->setChecked(on);
+    }
+    whitelistSection_->setVisible(on);
+    while (!whitelistRows_.isEmpty()) {
+        WhitelistRow row = whitelistRows_.takeLast();
+        whitelistRulesLayout_->removeWidget(row.container);
+        row.container->hide();
+        row.container->setObjectName({});
+        row.source->setObjectName({});
+        row.remove->setObjectName({});
+        row.error->setObjectName({});
+        row.container->setParent(nullptr);
+        row.container->deleteLater();
+    }
+    for (const QString &rule : std::as_const(validRules)) {
+        addWhitelistRow(rule, false);
+    }
+    updateWhitelistState();
+    revalidateWhitelist(false);
+}
+
 void MainWindow::saveOptions() {
     const bool languageChanged = options_.language != language_->currentIndex();
     options_.theme = theme_->currentIndex();
@@ -2110,6 +2388,7 @@ void MainWindow::saveOptions() {
     options_.totp = totp_->currentIndex();
     options_.confirm = confirm_->currentIndex();
     options_.rendezvous = rendezvous_->text().trimmed();
+    options_.whitelistOn = whitelistToggle_->isChecked();
     options_.save(settings_);
     if (netdiagCompleted_ && !netdiagRunning_ && currentNetdiagInputs() != lastNetdiagInputs_) {
         netdiagNote_->setText(tr("网络或传输设置已更改，请重新诊断"));
@@ -2258,6 +2537,9 @@ void MainWindow::applyTheme() {
     for (const AllowForwardRow &row : std::as_const(allowForwardRows_)) {
         if (row.remove) row.remove->setIcon(lineIcon("trash", text, {}, muted));
     }
+    for (const WhitelistRow &row : std::as_const(whitelistRows_)) {
+        if (row.remove) row.remove->setIcon(lineIcon("trash", text, {}, muted));
+    }
     // 侧栏和子导航：平常次要文字色，悬停正文色，选中强调色、铺选中底色；玻璃材质下选中的再描一圈细边
     const NavButton::Colors navigation{muted, text, accentText, selected,
                                        glass ? (dark ? rgba(255, 255, 255, .10) : rgba(15, 25, 40, .06)) : QColor(Qt::transparent),
@@ -2282,6 +2564,7 @@ void MainWindow::applyTheme() {
     alertIcon_ = lineIcon("alert", dangerText);
     passwordNoteIcon_->setIcon(warnIcon_);
     importWarnIcon_->setIcon(warnIcon_);
+    whitelistEmptyIcon_->setIcon(warnIcon_);
     serviceInstallInfoIcon_->setIcon(infoIcon_);
     serviceNoteIcon_->setIcon(serviceNote_->property("tone").toString() == QLatin1String("err") ? alertIcon_ : infoIcon_);
     failureIcon_->setIcon(failureBadge_->property("tone").toString() == QLatin1String("warn") ? warnIcon_ : errorIcon_);
@@ -2316,6 +2599,9 @@ void MainWindow::showPage(int index) {
         probeRecent();
     }
     if (index == kDevicesPage && !pairedSection_->isHidden()) refreshPaired();
+    if (index == kAdvancedSettingsPage && isSecuritySectionVisible()) {
+        queryHostWhitelist();
+    }
 }
 
 void MainWindow::openAdvancedSection(AdvancedSection section) {
@@ -2538,6 +2824,32 @@ DesktopOptions MainWindow::effectiveClientOptions() const {
     return options;
 }
 
+static QString readValidNumberFile(const QString &path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return {};
+    QString clean;
+    return parseNumber(QString::fromUtf8(file.readLine()).trimmed(), clean) > 0 ? clean : QString();
+}
+
+QString MainWindow::effectiveLocalNumber() const {
+    QString clean;
+    if (!hostNumber_.isEmpty() && parseNumber(hostNumber_, clean) > 0) {
+        return clean;
+    }
+    if (inspectCurrentService().installed) {
+        const QString programData = qEnvironmentVariable("ProgramData");
+        const QString serviceDir = programData.isEmpty() ? QString() : QDir(programData).filePath(QStringLiteral("AshDesk"));
+        if (!serviceDir.isEmpty()) {
+            const QString num = readValidNumberFile(QDir(serviceDir).filePath(QStringLiteral("number.txt")));
+            if (!num.isEmpty()) return num;
+        }
+    }
+    if (!dataDirectory_.isEmpty()) {
+        return readValidNumberFile(QDir(dataDirectory_).filePath(QStringLiteral("number.txt")));
+    }
+    return {};
+}
+
 void MainWindow::connectToAddress(const QString &address, const QString &totp) {
     NumberTarget target;
     if (parseNumberTarget(address, target)) {
@@ -2570,7 +2882,7 @@ void MainWindow::connectToAddress(const QString &address, const QString &totp) {
     pendingDirect_ = {};
     wipe(lastPassword_);
     lastCode_ = totp;
-    launchClient(clientArguments(endpoint, effectiveClientOptions(), totp));
+    launchClient(clientArguments(endpoint, effectiveClientOptions(), totp, effectiveLocalNumber()));
 }
 
 void MainWindow::connectToNumber(const NumberTarget &target, const QString &totp) {
@@ -2584,7 +2896,7 @@ void MainWindow::connectToNumber(const NumberTarget &target, const QString &totp
     lastPassword_ = target.password;
     lastCode_ = totp;
     numberTrial_ = target.password.isEmpty();
-    launchClient(numberArguments(target, effectiveClientOptions(), totp));
+    launchClient(numberArguments(target, effectiveClientOptions(), totp, effectiveLocalNumber()));
 }
 
 void MainWindow::connectDirect(const Endpoint &endpoint, const QString &password, const QString &totp) {
@@ -2598,7 +2910,7 @@ void MainWindow::connectDirect(const Endpoint &endpoint, const QString &password
     lastPassword_ = password;
     lastCode_ = totp;
     numberTrial_ = password.isEmpty();
-    launchClient(directArguments(endpoint, !password.isEmpty(), effectiveClientOptions(), totp));
+    launchClient(directArguments(endpoint, !password.isEmpty(), effectiveClientOptions(), totp, effectiveLocalNumber()));
 }
 
 void MainWindow::connectAgain(const QString &password, const QString &totp) {
@@ -3409,6 +3721,7 @@ void MainWindow::startHost(Pairing pairing) {
     const QStringList arguments = hostArguments(options_, pairing, hostStore());
     // 在 start 前记下：start 里就报状态，侧栏的“就绪”是哪一种看带没带 --number
     appliedHostArgs_ = arguments;
+    hostWhitelistSynced_ = false;
     if (!host_.start(coreProgram(true), QStringList(arguments) << "--log" << coreLog("host"))) {
         message(host_.status());
         return;
@@ -3434,6 +3747,9 @@ bool MainWindow::attachHost() {
     if (!host_.attach(serviceName_)) return false;
     // 服务的主机按安装时的设置运行，这里不知道是哪些；记下接上时的设置，之后改了被控端设置就提示要重装服务
     appliedHostArgs_ = hostArguments(options_, Pairing::None, hostStore());
+    if (isSecuritySectionVisible()) {
+        queryHostWhitelist();
+    }
     return true;
 }
 
@@ -3518,12 +3834,31 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         // 它不认带设备号的 trust，不给入口
         hostTrustDevice_ = message.value("trust") == "1" ? message.value("dev") : QString();
         listSessionPermissions();
+        if (!host_.attached() && hostPhase_ == QLatin1String("listening") && !hostWhitelistSynced_ &&
+            (options_.whitelistOn || !options_.whitelist.isEmpty())) {
+            hostWhitelistSynced_ = true;
+            syncWhitelistToHost();
+        }
     } else if (message.topic == "fixed") {
         fixedReported(message);
     } else if (message.topic == "temp") {
         tempReported(message);
     } else if (message.topic == "lock_on_end") {
         lockOnEndReported(message);
+    } else if (message.topic == "whitelist-item") {
+        if (whitelistQueryPending_) {
+            whitelistQueried_.append(message.value("rule"));
+        }
+    } else if (message.topic == "whitelist") {
+        const bool fromQuery = std::exchange(whitelistQueryPending_, false);
+        const QStringList queried = std::exchange(whitelistQueried_, {});
+        if (fromQuery) {
+            if (message.value("ok") != "0") {
+                applyQueriedWhitelist(message.value("on") == "1", queried);
+            }
+        } else if (message.value("ok") == "0") {
+            this->message(tr("访问白名单没能保存"));
+        }
     } else if (message.topic == "trusted") {
         showTrusted(message);
     } else if (message.topic == "device") {
@@ -3570,9 +3905,14 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         showLocal();
         showFixed();
         showTemp();
-        // 设备页开着：新代理起来了就按它的设备表重画
-        if (serviceAgent_ != "0" && pages_->currentIndex() == kDevicesPage) {
-            refreshPaired();
+        // 设备页开着：新代理起来了就按它的设备表重画；安全设置开着就查询服务生效的访问白名单
+        if (serviceAgent_ != "0") {
+            if (pages_->currentIndex() == kDevicesPage) {
+                refreshPaired();
+            }
+            if (isSecuritySectionVisible()) {
+                queryHostWhitelist();
+            }
         }
     } else if (message.topic == "need" && message.value("admin") == "vdisplay") {
         // 驱动在，是主机没有管理员权限：再装一遍也没用，只说明原因
@@ -4169,6 +4509,9 @@ void MainWindow::clearHostSession() {
     paired_->parentWidget()->setEnabled(true);
     fixedAsked_ = false;
     tempAsked_ = false;
+    whitelistQueryPending_ = false;
+    whitelistQueried_.clear();
+    hostWhitelistSynced_ = false;
 }
 
 void MainWindow::runHostTool(const QStringList &arguments, const std::function<void(const CoreMessage &)> &report,

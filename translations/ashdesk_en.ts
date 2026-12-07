@@ -204,6 +204,14 @@
         <translation>They have no one-time or fixed password. Only trusted devices can connect.</translation>
     </message>
     <message>
+        <source>对方不接受这台设备</source>
+        <translation>The other computer doesn&apos;t accept this device</translation>
+    </message>
+    <message>
+        <source>对方只允许指定的设备或网络连进来。可以把本机的设备代码发给对方，请对方加上。</source>
+        <translation>Only allowed devices or networks can connect. Send them this device code so they can add it.</translation>
+    </message>
+    <message>
         <source>要等一会儿再试</source>
         <translation>Try again later</translation>
     </message>
@@ -286,6 +294,18 @@
     <message>
         <source>本机端口已被占用</source>
         <translation>Local port already in use</translation>
+    </message>
+    <message>
+        <source>IP 地址每段 0～255，网段 /0～/32</source>
+        <translation>Each IP segment must be 0–255, and the prefix /0–/32</translation>
+    </message>
+    <message>
+        <source>IPv6 网段 /0～/128</source>
+        <translation>IPv6 prefix must be /0–/128</translation>
+    </message>
+    <message>
+        <source>写成 IP、网段（如 192.168.1.0/24）或设备代码（可以用 *）</source>
+        <translation>Enter an IP, CIDR (like 192.168.1.0/24), or device code (* allowed)</translation>
     </message>
 </context>
 <context>
@@ -1824,6 +1844,42 @@
             <numerusform>Too many attempts. Try again in %n second.</numerusform>
             <numerusform>Too many attempts. Try again in %n seconds.</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>只允许这些来源连接</source>
+        <translation>Only allow connections from</translation>
+    </message>
+    <message>
+        <source>多一道限制：来访者仍然要密码或已配对</source>
+        <translation>Extra gate: visitors still need a password or pairing</translation>
+    </message>
+    <message>
+        <source>列表是空的，现在谁都连不进来</source>
+        <translation>The list is empty. Nobody can connect right now.</translation>
+    </message>
+    <message>
+        <source>添加来源</source>
+        <translation>Add source</translation>
+    </message>
+    <message>
+        <source>IP、网段或设备代码，如 192.168.1.0/24、482 113 *</source>
+        <translation>IP, CIDR, or device code, e.g. 192.168.1.0/24, 482 113 *</translation>
+    </message>
+    <message>
+        <source>允许的来源</source>
+        <translation>Allowed source</translation>
+    </message>
+    <message>
+        <source>删除来源 %1</source>
+        <translation>Delete source %1</translation>
+    </message>
+    <message>
+        <source>最多添加 64 条来源规则</source>
+        <translation>Up to 64 rules</translation>
+    </message>
+    <message>
+        <source>访问白名单没能保存</source>
+        <translation>Couldn&apos;t save the access whitelist</translation>
     </message>
 </context>
 <context>

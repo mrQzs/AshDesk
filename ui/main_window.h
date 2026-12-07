@@ -99,6 +99,15 @@ private:
     void reindexAllowForwardRows();
     void updateAllowForwardState();
     void revalidateAllowForwarding(bool syncHost);
+    void addWhitelistRow(const QString &rule = {}, bool focusInput = false);
+    void removeWhitelistRow(QWidget *container);
+    void reindexWhitelistRows();
+    void updateWhitelistState();
+    void revalidateWhitelist(bool syncHost);
+    void syncWhitelistToHost();
+    void queryHostWhitelist();
+    bool isSecuritySectionVisible() const;
+    void applyQueriedWhitelist(bool on, const QStringList &rules);
     void buildTray();
     void restoreFromTray();
     void bindSettings();
@@ -122,6 +131,7 @@ private:
     void watchPresses();
     // 客户端核心这次用的选项：「仅查看」用这次连接定下的 sessionViewOnly_，别的同设置
     DesktopOptions effectiveClientOptions() const;
+    QString effectiveLocalNumber() const;
     // totp：主机要二次验证时用户填的动态码，空 = 不带
     void connectToAddress(const QString &address, const QString &totp = {});
     // 按号码连（号码连接设计 N3 / N4）。target 里没有密码：先不带密码试一次，对方信任过这台设备就直接连上；
@@ -332,6 +342,9 @@ private:
     // 发给在跑的主机的 revoke / device-perm 成了、没成各说什么
     QString pairedSucceeded_;
     QString pairedFailed_;
+    bool whitelistQueryPending_ = false;
+    QStringList whitelistQueried_;
+    bool hostWhitelistSynced_ = false;
     CoreProcess client_, host_;
     // 两个核心最近的输出，打诊断包时用（appendUiLog）；核心重新启动时清空
     QStringList clientLogLines_, hostLogLines_;
@@ -413,6 +426,7 @@ private:
     QList<NavButton *> navigation_;
     RailStatus *railStatus_ = nullptr;
     QStackedWidget *pages_ = nullptr;
+    QStackedWidget *advStack_ = nullptr;
     // 主页的两张卡片、两页设置的子导航和内容面板：窗口窄了改成上下排（resizeEvent），子导航那时不再定宽
     QBoxLayout *homeTop_ = nullptr;
     QList<QPair<QBoxLayout *, QWidget *>> settingsWraps_;
@@ -438,6 +452,14 @@ private:
         bool touched = false;
         bool hasError = false;
     };
+    struct WhitelistRow {
+        QWidget *container = nullptr;
+        QLineEdit *source = nullptr;
+        QPushButton *remove = nullptr;
+        QLabel *error = nullptr;
+        bool touched = false;
+        bool hasError = false;
+    };
     QVBoxLayout *clientRulesLayout_ = nullptr;
     QPushButton *addForwardRule_ = nullptr;
     QLineEdit *socks5Edit_ = nullptr;
@@ -449,6 +471,14 @@ private:
     QPushButton *addAllowTarget_ = nullptr;
     QList<ClientForwardRow> clientForwardRows_;
     QList<AllowForwardRow> allowForwardRows_;
+    QCheckBox *whitelistToggle_ = nullptr;
+    QWidget *whitelistSection_ = nullptr;
+    QFrame *whitelistEmptyBanner_ = nullptr;
+    IconView *whitelistEmptyIcon_ = nullptr;
+    QLabel *whitelistEmptyNote_ = nullptr;
+    QVBoxLayout *whitelistRulesLayout_ = nullptr;
+    QPushButton *addWhitelistRule_ = nullptr;
+    QList<WhitelistRow> whitelistRows_;
     // 当前正在进行的客户端会话传给 adrd_client 的转发 / SOCKS5 端口：设置页试探 127.0.0.1 占用时豁免它们，
     // 收到 @ui fwd ok=0 或 clientFinished 时清空
     QSet<quint16> activeClientForwardPorts_;

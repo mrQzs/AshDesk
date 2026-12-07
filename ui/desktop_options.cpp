@@ -55,6 +55,8 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     options.forwardAllow = settings.value("network/forwardAllow").toString();
     options.forward = settings.value("network/forward").toString();
     options.socks5 = std::clamp(settings.value("network/socks5", 0).toInt(), 0, 65535);
+    options.whitelistOn = settings.value("security/whitelistOn", false).toBool();
+    options.whitelist = settings.value("security/whitelist").toStringList();
     return options;
 }
 
@@ -88,6 +90,8 @@ void DesktopOptions::save(QSettings &settings) const {
     settings.setValue("network/forwardAllow", forwardAllow);
     settings.setValue("network/forward", forward);
     settings.setValue("network/socks5", socks5);
+    settings.setValue("security/whitelistOn", whitelistOn);
+    settings.setValue("security/whitelist", whitelist);
     settings.sync();
 }
 
@@ -163,7 +167,11 @@ QString digitsOf(const QString &text, bool *plain) {
 }
 
 // 客户端两种连法共用的选项
-void addClientOptions(QStringList &arguments, const DesktopOptions &options) {
+void addClientOptions(QStringList &arguments, const DesktopOptions &options, const QString &myNumber) {
+    QString cleanNumber;
+    if (!myNumber.trimmed().isEmpty() && parseNumber(myNumber, cleanNumber) > 0) {
+        arguments << "--my-number" << cleanNumber;
+    }
     if (!options.forward.isEmpty()) arguments << "--forward" << options.forward;
     if (options.socks5 != 0) arguments << "--socks5" << QString::number(options.socks5);
     arguments << "--clip" << (options.clipboard ? "text" : "off");
@@ -178,13 +186,14 @@ void addClientOptions(QStringList &arguments, const DesktopOptions &options) {
 }
 } // namespace
 
-QStringList clientArguments(const Endpoint &endpoint, const DesktopOptions &options, const QString &totp) {
+QStringList clientArguments(const Endpoint &endpoint, const DesktopOptions &options, const QString &totp,
+                            const QString &myNumber) {
     QStringList arguments{"--host", endpoint.host, "--port", QString::number(endpoint.port), "--ui-control"};
     addAuthentication(arguments, options);
     if (!totp.isEmpty()) {
         arguments << "--totp" << totp;
     }
-    addClientOptions(arguments, options);
+    addClientOptions(arguments, options, myNumber);
     return arguments;
 }
 
@@ -275,7 +284,8 @@ QString validateConnectInput(const QString &text, int defaultPort) {
     return error;
 }
 
-QStringList numberArguments(const NumberTarget &target, const DesktopOptions &options, const QString &totp) {
+QStringList numberArguments(const NumberTarget &target, const DesktopOptions &options, const QString &totp,
+                            const QString &myNumber) {
     QStringList arguments{"--connect", target.number + u'@' + signalServer(options)};
     if (!target.password.isEmpty()) {
         arguments << "--password" << "-";
@@ -284,11 +294,12 @@ QStringList numberArguments(const NumberTarget &target, const DesktopOptions &op
     if (!totp.isEmpty()) {
         arguments << "--totp" << totp;
     }
-    addClientOptions(arguments, options);
+    addClientOptions(arguments, options, myNumber);
     return arguments;
 }
 
-QStringList directArguments(const Endpoint &endpoint, bool password, const DesktopOptions &options, const QString &totp) {
+QStringList directArguments(const Endpoint &endpoint, bool password, const DesktopOptions &options, const QString &totp,
+                            const QString &myNumber) {
     QStringList arguments{"--host", endpoint.host, "--port", QString::number(endpoint.port), "--by-number"};
     if (password) {
         arguments << "--password" << "-";
@@ -297,7 +308,7 @@ QStringList directArguments(const Endpoint &endpoint, bool password, const Deskt
     if (!totp.isEmpty()) {
         arguments << "--totp" << totp;
     }
-    addClientOptions(arguments, options);
+    addClientOptions(arguments, options, myNumber);
     return arguments;
 }
 
@@ -317,10 +328,10 @@ constexpr std::pair<int, PasswordReason> kPasswordReasons[] = {
     {29, PasswordReason::Untrusted}, {31, PasswordReason::Format}, {32, PasswordReason::KindOff}};
 // 问了也没用的几种；不在表里的（解码、显示出错，核心异常退出、没起来）都算本机没法显示画面
 constexpr std::pair<int, FailureReason> kFailureReasons[] = {
-    {21, FailureReason::OnlyTrusted},   {23, FailureReason::RateLimited},  {4, FailureReason::Rejected},
-    {26, FailureReason::Offline},       {33, FailureReason::AddressSilent}, {27, FailureReason::SignalSilent},
-    {24, FailureReason::PeerSilent},    {3, FailureReason::PeerSilent},     {1, FailureReason::Handshake},
-    {10, FailureReason::Handshake},     {28, FailureReason::Handshake}};
+    {21, FailureReason::OnlyTrusted},   {34, FailureReason::NotAllowed},     {23, FailureReason::RateLimited},
+    {4, FailureReason::Rejected},       {26, FailureReason::Offline},        {33, FailureReason::AddressSilent},
+    {27, FailureReason::SignalSilent},  {24, FailureReason::PeerSilent},     {3, FailureReason::PeerSilent},
+    {1, FailureReason::Handshake},      {10, FailureReason::Handshake},      {28, FailureReason::Handshake}};
 constexpr int kSecondsPerMinute = 60;
 
 } // namespace
@@ -512,6 +523,98 @@ QString validateClientRule(const ForwardRule &rule, const QSet<quint16> &usedPor
 
 QString validateForwardAllowTarget(const QString &target) {
     return forwardRuleProblem(target.trimmed());
+}
+
+QString normalizeWhitelistRule(const QString &text) {
+    QString s = text.trimmed();
+    for (QChar &c : s) {
+        if (c >= QChar(kFullWidthZero) && c <= QChar(kFullWidthNine)) {
+            c = QChar(c.unicode() - kFullWidthZero + u'0');
+        }
+    }
+    return s;
+}
+
+QString whitelistSourceError(const QString &text) {
+    const QString errIpv4 = QCoreApplication::translate("ashdesk", "IP 地址每段 0～255，网段 /0～/32");
+    const QString errIpv6Prefix = QCoreApplication::translate("ashdesk", "IPv6 网段 /0～/128");
+    const QString errSyntax = QCoreApplication::translate("ashdesk", "写成 IP、网段（如 192.168.1.0/24）或设备代码（可以用 *）");
+
+    const QString s = normalizeWhitelistRule(text);
+    if (s.isEmpty() || s.size() > kMaxWhitelistRuleLength) return errSyntax;
+    for (const QChar c : s) {
+        if (c < QChar(kPrintableFirst) || c > QChar(kPrintableLast)) return errSyntax;
+        if (c == u'[' || c == u']' || c == u'%') return errSyntax;
+    }
+    if (s.count(u'/') > 1) return errSyntax;
+    const qsizetype slash = s.indexOf(u'/');
+    const bool hasSlash = slash >= 0;
+    const QString addrPart = hasSlash ? s.left(slash) : s;
+    const QString pfxPart = hasSlash ? s.mid(slash + 1) : QString();
+    if (addrPart.isEmpty()) return errSyntax;
+
+    if (addrPart.contains(u':')) {
+        if (addrPart.contains(u' ') || pfxPart.contains(u' ')) return errSyntax;
+        QHostAddress ip;
+        if (!ip.setAddress(addrPart)) return errSyntax;
+        if (hasSlash) {
+            if (!allAsciiDigits(pfxPart)) return errIpv6Prefix;
+            if (pfxPart.size() > 1 && pfxPart.front() == u'0') return errIpv6Prefix;
+            bool ok = false;
+            const uint p = pfxPart.toUInt(&ok);
+            if (!ok || p > 128) return errIpv6Prefix;
+        }
+        return {};
+    }
+
+    if (addrPart.contains(u'.')) {
+        const bool onlyIpv4Chars = std::all_of(s.cbegin(), s.cend(), [](QChar c) {
+            return (c >= u'0' && c <= u'9') || c == u'.' || c == u'/';
+        });
+        if (!onlyIpv4Chars) return errSyntax;
+        const QStringList octets = addrPart.split(u'.');
+        if (octets.size() != 4) return errIpv4;
+        for (const QString &oct : octets) {
+            if (oct.isEmpty() || oct.size() > 3) return errIpv4;
+            if (oct.size() > 1 && oct.front() == u'0') return errIpv4;
+            bool ok = false;
+            const uint val = oct.toUInt(&ok);
+            if (!ok || val > 255) return errIpv4;
+        }
+        if (hasSlash) {
+            if (!allAsciiDigits(pfxPart) || pfxPart.size() > 2) return errIpv4;
+            if (pfxPart.size() > 1 && pfxPart.front() == u'0') return errIpv4;
+            bool ok = false;
+            const uint p = pfxPart.toUInt(&ok);
+            if (!ok || p > 32) return errIpv4;
+        }
+        QHostAddress ip;
+        if (!ip.setAddress(addrPart) || ip.protocol() != QAbstractSocket::IPv4Protocol) return errIpv4;
+        return {};
+    }
+
+    if (hasSlash) return errSyntax;
+    qsizetype digits = 0;
+    bool hasStar = false;
+    QChar firstNonSpace;
+    for (const QChar c : s) {
+        if (c == u' ') continue;
+        if (firstNonSpace.isNull()) firstNonSpace = c;
+        if (c >= u'0' && c <= u'9') {
+            ++digits;
+        } else if (c == u'*') {
+            hasStar = true;
+        } else {
+            return errSyntax;
+        }
+    }
+    if (firstNonSpace.isNull()) return errSyntax;
+    if (!hasStar) {
+        if (digits != kNumberDigits || firstNonSpace == u'0') return errSyntax;
+    } else {
+        if (digits >= kNumberDigits || firstNonSpace == u'0') return errSyntax;
+    }
+    return {};
 }
 
 QStringList hostArguments(const DesktopOptions &options, Pairing pairing, const HostStore &store) {
