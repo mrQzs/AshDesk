@@ -10,6 +10,7 @@
 #include "driver_install.h"
 #include "lan_discovery_controller.h"
 #include "manage_groups_dialog.h"
+#include "probe_controller.h"
 #include "update_controller.h"
 #include <QDateTime>
 #include <QElapsedTimer>
@@ -306,9 +307,12 @@ private:
     void updateTotpButton();
     QString totpStorePath() const;
     bool isConnectionSheetVisible() const;
-    void probeRecent(const QStringList &priorityTargets = {});
-    void probeNextBatch();
-    void showRecentStatus(const CoreMessage &probe);
+    QStringList collectViewportProbeTargets() const;
+    void syncProbeTargets(bool forceProbeNew = false);
+    void updatePresencePolling();
+    void onProbeTargetsUpdated(const QStringList &addrs);
+    void persistLastSeenIfNeeded(bool forceImmediate);
+    static DeviceCollectionView::OnlineState toViewOnlineState(ProbeController::PresenceState state);
     // 已配对设备：主机在跑（自己起的或接着系统服务的）时设备表在它手里，列表、吊销、改权限都经控制管道问它
     // （devices / revoke / device-perm）；没在跑时另起一个查完 / 改完就退出的主机核心
     void refreshPaired();
@@ -438,14 +442,17 @@ private:
     // 发给在跑的主机的 device-perm / device-trust 成了、没成各说什么（吊销走 revokeGuard_）
     QString pairedSucceeded_;
     QString pairedFailed_;
-    struct DeviceOnlineSnapshot {
-        DeviceCollectionView::OnlineState state = DeviceCollectionView::OnlineState::Unknown;
-        QString statusText;
-    };
     DeviceBook deviceBook_;
     PairedRevokeGuard *revokeGuard_ = nullptr;
     QSet<QString> revokingKeys_;
-    QHash<QString, DeviceOnlineSnapshot> deviceOnlineStates_;
+    ProbeController probeController_;
+    QString connectingRecordKey_;
+    bool windowFocused_ = true;
+    bool pairedLoading_ = false;
+    QElapsedTimer restoreGuardTimer_;
+    QTimer restoreGuardPollTimer_;
+    qint64 lastLastSeenSaveMs_ = 0;
+    bool lastSeenSaveDirty_ = false;
     bool whitelistQueryPending_ = false;
     QStringList whitelistQueried_;
     bool hostWhitelistSynced_ = false;
@@ -542,9 +549,6 @@ private:
     IconView *logo_ = nullptr;
     IconView *addressErrorIcon_ = nullptr;
     QObject *pressWatcher_ = nullptr;
-    bool probing_ = false;
-    bool probeAgain_ = false;              // 这一轮还没问完列表就变了：问完按新列表再问一轮
-    QStringList probeRound_, probeQueue_;  // 这一轮要问的全部地址、其中还没问的
     QList<QPair<QPointer<QAbstractButton>, QString>> icons_;
     QList<NavButton *> navigation_;
     RailStatus *railStatus_ = nullptr;

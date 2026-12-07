@@ -14,6 +14,7 @@
 #include "main_window.h"
 #include "manage_groups_dialog.h"
 #include "pairing_dialog.h"
+#include "probe_controller.h"
 #include "security_dialogs.h"
 #include "single_instance.h"
 #include "update_controller.h"
@@ -130,6 +131,8 @@ struct MainWindowTestAccess {
     static const DeviceBook &deviceBook(const MainWindow &w) { return w.deviceBook_; }
     static DeviceBook &deviceBook(MainWindow &w) { return w.deviceBook_; }
     static PairedRevokeGuard *revokeGuard(const MainWindow &w) { return w.revokeGuard_; }
+    static ProbeController &probeController(MainWindow &w) { return w.probeController_; }
+    static const ProbeController &probeController(const MainWindow &w) { return w.probeController_; }
     static bool manageGroupsVisible(const MainWindow &w) {
         return w.manageGroupsSheet_ && !w.manageGroupsSheet_->isHidden();
     }
@@ -1728,7 +1731,11 @@ TEST(DesktopRecent, EachAddressShowsWhetherItsHostIsOnline) {
         auto *lbl = home->findChild<QLabel *>(QStringLiteral("deviceName-%1").arg(suffix));
         return lbl ? lbl->text() : QString();
     };
-    ASSERT_TRUE(waitUntil([&] { return statusOf("234567891") == QStringLiteral("信令服务没有回答"); }));
+    const auto statusTipOf = [&](const char *suffix) {
+        auto *lbl = home->findChild<QLabel *>(QStringLiteral("deviceStatus-%1").arg(suffix));
+        return lbl ? lbl->toolTip() : QString();
+    };
+    ASSERT_TRUE(waitUntil([&] { return statusOf("234567891") == QStringLiteral("状态未知"); }));
 
     // 问的是列表里的全部地址，一次问完；经信令服务的（9位码@服务）也在里面
     const QStringList probes = cores.probes();
@@ -1736,16 +1743,18 @@ TEST(DesktopRecent, EachAddressShowsWhetherItsHostIsOnline) {
     EXPECT_EQ(probes[0],
               "--probe 192.0.2.1:44100,192.0.2.2:44100,192.0.2.3:44100,123456789@rdv.example:44200,234567891@rdv.example:44200 --ui-control");
     EXPECT_EQ(statusOf("192_0_2_1_44100"), QStringLiteral("在线"));
-    EXPECT_EQ(statusOf("192_0_2_2_44100"), QStringLiteral("在线，正在被控"));
+    EXPECT_EQ(statusOf("192_0_2_2_44100"), QStringLiteral("正在被控"));
+    EXPECT_EQ(statusTipOf("192_0_2_2_44100"), QStringLiteral("有人正在控制这台设备"));
     EXPECT_EQ(statusOf("192_0_2_3_44100"), QStringLiteral("离线"));
     EXPECT_EQ(statusOf("123456789"), QStringLiteral("在线"));
-    EXPECT_EQ(statusOf("234567891"), QStringLiteral("信令服务没有回答"));
+    EXPECT_EQ(statusOf("234567891"), QStringLiteral("状态未知"));
+    EXPECT_EQ(statusTipOf("234567891"), QStringLiteral("没连上信令服务器，暂时不知道对方在不在线"));
     EXPECT_EQ(nameOf("192_0_2_1_44100"), QStringLiteral("NAS"));
     EXPECT_EQ(nameOf("192_0_2_2_44100"), QStringLiteral("Office PC"));
 
     // 换主题重画，状态还在
     control<QComboBox>(window, "theme")->setCurrentIndex(2);
-    EXPECT_EQ(statusOf("192_0_2_2_44100"), QStringLiteral("在线，正在被控"));
+    EXPECT_EQ(statusOf("192_0_2_2_44100"), QStringLiteral("正在被控"));
 }
 
 // 列表比一次能问的 16 个多（未命名的最多 12 条，起了别名、分了组的不限）：分批问，第 17 条以后的也标上状态
@@ -1780,7 +1789,7 @@ TEST(DesktopRecent, ProbesEntriesBeyondSixteenInBatches) {
         auto *lbl = all->findChild<QLabel *>(QStringLiteral("deviceStatus-%1").arg(suffix));
         return lbl ? lbl->text() : QString();
     };
-    ASSERT_TRUE(waitUntil([&] { return statusOf("192_0_2_22_44100") == QStringLiteral("信令服务没有回答"); }));
+    ASSERT_TRUE(waitUntil([&] { return statusOf("192_0_2_22_44100") == QStringLiteral("状态未知"); }));
 
     // 先问前 16 个，回来了再问剩下的 6 个。同一份列表只问一轮
     QTest::qWait(300);
@@ -1789,10 +1798,10 @@ TEST(DesktopRecent, ProbesEntriesBeyondSixteenInBatches) {
     EXPECT_EQ(probes[0], "--probe " + addresses.mid(0, 16).join(',') + " --ui-control");
     EXPECT_EQ(probes[1], "--probe " + addresses.mid(16).join(',') + " --ui-control");
     EXPECT_EQ(statusOf("192_0_2_1_44100"), QStringLiteral("在线"));
-    EXPECT_EQ(statusOf("192_0_2_2_44100"), QStringLiteral("在线，正在被控"));
+    EXPECT_EQ(statusOf("192_0_2_2_44100"), QStringLiteral("正在被控"));
     EXPECT_EQ(statusOf("192_0_2_17_44100"), QStringLiteral("在线"));
-    EXPECT_EQ(statusOf("192_0_2_18_44100"), QStringLiteral("在线，正在被控"));
-    EXPECT_EQ(statusOf("192_0_2_22_44100"), QStringLiteral("信令服务没有回答"));
+    EXPECT_EQ(statusOf("192_0_2_18_44100"), QStringLiteral("正在被控"));
+    EXPECT_EQ(statusOf("192_0_2_22_44100"), QStringLiteral("状态未知"));
 }
 
 // 一轮还没问完列表就变了（这里是期间手动新增一台设备）：这轮问完按新列表再问一轮，不丢。
@@ -1833,7 +1842,7 @@ TEST(DesktopRecent, ListChangedWhileProbingIsProbedAgain) {
         return lbl ? lbl->text() : QString();
     };
     ASSERT_TRUE(waitUntil([&] { return statusOf("192_0_2_4_44100") == QStringLiteral("在线"); }));
-    EXPECT_EQ(statusOf("192_0_2_2_44100"), QStringLiteral("在线，正在被控"));
+    EXPECT_EQ(statusOf("192_0_2_2_44100"), QStringLiteral("正在被控"));
     EXPECT_EQ(statusOf("192_0_2_3_44100"), QStringLiteral("离线"));
 }
 
@@ -13288,6 +13297,201 @@ TEST(DesktopTray, TrayQuitWhileHiddenAndServiceAttachedDetachesCleanlyWithoutFla
     ASSERT_TRUE(waitUntil([&] { return pipeDisconnected; }));
     EXPECT_FALSE(pipeReceived.contains("stop\n"));
 #endif
+}
+
+TEST(DesktopPresence, OfflineRelativeTimeFormatsEveryBucketAndClampsClockSkew) {
+    const qint64 nowNoon = QDateTime(QDate(2026, 6, 15), QTime(14, 0, 0), QTimeZone::LocalTime).toSecsSinceEpoch();
+    EXPECT_EQ(ashdesk::formatOfflineStatus(0, nowNoon), QStringLiteral("离线"));
+    EXPECT_EQ(ashdesk::formatOfflineStatus(-10, nowNoon), QStringLiteral("离线"));
+    // Clock skew (now < lastSeen) clamps cleanly to "离线 · 刚刚"
+    EXPECT_EQ(ashdesk::formatOfflineStatus(nowNoon + 120, nowNoon), QStringLiteral("离线 · 刚刚"));
+    EXPECT_EQ(ashdesk::formatOfflineStatus(nowNoon - 45, nowNoon), QStringLiteral("离线 · 刚刚"));
+    EXPECT_EQ(ashdesk::formatOfflineStatus(nowNoon - 300, nowNoon), QStringLiteral("离线 · 5 分钟前"));
+    EXPECT_EQ(ashdesk::formatOfflineStatus(nowNoon - 3 * 3600, nowNoon), QStringLiteral("离线 · 3 小时前"));
+
+    const qint64 yesterdayLate =
+        QDateTime(QDate(2026, 6, 14), QTime(22, 30, 0), QTimeZone::LocalTime).toSecsSinceEpoch();
+    EXPECT_EQ(ashdesk::formatOfflineStatus(yesterdayLate, nowNoon), QStringLiteral("离线 · 昨天"));
+    EXPECT_EQ(ashdesk::formatOfflineStatus(nowNoon - 5 * 86400, nowNoon), QStringLiteral("离线 · 5 天前"));
+
+    const qint64 oldTs = QDateTime(QDate(2026, 5, 10), QTime(12, 0, 0), QTimeZone::LocalTime).toSecsSinceEpoch();
+    EXPECT_EQ(ashdesk::formatOfflineStatus(oldTs, nowNoon), QStringLiteral("离线 · 2026-05-10"));
+}
+
+TEST(DesktopPresence, PausesWhenMinimizedHiddenOrBlurredCapsIdlePollsAndQueuesProbeNowSerially) {
+    using ashdesk::ProbeController;
+    ProbeController controller;
+    controller.setCustomRendezvousServer(false);
+    controller.setPollIntervalsForTest(25, 25, 20);
+
+    int roundsRun = 0;
+    int activeRuns = 0;
+    int maxConcurrentRuns = 0;
+    bool holdFirstBatch = true;
+    bool forceSignalUnknown = true;
+    bool directOfflineReply = false;
+    std::function<void()> releaseHeldBatch;
+    QStringList launchedBatches;
+
+    controller.setProbeRunner(
+        [&](const QStringList &batch, std::function<void(const ProbeController::ProbeReply &)> onReply,
+            std::function<void()> onDone) {
+            ++roundsRun;
+            ++activeRuns;
+            maxConcurrentRuns = std::max(maxConcurrentRuns, activeRuns);
+            launchedBatches.append(batch.join(','));
+            const auto finish = [&, batch, onReply, onDone] {
+                for (const QString &addr : batch) {
+                    if (addr.contains(u'@')) {
+                        onReply({addr, false, !forceSignalUnknown, false, {}});
+                    } else {
+                        onReply({addr, !directOfflineReply, true, false, {}});
+                    }
+                }
+                --activeRuns;
+                onDone();
+            };
+            if (holdFirstBatch) {
+                holdFirstBatch = false;
+                releaseHeldBatch = finish;
+                return;
+            }
+            finish();
+        });
+
+    controller.setActiveTargets({QStringLiteral("482113905@ashdesk.net:44100"), QStringLiteral("192.0.2.10:44100")});
+    controller.setPollingAllowed(true);
+    ASSERT_EQ(roundsRun, 1);
+
+    // Serial guard: urgent probeNow while batch 1 is held does not spawn a second concurrent probe
+    controller.probeNow({QStringLiteral("192.0.2.99:44100")}, ProbeController::ProbeReason::UserAddedDevice);
+    EXPECT_EQ(roundsRun, 1);
+    EXPECT_EQ(maxConcurrentRuns, 1);
+    ASSERT_TRUE(releaseHeldBatch);
+    releaseHeldBatch();
+
+    ASSERT_TRUE(waitUntil([&] { return roundsRun >= 2; }));
+    EXPECT_EQ(maxConcurrentRuns, 1);
+    EXPECT_EQ(launchedBatches[1], QStringLiteral("192.0.2.99:44100"));
+
+    // All signal targets known=0 triggers exponential backoff and stops after 3 builtin public idle rounds
+    forceSignalUnknown = true;
+    const int baseRounds = roundsRun;
+    ASSERT_TRUE(waitUntil([&] { return controller.isPausedByIdleCap(); }));
+    EXPECT_EQ(controller.idleRounds(), ProbeController::kMaxPublicIdleRounds);
+    EXPECT_FALSE(controller.isPollTimerActive());
+    const int cappedRounds = roundsRun;
+    EXPECT_GE(cappedRounds, baseRounds + ProbeController::kMaxPublicIdleRounds);
+    QTest::qWait(80);
+    EXPECT_EQ(roundsRun, cappedRounds);
+
+    // Re-activating resets idle cap and backoff; scheduled direct Online -> 1st miss stays Online, 2nd goes Offline
+    forceSignalUnknown = false;
+    controller.setPollingAllowed(false);
+    controller.setPollingAllowed(true);
+    EXPECT_EQ(controller.backoffFactor(), 1);
+    EXPECT_EQ(controller.entryFor(QStringLiteral("192.0.2.10:44100")).state, ProbeController::PresenceState::Online);
+    controller.setPollingAllowed(false);
+    EXPECT_FALSE(controller.isPollTimerActive());
+
+    directOfflineReply = true;
+    controller.setPollingAllowed(true);
+    // 1st scheduled miss keeps Online
+    EXPECT_EQ(controller.entryFor(QStringLiteral("192.0.2.10:44100")).state, ProbeController::PresenceState::Online);
+    // Wait for 2nd scheduled miss
+    const int beforeSecondMiss = roundsRun;
+    ASSERT_TRUE(waitUntil([&] { return roundsRun > beforeSecondMiss; }));
+    EXPECT_EQ(controller.entryFor(QStringLiteral("192.0.2.10:44100")).state, ProbeController::PresenceState::Offline);
+
+    // UI 4-layer background pause inside MainWindow (minimize / hide / deactivate)
+    QTemporaryDir dir;
+    QSettings settings(dir.filePath(QStringLiteral("desktop.ini")), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, dir.path());
+    window.show();
+    EXPECT_TRUE(ashdesk::MainWindowTestAccess::probeController(window).isPollingAllowed());
+    window.showMinimized();
+    EXPECT_FALSE(ashdesk::MainWindowTestAccess::probeController(window).isPollingAllowed());
+    window.showNormal();
+    EXPECT_TRUE(ashdesk::MainWindowTestAccess::probeController(window).isPollingAllowed());
+    window.hide();
+    EXPECT_FALSE(ashdesk::MainWindowTestAccess::probeController(window).isPollingAllowed());
+    window.show();
+    EXPECT_TRUE(ashdesk::MainWindowTestAccess::probeController(window).isPollingAllowed());
+    QEvent deactivate(QEvent::WindowDeactivate);
+    QCoreApplication::sendEvent(&window, &deactivate);
+    EXPECT_FALSE(ashdesk::MainWindowTestAccess::probeController(window).isPollingAllowed());
+    QEvent activate(QEvent::WindowActivate);
+    QCoreApplication::sendEvent(&window, &activate);
+    EXPECT_TRUE(ashdesk::MainWindowTestAccess::probeController(window).isPollingAllowed());
+    window.close();
+}
+
+TEST(DesktopPresence, ConnectButtonShowsSpinnerImmediatelyAndResetsOnCancelOrFinish) {
+    const FakeCores cores;
+    cores.write("probe.hold", {});
+    cores.write("probe.txt", "@ui probe addr=482113905@ashdesk.net:44100 online=1 name=LabNode busy=0\n");
+    cores.write("known.txt", "trusted");
+
+    const QString iniPath = cores.directory.filePath("desktop.ini");
+    {
+        QSettings legacy(iniPath, QSettings::IniFormat);
+        legacy.setValue("meta/version", 2);
+        ashdesk::saveRecent(legacy, {{"482113905", {}, {}}});
+    }
+    ASSERT_TRUE(ashdesk::prepareSettings(iniPath).isEmpty());
+    QSettings settings(iniPath, QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto *home = control<ashdesk::DeviceCollectionView>(window, "homeDevices");
+    auto *statusLbl = home->findChild<QLabel *>(QStringLiteral("deviceStatus-482113905"));
+    ASSERT_NE(statusLbl, nullptr);
+    EXPECT_EQ(statusLbl->text(), QStringLiteral("查询中"));
+    EXPECT_EQ(statusLbl->toolTip(), QStringLiteral("正在查询在线状态"));
+
+    cores.remove("probe.hold");
+    ASSERT_TRUE(waitUntil([&] {
+        auto *lbl = home->findChild<QLabel *>(QStringLiteral("deviceStatus-482113905"));
+        return lbl && lbl->text() == QStringLiteral("在线");
+    }));
+
+    QPushButton *connBtn = home->connectButton(QStringLiteral("482113905"));
+    ASSERT_NE(connBtn, nullptr);
+    connBtn->click();
+
+    QPushButton *connectingBtn = home->connectButton(QStringLiteral("482113905"));
+    ASSERT_NE(connectingBtn, nullptr);
+    EXPECT_EQ(connectingBtn->text(), QStringLiteral("连接中"));
+    EXPECT_FALSE(connectingBtn->isEnabled());
+    EXPECT_FALSE(connectingBtn->icon().isNull());
+    EXPECT_TRUE(connectingBtn->accessibleName().startsWith(QStringLiteral("正在连接 ")));
+    EXPECT_FALSE(ashdesk::MainWindowTestAccess::probeController(window).isPollingAllowed());
+
+    // Cancel immediately -> button resets back to enabled "连接"
+    control<QPushButton>(window, "cancelConnect")->click();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    QPushButton *afterCancelBtn = home->connectButton(QStringLiteral("482113905"));
+    ASSERT_NE(afterCancelBtn, nullptr);
+    EXPECT_EQ(afterCancelBtn->text(), QStringLiteral("连接"));
+    EXPECT_TRUE(afterCancelBtn->isEnabled());
+    EXPECT_TRUE(ashdesk::MainWindowTestAccess::probeController(window).isPollingAllowed());
+
+    // Connect again and wait for @ui phase=stream -> lastSeenOnlineAt persists; then stop -> Connect resets
+    afterCancelBtn->click();
+    ASSERT_TRUE(waitUntil([&] {
+        const ashdesk::DeviceRecord *rec = ashdesk::MainWindowTestAccess::deviceBook(window).findByKey("482113905");
+        return rec && rec->lastSeenOnlineAt > 0;
+    }));
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+
+    QPushButton *restoredBtn = home->connectButton(QStringLiteral("482113905"));
+    ASSERT_NE(restoredBtn, nullptr);
+    EXPECT_EQ(restoredBtn->text(), QStringLiteral("连接"));
+    EXPECT_TRUE(restoredBtn->isEnabled());
+    EXPECT_TRUE(ashdesk::MainWindowTestAccess::probeController(window).isPollingAllowed());
+    window.close();
 }
 
 int main(int argc, char **argv) {

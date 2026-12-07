@@ -163,7 +163,7 @@ target_include_directories(ashdesk_qrcodegen SYSTEM PUBLIC third_party/qrcodegen
 add_library(ashdesk_widgets STATIC ui/audio_devices.cpp ui/connection_history.cpp ui/desktop_options.cpp ui/core_process.cpp
   ui/device_book.cpp ui/device_collection_view.cpp ui/device_dialogs.cpp ui/lan_discovery_controller.cpp
   ui/manage_groups_dialog.cpp ui/liquid_glass.cpp ui/controls.cpp ui/pairing_dialog.cpp ui/security_dialogs.cpp
-  ui/single_instance.cpp ui/update_controller.cpp ui/main_window.cpp ui/diagnostics.cpp ui/firewall.cpp ui/driver_install.cpp)
+  ui/probe_controller.cpp ui/single_instance.cpp ui/update_controller.cpp ui/main_window.cpp ui/diagnostics.cpp ui/firewall.cpp ui/driver_install.cpp)
 set_target_properties(ashdesk_widgets PROPERTIES AUTOMOC ON)
 target_compile_features(ashdesk_widgets PUBLIC cxx_std_17)
 target_include_directories(ashdesk_widgets PUBLIC ui PRIVATE ${PROJECT_BINARY_DIR}/version)

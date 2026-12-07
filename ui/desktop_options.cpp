@@ -855,7 +855,8 @@ QList<RecentConnection> loadRecent(QSettings &settings) {
         settings.setArrayIndex(i);
         const QString address = settings.value("address").toString();
         if (!address.isEmpty())
-            recent.append({address, settings.value("alias").toString(), settings.value("group").toString()});
+            recent.append({address, settings.value("alias").toString(), settings.value("group").toString(),
+                           settings.value("lastSeen").toLongLong()});
     }
     settings.endArray();
     return recent;
@@ -869,6 +870,8 @@ void saveRecent(QSettings &settings, const QList<RecentConnection> &recent) {
         settings.setValue("address", recent[i].address);
         settings.setValue("alias", recent[i].alias);
         settings.setValue("group", recent[i].group);
+        if (recent[i].lastSeen > 0) settings.setValue("lastSeen", recent[i].lastSeen);
+        else settings.remove("lastSeen");
     }
     settings.endArray();
     settings.sync();
@@ -1455,6 +1458,33 @@ void DesktopOptions::setSwapCtrlCmdForPeer(const QString &peerKey, bool on) {
         const QString oldest = !swapCtrlCmdOrder.isEmpty() ? swapCtrlCmdOrder.takeFirst() : swapCtrlCmdByPeer.firstKey();
         swapCtrlCmdByPeer.remove(oldest);
     }
+}
+
+QString formatOfflineStatus(qint64 lastSeenSecs, qint64 nowSecs) {
+    if (lastSeenSecs <= 0) {
+        return QCoreApplication::translate("ashdesk", "离线");
+    }
+    const qint64 diff = std::max<qint64>(0, nowSecs - lastSeenSecs);
+    if (diff < 60) {
+        return QCoreApplication::translate("ashdesk", "离线 · 刚刚");
+    }
+    if (diff < 3600) {
+        return QCoreApplication::translate("ashdesk", "离线 · %1 分钟前").arg(diff / 60);
+    }
+    const QDateTime lastDt = QDateTime::fromSecsSinceEpoch(lastSeenSecs).toLocalTime();
+    const QDateTime nowDt = QDateTime::fromSecsSinceEpoch(std::max(lastSeenSecs, nowSecs)).toLocalTime();
+    const qint64 days = lastDt.date().daysTo(nowDt.date());
+    if (days == 1) {
+        return QCoreApplication::translate("ashdesk", "离线 · 昨天");
+    }
+    if (diff < 86400) {
+        return QCoreApplication::translate("ashdesk", "离线 · %1 小时前").arg(diff / 3600);
+    }
+    if (days <= 29) {
+        return QCoreApplication::translate("ashdesk", "离线 · %1 天前").arg(std::max<qint64>(2, days));
+    }
+    return QCoreApplication::translate("ashdesk", "离线 · %1")
+        .arg(lastDt.date().toString(QStringLiteral("yyyy-MM-dd")));
 }
 
 } // namespace ashdesk

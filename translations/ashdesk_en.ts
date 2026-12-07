@@ -784,28 +784,72 @@
         <translation>Add %1 to the list</translation>
     </message>
     <message>
-        <source>忙碌</source>
-        <translation>Busy</translation>
+        <source>正在被控</source>
+        <translation>In session</translation>
+    </message>
+    <message>
+        <source>有人正在控制这台设备</source>
+        <translation>Someone is currently controlling this device</translation>
     </message>
     <message>
         <source>收藏 %1</source>
         <translation>Favorite %1</translation>
     </message>
     <message>
-        <source>未知</source>
-        <translation>Unknown</translation>
+        <source>状态未知</source>
+        <translation>Status unknown</translation>
+    </message>
+    <message>
+        <source>没连上信令服务器，暂时不知道对方在不在线</source>
+        <translation>Not connected to the signaling server; status is temporarily unknown</translation>
     </message>
     <message>
         <source>未配对</source>
         <translation>Not paired</translation>
     </message>
     <message>
-        <source>检测中</source>
+        <source>查询中</source>
         <translation>Checking</translation>
+    </message>
+    <message>
+        <source>正在查询在线状态</source>
+        <translation>Checking online status</translation>
+    </message>
+    <message>
+        <source>正在加载</source>
+        <translation>Loading</translation>
+    </message>
+    <message>
+        <source>正在连接 %1</source>
+        <translation>Connecting to %1</translation>
     </message>
     <message>
         <source>离线</source>
         <translation>Offline</translation>
+    </message>
+    <message>
+        <source>离线 · 刚刚</source>
+        <translation>Offline · Just now</translation>
+    </message>
+    <message>
+        <source>离线 · %1 分钟前</source>
+        <translation>Offline · %1m ago</translation>
+    </message>
+    <message>
+        <source>离线 · 昨天</source>
+        <translation>Offline · Yesterday</translation>
+    </message>
+    <message>
+        <source>离线 · %1 小时前</source>
+        <translation>Offline · %1h ago</translation>
+    </message>
+    <message>
+        <source>离线 · %1 天前</source>
+        <translation>Offline · %1d ago</translation>
+    </message>
+    <message>
+        <source>离线 · %1</source>
+        <translation>Offline · %1</translation>
     </message>
     <message>
         <source>连接</source>

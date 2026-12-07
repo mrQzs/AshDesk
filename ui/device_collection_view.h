@@ -30,6 +30,7 @@ public:
         DeviceRecord record;
         OnlineState onlineState = OnlineState::Unknown;
         QString statusText;
+        QString statusTooltip;
         QString subtitleOverride; // Optional explicit subtitle (e.g., LAN IP / IP:port)
         QString trustText;
         QString trustLevel; // "", "warn", "err"
@@ -53,6 +54,9 @@ public:
 
     void setItems(const QList<DeviceItem> &items, const QString &emptyMessage = {});
     void setEmptyMessage(const QString &emptyMessage);
+    void setLoading(bool loading);
+    bool isLoading() const { return loading_; }
+    void setReduceMotion(bool reduceMotion);
     int itemCount() const { return int(items_.size()); }
 
     void setNarrowMode(bool narrow);
@@ -87,12 +91,15 @@ private:
     QWidget *buildListRow(const DeviceItem &item, const QString &suffix);
     QWidget *buildCardTile(const DeviceItem &item, const QString &suffix);
     QString formatStatusText(const DeviceItem &item) const;
+    QString formatStatusTooltip(const DeviceItem &item) const;
     QString formatSubtitle(const DeviceItem &item) const;
 
     Mode mode_ = Mode::FullDevices;
     ViewMode viewMode_ = ViewMode::List;
     bool narrow_ = false;
     bool explicitNarrow_ = false;
+    bool loading_ = false;
+    bool reduceMotion_ = false;
     QList<DeviceItem> items_;
     QString emptyMessage_;
 
@@ -104,6 +111,7 @@ private:
     QWidget *contentHost_ = nullptr;
     QVBoxLayout *hostLayout_ = nullptr;
     QLabel *emptyLabel_ = nullptr;
+    QWidget *skeletonContainer_ = nullptr;
     QWidget *listContainer_ = nullptr;
     QWidget *cardsContainer_ = nullptr;
 };

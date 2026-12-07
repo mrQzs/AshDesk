@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDate>
+#include <QDateTime>
 #include <QList>
 #include <QMap>
 #include <QSet>
@@ -297,7 +298,11 @@ struct RecentConnection {
     QString address;
     QString alias;
     QString group;
+    qint64 lastSeen = 0;
 };
+
+// 按上次已知在线时间生成状态文案；lastSeenSecs <= 0 时退回 "离线"，nowSecs < lastSeenSecs（时钟回拨）按 "离线 · 刚刚"
+QString formatOfflineStatus(qint64 lastSeenSecs, qint64 nowSecs = QDateTime::currentSecsSinceEpoch());
 
 // 最近连接兼作地址簿：未命名、未分组的记录最多留 kRecentLimit 条，起过别名或分过组的不会被新连接挤掉
 constexpr qsizetype kRecentLimit = 12;

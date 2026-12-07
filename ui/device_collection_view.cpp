@@ -18,6 +18,7 @@
 #include <QScrollArea>
 #include <QStyle>
 #include <QSvgRenderer>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <memory>
@@ -106,6 +107,17 @@ QIcon makeMoreIcon(const QColor &color) {
             "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><g fill=\"%1\">"
             "<circle cx=\"5\" cy=\"12\" r=\"1.75\"/><circle cx=\"12\" cy=\"12\" r=\"1.75\"/>"
             "<circle cx=\"19\" cy=\"12\" r=\"1.75\"/></g></svg>")
+            .arg(color.name())
+            .toUtf8();
+    return QIcon(new DualSvgIconEngine(svg, {}));
+}
+
+QIcon makeSpinnerIcon(const QColor &color) {
+    const QByteArray svg =
+        QStringLiteral(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\">"
+            "<circle cx=\"12\" cy=\"12\" r=\"8\" fill=\"none\" stroke=\"%1\" stroke-width=\"2.2\" stroke-opacity=\"0.25\"/>"
+            "<path d=\"M12 4a8 8 0 0 1 8 8\" fill=\"none\" stroke=\"%1\" stroke-width=\"2.2\" stroke-linecap=\"round\"/></svg>")
             .arg(color.name())
             .toUtf8();
     return QIcon(new DualSvgIconEngine(svg, {}));
@@ -230,16 +242,31 @@ private:
 
 class StatusDot final : public QWidget {
 public:
-    explicit StatusDot(DeviceCollectionView::OnlineState state, QWidget *parent = nullptr)
+    explicit StatusDot(DeviceCollectionView::OnlineState state, bool reduceMotion, QWidget *parent = nullptr)
         : QWidget(parent), state_(state) {
         setFixedSize(10, 10);
+        if (state_ == DeviceCollectionView::OnlineState::Probing && !reduceMotion) {
+            auto *pulse = new QTimer(this);
+            pulse->setInterval(550);
+            connect(pulse, &QTimer::timeout, this, [this] {
+                dimmed_ = !dimmed_;
+                update();
+            });
+            pulse->start();
+        }
     }
 
 protected:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        QColor fill(156, 163, 175);
+        if (state_ == DeviceCollectionView::OnlineState::Offline) {
+            p.setPen(QPen(QColor(0x9C, 0xA3, 0xAF), 1.5));
+            p.setBrush(Qt::NoBrush);
+            p.drawEllipse(QRectF(1.75, 1.75, 6.5, 6.5));
+            return;
+        }
+        QColor fill(0x9C, 0xA3, 0xAF);
         switch (state_) {
         case DeviceCollectionView::OnlineState::Online:
             fill = QColor(0x1F, 0xB2, 0x6B);
@@ -248,10 +275,9 @@ protected:
             fill = QColor(0xF5, 0xA5, 0x24);
             break;
         case DeviceCollectionView::OnlineState::Offline:
-            fill = QColor(0xD9, 0x30, 0x36);
             break;
         case DeviceCollectionView::OnlineState::Probing:
-            fill = QColor(0x9C, 0xA3, 0xAF, 150);
+            fill = QColor(0x9C, 0xA3, 0xAF, dimmed_ ? 95 : 190);
             break;
         case DeviceCollectionView::OnlineState::Unknown:
             fill = QColor(0x9C, 0xA3, 0xAF);
@@ -264,6 +290,7 @@ protected:
 
 private:
     DeviceCollectionView::OnlineState state_;
+    bool dimmed_ = false;
 };
 
 void setStyleFlag(QWidget *widget, const char *name, const QVariant &value) {
@@ -321,6 +348,44 @@ DeviceCollectionView::DeviceCollectionView(Mode mode, QWidget *parent) : QWidget
     emptyLabel_->hide();
     hostLayout_->addWidget(emptyLabel_);
 
+    skeletonContainer_ = new QWidget;
+    skeletonContainer_->setObjectName(QStringLiteral("loadingSkeleton"));
+    skeletonContainer_->setAccessibleName(QCoreApplication::translate("ashdesk", "正在加载"));
+    skeletonContainer_->setProperty("aria-busy", true);
+    skeletonContainer_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    {
+        auto *skelLayout = new QVBoxLayout(skeletonContainer_);
+        skelLayout->setContentsMargins(0, 0, 0, 0);
+        skelLayout->setSpacing(6);
+        for (int i = 0; i < 4; ++i) {
+            auto *row = new QFrame;
+            row->setObjectName(QStringLiteral("skeletonRow%1").arg(i));
+            row->setProperty("role", QStringLiteral("dlRow"));
+            row->setFixedHeight(56);
+            auto *rl = new QHBoxLayout(row);
+            rl->setContentsMargins(10, 8, 10, 8);
+            rl->setSpacing(14);
+            auto *thumb = new QFrame;
+            thumb->setFixedSize(kListThumbW, kListThumbH);
+            thumb->setStyleSheet(QStringLiteral("background: rgba(156, 163, 175, 42); border-radius: 6px;"));
+            rl->addWidget(thumb);
+            auto *col = new QVBoxLayout;
+            col->setSpacing(6);
+            auto *line1 = new QFrame;
+            line1->setFixedSize(140, 12);
+            line1->setStyleSheet(QStringLiteral("background: rgba(156, 163, 175, 52); border-radius: 4px;"));
+            auto *line2 = new QFrame;
+            line2->setFixedSize(96, 10);
+            line2->setStyleSheet(QStringLiteral("background: rgba(156, 163, 175, 36); border-radius: 4px;"));
+            col->addWidget(line1);
+            col->addWidget(line2);
+            rl->addLayout(col, 1);
+            skelLayout->addWidget(row);
+        }
+    }
+    skeletonContainer_->hide();
+    hostLayout_->addWidget(skeletonContainer_);
+
     listContainer_ = new QWidget;
     listContainer_->setObjectName(QStringLiteral("deviceListContainer"));
     listContainer_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
@@ -365,6 +430,18 @@ void DeviceCollectionView::setItems(const QList<DeviceItem> &items, const QStrin
 void DeviceCollectionView::setEmptyMessage(const QString &emptyMessage) {
     emptyMessage_ = emptyMessage;
     emptyLabel_->setText(emptyMessage_);
+}
+
+void DeviceCollectionView::setLoading(bool loading) {
+    if (loading_ == loading) return;
+    loading_ = loading;
+    rebuild();
+}
+
+void DeviceCollectionView::setReduceMotion(bool reduceMotion) {
+    if (reduceMotion_ == reduceMotion) return;
+    reduceMotion_ = reduceMotion;
+    rebuild();
 }
 
 void DeviceCollectionView::setNarrowMode(bool narrow) {
@@ -451,11 +528,18 @@ void DeviceCollectionView::rebuild() {
     if (items_.isEmpty()) {
         listContainer_->hide();
         cardsContainer_->hide();
-        emptyLabel_->setText(emptyMessage_);
-        emptyLabel_->show();
+        if (loading_) {
+            emptyLabel_->hide();
+            skeletonContainer_->show();
+        } else {
+            skeletonContainer_->hide();
+            emptyLabel_->setText(emptyMessage_);
+            emptyLabel_->show();
+        }
         return;
     }
 
+    skeletonContainer_->hide();
     emptyLabel_->hide();
     if (viewMode_ == ViewMode::List) {
         cardsContainer_->hide();
@@ -539,13 +623,16 @@ QWidget *DeviceCollectionView::buildListRow(const DeviceItem &item, const QStrin
     auto *statusBox = new QWidget;
     statusBox->setObjectName(QStringLiteral("deviceStatusBox-") + suffix);
     statusBox->setMinimumWidth(narrow_ ? 72 : 120);
+    const QString statusTip = formatStatusTooltip(item);
+    statusBox->setToolTip(statusTip);
     auto *statusLayout = new QHBoxLayout(statusBox);
     statusLayout->setContentsMargins(0, 0, 0, 0);
     statusLayout->setSpacing(6);
-    statusLayout->addWidget(new StatusDot(item.onlineState), 0, Qt::AlignVCenter);
+    statusLayout->addWidget(new StatusDot(item.onlineState, reduceMotion_), 0, Qt::AlignVCenter);
     auto *statusLabel = new QLabel(formatStatusText(item));
     statusLabel->setObjectName(QStringLiteral("deviceStatus-") + suffix);
     statusLabel->setTextFormat(Qt::PlainText);
+    statusLabel->setToolTip(statusTip);
     statusLabel->setMinimumWidth(0);
     statusLayout->addWidget(statusLabel, 1);
     hl->addWidget(statusBox, 0, Qt::AlignVCenter);
@@ -631,8 +718,16 @@ QWidget *DeviceCollectionView::buildListRow(const DeviceItem &item, const QStrin
         } else {
             connBtn->setText(item.connecting ? QCoreApplication::translate("ashdesk", "连接中")
                                              : QCoreApplication::translate("ashdesk", "连接"));
+            connBtn->setProperty("connecting", item.connecting);
+            if (item.connecting) {
+                connBtn->setIcon(makeSpinnerIcon(textColor_));
+                connBtn->setIconSize(QSize(14, 14));
+            }
             connBtn->setEnabled(!item.connecting && !item.actionBusy && !item.closedByPeer);
-            connBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "连接 %1").arg(rec.displayName()));
+            connBtn->setAccessibleName(
+                (item.connecting ? QCoreApplication::translate("ashdesk", "正在连接 %1")
+                                 : QCoreApplication::translate("ashdesk", "连接 %1"))
+                    .arg(rec.displayName()));
             connect(connBtn, &QPushButton::clicked, this, [this, key = rec.key] { emit connectRequested(key); });
         }
         actions->addWidget(connBtn, 0, Qt::AlignVCenter);
@@ -694,7 +789,10 @@ QWidget *DeviceCollectionView::buildCardTile(const DeviceItem &item, const QStri
     auto *meta = new QHBoxLayout;
     meta->setContentsMargins(4, 0, 4, 2);
     meta->setSpacing(6);
-    meta->addWidget(new StatusDot(item.onlineState), 0, Qt::AlignVCenter);
+    auto *dot = new StatusDot(item.onlineState, reduceMotion_);
+    const QString statusTip = formatStatusTooltip(item);
+    dot->setToolTip(statusTip);
+    meta->addWidget(dot, 0, Qt::AlignVCenter);
 
     auto *nameLabel = new QLabel(rec.displayName());
     nameLabel->setObjectName(QStringLiteral("deviceName-") + suffix);
@@ -741,6 +839,14 @@ QWidget *DeviceCollectionView::buildCardTile(const DeviceItem &item, const QStri
                                  ? QCoreApplication::translate("ashdesk", "唤醒")
                                  : (item.connecting ? QCoreApplication::translate("ashdesk", "连接中")
                                                     : QCoreApplication::translate("ashdesk", "连接")));
+            connBtn->setProperty("connecting", item.connecting);
+            if (item.connecting && !(item.wakeAvailable && item.onlineState == OnlineState::Offline)) {
+                connBtn->setIcon(makeSpinnerIcon(textColor_));
+                connBtn->setIconSize(QSize(14, 14));
+                connBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "正在连接 %1").arg(rec.displayName()));
+            } else if (!(item.wakeAvailable && item.onlineState == OnlineState::Offline)) {
+                connBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "连接 %1").arg(rec.displayName()));
+            }
             connBtn->setEnabled(!item.connecting && !item.waking && !item.actionBusy && !item.closedByPeer);
             connect(connBtn, &QPushButton::clicked, this, [this, item, key = rec.key] {
                 if (item.wakeAvailable && item.onlineState == OnlineState::Offline) emit wakeRequested(key);
@@ -780,13 +886,30 @@ QString DeviceCollectionView::formatStatusText(const DeviceItem &item) const {
     case OnlineState::Online:
         return QCoreApplication::translate("ashdesk", "在线");
     case OnlineState::Busy:
-        return QCoreApplication::translate("ashdesk", "忙碌");
+        return QCoreApplication::translate("ashdesk", "正在被控");
     case OnlineState::Offline:
         return QCoreApplication::translate("ashdesk", "离线");
     case OnlineState::Probing:
-        return QCoreApplication::translate("ashdesk", "检测中");
+        return QCoreApplication::translate("ashdesk", "查询中");
     case OnlineState::Unknown:
-        return QCoreApplication::translate("ashdesk", "未知");
+        return QCoreApplication::translate("ashdesk", "状态未知");
+    }
+    return {};
+}
+
+QString DeviceCollectionView::formatStatusTooltip(const DeviceItem &item) const {
+    if (!item.statusTooltip.isEmpty()) return item.statusTooltip;
+    if (item.closedByPeer) return {};
+    switch (item.onlineState) {
+    case OnlineState::Probing:
+        return QCoreApplication::translate("ashdesk", "正在查询在线状态");
+    case OnlineState::Busy:
+        return QCoreApplication::translate("ashdesk", "有人正在控制这台设备");
+    case OnlineState::Unknown:
+        return QCoreApplication::translate("ashdesk", "没连上信令服务器，暂时不知道对方在不在线");
+    case OnlineState::Online:
+    case OnlineState::Offline:
+        return {};
     }
     return {};
 }
