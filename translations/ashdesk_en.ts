@@ -1201,6 +1201,58 @@
         <source>账号服务器必须使用 https://</source>
         <translation>The account server must use https://</translation>
     </message>
+    <message>
+        <source>连不上账号服务器，检查网络后再试</source>
+        <translation>Can&apos;t reach the account server. Check your network and try again.</translation>
+    </message>
+    <message>
+        <source>邮箱或密码不对</source>
+        <translation>Wrong email or password</translation>
+    </message>
+    <message>
+        <source>当前密码不对</source>
+        <translation>Wrong current password</translation>
+    </message>
+    <message>
+        <source>这个邮箱已经注册过了，请直接登录</source>
+        <translation>This email is already registered. Sign in instead.</translation>
+    </message>
+    <message>
+        <source>验证码不对或已过期，还能试 %1 次</source>
+        <translation>Wrong or expired code. %1 tries left.</translation>
+    </message>
+    <message>
+        <source>验证码已失效，请重新获取</source>
+        <translation>Code expired. Get a new one.</translation>
+    </message>
+    <message>
+        <source>账号服务器安全参数异常，已停止登录</source>
+        <translation>Unsafe server security parameters. Sign-in stopped.</translation>
+    </message>
+    <message>
+        <source>账号服务器暂时没法发送验证码邮件，请联系服务器管理员</source>
+        <translation>The account server can&apos;t send verification emails right now. Contact the server admin.</translation>
+    </message>
+    <message>
+        <source>密码已更改，请重新登录</source>
+        <translation>Password changed. Sign in again.</translation>
+    </message>
+    <message>
+        <source>这台设备的登录已被移除，请重新登录</source>
+        <translation>This device was signed out remotely. Sign in again.</translation>
+    </message>
+    <message>
+        <source>尝试太频繁，请 %1 分钟后再试</source>
+        <translation>Too many tries. Try again in %1 min.</translation>
+    </message>
+    <message>
+        <source>尝试太频繁，请 %1 秒后再试</source>
+        <translation>Too many tries. Try again in %1 s.</translation>
+    </message>
+    <message>
+        <source>账号服务器返回的数据无效</source>
+        <translation>Invalid response from the account server.</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::CodeInput</name>

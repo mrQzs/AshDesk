@@ -1,3 +1,4 @@
+#include "account_client.h"
 #include "account_session_store.h"
 #include "ashdesk_version.h"
 #include "audio_devices.h"
@@ -62,6 +63,7 @@
 #include <QSysInfo>
 #include <QSystemTrayIcon>
 #include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimeZone>
@@ -15995,6 +15997,226 @@ TEST(DesktopAccountSession, PersistsSessionAndEnforcesFailClosedKeystoreAndUrlRu
     EXPECT_TRUE(listing.contains(QStringLiteral("ashdesk-crash-20261208.dmp")));
     EXPECT_FALSE(listing.contains(QStringLiteral("account_session.dpapi")));
     EXPECT_FALSE(listing.contains(QStringLiteral("account_device_id")));
+}
+
+TEST(DesktopAccountClient, HandlesMetaLoginTokenRefreshReplayRateLimitRevocationAndHttpsEnforcement) {
+    QTcpServer server;
+    ASSERT_TRUE(server.listen(QHostAddress::LocalHost, 0));
+
+    int preloginCount = 0;
+    int devicesCalls = 0;
+    bool returnDeviceRevoked = false;
+    QStringList seenPaths;
+    QObject::connect(&server, &QTcpServer::newConnection, &server, [&]() {
+        while (QTcpSocket *sock = server.nextPendingConnection()) {
+            auto buf = std::make_shared<QByteArray>();
+            QObject::connect(sock, &QTcpSocket::readyRead, sock, [&, sock, buf]() {
+                buf->append(sock->readAll());
+                const qsizetype hdrEnd = buf->indexOf("\r\n\r\n");
+                if (hdrEnd < 0) return;
+                const QByteArray hdrs = buf->left(hdrEnd);
+                int contentLen = 0;
+                for (const QByteArray &line : hdrs.split('\n')) {
+                    if (line.toLower().startsWith("content-length:")) {
+                        contentLen = line.mid(15).trimmed().toInt();
+                    }
+                }
+                if (buf->size() < hdrEnd + 4 + static_cast<qsizetype>(contentLen)) return;
+                const QByteArray firstLine = hdrs.split('\n').value(0).trimmed();
+                const QList<QByteArray> parts = firstLine.split(' ');
+                const QByteArray method = parts.value(0);
+                const QByteArray path = parts.value(1);
+                seenPaths << QString::fromLatin1(method + " " + path);
+
+                int code = 200;
+                QByteArray json("{}");
+                if (method == "GET" && path == "/api/v1/account/meta") {
+                    json = R"({"service":"ashdesk","api_version":1,"terms_url":"https://acc.example/terms","privacy_url":"https://acc.example/privacy"})";
+                } else if (method == "POST" && path == "/api/v1/account/prelogin") {
+                    ++preloginCount;
+                    json = preloginCount == 1
+                               ? R"({"kdf_alg":"argon2id","kdf_salt":"AAECAwQFBgcICQoLDA0ODw==","m":8192,"t":6,"p":4})"
+                               : R"({"kdf_alg":"argon2id","kdf_salt":"AAECAwQFBgcICQoLDA0ODw==","m":16384,"t":2,"p":1})";
+                } else if (method == "POST" && path == "/api/v1/account/login") {
+                    json = R"({"account_id":"acc-1","email":"alex@example.com","cfg_key_epoch":1,"cfg_key_envelope":"QUJD","access_token":"at-1","refresh_token":"rt-1","session_id":"sid-1"})";
+                } else if (method == "GET" && path == "/api/v1/account/devices") {
+                    ++devicesCalls;
+                    if (returnDeviceRevoked) {
+                        code = 401;
+                        json = R"({"error":"device_revoked"})";
+                    } else if (devicesCalls == 1) {
+                        code = 401;
+                        json = R"({"error":"token_expired"})";
+                    } else {
+                        json = R"({"devices":[{"device_id":"dev-1","device_name":"Workstation","device_code":"123456789","platform":"windows","last_seen_ms":1762000000000,"is_current":true}]})";
+                    }
+                } else if (method == "POST" && path == "/api/v1/account/token/refresh") {
+                    json = R"({"access_token":"at-2","refresh_token":"rt-2"})";
+                } else if (method == "POST" && path == "/api/v1/account/change-password") {
+                    code = 401;
+                    json = R"({"error":"current_password_wrong"})";
+                } else if (method == "POST" && path == "/api/v1/account/send-code") {
+                    code = 429;
+                    json = R"({"error":"rate_limited","retry_after_sec":180})";
+                }
+
+                const QByteArray reply = "HTTP/1.1 " + QByteArray::number(code) + " OK\r\n" +
+                                         "Content-Type: application/json\r\nContent-Length: " +
+                                         QByteArray::number(json.size()) + "\r\nConnection: close\r\n\r\n" + json;
+                sock->write(reply);
+                sock->flush();
+                sock->disconnectFromHost();
+            });
+            QObject::connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+        }
+    });
+
+    ashdesk::AccountClient client;
+    int invalidatedCount = 0;
+    QString invalidatedReason;
+    QObject::connect(&client, &ashdesk::AccountClient::sessionInvalidated, &client, [&](const QString &reason) {
+        ++invalidatedCount;
+        invalidatedReason = reason;
+    });
+
+    // 1. Plaintext non-loopback http:// rejected locally
+    {
+        ashdesk::DesktopOptions badOpts;
+        badOpts.accountServer = QStringLiteral("http://acc.example.com");
+        client.applyNetworkOptions(badOpts);
+        bool done = false;
+        ashdesk::AccountMetaResult meta;
+        client.fetchMeta([&](const ashdesk::AccountMetaResult &r) {
+            meta = r;
+            done = true;
+        });
+        ASSERT_TRUE(waitUntil([&] { return done; }));
+        EXPECT_FALSE(meta.status.ok);
+        EXPECT_EQ(meta.status.kind, ashdesk::AccountErrorKind::InvalidConfig);
+        EXPECT_EQ(ashdesk::AccountClient::localizedErrorMessage(meta.status),
+                  QStringLiteral("账号服务器必须使用 https://"));
+    }
+
+    // 2. Point at loopback HTTP mock server
+    ashdesk::DesktopOptions localOpts;
+    localOpts.accountServer = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+    client.applyNetworkOptions(localOpts);
+
+    {
+        bool done = false;
+        ashdesk::AccountMetaResult meta;
+        client.fetchMeta([&](const ashdesk::AccountMetaResult &r) {
+            meta = r;
+            done = true;
+        });
+        ASSERT_TRUE(waitUntil([&] { return done; }));
+        ASSERT_TRUE(meta.status.ok);
+        EXPECT_EQ(meta.service, QStringLiteral("ashdesk"));
+        EXPECT_EQ(meta.apiVersion, 1);
+        EXPECT_EQ(meta.termsUrl, QStringLiteral("https://acc.example/terms"));
+    }
+
+    // 3. Prelogin KDF downgrade (m=8192) rejected locally; valid (m=16384) succeeds
+    {
+        bool done = false;
+        ashdesk::AccountPreloginResult preBad;
+        client.prelogin(QStringLiteral("alex@example.com"), [&](const ashdesk::AccountPreloginResult &r) {
+            preBad = r;
+            done = true;
+        });
+        ASSERT_TRUE(waitUntil([&] { return done; }));
+        EXPECT_FALSE(preBad.status.ok);
+        EXPECT_EQ(preBad.status.errorCode, QStringLiteral("unsafe_kdf_params"));
+
+        done = false;
+        ashdesk::AccountPreloginResult preOk;
+        client.prelogin(QStringLiteral("alex@example.com"), [&](const ashdesk::AccountPreloginResult &r) {
+            preOk = r;
+            done = true;
+        });
+        ASSERT_TRUE(waitUntil([&] { return done; }));
+        ASSERT_TRUE(preOk.status.ok);
+        EXPECT_EQ(preOk.kdf.memoryKib, 16384u);
+    }
+
+    // 4. Login + 401 token_expired automatic refresh & replay
+    {
+        bool done = false;
+        ashdesk::AccountAuthResult auth;
+        ashdesk::AccountDevicePayload dev{QStringLiteral("dev-1"), QStringLiteral("Workstation"),
+                                         QStringLiteral("123456789"), QStringLiteral("windows")};
+        client.login(QStringLiteral("alex@example.com"), QByteArray(32, '\x11'), dev, true,
+                     [&](const ashdesk::AccountAuthResult &r) {
+                         auth = r;
+                         done = true;
+                     });
+        ASSERT_TRUE(waitUntil([&] { return done; }));
+        ASSERT_TRUE(auth.status.ok);
+        EXPECT_EQ(client.accessToken(), QStringLiteral("at-1"));
+
+        QString refreshedAccess;
+        QObject::connect(&client, &ashdesk::AccountClient::tokensUpdated, &client,
+                         [&](const QString &at, const QString &) { refreshedAccess = at; });
+        done = false;
+        ashdesk::AccountDevicesResult devs;
+        client.listDevices([&](const ashdesk::AccountDevicesResult &r) {
+            devs = r;
+            done = true;
+        });
+        ASSERT_TRUE(waitUntil([&] { return done; }));
+        ASSERT_TRUE(devs.status.ok);
+        EXPECT_EQ(refreshedAccess, QStringLiteral("at-2"));
+        EXPECT_TRUE(seenPaths.contains(QStringLiteral("POST /api/v1/account/token/refresh")));
+        ASSERT_EQ(devs.devices.size(), 1);
+        EXPECT_EQ(devs.devices.first().deviceName, QStringLiteral("Workstation"));
+        EXPECT_EQ(invalidatedCount, 0);
+    }
+
+    // 5. change-password 401 current_password_wrong does NOT invalidate session
+    {
+        bool done = false;
+        ashdesk::AccountChangePasswordResult chg;
+        ashdesk::PreloginKdfParams kdf;
+        kdf.salt = QByteArray(16, '\x22');
+        client.changePassword(QByteArray(32, '\x33'), kdf, QByteArray(32, '\x44'), QByteArrayLiteral("env"),
+                              [&](const ashdesk::AccountChangePasswordResult &r) {
+                                  chg = r;
+                                  done = true;
+                              });
+        ASSERT_TRUE(waitUntil([&] { return done; }));
+        EXPECT_FALSE(chg.status.ok);
+        EXPECT_EQ(chg.status.errorCode, QStringLiteral("current_password_wrong"));
+        EXPECT_EQ(ashdesk::AccountClient::localizedErrorMessage(chg.status), QStringLiteral("当前密码不对"));
+        EXPECT_EQ(invalidatedCount, 0);
+    }
+
+    // 6. 429 backoff formatting & 401 device_revoked triggers sessionInvalidated
+    {
+        bool done = false;
+        ashdesk::AccountSendCodeResult sc;
+        client.sendCode(QStringLiteral("alex@example.com"), QStringLiteral("register"),
+                        [&](const ashdesk::AccountSendCodeResult &r) {
+                            sc = r;
+                            done = true;
+                        });
+        ASSERT_TRUE(waitUntil([&] { return done; }));
+        EXPECT_EQ(sc.status.kind, ashdesk::AccountErrorKind::RateLimited);
+        EXPECT_EQ(ashdesk::AccountClient::localizedErrorMessage(sc.status), QStringLiteral("尝试太频繁，请 3 分钟后再试"));
+
+        returnDeviceRevoked = true;
+        done = false;
+        ashdesk::AccountDevicesResult devs;
+        client.listDevices([&](const ashdesk::AccountDevicesResult &r) {
+            devs = r;
+            done = true;
+        });
+        ASSERT_TRUE(waitUntil([&] { return done; }));
+        EXPECT_FALSE(devs.status.ok);
+        EXPECT_EQ(invalidatedCount, 1);
+        EXPECT_EQ(invalidatedReason, QStringLiteral("device_revoked"));
+        EXPECT_TRUE(client.accessToken().isEmpty());
+        EXPECT_TRUE(client.refreshToken().isEmpty());
+    }
 }
 
 int main(int argc, char **argv) {
