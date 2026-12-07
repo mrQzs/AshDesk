@@ -37,9 +37,11 @@
 #include <QRegularExpression>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSet>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QSystemTrayIcon>
+#include <QTcpServer>
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTest>
@@ -575,6 +577,166 @@ TEST(DesktopArguments, ValidForwardAllowMatchesEngineRules) {
     options.forwardAllow = "127.0.0.1:3389,[::1]:22";
     const QStringList host = ashdesk::hostArguments(options);
     EXPECT_EQ(host[host.indexOf("--forward-allow") + 1], "127.0.0.1:3389,[::1]:22");
+}
+
+TEST(DesktopForward, SplitsAndJoinsSerializedRulesAndPreservesCliFormat) {
+    EXPECT_EQ(ashdesk::kMaxForwardRules, 16);
+    EXPECT_TRUE(ashdesk::splitForwardRules({}).isEmpty());
+    EXPECT_TRUE(ashdesk::splitForwardRules("   ").isEmpty());
+    EXPECT_TRUE(ashdesk::joinForwardRules({}).isEmpty());
+
+    const QList<ashdesk::ForwardRule> parsed =
+        ashdesk::splitForwardRules(" 13389 = 192.168.1.10:3389 , , 1445=[::1]:445 , ");
+    const QList<ashdesk::ForwardRule> expected{
+        {"13389", "192.168.1.10:3389"},
+        {"1445", "[::1]:445"},
+    };
+    EXPECT_EQ(parsed, expected);
+
+    const QList<ashdesk::ForwardRule> withIncomplete{
+        {" 13389 ", " 192.168.1.10:3389 "},
+        {"", "127.0.0.1:80"},
+        {"1445", ""},
+        {"18080", "nas.local:8080"},
+    };
+    const QString serialized = ashdesk::joinForwardRules(withIncomplete);
+    EXPECT_EQ(serialized, "13389=192.168.1.10:3389,18080=nas.local:8080");
+    EXPECT_EQ(ashdesk::splitForwardRules(serialized).size(), 2);
+
+    // Malformed segments without '=' are still surfaced for per-row validation rather than silently dropped.
+    const QList<ashdesk::ForwardRule> malformed = ashdesk::splitForwardRules("192.168.1.10:3389,13389");
+    ASSERT_EQ(malformed.size(), 2);
+    EXPECT_EQ(malformed[0], (ashdesk::ForwardRule{"", "192.168.1.10:3389"}));
+    EXPECT_EQ(malformed[1], (ashdesk::ForwardRule{"13389", ""}));
+
+    // Existing QSettings keys and CLI formatting stay 100% unchanged.
+    QTemporaryDir directory;
+    const QString iniPath = directory.filePath("desktop.ini");
+    {
+        QSettings settings(iniPath, QSettings::IniFormat);
+        ashdesk::DesktopOptions options;
+        options.forward = serialized;
+        options.socks5 = 1080;
+        options.save(settings);
+    }
+    QSettings restored(iniPath, QSettings::IniFormat);
+    const ashdesk::DesktopOptions loaded = ashdesk::DesktopOptions::load(restored);
+    EXPECT_EQ(loaded.forward, serialized);
+    EXPECT_EQ(loaded.socks5, 1080);
+    const QStringList client = ashdesk::clientArguments({"192.0.2.1", 44201}, loaded);
+    EXPECT_EQ(client[client.indexOf("--forward") + 1], serialized);
+    EXPECT_EQ(client[client.indexOf("--socks5") + 1], "1080");
+}
+
+TEST(DesktopForward, ValidateClientRuleCoversAllFourErrorClassesAndTargets) {
+    QTcpServer probe;
+    ASSERT_TRUE(probe.listen(QHostAddress::LocalHost, 0));
+    const quint16 freePort = probe.serverPort();
+    probe.close();
+    ASSERT_TRUE(ashdesk::isLocalTcpPortAvailable(freePort));
+
+    const QString portRangeErr = QStringLiteral("端口要在 1～65535 之间");
+    const QString duplicateErr = QStringLiteral("本机端口重复");
+    const QString occupiedErr = QStringLiteral("本机端口已被占用");
+    const QString targetFormatErr = QStringLiteral("目标写成 主机:端口，IPv6 加方括号");
+    const QString targetRiskyErr = QStringLiteral("不能填写通配符、未指定地址或链路本地元数据地址");
+
+    bool errorOnTarget = true;
+    const QSet<quint16> emptyUsed;
+
+    // Class 1: empty, non-numeric, or out-of-range local port.
+    for (const char *badPort : {"", "   ", "0", "65536", "70000", "abc", "-1", "+80"}) {
+        errorOnTarget = true;
+        EXPECT_EQ(ashdesk::validateClientRule({badPort, "127.0.0.1:3389"}, emptyUsed, &errorOnTarget), portRangeErr)
+            << badPort;
+        EXPECT_FALSE(errorOnTarget) << badPort;
+    }
+
+    // Class 2: duplicate local port against existing rules / SOCKS5 port.
+    const QSet<quint16> used{freePort, 1080};
+    errorOnTarget = true;
+    EXPECT_EQ(ashdesk::validateClientRule({QString::number(freePort), "127.0.0.1:3389"}, used, &errorOnTarget),
+              duplicateErr);
+    EXPECT_FALSE(errorOnTarget);
+
+    // Class 3: occupied local TCP port on 127.0.0.1.
+    QTcpServer busy;
+    ASSERT_TRUE(busy.listen(QHostAddress::LocalHost, 0));
+    const quint16 busyPort = busy.serverPort();
+    const QString busyPortText = QString::number(busyPort);
+    // Duplicate check takes precedence over occupied probe if also in usedPorts.
+    EXPECT_EQ(ashdesk::validateClientRule({busyPortText, "127.0.0.1:3389"}, {busyPort}, &errorOnTarget), duplicateErr);
+    EXPECT_FALSE(errorOnTarget);
+
+    errorOnTarget = true;
+    EXPECT_EQ(ashdesk::validateClientRule({busyPortText, "127.0.0.1:3389"}, emptyUsed, &errorOnTarget), occupiedErr);
+    EXPECT_FALSE(errorOnTarget);
+    busy.close();
+    EXPECT_TRUE(ashdesk::validateClientRule({busyPortText, "127.0.0.1:3389"}, emptyUsed, &errorOnTarget).isEmpty());
+    EXPECT_FALSE(errorOnTarget);
+
+    // Class 4: empty or invalid remote target sets errorOnTarget = true.
+    const QString freePortText = QString::number(freePort);
+    for (const char *badFormat : {"", "   ", "nas.local", "192.168.1.10:", "::1:22", "[::1]", "[127.0.0.1]:80",
+                                  "[nas]:80", "[::1%1]:22", "a b:80"}) {
+        errorOnTarget = false;
+        EXPECT_EQ(ashdesk::validateClientRule({freePortText, badFormat}, emptyUsed, &errorOnTarget), targetFormatErr)
+            << badFormat;
+        EXPECT_TRUE(errorOnTarget) << badFormat;
+    }
+    for (const char *badTargetPort : {"127.0.0.1:0", "127.0.0.1:65536", "[::1]:70000"}) {
+        errorOnTarget = false;
+        EXPECT_EQ(ashdesk::validateClientRule({freePortText, badTargetPort}, emptyUsed, &errorOnTarget), portRangeErr)
+            << badTargetPort;
+        EXPECT_TRUE(errorOnTarget) << badTargetPort;
+    }
+    for (const char *riskyTarget : {"*:3389", "*.local:445", "0.0.0.0:3389", "[::]:3389", "169.254.169.254:80",
+                                    "[fe80::1]:22", "[fd00:ec2::254]:80"}) {
+        errorOnTarget = false;
+        EXPECT_EQ(ashdesk::validateClientRule({freePortText, riskyTarget}, emptyUsed, &errorOnTarget), targetRiskyErr)
+            << riskyTarget;
+        EXPECT_TRUE(errorOnTarget) << riskyTarget;
+    }
+
+    // Valid client rules (including trimmed whitespace) and nullptr errorOnTarget safety.
+    for (const char *goodTarget : {"127.0.0.1:3389", " [::1]:22 ", "nas.local:445"}) {
+        errorOnTarget = true;
+        EXPECT_TRUE(ashdesk::validateClientRule({QStringLiteral(" %1 ").arg(freePort), goodTarget}, emptyUsed,
+                                                &errorOnTarget)
+                        .isEmpty())
+            << goodTarget;
+        EXPECT_FALSE(errorOnTarget) << goodTarget;
+    }
+    EXPECT_TRUE(ashdesk::validateClientRule({freePortText, "127.0.0.1:3389"}, emptyUsed).isEmpty());
+}
+
+TEST(DesktopForward, ProbesLocalTcpPortAvailabilityAndValidatesAllowTargets) {
+    EXPECT_FALSE(ashdesk::isLocalTcpPortAvailable(0));
+
+    QTcpServer server;
+    ASSERT_TRUE(server.listen(QHostAddress::LocalHost, 0));
+    const quint16 port = server.serverPort();
+    ASSERT_NE(port, quint16(0));
+    EXPECT_FALSE(ashdesk::isLocalTcpPortAvailable(port));
+    server.close();
+    EXPECT_TRUE(ashdesk::isLocalTcpPortAvailable(port));
+
+    for (const char *good : {"127.0.0.1:3389", " [::1]:22 ", "nas.local:445"}) {
+        EXPECT_TRUE(ashdesk::validateForwardAllowTarget(good).isEmpty()) << good;
+    }
+    EXPECT_EQ(ashdesk::validateForwardAllowTarget(""), QStringLiteral("目标写成 主机:端口，IPv6 加方括号"));
+    EXPECT_EQ(ashdesk::validateForwardAllowTarget("   "), QStringLiteral("目标写成 主机:端口，IPv6 加方括号"));
+    EXPECT_EQ(ashdesk::validateForwardAllowTarget("::1:22"), QStringLiteral("目标写成 主机:端口，IPv6 加方括号"));
+    EXPECT_EQ(ashdesk::validateForwardAllowTarget("127.0.0.1:0"), QStringLiteral("端口要在 1～65535 之间"));
+    EXPECT_EQ(ashdesk::validateForwardAllowTarget("127.0.0.1:65536"), QStringLiteral("端口要在 1～65535 之间"));
+    EXPECT_EQ(ashdesk::validateForwardAllowTarget("*:3389"),
+              QStringLiteral("不能填写通配符、未指定地址或链路本地元数据地址"));
+    EXPECT_EQ(ashdesk::validateForwardAllowTarget("0.0.0.0:3389"),
+              QStringLiteral("不能填写通配符、未指定地址或链路本地元数据地址"));
+    EXPECT_EQ(ashdesk::validateForwardAllowTarget("169.254.169.254:80"),
+              QStringLiteral("不能填写通配符、未指定地址或链路本地元数据地址"));
+    EXPECT_EQ(ashdesk::validateForwardAllowTarget("[fe80::1]:22"),
+              QStringLiteral("不能填写通配符、未指定地址或链路本地元数据地址"));
 }
 
 // 文字无损清晰是主机的启动参数：拨一下不能只存进 ini，要真的重启主机并把 --no-text-tiles 带给它（同文件/剪贴板开关）
