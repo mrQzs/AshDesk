@@ -3540,7 +3540,7 @@ void MainWindow::saveOptions() {
     options_.confirm = confirm_->currentIndex();
     options_.rendezvous = rendezvous_->text().trimmed();
     if (relayServer_) options_.relayServer = relayServer_->text().trimmed();
-    if (serverKey_ && !isBuiltInServer(options_.rendezvous)) {
+    if (serverKey_ && serverKey_->isEnabled() && !isBuiltInServer(options_.rendezvous)) {
         options_.serverKey = serverKey_->text().trimmed();
     }
     if (accountServer_) options_.accountServer = accountServer_->text().trimmed();

@@ -13906,6 +13906,12 @@ TEST(DesktopServerKey, BuiltInServerDisablesKeyFieldAndCustomServerWarnsWhenEmpt
     EXPECT_FALSE(skey->isEnabled());
     EXPECT_TRUE(skey->text().isEmpty());
     EXPECT_TRUE(ashdesk::effectiveServerKey(ashdesk::DesktopOptions::load(reopenedSettings)).isEmpty());
+
+    const QString expectedKey = QStringLiteral("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+    rv->setText(QStringLiteral("rv.example:44200"));
+    EXPECT_TRUE(skey->isEnabled());
+    EXPECT_EQ(skey->text(), expectedKey);
+    EXPECT_EQ(ashdesk::DesktopOptions::load(reopenedSettings).serverKey, expectedKey);
     reopened.close();
 }
 
