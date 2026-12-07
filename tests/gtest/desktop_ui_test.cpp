@@ -6257,6 +6257,8 @@ TEST(DesktopPaired, DevicePermissionsDialogPresetsAndNarrowLayout) {
     EXPECT_TRUE(permBtn()->isVisible());
     EXPECT_TRUE(moreBtn()->isHidden());
     EXPECT_EQ(permBtn()->text(), QStringLiteral("完全访问"));
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
     window.close();
 }
 
