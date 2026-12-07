@@ -19,6 +19,7 @@
 #include <QTranslator>
 #include <QUrl>
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <utility>
 
@@ -300,6 +301,8 @@ void addClientOptions(QStringList &arguments, const DesktopOptions &options, con
     arguments << "--clip" << (options.clipboard ? "text" : "off");
     arguments << "--files" << (options.files ? "both" : "off");
     arguments << "--metered" << (options.metered ? "on" : "auto");
+    constexpr std::array<const char *, 3> kQualityPresets{"clear", "balanced", "smooth"};
+    arguments << "--preset" << kQualityPresets[static_cast<size_t>(std::clamp(options.qualityPreset, 0, 2))];
     if (!options.audio) arguments << "--no-audio";
     if (options.microphone) arguments << "--mic";
     if (!options.audioDevice.trimmed().isEmpty()) arguments << "--audio-device" << options.audioDevice.trimmed();
