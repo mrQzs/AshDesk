@@ -3868,6 +3868,14 @@ Log file: %3</translation>
         <source>已取消管理员重启，虚拟屏暂不可用</source>
         <translation>Administrator restart canceled; virtual screen is unavailable</translation>
     </message>
+    <message>
+        <source>允许对方强制用虚拟屏</source>
+        <translation>Allow remote users to force a virtual screen</translation>
+    </message>
+    <message>
+        <source>开着时，对方能在会话里改用虚拟屏，即使这台电脑接着显示器</source>
+        <translation>When on, the viewer can switch to a virtual screen during a session even if a monitor is connected</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::PairingDialog</name>

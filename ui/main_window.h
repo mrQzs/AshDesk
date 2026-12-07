@@ -795,6 +795,7 @@ private:
     QCheckBox *clipboard_ = nullptr;
     QCheckBox *files_ = nullptr;
     QCheckBox *allowCurtain_ = nullptr;
+    QCheckBox *allowForceVirtual_ = nullptr;
     QCheckBox *viewOnly_ = nullptr;
     QCheckBox *metered_ = nullptr;
     QCheckBox *textTiles_ = nullptr;

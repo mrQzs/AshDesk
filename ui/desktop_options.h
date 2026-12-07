@@ -99,6 +99,8 @@ struct DesktopOptions {
     // 会话结束后锁定这台电脑（--lock-on-end），默认关
     bool lockAfterSession = false;
     // 无头与虚拟屏生命周期由主机按需自动管理（B2-01）：界面保留命令行兼容能力，不暴露手动开关
+    // 允许对方强制用虚拟屏（X-04）：默认开启，关闭时主机带 --no-force-vd
+    bool allowForceVirtual = true;
     int language = 0;
     // 主机二次验证：0 关、1 配对时、2 配对和每次会话
     int totp = 0;

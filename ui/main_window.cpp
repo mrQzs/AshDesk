@@ -1980,6 +1980,11 @@ QWidget *MainWindow::buildBasicSettings() {
     }
     sourceBanner_->hide();
     hostGroup->addWidget(sourceBanner_);
+    allowForceVirtual_ = toggleSwitch("allowForceVirtual", {}, options_.allowForceVirtual);
+    hostGroup->addWidget(
+        makeTwoLineSettingRow(tr("允许对方强制用虚拟屏"),
+                              tr("开着时，对方能在会话里改用虚拟屏，即使这台电脑接着显示器"), allowForceVirtual_)
+            .row);
     connect(sourceInstallBtn_, &QPushButton::clicked, this, [this] { installDriver(QStringLiteral("vdisplay")); });
     connect(sourceRetryBtn_, &QPushButton::clicked, this, [this] { installDriver(QStringLiteral("vdisplay")); });
     connect(sourceWhyBtn_, &QPushButton::clicked, this, [this] {
@@ -2974,7 +2979,7 @@ void MainWindow::bindSettings() {
     for (auto *control : {port_})
         connect(control, &QSpinBox::valueChanged, this, [this] { saveOptions(); });
     for (auto *control : {reduceTransparency_, reduceMotion_, audio_, microphone_, clipboard_, files_, allowCurtain_,
-                          viewOnly_, metered_, textTiles_, hostControl_, numberHost_,
+                          allowForceVirtual_, viewOnly_, metered_, textTiles_, hostControl_, numberHost_,
                           wsSwitch_, disableUdpSwitch_, insecureTlsSwitch_, lanDiscSwitch_}) {
         if (control) connect(control, &QCheckBox::toggled, this, [this] { saveOptions(); });
     }
@@ -3154,6 +3159,13 @@ void MainWindow::bindSettings() {
         connect(control, &QLineEdit::editingFinished, this, &MainWindow::syncHostSettings);
     // 会话结束后锁定这台电脑：不经过 syncHostSettings()，免重启实时下发（V6-03 M1）
     connect(lockAfterSession_, &QCheckBox::toggled, this, &MainWindow::toggleLockAfterSession);
+    if (allowForceVirtual_) {
+        connect(allowForceVirtual_, &QCheckBox::toggled, this, [this](bool on) {
+            if (!host_.busy()) return;
+            appliedHostArgs_ = hostArguments(options_, host_.attached() ? Pairing::None : hostPairing_, hostStore());
+            host_.send(on ? QStringLiteral("force-vd allow") : QStringLiteral("force-vd deny"));
+        });
+    }
     connect(autoCheckUpdateToggle_, &QCheckBox::toggled, this, [this](bool on) {
         saveOptions();
         updateController_.setAutoCheck(on);
@@ -3884,6 +3896,7 @@ void MainWindow::saveOptions() {
     options_.files = files_->isChecked();
     options_.defaultDevicePerms = defaultPermsPicker_->permissions();
     options_.allowCurtain = allowCurtain_->isChecked();
+    if (allowForceVirtual_) options_.allowForceVirtual = allowForceVirtual_->isChecked();
     options_.viewOnly = viewOnly_->isChecked();
     if (!client_.busy()) sessionViewOnly_ = options_.viewOnly;
     options_.metered = metered_->isChecked();

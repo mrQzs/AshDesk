@@ -86,6 +86,7 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     options.yuv444 = settings.value("quality/yuv444", false).toBool();
     options.hostControl = settings.value("security/hostControl", false).toBool();
     options.lockAfterSession = settings.value("host/lockAfterSession", false).toBool();
+    options.allowForceVirtual = settings.value("host/allowForceVirtual", true).toBool();
     options.language = std::clamp(settings.value("appearance/language", 0).toInt(), 0, 2);
     options.totp = std::clamp(settings.value("security/totp", 0).toInt(), 0, 2);
     options.rendezvous = settings.value("network/rendezvous").toString();
@@ -169,6 +170,7 @@ void DesktopOptions::save(QSettings &settings) const {
     settings.setValue("quality/yuv444", yuv444);
     settings.setValue("security/hostControl", hostControl);
     settings.setValue("host/lockAfterSession", lockAfterSession);
+    settings.setValue("host/allowForceVirtual", allowForceVirtual);
     settings.setValue("appearance/language", language);
     settings.setValue("security/totp", totp);
     settings.setValue("network/rendezvous", rendezvous);
@@ -901,6 +903,7 @@ QStringList hostArguments(const DesktopOptions &options, Pairing pairing, const 
         arguments << "--pair-perm" << formatPermSpec(options.defaultDevicePerms);
     }
     if (!options.allowCurtain) arguments << "--no-curtain";
+    if (!options.allowForceVirtual) arguments << "--no-force-vd";
     if (options.lockAfterSession) arguments << "--lock-on-end";
     if (!options.wakeOnLan) arguments << "--no-wol";
     const QString hostHotkeys = serializeHotkeysArg(options.shortcutsWin, ShortcutPlatform::Windows, true);

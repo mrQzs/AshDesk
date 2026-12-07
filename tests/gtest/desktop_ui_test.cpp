@@ -8203,6 +8203,66 @@ TEST(DesktopDrivers, ScreenSourceRowReflectsAllStatesAndFailureLogDialog) {
     enWindow.close();
 }
 
+TEST(DesktopDrivers, AllowForceVirtualOptionAndLiveCommand) {
+    const FakeCores cores;
+    const QString path = cores.directory.filePath("desktop.ini");
+    {
+        QSettings fresh(path, QSettings::IniFormat);
+        const ashdesk::DesktopOptions def = ashdesk::DesktopOptions::load(fresh);
+        EXPECT_TRUE(def.allowForceVirtual);
+        EXPECT_FALSE(ashdesk::hostArguments(def).contains(QStringLiteral("--no-force-vd")));
+    }
+
+    {
+        QSettings settings(path, QSettings::IniFormat);
+        ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+        window.show();
+        auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+        const CoreOutput hostOutput(host);
+        control<QPushButton>(window, "startHost")->click();
+        ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("主机运行中"); }));
+        const qsizetype startedCalls = cores.calls().size();
+
+        control<QPushButton>(window, "nav2")->click();
+        control<QPushButton>(window, "basicNav0")->click();
+        auto *toggle = control<QCheckBox>(window, "allowForceVirtual");
+        EXPECT_TRUE(toggle->isChecked());
+
+        toggle->setChecked(false);
+        EXPECT_FALSE(ashdesk::DesktopOptions::load(settings).allowForceVirtual);
+        ASSERT_TRUE(waitUntil([&] { return hostOutput.text().contains("command force-vd deny"); }));
+        EXPECT_EQ(cores.calls().size(), startedCalls);
+
+        toggle->setChecked(true);
+        EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).allowForceVirtual);
+        ASSERT_TRUE(waitUntil([&] { return hostOutput.text().contains("command force-vd allow"); }));
+        EXPECT_EQ(cores.calls().size(), startedCalls);
+
+        toggle->setChecked(false);
+        host->stop();
+        ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+        window.close();
+    }
+
+    QSettings reloaded(path, QSettings::IniFormat);
+    const ashdesk::DesktopOptions after = ashdesk::DesktopOptions::load(reloaded);
+    EXPECT_FALSE(after.allowForceVirtual);
+    EXPECT_TRUE(ashdesk::hostArguments(after).contains(QStringLiteral("--no-force-vd")));
+
+    // English mode quality page covers allowForceVirtual without Chinese text
+    const struct English {
+        English() { ashdesk::useLanguage(2); }
+        ~English() { ashdesk::useLanguage(1); }
+    } english;
+    QSettings enSettings(path, QSettings::IniFormat);
+    ashdesk::MainWindow enWindow(enSettings, cores.directory.path(), cores.directory.filePath("data"));
+    enWindow.show();
+    control<QPushButton>(enWindow, "nav2")->click();
+    control<QPushButton>(enWindow, "basicNav0")->click();
+    expectNoChinese(screenTexts(enWindow));
+    enWindow.close();
+}
+
 TEST(DesktopDrivers, InstallCommandRunsTheScriptOfTheInstallDirectoryWithQuotedPaths) {
     QTemporaryDir directory;
     const QDir root(directory.path());
