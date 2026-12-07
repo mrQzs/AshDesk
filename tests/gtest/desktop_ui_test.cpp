@@ -13694,6 +13694,9 @@ TEST(DesktopWakeOnLan, WakeLifecycleUsesSerialProbeNowEvenWhenBlurredAndTransiti
     }));
 
     all->connectButton(QStringLiteral("482113905"))->click();
+    ASSERT_TRUE(waitUntil([&] {
+        return wakeCtrl.sessionFor(QStringLiteral("482113905")).lastAckStatus == QLatin1String("no-neighbor");
+    }));
     wakeCtrl.advanceTimeForTest(2100);
     wakeCtrl.advanceTimeForTest(120000);
     EXPECT_EQ(all->findChild<QLabel *>(QStringLiteral("deviceStatus-482113905"))->text(),
@@ -13706,11 +13709,12 @@ TEST(DesktopWakeOnLan, WakeLifecycleUsesSerialProbeNowEvenWhenBlurredAndTransiti
     EXPECT_EQ(retryRowBtn->text(), QStringLiteral("重试"));
     EXPECT_EQ(retryRowBtn->accessibleName(), QStringLiteral("重新唤醒 OfficeNode"));
 
-    // Open "看原因" dialog and click "再试一次" -> back to Sending
+    // Open "看原因" dialog and click "再试一次" -> back to Sending, then peer reports status=disabled -> no dead Retry UI
     whyBtn->click();
     auto *dlg = window.findChild<ashdesk::WakeFailedDialog *>(QStringLiteral("wakeFailedDialog"));
     ASSERT_NE(dlg, nullptr);
     EXPECT_TRUE(dlg->isVisible());
+    EXPECT_FALSE(dlg->retryButton()->isHidden());
     EXPECT_EQ(control<QLabel>(*dlg, "wakeFailedTitle")->text(), QStringLiteral("没能唤醒「OfficeNode」"));
     EXPECT_EQ(control<QLabel>(*dlg, "wakeReason0")->text(),
               QStringLiteral("• 同一局域网里没有开着的 AshDesk 设备可以代发"));
@@ -13718,10 +13722,29 @@ TEST(DesktopWakeOnLan, WakeLifecycleUsesSerialProbeNowEvenWhenBlurredAndTransiti
     EXPECT_EQ(control<QLabel>(*dlg, "wakeReason1")->text(), QStringLiteral("• 对方没开「允许网络唤醒本机」"));
     EXPECT_EQ(control<QLabel>(*dlg, "wakeReason2")->text(), QStringLiteral("• 没有记录对方的网卡地址"));
 
+    cores.write("wake.txt", "@ui wol ok=0 local=0 relay=0 status=disabled\n");
     dlg->retryButton()->click();
     EXPECT_FALSE(dlg->isVisible());
     EXPECT_EQ(all->findChild<QLabel *>(QStringLiteral("deviceStatus-482113905"))->text(),
               QStringLiteral("正在发送唤醒"));
+
+    ASSERT_TRUE(waitUntil([&] {
+        const auto s = wakeCtrl.sessionFor(QStringLiteral("482113905"));
+        const auto *rec = ashdesk::MainWindowTestAccess::deviceBook(window).findByKey(QStringLiteral("482113905"));
+        return s.phase == ashdesk::WakeController::Phase::Failed &&
+               s.lastAckStatus == QLatin1String("disabled") &&
+               rec && !rec->peerWakeAllowed;
+    }));
+    EXPECT_EQ(all->connectButton(QStringLiteral("482113905")), nullptr);
+    auto *whyDisabledBtn = all->findChild<QPushButton *>(QStringLiteral("deviceWakeWhy-482113905"));
+    ASSERT_NE(whyDisabledBtn, nullptr);
+    whyDisabledBtn->click();
+    EXPECT_TRUE(dlg->isVisible());
+    EXPECT_TRUE(dlg->retryButton()->isHidden());
+    EXPECT_EQ(control<QLabel>(*dlg, "wakeReason0")->text(), QStringLiteral("• 对方没开「允许网络唤醒本机」"));
+    EXPECT_TRUE(control<QLabel>(*dlg, "wakeReason0")->font().bold());
+    dlg->closeButton()->click();
+    EXPECT_FALSE(dlg->isVisible());
     window.close();
 }
 

@@ -6751,11 +6751,12 @@ void MainWindow::openWakeFailedDialog(const QString &key) {
     const DeviceRecord *rec = deviceBook_.findByKey(key);
     if (!rec) return;
     const WakeController::WakeSession session = wakeController_.sessionFor(key);
-    wakeFailedDialog_->setContext(key, rec->displayName(), rec->displayId(), session.lastAckStatus);
+    const bool allowRetry = rec->canWake() && session.lastAckStatus != QLatin1String("disabled");
+    wakeFailedDialog_->setContext(key, rec->displayName(), rec->displayId(), session.lastAckStatus, allowRetry);
     wakeFailedSheet_->setAccessibleName(tr("没能唤醒「%1」").arg(rec->displayName()));
     showSheet(wakeFailedSheet_);
-    if (QPushButton *retryBtn = wakeFailedDialog_->retryButton()) {
-        retryBtn->setFocus(Qt::OtherFocusReason);
+    if (QPushButton *focusBtn = allowRetry ? wakeFailedDialog_->retryButton() : wakeFailedDialog_->closeButton()) {
+        focusBtn->setFocus(Qt::OtherFocusReason);
     }
 }
 
@@ -8991,6 +8992,7 @@ void MainWindow::promptRemoveDevice(const QString &key) {
                                        : QString();
         if (!paired) {
             if (!targetAddr.isEmpty()) probeController_.removeTarget(targetAddr);
+            wakeController_.clearSession(key);
             deviceBook_.removeRecord(key);
             deviceBook_.save(settings_);
             refreshDeviceViews();
@@ -9002,10 +9004,11 @@ void MainWindow::promptRemoveDevice(const QString &key) {
         if (!revokeGuard_) return;
         const QPointer<MainWindow> self(this);
         revokeGuard_->revokePairedAsync(
-            key, paired->id, true, [self, displayName, targetAddr](bool ok, const QString &, const QString &msg) {
+            key, paired->id, true, [self, key, displayName, targetAddr](bool ok, const QString &, const QString &msg) {
                 if (!self) return;
                 if (ok) {
                     if (!targetAddr.isEmpty()) self->probeController_.removeTarget(targetAddr);
+                    self->wakeController_.clearSession(key);
                     self->deviceBook_.save(self->settings_);
                     self->refreshPaired();
                     self->syncProbeTargets(false);

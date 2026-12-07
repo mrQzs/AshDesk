@@ -752,7 +752,8 @@ QWidget *DeviceCollectionView::buildListRow(const DeviceItem &item, const QStrin
         actions->addWidget(starBtn, 0, Qt::AlignVCenter);
     }
 
-    if (!rec.connectTarget.isEmpty() && !(item.lanEntry && item.closedByPeer)) {
+    if (!rec.connectTarget.isEmpty() && !(item.lanEntry && item.closedByPeer) &&
+        !(item.wakeUiState == WakeUiState::Failed && !item.wakeAvailable)) {
         auto *connBtn = new QPushButton;
         connBtn->setObjectName(QStringLiteral("deviceConnect-") + suffix);
         connBtn->setCursor(Qt::PointingHandCursor);
@@ -793,7 +794,8 @@ QWidget *DeviceCollectionView::buildListRow(const DeviceItem &item, const QStrin
             connect(connBtn, &QPushButton::clicked, this, [this, key = rec.key] { emit connectRequested(key); });
         }
         actions->addWidget(connBtn, 0, Qt::AlignVCenter);
-    } else if (item.lanEntry && item.closedByPeer) {
+    } else if ((item.lanEntry && item.closedByPeer) ||
+               (item.wakeUiState == WakeUiState::Failed && !item.wakeAvailable)) {
         auto *slot1 = new QWidget;
         slot1->setFixedSize(narrow_ ? 64 : 76, 32);
         actions->addWidget(slot1, 0, Qt::AlignVCenter);
@@ -887,7 +889,8 @@ QWidget *DeviceCollectionView::buildCardTile(const DeviceItem &item, const QStri
     }
     vl->addLayout(meta);
 
-    const bool showConnect = !rec.connectTarget.isEmpty() && !(item.lanEntry && item.closedByPeer);
+    const bool showConnect = !rec.connectTarget.isEmpty() && !(item.lanEntry && item.closedByPeer) &&
+                             !(item.wakeUiState == WakeUiState::Failed && !item.wakeAvailable);
     const bool showMore = (mode_ == Mode::FullDevices && !item.lanEntry);
     if (showConnect || showMore) {
         auto *actRow = new QHBoxLayout;

@@ -272,12 +272,15 @@ WakeFailedDialog::WakeFailedDialog(QWidget *parent) : QWidget(parent) {
 }
 
 void WakeFailedDialog::setContext(const QString &recordKey, const QString &deviceName, const QString &targetSubtitle,
-                                  const QString &ackStatus) {
+                                  const QString &ackStatus, bool allowRetry) {
     recordKey_ = recordKey;
     titleLabel_->setText(QCoreApplication::translate("ashdesk", "没能唤醒「%1」").arg(deviceName));
     targetLabel_->setText(targetSubtitle);
     targetLabel_->setVisible(!targetSubtitle.isEmpty());
     headingLabel_->setText(QCoreApplication::translate("ashdesk", "等了 %1 分钟，对方没有上线。可能是：").arg(2));
+    retryBtn_->setVisible(allowRetry);
+    retryBtn_->setDefault(allowRetry);
+    closeBtn_->setDefault(!allowRetry);
 
     QStringList reasons{
         QCoreApplication::translate("ashdesk", "同一局域网里没有开着的 AshDesk 设备可以代发"),

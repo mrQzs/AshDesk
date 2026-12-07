@@ -93,7 +93,7 @@ public:
     explicit WakeFailedDialog(QWidget *parent = nullptr);
 
     void setContext(const QString &recordKey, const QString &deviceName, const QString &targetSubtitle,
-                    const QString &ackStatus);
+                    const QString &ackStatus, bool allowRetry = true);
     void setColors(const QColor &warnColor, const QColor &textColor, const QColor &mutedColor);
     QPushButton *closeButton() const { return closeBtn_; }
     QPushButton *retryButton() const { return retryBtn_; }
