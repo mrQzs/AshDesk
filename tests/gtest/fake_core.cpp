@@ -210,6 +210,8 @@ int serve(Passwords passwords = {false, true, false}) {
             reply("device-perm.txt", "@ui device-perm ok=1");
         } else if (startsWith(command, "device-trust ")) {
             reply("device-trust.txt", "@ui device-trust ok=1");
+        } else if (startsWith(command, "perm +") || startsWith(command, "perm -")) {
+            printLines("session-perm.txt", "@ui ");
         } else if (command == "totp-reset") {
             reply("totp-reset.txt", "@ui totp-reset ok=1");
         } else if (command == "lock-on-end on") {

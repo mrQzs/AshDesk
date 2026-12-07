@@ -13,6 +13,11 @@
 
 namespace ashdesk {
 
+inline constexpr uint8_t kPermViewOnly = 0x00u;
+inline constexpr uint8_t kPermDefaultNewDevice = 0x0Du;   // 控制 | 剪贴板 | 声音（新设备默认权限）
+inline constexpr uint8_t kPermAll = 0xFFu;
+inline constexpr int kPermissionCount = 8;
+
 struct Endpoint {
     QString host;
     int port = 44100;
@@ -34,6 +39,10 @@ struct DesktopOptions {
     bool microphone = false;
     bool clipboard = true;
     bool files = true;   /* 文件复制粘贴默认开（用户实测默认关导致主机→客户端粘贴无反应） */
+    // 新通过配对/密码连入的设备的默认权限（0x0D = 控制、剪贴板、声音），存在 security/defaultDevicePerms
+    uint8_t defaultDevicePerms = kPermDefaultNewDevice;
+    // 允许对方开隐私幕布：默认关（关掉时给主机传 --no-curtain 全局屏蔽）
+    bool allowCurtain = false;
     bool viewOnly = false;
     bool metered = false;
     // 混合模式（引擎 docs/混合模式-视频与无损文字tile.md）：画面照旧视频编码，像文字的 tile 再用无损编码随帧发一份。
@@ -237,11 +246,6 @@ struct PermissionItem {
     const char *key;
     const char *label;
 };
-
-inline constexpr uint8_t kPermViewOnly = 0x00u;
-inline constexpr uint8_t kPermDefaultNewDevice = 0x0Du;   // 控制 | 剪贴板 | 声音（默认新设备权限）
-inline constexpr uint8_t kPermAll = 0xFFu;
-inline constexpr int kPermissionCount = 8;
 
 const std::array<PermissionItem, kPermissionCount> &permissionItems();
 // 解析 "all" / "view" / 逗号分隔键名（未知词或空项忽略）

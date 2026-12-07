@@ -271,6 +271,8 @@ private:
     void openTrustedFullDialog();
     void updatePairedNarrowLayout();
     void openDevicePermissionsDialog(const QString &id, const QString &name, const QString &permsSpec);
+    void openSessionPermissionsDialog();
+    void refreshSessionPermDialog();
     // command：{"revoke", 设备号} 或 {"device-perm", 设备号, 权限} 或 {"device-trust", 设备号, 期限, skip}
     void changePaired(const QStringList &command, const QString &succeeded, const QString &failed);
     // 在跑的主机对 revoke / device-perm / device-trust 的答复
@@ -511,10 +513,12 @@ private:
     QCheckBox *microphone_ = nullptr;
     QCheckBox *clipboard_ = nullptr;
     QCheckBox *files_ = nullptr;
+    QCheckBox *allowCurtain_ = nullptr;
     QCheckBox *viewOnly_ = nullptr;
     QCheckBox *metered_ = nullptr;
     QCheckBox *textTiles_ = nullptr;
     QCheckBox *hostControl_ = nullptr;
+    PermissionPresetPicker *defaultPermsPicker_ = nullptr;
     QCheckBox *lockAfterSession_ = nullptr;
     QCheckBox *numberHost_ = nullptr;
     QCheckBox *virtualDisplay_ = nullptr;
@@ -622,6 +626,11 @@ private:
     QPushButton *cancelPerm_ = nullptr;
     QPushButton *savePerm_ = nullptr;
     QString permDialogDeviceId_;
+    GlassPanel *sessionPermSheet_ = nullptr;
+    QLabel *sessionPermTitle_ = nullptr;
+    QLabel *sessionPermNote_ = nullptr;
+    QHash<QString, QCheckBox *> sessionPermToggles_;
+    QPushButton *closeSessionPerm_ = nullptr;
     // 仅供测试注入的非阻塞文件选择器（空时走系统 QFileDialog）
     std::function<QString(bool out)> identityFilePicker_;
     // 琥珀、红、蓝信息三种警示/状态图标，跟着主题换色
@@ -657,6 +666,7 @@ private:
     QPushButton *pairDevice_ = nullptr;
     QPushButton *pairTemporary_ = nullptr;
     QPushButton *trustDevice_ = nullptr;
+    QPushButton *sessionPermsBtn_ = nullptr;
     QPushButton *setFixed_ = nullptr;
     QPushButton *clearFixed_ = nullptr;
     QPushButton *connectDevice_ = nullptr;

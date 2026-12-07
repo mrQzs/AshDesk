@@ -525,6 +525,7 @@ QFrame#route QPushButton:hover, QFrame#authentication QPushButton:hover, QFrame[
 QFrame#route QPushButton:checked, QFrame#authentication QPushButton:checked, QFrame[role=segmented] QPushButton:checked { background: @segment; color: @text; }
 QFrame#route QPushButton:disabled, QFrame#authentication QPushButton:disabled, QFrame[role=segmented] QPushButton:disabled { color: @faint; }
 QFrame#route QPushButton[focusVisible=true], QFrame#authentication QPushButton[focusVisible=true], QFrame[role=segmented] QPushButton[focusVisible=true] { border: 2px solid @ring; padding: 0 10px; min-height: 26px; max-height: 26px; }
+QWidget#defaultPermsPicker QCheckBox { font-size: 13px; }
 QPushButton[role=permSummary] { border-radius: 8px; padding: 0 10px; min-height: 28px; font-size: 13px; font-weight: 500; }
 QPushButton[role=rowMore] { background: transparent; border: 0; border-radius: 8px; padding: 0; min-width: 32px; max-width: 32px; min-height: 28px; max-height: 28px; }
 QPushButton[role=rowMore]:hover { background: @hover; }
@@ -910,15 +911,21 @@ QWidget *MainWindow::buildHome() {
     card->addLayout(state);
     hostDetail_ = label({}, "hostDetail");
     card->addWidget(hostDetail_);
-    // 正连着的是用密码连进来的设备时才出现（showStatus）
+    // 正连着时显示被控会话操作：密码连接可信任设备、随时调整本次会话 8 项权限（与 D-2 引擎顶条并存）
+    auto *hostActions = new FlowLayout(8);
     trustDevice_ = button(tr("信任这台设备"), "trustDevice");
-    card->addWidget(trustDevice_, 0, Qt::AlignLeft);
+    sessionPermsBtn_ = button(tr("这次会话的权限…"), "sessionPermsBtn");
+    hostActions->addWidget(trustDevice_);
+    hostActions->addWidget(sessionPermsBtn_);
+    card->addLayout(hostActions);
     trustDevice_->hide();
+    sessionPermsBtn_->hide();
     connect(startHost_, &QPushButton::clicked, this, [this] { startHost(Pairing::None); });
     connect(pairDevice_, &QPushButton::clicked, this, [this] { startHost(Pairing::Device); });
     connect(pairTemporary_, &QPushButton::clicked, this, [this] { startHost(Pairing::Temporary); });
     connect(stopHost_, &QPushButton::clicked, &host_, &CoreProcess::stop);
     connect(trustDevice_, &QPushButton::clicked, this, &MainWindow::trustPeer);
+    connect(sessionPermsBtn_, &QPushButton::clicked, this, &MainWindow::openSessionPermissionsDialog);
     connect(hostSettings, &QPushButton::clicked, this, [this] { openAdvancedSection(AdvancedSection::Permissions); });
 
     auto *remote = new GlassPanel(GlassRole::Action, 20);
@@ -1511,11 +1518,25 @@ QWidget *MainWindow::buildAdvancedSettings() {
     };
     QVBoxLayout *controlled = group("permHostGroup", tr("被控时（别人连我）"));
     hostControl_ = toggleSwitch("hostControl", tr("允许键盘与鼠标控制"), options_.hostControl);
+    controlled->addWidget(hostControl_);
+    auto *defaultPermTitle = label(tr("新设备的默认权限"));
+    auto *defaultPermSub = label(tr("每台设备还能在设备列表里单独改"));
+    defaultPermSub->setProperty("role", "subtitle");
+    defaultPermsPicker_ = new PermissionPresetPicker(4, kPermDefaultNewDevice);
+    defaultPermsPicker_->setObjectName("defaultPermsPicker");
+    defaultPermTitle->setBuddy(defaultPermsPicker_);
+    defaultPermsPicker_->setAccessibleName(defaultPermTitle->text());
+    defaultPermsPicker_->setAccessibleDescription(defaultPermSub->text());
+    defaultPermsPicker_->setPermissions(options_.defaultDevicePerms);
+    controlled->addWidget(defaultPermTitle);
+    controlled->addWidget(defaultPermSub);
+    controlled->addWidget(defaultPermsPicker_);
     numberHost_ = toggleSwitch("numberHost", tr("允许用设备代码连接"), options_.numberHost);
     clipboard_ = toggleSwitch("clipboard", tr("同步文本剪贴板"), options_.clipboard);
     files_ = toggleSwitch("files", tr("允许文件复制粘贴"), options_.files);
+    allowCurtain_ = toggleSwitch("allowCurtain", tr("允许对方开隐私幕布"), options_.allowCurtain);
     lockAfterSession_ = toggleSwitch("lockAfterSession", tr("会话结束后锁定这台电脑"), options_.lockAfterSession);
-    for (QCheckBox *option : {hostControl_, numberHost_, clipboard_, files_, lockAfterSession_}) {
+    for (QCheckBox *option : {numberHost_, clipboard_, files_, allowCurtain_, lockAfterSession_}) {
         controlled->addWidget(option);
     }
     viewOnly_ = toggleSwitch("viewOnly", tr("默认仅查看"), options_.viewOnly);
@@ -1678,8 +1699,8 @@ void MainWindow::bindSettings() {
     });
     for (auto *control : {fps_, bitrate_, port_})
         connect(control, &QSpinBox::valueChanged, this, [this] { saveOptions(); });
-    for (auto *control : {reduceTransparency_, reduceMotion_, audio_, microphone_, clipboard_, files_, viewOnly_, metered_, textTiles_,
-                          hostControl_, numberHost_, virtualDisplay_})
+    for (auto *control : {reduceTransparency_, reduceMotion_, audio_, microphone_, clipboard_, files_, allowCurtain_,
+                          viewOnly_, metered_, textTiles_, hostControl_, numberHost_, virtualDisplay_})
         connect(control, &QCheckBox::toggled, this, [this] { saveOptions(); });
     for (auto *control : {keyFile_, rendezvous_})
         connect(control, &QLineEdit::textChanged, this, [this] { saveOptions(); });
@@ -1687,8 +1708,12 @@ void MainWindow::bindSettings() {
     // 不在打字途中一下一下地重启。主机加了参数，对应的控件也要加进来
     for (auto *control : {totp_, confirm_})
         connect(control, &QComboBox::currentIndexChanged, this, &MainWindow::syncHostSettings);
-    for (auto *control : {audio_, clipboard_, files_, textTiles_, hostControl_, numberHost_, virtualDisplay_})
+    for (auto *control : {audio_, clipboard_, files_, allowCurtain_, textTiles_, hostControl_, numberHost_, virtualDisplay_})
         connect(control, &QCheckBox::toggled, this, &MainWindow::syncHostSettings);
+    connect(defaultPermsPicker_, &PermissionPresetPicker::permissionsChanged, this, [this](uint8_t) {
+        saveOptions();
+        syncHostSettings();
+    });
     for (auto *control : {port_, fps_, bitrate_})
         connect(control, &QSpinBox::editingFinished, this, &MainWindow::syncHostSettings);
     for (auto *control : {keyFile_, rendezvous_})
@@ -2391,6 +2416,8 @@ void MainWindow::saveOptions() {
     options_.microphone = microphone_->isChecked();
     options_.clipboard = clipboard_->isChecked();
     options_.files = files_->isChecked();
+    options_.defaultDevicePerms = defaultPermsPicker_->permissions();
+    options_.allowCurtain = allowCurtain_->isChecked();
     options_.viewOnly = viewOnly_->isChecked();
     if (!client_.busy()) sessionViewOnly_ = options_.viewOnly;
     options_.metered = metered_->isChecked();
@@ -3705,6 +3732,37 @@ void MainWindow::buildSecuritySheets() {
             changePaired({"device-perm", id, perms}, tr("设备权限已更新，下次连接生效"), tr("设备权限修改失败"));
         });
     }
+
+    // 13. 本次会话 8 项实时权限弹窗（O-02，挂载在主页被控卡片，与 D-2 引擎自绘顶条并存）
+    sessionPermSheet_ = addSheet(modalOverlay_, "sessionPermDialog");
+    allSheets_.append(sessionPermSheet_);
+    {
+        auto *layout = static_cast<QVBoxLayout *>(sessionPermSheet_->layout());
+        sessionPermTitle_ = label({}, "sheetTitle");
+        layout->addWidget(sessionPermTitle_);
+        sessionPermNote_ = label(tr("改了马上生效"), "sessionPermNote");
+        sessionPermNote_->setProperty("role", "subtitle");
+        layout->addWidget(sessionPermNote_);
+
+        for (const PermissionItem &item : permissionItems()) {
+            const QString key = QLatin1String(item.key);
+            auto *toggle = toggleSwitch(QStringLiteral("sessionPerm-") + key,
+                                        QCoreApplication::translate("ashdesk", item.label), false);
+            sessionPermToggles_.insert(key, toggle);
+            layout->addWidget(toggle);
+            connect(toggle, &QCheckBox::clicked, this, [this, key](bool allowed) {
+                host_.send((allowed ? QStringLiteral("perm +") : QStringLiteral("perm -")) + key);
+            });
+        }
+
+        auto *actions = new QHBoxLayout;
+        actions->setSpacing(8);
+        actions->addStretch();
+        closeSessionPerm_ = button(tr("关闭"), "closeSessionPerm", "primary");
+        actions->addWidget(closeSessionPerm_);
+        layout->addLayout(actions);
+        connect(closeSessionPerm_, &QPushButton::clicked, this, &MainWindow::closeOverlay);
+    }
 }
 
 void MainWindow::openFixedPasswordSheet() {
@@ -4016,6 +4074,8 @@ void MainWindow::hostMessage(const CoreMessage &message) {
             refreshPaired();
         }
     } else if (message.topic == "stats") {
+        hostPerms_ = permissions(message.value("perms"));
+    } else if (message.topic == "session-perm") {
         hostPerms_ = permissions(message.value("perms"));
     } else if (message.topic == "pair") {
         showPairing(message);
@@ -4388,6 +4448,30 @@ void MainWindow::showPairingTime() {
 }
 
 // 托盘“收回权限”子菜单：列出这个会话开始时设备有的权限，勾选状态在 showStatus 里跟着核心报的有效权限走
+void MainWindow::openSessionPermissionsDialog() {
+    if (hostPhase_ != QLatin1String("stream")) return;
+    refreshSessionPermDialog();
+    showSheet(sessionPermSheet_);
+    closeSessionPerm_->setFocus(Qt::OtherFocusReason);
+}
+
+void MainWindow::refreshSessionPermDialog() {
+    if (!sessionPermSheet_) return;
+    const QString title = hostPeerName_.isEmpty() ? tr("这次会话的权限") : tr("%1 这次会话的权限").arg(hostPeerName_);
+    sessionPermTitle_->setText(title);
+    sessionPermSheet_->setAccessibleName(title);
+    for (auto it = sessionPermToggles_.cbegin(); it != sessionPermToggles_.cend(); ++it) {
+        const QString &key = it.key();
+        QCheckBox *toggle = it.value();
+        const QSignalBlocker block(toggle);
+        toggle->setChecked(hostPerms_.contains(key));
+        if (key == QLatin1String("curtain")) {
+            toggle->setEnabled(options_.allowCurtain);
+            toggle->setToolTip(options_.allowCurtain ? QString() : tr("已在设置中关闭「允许对方开隐私幕布」"));
+        }
+    }
+}
+
 void MainWindow::listSessionPermissions() {
     if (!tray_) return;
     trayPermissions_->clear();
@@ -4645,11 +4729,15 @@ void MainWindow::hostFinished() {
 
 void MainWindow::clearHostSession() {
     hostPhase_.clear();
+    hostPerms_.clear();
     hostGranted_.clear();
     hostTrustDevice_.clear();
     pairing_->hide();
     pairingTimer_.stop();
     listSessionPermissions();
+    if (sessionPermSheet_ && !sessionPermSheet_->isHidden()) {
+        closeOverlay();
+    }
     // 界面正等着这个主机的答复（devices / revoke / device-perm、改两种密码的设置）：不会来了。设备那一栏别一直灰着，
     // 下一个主机启动时报的密码设置也不是这次改动的结果
     pairedListing_.clear();
@@ -5269,6 +5357,12 @@ void MainWindow::showStatus() {
     hostDetail_->setText(controlled ? permissionSummary(hostPerms_) : QString());
     hostDetail_->setVisible(controlled);
     trustDevice_->setVisible(!hostTrustDevice_.isEmpty());
+    sessionPermsBtn_->setVisible(controlled);
+    if (controlled) {
+        refreshSessionPermDialog();
+    } else if (sessionPermSheet_ && !sessionPermSheet_->isHidden()) {
+        closeOverlay();
+    }
     railStatus_->setState(railState());
     if (!tray_) return;
     trayTrust_->setVisible(!hostTrustDevice_.isEmpty());

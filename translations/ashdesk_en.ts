@@ -2012,6 +2012,38 @@
         <source>权限…</source>
         <translation>Permissions…</translation>
     </message>
+    <message>
+        <source>这次会话的权限…</source>
+        <translation>Session permissions…</translation>
+    </message>
+    <message>
+        <source>新设备的默认权限</source>
+        <translation>Default permissions for new devices</translation>
+    </message>
+    <message>
+        <source>每台设备还能在设备列表里单独改</source>
+        <translation>You can still customize each device in the Devices list</translation>
+    </message>
+    <message>
+        <source>允许对方开隐私幕布</source>
+        <translation>Allow remote privacy curtain</translation>
+    </message>
+    <message>
+        <source>改了马上生效</source>
+        <translation>Takes effect immediately</translation>
+    </message>
+    <message>
+        <source>这次会话的权限</source>
+        <translation>Permissions for this session</translation>
+    </message>
+    <message>
+        <source>%1 这次会话的权限</source>
+        <translation>Permissions for %1 in this session</translation>
+    </message>
+    <message>
+        <source>已在设置中关闭「允许对方开隐私幕布」</source>
+        <translation>Disabled because &quot;Allow remote privacy curtain&quot; is turned off in Settings</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::QrCodeWidget</name>

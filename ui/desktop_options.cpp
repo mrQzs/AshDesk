@@ -19,6 +19,29 @@
 
 namespace ashdesk {
 
+namespace {
+
+uint8_t loadDefaultDevicePerms(const QSettings &settings) {
+    if (!settings.contains("security/defaultDevicePerms")) return kPermDefaultNewDevice;
+    const QString raw = settings.value("security/defaultDevicePerms").toString().trimmed();
+    if (raw.isEmpty()) return kPermDefaultNewDevice;
+    if (raw == QLatin1String("all")) return kPermAll;
+    if (raw == QLatin1String("view")) return kPermViewOnly;
+    const auto &items = permissionItems();
+    uint8_t mask = kPermViewOnly;
+    for (const QString &part : raw.split(u',', Qt::SkipEmptyParts)) {
+        const QString key = part.trimmed();
+        const auto it = std::find_if(items.begin(), items.end(), [&](const PermissionItem &item) {
+            return key == QLatin1String(item.key);
+        });
+        if (it == items.end()) return kPermDefaultNewDevice;
+        mask = static_cast<uint8_t>(mask | it->bit);
+    }
+    return mask == kPermViewOnly ? kPermDefaultNewDevice : mask;
+}
+
+} // namespace
+
 QString Endpoint::address() const {
     return (host.contains(':') ? '[' + host + ']' : host) + ':' + QString::number(port);
 }
@@ -38,6 +61,8 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     options.microphone = settings.value("audio/microphone", false).toBool();
     options.clipboard = settings.value("security/clipboard", true).toBool();
     options.files = settings.value("security/files", true).toBool();
+    options.defaultDevicePerms = loadDefaultDevicePerms(settings);
+    options.allowCurtain = settings.value("security/allowCurtain", false).toBool();
     options.viewOnly = settings.value("security/viewOnly", false).toBool();
     options.metered = settings.value("quality/metered", false).toBool();
     options.textTiles = settings.value("quality/textTiles", true).toBool();
@@ -75,6 +100,8 @@ void DesktopOptions::save(QSettings &settings) const {
     settings.setValue("audio/microphone", microphone);
     settings.setValue("security/clipboard", clipboard);
     settings.setValue("security/files", files);
+    settings.setValue("security/defaultDevicePerms", formatPermSpec(defaultDevicePerms));
+    settings.setValue("security/allowCurtain", allowCurtain);
     settings.setValue("security/viewOnly", viewOnly);
     settings.setValue("quality/metered", metered);
     settings.setValue("quality/textTiles", textTiles);
@@ -675,6 +702,10 @@ QStringList hostArguments(const DesktopOptions &options, Pairing pairing, const 
     arguments << "--clip" << (options.clipboard ? "text" : "off");
     arguments << "--files" << (options.files ? "both" : "off");
     if (options.hostControl) arguments << "--inject";
+    if (options.defaultDevicePerms != kPermDefaultNewDevice) {
+        arguments << "--pair-perm" << formatPermSpec(options.defaultDevicePerms);
+    }
+    if (!options.allowCurtain) arguments << "--no-curtain";
     if (options.lockAfterSession) arguments << "--lock-on-end";
     return arguments;
 }
