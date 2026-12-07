@@ -14666,12 +14666,73 @@ TEST(DesktopTransport, SwitchesNotesAndPersistence) {
     control<QLineEdit>(reopened, "address")->setText(QStringLiteral("482 113 905"));
     control<QPushButton>(reopened, "connect")->click();
     ASSERT_TRUE(waitUntil([&] {
-        return control<QLabel>(reopened, "clientStatus")->text() == QStringLiteral("已连接 · WebSocket 中转");
+        return control<QLabel>(reopened, "clientStatus")->text() == QStringLiteral("已连接 · WebSocket 中转") &&
+               control<QLabel>(reopened, "message")->text() == QStringLiteral("证书校验未通过，本次连接已按设置回退");
     }));
     auto *client = control<ashdesk::CoreProcess>(reopened, "clientCore");
     client->stop();
     ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
     reopened.close();
+}
+
+TEST(DesktopTransport, LanDiscoveryDisabledAndDirectIpInterception) {
+    const FakeCores cores;
+    cores.write("lan.txt", "@ui lan ip=192.168.1.50 port=44100 code= name=LANBox busy=0 closed=0\n");
+
+    QSettings settings(cores.directory.filePath(QStringLiteral("desktop.ini")), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.resize(960, 680);
+    window.show();
+
+    control<QPushButton>(window, "nav1")->click();
+    control<QPushButton>(window, "devTabLan")->click();
+    auto *devicesView = control<ashdesk::DeviceCollectionView>(window, "allDevices");
+    ASSERT_TRUE(waitUntil([&] { return devicesView->rowWidget(QStringLiteral("192.168.1.50:44100")) != nullptr; }));
+
+    // Disabling LAN discovery immediately clears stale discovered rows and shows disabled empty text
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav1")->click();
+    control<QCheckBox>(window, "lanDiscovery")->click();
+    EXPECT_FALSE(ashdesk::MainWindowTestAccess::lanDiscovery(window).isActive());
+
+    control<QPushButton>(window, "nav1")->click();
+    control<QPushButton>(window, "devTabLan")->click();
+    EXPECT_EQ(devicesView->rowWidget(QStringLiteral("192.168.1.50:44100")), nullptr);
+    auto *emptyLabel = control<QLabel>(*devicesView, "collectionEmpty");
+    EXPECT_TRUE(emptyLabel->isVisible());
+    EXPECT_EQ(emptyLabel->text(), QStringLiteral("已关闭局域网发现"));
+
+    // Turning WebSocket or Disable UDP on blocks non-loopback direct IP connections while keeping loopback allowed
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav1")->click();
+    control<QCheckBox>(window, "useWebSocket")->click();
+    control<QPushButton>(window, "nav0")->click();
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("192.168.1.50:44100"));
+    control<QPushButton>(window, "connect")->click();
+    EXPECT_TRUE(cores.connections().isEmpty());
+    EXPECT_EQ(control<QLabel>(window, "message")->text(),
+              QStringLiteral("已开启 WebSocket，暂不支持按 IP 地址直连非本机设备，请改用 9 位设备代码连接"));
+
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav1")->click();
+    control<QCheckBox>(window, "useWebSocket")->click();
+    control<QCheckBox>(window, "disableUdp")->click();
+    control<QPushButton>(window, "nav0")->click();
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("192.168.1.50:44100"));
+    control<QPushButton>(window, "connect")->click();
+    EXPECT_TRUE(cores.connections().isEmpty());
+    EXPECT_EQ(control<QLabel>(window, "message")->text(),
+              QStringLiteral("已禁用 UDP，暂不支持按 IP 地址直连非本机设备，请改用 9 位设备代码连接"));
+
+    // Loopback direct IP remains permitted even with Disable UDP enabled
+    cores.write("known.txt", "trusted\n");
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("127.0.0.1:44100"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return !cores.connections().isEmpty(); }));
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    window.close();
 }
 
 TEST(DesktopTransport, UntrustedTlsErrorNavigatesToTransportSettings) {

@@ -183,6 +183,7 @@ private:
     // 客户端核心这次用的选项：「仅查看」用这次连接定下的 sessionViewOnly_，别的同设置
     DesktopOptions effectiveClientOptions() const;
     QString effectiveLocalNumber() const;
+    QString directIpBlockedMessage(const QString &host) const;
     // totp：主机要二次验证时用户填的动态码，空 = 不带
     void connectToAddress(const QString &address, const QString &totp = {});
     void connectToCrossServer(const NumberTarget &target, const QString &totp = {}, bool allowUnkeyed = false);

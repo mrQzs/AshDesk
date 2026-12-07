@@ -3742,6 +3742,18 @@
         <source>证书校验未通过，本次连接已按设置回退</source>
         <translation>Certificate check failed; fell back for this connection per your settings</translation>
     </message>
+    <message>
+        <source>已关闭局域网发现</source>
+        <translation>LAN discovery is turned off</translation>
+    </message>
+    <message>
+        <source>已开启 WebSocket，暂不支持按 IP 地址直连非本机设备，请改用 9 位设备代码连接</source>
+        <translation>WebSocket is on, so direct non-local IP connections aren&apos;t supported. Connect with a 9-digit device code instead</translation>
+    </message>
+    <message>
+        <source>已禁用 UDP，暂不支持按 IP 地址直连非本机设备，请改用 9 位设备代码连接</source>
+        <translation>UDP is turned off, so direct non-local IP connections aren&apos;t supported. Connect with a 9-digit device code instead</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::PairingDialog</name>

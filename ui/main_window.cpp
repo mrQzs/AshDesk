@@ -1711,8 +1711,8 @@ QWidget *MainWindow::buildDevices() {
             if (const LanDevice *lan = findLanDeviceByKey(key)) {
                 if (lan->closed) return;
                 if (client_.busy() && !canReplaceEndedClient()) return;
-                if (isProxyActive(options_) && !isLoopbackHost(lan->ip)) {
-                    connectDirect({lan->ip, lan->port}, {});
+                if (const QString blocked = directIpBlockedMessage(lan->ip); !blocked.isEmpty()) {
+                    message(blocked);
                     return;
                 }
                 address_->setText(lan->endpointAddress());
@@ -3809,6 +3809,7 @@ void MainWindow::saveOptions() {
     updateTransportNotes();
     updateRouteLockState();
     updateLanDiscoveryState();
+    refreshDeviceViews();
     if (netdiagCompleted_ && !netdiagRunning_ && currentNetdiagInputs() != lastNetdiagInputs_) {
         netdiagNote_->setText(tr("网络或传输设置已更改，请重新诊断"));
     }
@@ -4581,6 +4582,20 @@ static QString readValidNumberFile(const QString &path) {
     return parseNumber(QString::fromUtf8(file.readLine()).trimmed(), clean) > 0 ? clean : QString();
 }
 
+QString MainWindow::directIpBlockedMessage(const QString &host) const {
+    if (isLoopbackHost(host)) return {};
+    if (isProxyActive(options_)) {
+        return tr("已开启联网代理，暂不支持按 IP 地址直连非本机设备，请改用 9 位设备代码连接");
+    }
+    if (options_.useWebSocket) {
+        return tr("已开启 WebSocket，暂不支持按 IP 地址直连非本机设备，请改用 9 位设备代码连接");
+    }
+    if (options_.disableUdp) {
+        return tr("已禁用 UDP，暂不支持按 IP 地址直连非本机设备，请改用 9 位设备代码连接");
+    }
+    return {};
+}
+
 QString MainWindow::effectiveLocalNumber() const {
     QString clean;
     if (!hostNumber_.isEmpty() && parseNumber(hostNumber_, clean) > 0) {
@@ -4631,8 +4646,8 @@ void MainWindow::connectToAddress(const QString &address, const QString &totp) {
         return;
     }
     if (!authenticationReady() || (client_.busy() && !canReplaceEndedClient())) return;
-    if (isProxyActive(options_) && !isLoopbackHost(endpoint.host)) {
-        message(tr("已开启联网代理，暂不支持按 IP 地址直连非本机设备，请改用 9 位设备代码连接"));
+    if (const QString blocked = directIpBlockedMessage(endpoint.host); !blocked.isEmpty()) {
+        message(blocked);
         return;
     }
     // 没存过共享密钥、也没选密钥文件：按号码认，号码从对方的发现应答拿，要密码就问（docs/CrossDesk借鉴设计.md CD10）
@@ -4695,8 +4710,8 @@ void MainWindow::connectToNumber(const NumberTarget &target, const QString &totp
 }
 
 void MainWindow::connectDirect(const Endpoint &endpoint, const QString &password, const QString &totp) {
-    if (isProxyActive(options_) && !isLoopbackHost(endpoint.host)) {
-        message(tr("已开启联网代理，暂不支持按 IP 地址直连非本机设备，请改用 9 位设备代码连接"));
+    if (const QString blocked = directIpBlockedMessage(endpoint.host); !blocked.isEmpty()) {
+        message(blocked);
         return;
     }
     if (client_.busy() && !canReplaceEndedClient()) {
@@ -8530,7 +8545,9 @@ void MainWindow::runNetdiag() {
             } else if (reason == "nat_unknown") {
                 text = tr("UDP 能出去，但 NAT 类型没测出来：先按中转算，打得通会自动切直连");
             } else if (reason == "tcp_only") {
-                text = tr("只能 TCP 中转：UDP 出不去，TCP 连得上信令服务");
+                text = (options_.useWebSocket || options_.disableUdp) && !diag.value("text").isEmpty()
+                           ? diag.value("text")
+                           : tr("只能 TCP 中转：UDP 出不去，TCP 连得上信令服务");
             } else if (reason == "unreachable") {
                 text = tr("信令服务连不上：UDP、TCP 都没有回音，检查地址、端口和防火墙");
             } else if (reason == "no_server") {
@@ -9622,6 +9639,9 @@ QString MainWindow::currentHomeEmptyMessage() const {
 
 QString MainWindow::currentDevicesEmptyMessage() const {
     if (devTab_ == 3) {
+        if (!options_.lanDiscovery) {
+            return tr("已关闭局域网发现");
+        }
         const QString search = devSearch_ ? devSearch_->text().trimmed() : QString();
         if (!search.isEmpty() && !lanDiscovery_.devices().isEmpty()) {
             return tr("没有匹配的设备");
@@ -9668,6 +9688,9 @@ const LanDevice *MainWindow::findLanDeviceByKey(const QString &key) const {
 }
 
 QList<DeviceCollectionView::DeviceItem> MainWindow::buildLanCollectionItems(const QString &searchQuery) const {
+    if (!options_.lanDiscovery) {
+        return {};
+    }
     auto collapseSearch = [](const QString &raw) {
         QString out;
         out.reserve(raw.size());
