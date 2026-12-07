@@ -597,6 +597,10 @@ TEST(DesktopArguments, GrabKeysPersistenceAndUiControlSync) {
 
     client->consume("@ui pref grab_keys=fullscreen\n");
     EXPECT_EQ(ashdesk::DesktopOptions::load(settings).grabKeys, 0);
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
     window.close();
 }
 
