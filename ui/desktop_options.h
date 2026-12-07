@@ -6,6 +6,8 @@
 #include <QSettings>
 #include <QStringList>
 #include <QtGlobal>
+#include <array>
+#include <cstdint>
 #include <optional>
 #include <variant>
 
@@ -226,5 +228,30 @@ void rememberRecent(QList<RecentConnection> &recent, const QString &address);
 
 // 按 DesktopOptions::language（0 跟随系统、1 中文、2 English）装界面和 Qt 自带对话框的翻译，可重复调用
 void useLanguage(int language);
+
+// ---------------- 设备与会话权限（8 位掩码与三档预设） ----------------
+enum class PermPreset { Full, ViewOnly, Custom };
+
+struct PermissionItem {
+    uint8_t bit;
+    const char *key;
+    const char *label;
+};
+
+inline constexpr uint8_t kPermViewOnly = 0x00u;
+inline constexpr uint8_t kPermDefaultNewDevice = 0x0Du;   // 控制 | 剪贴板 | 声音（默认新设备权限）
+inline constexpr uint8_t kPermAll = 0xFFu;
+inline constexpr int kPermissionCount = 8;
+
+const std::array<PermissionItem, kPermissionCount> &permissionItems();
+// 解析 "all" / "view" / 逗号分隔键名（未知词或空项忽略）
+uint8_t parsePermMask(const QString &spec);
+// 0xFF -> "all"；0x00 -> "view"；其余按固定顺序逗号拼接
+QString formatPermSpec(uint8_t mask);
+PermPreset permPresetOf(uint8_t mask);
+// "完全访问" / "仅看画面" / "A · B · C" / "A · B · C +N"
+QString formatPermissionButtonSummary(uint8_t mask);
+// 按 "、" 拼接全部已开项；0 项为 "仅看画面"
+QString formatPermissionTooltip(uint8_t mask);
 
 } // namespace ashdesk

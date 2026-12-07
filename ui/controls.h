@@ -5,6 +5,8 @@
 #include <QLayout>
 #include <QPushButton>
 #include <QTimer>
+#include <array>
+#include <cstdint>
 
 class QLineEdit;
 class QVariantAnimation;
@@ -229,5 +231,33 @@ private:
 // Stroke icons from design/prototype/index.html. `checked` colours QIcon::On; `disabled` replaces the default fade.
 QIcon lineIcon(const QString &name, const QColor &color, const QColor &checked = {}, const QColor &disabled = {});
 QIcon brandIcon(bool dark);
+
+// 三档权限预设（完全访问 / 仅看画面 / 自定义）+ 多列 8 项权限复选框网格，
+// 供设备权限弹窗（2 列）与高级设置默认设备权限（4 列）复用。
+class PermissionPresetPicker final : public QWidget {
+    Q_OBJECT
+public:
+    explicit PermissionPresetPicker(int columns, uint8_t fallbackCustomMask = 0x0Du, QWidget *parent = nullptr);
+    uint8_t permissions() const { return mask_; }
+    uint8_t lastCustomMask() const { return lastCustomMask_; }
+    // 每次打开弹窗或初始化状态时调用：按当前 mask 重置 lastCustomMask_（非全开/全关取 mask，否则取 fallbackCustomMask_），
+    // 不跨弹窗残留记忆；不发出 permissionsChanged。
+    void setPermissions(uint8_t mask);
+
+signals:
+    void permissionsChanged(uint8_t mask);
+
+private:
+    void syncUi();
+    void applyMask(uint8_t mask, bool updateCustomMemory);
+
+    uint8_t fallbackCustomMask_;
+    uint8_t lastCustomMask_;
+    uint8_t mask_ = 0;
+    QPushButton *presetFull_ = nullptr;
+    QPushButton *presetView_ = nullptr;
+    QPushButton *presetCustom_ = nullptr;
+    std::array<QCheckBox *, 8> checks_{};
+};
 
 } // namespace ashdesk

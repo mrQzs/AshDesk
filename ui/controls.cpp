@@ -2,14 +2,19 @@
 
 #include "desktop_options.h"
 #include <QApplication>
+#include <QButtonGroup>
+#include <QFrame>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QIconEngine>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QPainter>
+#include <QSignalBlocker>
 #include <QStyle>
 #include <QSvgRenderer>
 #include <QToolTip>
+#include <QVBoxLayout>
 #include <QVariantAnimation>
 #include <algorithm>
 #include <array>
@@ -827,6 +832,103 @@ QIcon brandIcon(bool dark) {
     const QString filled = dark ? svg.arg("#8A949F", "#CDD4DC", "#FFFFFF", "#55626F")
                                 : svg.arg("#6E7884", "#B5BEC8", "#EEF1F4", "#2B3440");
     return QIcon(new SvgIconEngine(filled.toUtf8(), {}, {}));
+}
+
+PermissionPresetPicker::PermissionPresetPicker(int columns, uint8_t fallbackCustomMask, QWidget *parent)
+    : QWidget(parent),
+      fallbackCustomMask_((fallbackCustomMask != kPermViewOnly && fallbackCustomMask != kPermAll) ? fallbackCustomMask
+                                                                                                : kPermDefaultNewDevice),
+      lastCustomMask_(fallbackCustomMask_) {
+    const int cols = std::max(1, columns);
+    auto *root = new QVBoxLayout(this);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(12);
+
+    auto *segFrame = new QFrame;
+    segFrame->setObjectName(QStringLiteral("permPresets"));
+    segFrame->setProperty("role", QStringLiteral("segmented"));
+    segFrame->setAccessibleName(QCoreApplication::translate("ashdesk", "预设"));
+    auto *segLayout = new QHBoxLayout(segFrame);
+    segLayout->setContentsMargins(3, 3, 3, 3);
+    segLayout->setSpacing(2);
+    auto *group = new QButtonGroup(segFrame);
+
+    auto addPreset = [&](const QString &text, const char *name) {
+        auto *btn = new QPushButton(text);
+        btn->setObjectName(QLatin1String(name));
+        btn->setCheckable(true);
+        btn->setFocusPolicy(Qt::TabFocus);
+        btn->setCursor(Qt::PointingHandCursor);
+        group->addButton(btn);
+        segLayout->addWidget(btn, 1);
+        return btn;
+    };
+    presetFull_ = addPreset(QCoreApplication::translate("ashdesk", "完全访问"), "presetFull");
+    presetView_ = addPreset(QCoreApplication::translate("ashdesk", "仅看画面"), "presetView");
+    presetCustom_ = addPreset(QCoreApplication::translate("ashdesk", "自定义"), "presetCustom");
+    root->addWidget(segFrame);
+
+    connect(presetFull_, &QPushButton::clicked, this, [this] { applyMask(kPermAll, false); });
+    connect(presetView_, &QPushButton::clicked, this, [this] { applyMask(kPermViewOnly, false); });
+    connect(presetCustom_, &QPushButton::clicked, this, [this] { applyMask(lastCustomMask_, false); });
+
+    auto *grid = new QGridLayout;
+    grid->setContentsMargins(0, 0, 0, 0);
+    grid->setHorizontalSpacing(12);
+    grid->setVerticalSpacing(8);
+    const auto &items = permissionItems();
+    for (int i = 0; i < kPermissionCount; ++i) {
+        const PermissionItem &item = items[size_t(i)];
+        auto *box = new QCheckBox(QCoreApplication::translate("ashdesk", item.label));
+        box->setObjectName(QStringLiteral("permCheck-") + QLatin1String(item.key));
+        box->setProperty("permission", QLatin1String(item.key));
+        box->setMinimumHeight(32);
+        grid->addWidget(box, i / cols, i % cols);
+        checks_[size_t(i)] = box;
+        connect(box, &QCheckBox::toggled, this, [this] {
+            uint8_t next = kPermViewOnly;
+            const auto &list = permissionItems();
+            for (size_t j = 0; j < checks_.size(); ++j) {
+                if (checks_[j]->isChecked()) next = static_cast<uint8_t>(next | list[j].bit);
+            }
+            applyMask(next, true);
+        });
+    }
+    root->addLayout(grid);
+    setPermissions(kPermViewOnly);
+}
+
+void PermissionPresetPicker::setPermissions(uint8_t mask) {
+    mask_ = mask;
+    lastCustomMask_ = (mask != kPermViewOnly && mask != kPermAll) ? mask : fallbackCustomMask_;
+    syncUi();
+}
+
+void PermissionPresetPicker::applyMask(uint8_t mask, bool updateCustomMemory) {
+    const uint8_t previous = mask_;
+    mask_ = mask;
+    if (updateCustomMemory && mask != kPermViewOnly && mask != kPermAll) {
+        lastCustomMask_ = mask;
+    }
+    syncUi();
+    if (mask_ != previous) {
+        emit permissionsChanged(mask_);
+    }
+}
+
+void PermissionPresetPicker::syncUi() {
+    const QSignalBlocker blockFull(presetFull_);
+    const QSignalBlocker blockView(presetView_);
+    const QSignalBlocker blockCustom(presetCustom_);
+    const PermPreset preset = permPresetOf(mask_);
+    presetFull_->setChecked(preset == PermPreset::Full);
+    presetView_->setChecked(preset == PermPreset::ViewOnly);
+    presetCustom_->setChecked(preset == PermPreset::Custom);
+    const auto &items = permissionItems();
+    for (size_t i = 0; i < checks_.size(); ++i) {
+        const QSignalBlocker blockCheck(checks_[i]);
+        checks_[i]->setChecked((mask_ & items[i].bit) != 0);
+    }
 }
 
 } // namespace ashdesk

@@ -17,6 +17,7 @@
 #include <QComboBox>
 #include <QFileDialog>
 #include <QDateTime>
+#include <QGridLayout>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -8653,6 +8654,151 @@ TEST(DesktopTrustedDevices, EnglishCoversTrustedDeviceStatesAndDialogs) {
     expectNoChinese(screenTexts(window));
     control<QPushButton>(window, "cancelTrustedFull")->click();
     window.close();
+}
+
+TEST(DesktopPermPreset, ParsesFormatsAndSummarizesAllPermissionCounts) {
+    EXPECT_EQ(ashdesk::kPermViewOnly, 0x00u);
+    EXPECT_EQ(ashdesk::kPermDefaultNewDevice, 0x0Du);
+    EXPECT_EQ(ashdesk::kPermAll, 0xFFu);
+
+    EXPECT_EQ(ashdesk::parsePermMask("all"), ashdesk::kPermAll);
+    EXPECT_EQ(ashdesk::parsePermMask("view"), ashdesk::kPermViewOnly);
+    EXPECT_EQ(ashdesk::parsePermMask(""), ashdesk::kPermViewOnly);
+    EXPECT_EQ(ashdesk::parsePermMask("control"), 0x01u);
+    EXPECT_EQ(ashdesk::parsePermMask("control,files"), 0x03u);
+    EXPECT_EQ(ashdesk::parsePermMask("control,clipboard,audio"), ashdesk::kPermDefaultNewDevice);
+    EXPECT_EQ(ashdesk::parsePermMask(" control , unknown , restart "), 0x81u);
+    EXPECT_EQ(ashdesk::parsePermMask("control,files,clipboard,audio,mic,curtain,forward,restart"), ashdesk::kPermAll);
+
+    EXPECT_EQ(ashdesk::formatPermSpec(ashdesk::kPermAll), "all");
+    EXPECT_EQ(ashdesk::formatPermSpec(ashdesk::kPermViewOnly), "view");
+    EXPECT_EQ(ashdesk::formatPermSpec(ashdesk::kPermDefaultNewDevice), "control,clipboard,audio");
+    EXPECT_EQ(ashdesk::formatPermSpec(0x81u), "control,restart");
+
+    EXPECT_EQ(ashdesk::permPresetOf(ashdesk::kPermAll), ashdesk::PermPreset::Full);
+    EXPECT_EQ(ashdesk::permPresetOf(ashdesk::kPermViewOnly), ashdesk::PermPreset::ViewOnly);
+    EXPECT_EQ(ashdesk::permPresetOf(0x01u), ashdesk::PermPreset::Custom);
+    EXPECT_EQ(ashdesk::permPresetOf(ashdesk::kPermDefaultNewDevice), ashdesk::PermPreset::Custom);
+    EXPECT_EQ(ashdesk::permPresetOf(0xFEu), ashdesk::PermPreset::Custom);
+
+    EXPECT_EQ(ashdesk::formatPermissionButtonSummary(ashdesk::kPermAll), QStringLiteral("完全访问"));
+    EXPECT_EQ(ashdesk::formatPermissionTooltip(ashdesk::kPermAll),
+              QStringLiteral("控制、传文件、剪贴板、声音、麦克风、隐私幕布、端口转发、重启"));
+
+    EXPECT_EQ(ashdesk::formatPermissionButtonSummary(ashdesk::kPermViewOnly), QStringLiteral("仅看画面"));
+    EXPECT_EQ(ashdesk::formatPermissionTooltip(ashdesk::kPermViewOnly), QStringLiteral("仅看画面"));
+
+    EXPECT_EQ(ashdesk::formatPermissionButtonSummary(0x01u), QStringLiteral("控制"));
+    EXPECT_EQ(ashdesk::formatPermissionTooltip(0x01u), QStringLiteral("控制"));
+
+    EXPECT_EQ(ashdesk::formatPermissionButtonSummary(0x03u), QStringLiteral("控制 · 传文件"));
+    EXPECT_EQ(ashdesk::formatPermissionTooltip(0x03u), QStringLiteral("控制、传文件"));
+
+    EXPECT_EQ(ashdesk::formatPermissionButtonSummary(0x07u), QStringLiteral("控制 · 传文件 · 剪贴板"));
+    EXPECT_EQ(ashdesk::formatPermissionTooltip(0x07u), QStringLiteral("控制、传文件、剪贴板"));
+
+    EXPECT_EQ(ashdesk::formatPermissionButtonSummary(0x0Fu), QStringLiteral("控制 · 传文件 · 剪贴板 +1"));
+    EXPECT_EQ(ashdesk::formatPermissionTooltip(0x0Fu), QStringLiteral("控制、传文件、剪贴板、声音"));
+
+    const uint8_t five = ashdesk::parsePermMask("control,files,clipboard,audio,restart");
+    EXPECT_EQ(ashdesk::formatPermissionButtonSummary(five), QStringLiteral("控制 · 传文件 · 剪贴板 +2"));
+    EXPECT_EQ(ashdesk::formatPermissionTooltip(five), QStringLiteral("控制、传文件、剪贴板、声音、重启"));
+
+    EXPECT_EQ(ashdesk::formatPermissionButtonSummary(0x7Fu), QStringLiteral("控制 · 传文件 · 剪贴板 +4"));
+    EXPECT_EQ(ashdesk::formatPermissionTooltip(0x7Fu),
+              QStringLiteral("控制、传文件、剪贴板、声音、麦克风、隐私幕布、端口转发"));
+}
+
+TEST(DesktopPermPreset, PickerSyncsPresetsAndResetsCustomMemoryOnSetPermissions) {
+    ashdesk::PermissionPresetPicker picker(2);
+    auto *presetFull = control<QPushButton>(picker, "presetFull");
+    auto *presetView = control<QPushButton>(picker, "presetView");
+    auto *presetCustom = control<QPushButton>(picker, "presetCustom");
+    ASSERT_TRUE(presetFull && presetView && presetCustom);
+    EXPECT_TRUE(presetFull->isCheckable() && presetView->isCheckable() && presetCustom->isCheckable());
+
+    auto *grid = picker.findChild<QGridLayout *>();
+    ASSERT_NE(grid, nullptr);
+    EXPECT_EQ(grid->count(), 8);
+    EXPECT_EQ(grid->columnCount(), 2);
+
+    std::vector<uint8_t> emitted;
+    QObject::connect(&picker, &ashdesk::PermissionPresetPicker::permissionsChanged, &picker,
+                     [&](uint8_t mask) { emitted.push_back(mask); });
+
+    const uint8_t initialCustom = ashdesk::parsePermMask("control,files,clipboard");
+    picker.setPermissions(initialCustom);
+    EXPECT_TRUE(emitted.empty());
+    EXPECT_EQ(picker.permissions(), initialCustom);
+    EXPECT_EQ(picker.lastCustomMask(), initialCustom);
+    EXPECT_TRUE(presetCustom->isChecked());
+    EXPECT_FALSE(presetFull->isChecked());
+    EXPECT_FALSE(presetView->isChecked());
+    EXPECT_TRUE(control<QCheckBox>(picker, "permCheck-control")->isChecked());
+    EXPECT_TRUE(control<QCheckBox>(picker, "permCheck-files")->isChecked());
+    EXPECT_TRUE(control<QCheckBox>(picker, "permCheck-clipboard")->isChecked());
+    EXPECT_FALSE(control<QCheckBox>(picker, "permCheck-audio")->isChecked());
+
+    // 点「完全访问」全勾，再点「自定义」无损恢复上次自定义组合
+    presetFull->click();
+    EXPECT_EQ(picker.permissions(), ashdesk::kPermAll);
+    EXPECT_TRUE(presetFull->isChecked());
+    for (const auto &item : ashdesk::permissionItems()) {
+        EXPECT_TRUE(control<QCheckBox>(picker, qPrintable(QStringLiteral("permCheck-") + item.key))->isChecked());
+    }
+    presetCustom->click();
+    EXPECT_EQ(picker.permissions(), initialCustom);
+    EXPECT_TRUE(presetCustom->isChecked());
+    EXPECT_FALSE(control<QCheckBox>(picker, "permCheck-audio")->isChecked());
+
+    // 点「仅看画面」全取消，再点「自定义」无损恢复
+    presetView->click();
+    EXPECT_EQ(picker.permissions(), ashdesk::kPermViewOnly);
+    EXPECT_TRUE(presetView->isChecked());
+    for (const auto &item : ashdesk::permissionItems()) {
+        EXPECT_FALSE(control<QCheckBox>(picker, qPrintable(QStringLiteral("permCheck-") + item.key))->isChecked());
+    }
+    presetCustom->click();
+    EXPECT_EQ(picker.permissions(), initialCustom);
+
+    // 手动勾满 8 项自动切「完全访问」，再手动全取消自动切「仅看画面」
+    for (const char *key : {"audio", "mic", "curtain", "forward", "restart"}) {
+        control<QCheckBox>(picker, qPrintable(QStringLiteral("permCheck-") + key))->click();
+    }
+    EXPECT_EQ(picker.permissions(), ashdesk::kPermAll);
+    EXPECT_TRUE(presetFull->isChecked());
+
+    for (const auto &item : ashdesk::permissionItems()) {
+        control<QCheckBox>(picker, qPrintable(QStringLiteral("permCheck-") + item.key))->click();
+    }
+    EXPECT_EQ(picker.permissions(), ashdesk::kPermViewOnly);
+    EXPECT_TRUE(presetView->isChecked());
+    EXPECT_FALSE(emitted.empty());
+
+    // 每次 setPermissions 重置 lastCustomMask_（不保留上一次交互残留），全开/全关回填 fallbackCustomMask
+    picker.setPermissions(ashdesk::kPermAll);
+    EXPECT_EQ(picker.lastCustomMask(), ashdesk::kPermDefaultNewDevice);
+    EXPECT_TRUE(presetFull->isChecked());
+    presetCustom->click();
+    EXPECT_EQ(picker.permissions(), ashdesk::kPermDefaultNewDevice);
+    EXPECT_TRUE(control<QCheckBox>(picker, "permCheck-control")->isChecked());
+    EXPECT_FALSE(control<QCheckBox>(picker, "permCheck-files")->isChecked());
+    EXPECT_TRUE(control<QCheckBox>(picker, "permCheck-clipboard")->isChecked());
+    EXPECT_TRUE(control<QCheckBox>(picker, "permCheck-audio")->isChecked());
+
+    // 4 列网格与自定义 fallbackCustomMask（非法全 0 / 全 FF 回退到 kPermDefaultNewDevice）
+    ashdesk::PermissionPresetPicker picker4(4, 0x03u);
+    auto *grid4 = picker4.findChild<QGridLayout *>();
+    ASSERT_NE(grid4, nullptr);
+    EXPECT_EQ(grid4->columnCount(), 4);
+    picker4.setPermissions(ashdesk::kPermViewOnly);
+    control<QPushButton>(picker4, "presetCustom")->click();
+    EXPECT_EQ(picker4.permissions(), 0x03u);
+
+    ashdesk::PermissionPresetPicker pickerBadFallback(2, ashdesk::kPermAll);
+    pickerBadFallback.setPermissions(ashdesk::kPermViewOnly);
+    control<QPushButton>(pickerBadFallback, "presetCustom")->click();
+    EXPECT_EQ(pickerBadFallback.permissions(), ashdesk::kPermDefaultNewDevice);
 }
 
 int main(int argc, char **argv) {

@@ -780,4 +780,75 @@ static QLocale interfaceLocale(int language) {
                            : QLocale(QLocale::system().uiLanguages().value(0));
 }
 
+const std::array<PermissionItem, kPermissionCount> &permissionItems() {
+    static const std::array<PermissionItem, kPermissionCount> kItems{{
+        {0x01u, "control",   QT_TRANSLATE_NOOP("ashdesk", "控制")},
+        {0x02u, "files",     QT_TRANSLATE_NOOP("ashdesk", "传文件")},
+        {0x04u, "clipboard", QT_TRANSLATE_NOOP("ashdesk", "剪贴板")},
+        {0x08u, "audio",     QT_TRANSLATE_NOOP("ashdesk", "声音")},
+        {0x10u, "mic",       QT_TRANSLATE_NOOP("ashdesk", "麦克风")},
+        {0x20u, "curtain",   QT_TRANSLATE_NOOP("ashdesk", "隐私幕布")},
+        {0x40u, "forward",   QT_TRANSLATE_NOOP("ashdesk", "端口转发")},
+        {0x80u, "restart",   QT_TRANSLATE_NOOP("ashdesk", "重启")},
+    }};
+    return kItems;
+}
+
+uint8_t parsePermMask(const QString &spec) {
+    const QString trimmed = spec.trimmed();
+    if (trimmed == QLatin1String("all")) return kPermAll;
+    if (trimmed.isEmpty() || trimmed == QLatin1String("view")) return kPermViewOnly;
+    uint8_t mask = kPermViewOnly;
+    const auto &items = permissionItems();
+    const QStringList parts = trimmed.split(u',', Qt::SkipEmptyParts);
+    for (const QString &raw : parts) {
+        const QString key = raw.trimmed();
+        for (const PermissionItem &item : items) {
+            if (key == QLatin1String(item.key)) {
+                mask = static_cast<uint8_t>(mask | item.bit);
+                break;
+            }
+        }
+    }
+    return mask;
+}
+
+QString formatPermSpec(uint8_t mask) {
+    if (mask == kPermAll) return QStringLiteral("all");
+    if (mask == kPermViewOnly) return QStringLiteral("view");
+    QStringList keys;
+    for (const PermissionItem &item : permissionItems()) {
+        if ((mask & item.bit) != 0) keys << QLatin1String(item.key);
+    }
+    return keys.isEmpty() ? QStringLiteral("view") : keys.join(u',');
+}
+
+PermPreset permPresetOf(uint8_t mask) {
+    if (mask == kPermAll) return PermPreset::Full;
+    if (mask == kPermViewOnly) return PermPreset::ViewOnly;
+    return PermPreset::Custom;
+}
+
+QString formatPermissionButtonSummary(uint8_t mask) {
+    if (mask == kPermAll) return QCoreApplication::translate("ashdesk", "完全访问");
+    if (mask == kPermViewOnly) return QCoreApplication::translate("ashdesk", "仅看画面");
+    QStringList on;
+    for (const PermissionItem &item : permissionItems()) {
+        if ((mask & item.bit) != 0) on << QCoreApplication::translate("ashdesk", item.label);
+    }
+    if (on.size() <= 3) return on.join(QStringLiteral(" · "));
+    return QCoreApplication::translate("ashdesk", "%1 · %2 · %3 +%4")
+        .arg(on[0], on[1], on[2])
+        .arg(on.size() - 3);
+}
+
+QString formatPermissionTooltip(uint8_t mask) {
+    if (mask == kPermViewOnly) return QCoreApplication::translate("ashdesk", "仅看画面");
+    QStringList labels;
+    for (const PermissionItem &item : permissionItems()) {
+        if ((mask & item.bit) != 0) labels << QCoreApplication::translate("ashdesk", item.label);
+    }
+    return labels.join(QCoreApplication::translate("ashdesk", "、"));
+}
+
 } // namespace ashdesk
