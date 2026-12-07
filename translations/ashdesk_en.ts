@@ -797,6 +797,22 @@
         <translation>Keep the one-time password after use</translation>
     </message>
     <message>
+        <source>临时密码长度</source>
+        <translation>One-time password length</translation>
+    </message>
+    <message>
+        <source>6 位</source>
+        <translation>6 digits</translation>
+    </message>
+    <message>
+        <source>8 位</source>
+        <translation>8 digits</translation>
+    </message>
+    <message>
+        <source>10 位</source>
+        <translation>10 digits</translation>
+    </message>
+    <message>
         <source>二次验证</source>
         <translation>Two-step verification</translation>
     </message>

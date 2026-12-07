@@ -93,13 +93,15 @@ QString signalServer(const DesktopOptions &options);
 // 认用户输入的号码：数字之间可以有空格和连字符，全角数字当半角。返回 1 = 是号码（number 收到 9 位半角数字）；
 // 0 = 含别的字符，按地址处理；-1 = 只有数字和分隔符，但不是 9 位或以 0 开头
 int parseNumber(const QString &text, QString &number);
-// 123456789 → “123 456 789”；12345678 → “1234 5678”（连接密码）
+// 临时密码位数只认 6、8（默认）、10 位纯数字（7、9、11+ 位在本地即拒绝）
+constexpr inline bool isTempPasswordDigits(qsizetype count) noexcept { return count == 6 || count == 8 || count == 10; }
+// 123456789 → “123 456 789”；482917 → “482 917”；12345678 → “1234 5678”；4829173560 → “4829 1735 60”
 QString groupDigits(const QString &digits);
 // 固定密码合不合规则（同核心的 adp_password_kind，proto/common/adp_dev.h）：8–64 个可打印 ASCII 字符（0x20–0x7E），
 // 不以空格开头或结尾，至少有一个不是数字、空格、连字符
 bool validFixedPassword(const QString &text);
 // 认对方的连接密码（号码连接设计 §4.3），返回规整后的密码，两种都不是返回空：
-//   临时密码：8 位数字，中间可以有空格、连字符，全角数字当半角 → 8 位半角数字；
+//   临时密码：6 / 8 / 10 位数字，中间可以有空格、连字符，全角数字当半角 → 6 / 8 / 10 位半角数字；
 //   固定密码：只去掉首尾空白，其余原样
 QString parsePassword(const QString &text);
 // 按号码连的对象：号码，和（已经知道的话）对方的连接密码。密码是 parsePassword 规整过的
@@ -107,7 +109,7 @@ struct NumberTarget {
     QString number;
     QString password;
 };
-// 号码和连接密码写在一起（对方点一下本机号码复制出来的就是这样）：一共 17 位数字，前 9 位是号码、后 8 位是密码。
+// 号码和连接密码写在一起（对方点一下本机号码复制出来的就是这样）：一共 15 / 17 / 19 位数字，前 9 位是号码、后 6 / 8 / 10 位是密码。
 // 数字之间可以夹着空格、标点和文字，全角数字当半角；带着地址里才有的 . : @ / 就不是。是的话返回 true
 bool parseNumberTarget(const QString &text, NumberTarget &target);
 // 主页地址栏里写的能不能拿去连（认法同 MainWindow::connectToAddress：先认“号码 + 密码”整句，再认号码，再认地址），
