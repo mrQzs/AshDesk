@@ -17864,6 +17864,9 @@ struct MockSecretsSyncServer {
     uint64_t serverSeq = 0;
     QList<StoredSecretSlot> items;
     QSet<QString> conflictOnPutHexes;
+    QHash<QString, uint64_t> lastPutBaseVersions;
+    QHash<QString, QStringList> putMutationIdsByHex;
+    QString transientFailOnceHex;
 
     MockSecretsSyncServer() {
         EXPECT_TRUE(server.listen(QHostAddress::LocalHost, 0));
@@ -17972,7 +17975,15 @@ struct MockSecretsSyncServer {
                         json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
                     } else if (method == "PUT" && fullPath.startsWith("/api/v1/sync/secrets/")) {
                         const QString hex = QString::fromUtf8(fullPath.mid(21));
-                        if (conflictOnPutHexes.contains(hex)) {
+                        const uint64_t baseVer = static_cast<uint64_t>(reqObj.value("base_version").toInteger());
+                        const QString mutId = reqObj.value("client_mutation_id").toString();
+                        lastPutBaseVersions.insert(hex, baseVer);
+                        putMutationIdsByHex[hex].append(mutId);
+                        if (!transientFailOnceHex.isEmpty() && transientFailOnceHex == hex) {
+                            transientFailOnceHex.clear();
+                            code = 503;
+                            json = R"({"error":"server_unavailable"})";
+                        } else if (conflictOnPutHexes.contains(hex)) {
                             code = 409;
                             json = R"({"error":"version_conflict"})";
                         } else {
@@ -17980,11 +17991,19 @@ struct MockSecretsSyncServer {
                             slot.secretIdHex = hex;
                             slot.secretIdRaw = QByteArray::fromHex(hex.toLatin1());
                             slot.keyEpoch = static_cast<uint32_t>(reqObj.value("key_epoch").toInteger());
-                            slot.version = static_cast<uint64_t>(reqObj.value("base_version").toInteger()) + 1;
+                            slot.version = baseVer + 1;
                             slot.syncSeq = ++serverSeq;
                             slot.deleted = reqObj.value("deleted").toBool();
                             slot.ciphertext = QByteArray::fromBase64(reqObj.value("ciphertext_b64").toString().toLatin1());
-                            items.append(slot);
+                            bool replaced = false;
+                            for (StoredSecretSlot &existing : items) {
+                                if (existing.secretIdHex == hex) {
+                                    existing = slot;
+                                    replaced = true;
+                                    break;
+                                }
+                            }
+                            if (!replaced) items.append(slot);
                             QJsonObject resp{{"version", static_cast<qint64>(slot.version)},
                                              {"sync_seq", static_cast<qint64>(slot.syncSeq)}};
                             json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
@@ -18046,7 +18065,7 @@ TEST(DesktopSecretsUi, SetupWizardHandlesConcurrentRaceRecoveryProofAndAuthentic
 
     const QByteArray kCfg(32, '\x44');
     const QByteArray cfgEnv = ashdesk::aeadSeal(acctKeys.cfgWrapKey, kCfg,
-                                                ashdesk::buildCfgEnvelopeAad(srv.accountId, 1, srv.email));
+                                                ashdesk::buildCfgKeyAad(srv.accountId, 1));
 
     ashdesk::DesktopOptions opts;
     opts.accountServer = srv.baseUrl();
@@ -18149,9 +18168,14 @@ TEST(DesktopSecretsUi, SetupWizardHandlesConcurrentRaceRecoveryProofAndAuthentic
 
     // 3. Recovery Reset wizard (normalized recovery code with lowercase/spaces -> epoch 2 proof HMAC + rotated items)
     auto *vault = ashdesk::MainWindowTestAccess::credentialVault(window);
-    vault->upsertEntry(ashdesk::CredentialVault::itemKeyForFixedPassword(QStringLiteral("111222333")),
-                       ashdesk::SecretEntry::Kind::FixedPassword, QStringLiteral("111222333"),
-                       QByteArrayLiteral("SecretToRotate"), false);
+    {
+        ashdesk::SecretEntry rotateEntry;
+        rotateEntry.itemKey = ashdesk::CredentialVault::itemKeyForFixedPassword(QStringLiteral("111222333"));
+        rotateEntry.secretValue = QByteArrayLiteral("SecretToRotate");
+        rotateEntry.fromCloudSync = false;
+        rotateEntry.dirty = true;
+        vault->upsertEntry(rotateEntry, false);
+    }
 
     control<QPushButton>(window, "secUnlockUseRecovery")->click();
     auto *recDlg = ashdesk::MainWindowTestAccess::secretsRecoveryDialog(window);
@@ -18229,24 +18253,20 @@ TEST(DesktopSecretsUi, RejectsSwappedTargetKeyPreservesLocalEntryAndHonorsLogout
     // Prepare padded normal item ("fpw:222333444") + proxy item + psk item + swapped-target honeypot item!
     ashdesk::SecretEntry cloudFpw;
     cloudFpw.itemKey = ashdesk::CredentialVault::itemKeyForFixedPassword(QStringLiteral("222333444"));
-    cloudFpw.kind = ashdesk::SecretEntry::Kind::FixedPassword;
-    cloudFpw.targetKey = QStringLiteral("222333444");
-    cloudFpw.secret = QByteArrayLiteral("CloudPass222");
+    cloudFpw.secretValue = QByteArrayLiteral("CloudPass222");
     const QByteArray cloudFpwCt =
         ashdesk::SecretsSyncEngine::sealSecretEntryCiphertext(cloudFpw, false, srv.accountId, kSec, 1, 1);
     EXPECT_EQ((cloudFpwCt.size() - (6 + ashdesk::kAeadNonceBytes + ashdesk::kAeadTagBytes)) % 256, 0);
 
     ashdesk::SecretEntry cloudProxy;
     cloudProxy.itemKey = ashdesk::CredentialVault::itemKeyForProxy();
-    cloudProxy.kind = ashdesk::SecretEntry::Kind::ProxyPassword;
-    cloudProxy.secret = QByteArrayLiteral("ProxyCloudPass");
+    cloudProxy.secretValue = QByteArrayLiteral("ProxyCloudPass");
     const QByteArray cloudProxyCt =
         ashdesk::SecretsSyncEngine::sealSecretEntryCiphertext(cloudProxy, false, srv.accountId, kSec, 1, 1);
 
     ashdesk::SecretEntry cloudPsk;
     cloudPsk.itemKey = ashdesk::CredentialVault::itemKeyForPsk();
-    cloudPsk.kind = ashdesk::SecretEntry::Kind::Psk;
-    cloudPsk.secret = QByteArray(32, '\xab');
+    cloudPsk.secretValue = QByteArray(32, '\x2b');
     const QByteArray cloudPskCt =
         ashdesk::SecretsSyncEngine::sealSecretEntryCiphertext(cloudPsk, false, srv.accountId, kSec, 1, 1);
 
@@ -18262,9 +18282,7 @@ TEST(DesktopSecretsUi, RejectsSwappedTargetKeyPreservesLocalEntryAndHonorsLogout
     // Conflicting cloud entry against local non-cloud "fpw:333444555"
     ashdesk::SecretEntry conflictCloudFpw;
     conflictCloudFpw.itemKey = ashdesk::CredentialVault::itemKeyForFixedPassword(QStringLiteral("333444555"));
-    conflictCloudFpw.kind = ashdesk::SecretEntry::Kind::FixedPassword;
-    conflictCloudFpw.targetKey = QStringLiteral("333444555");
-    conflictCloudFpw.secret = QByteArrayLiteral("RemoteShouldNotClobber");
+    conflictCloudFpw.secretValue = QByteArrayLiteral("RemoteShouldNotClobber");
     const QByteArray conflictCt =
         ashdesk::SecretsSyncEngine::sealSecretEntryCiphertext(conflictCloudFpw, false, srv.accountId, kSec, 1, 1);
 
@@ -18289,12 +18307,19 @@ TEST(DesktopSecretsUi, RejectsSwappedTargetKeyPreservesLocalEntryAndHonorsLogout
     MainWindow window(settings, cores.directory.path(), cores.directory.filePath(QStringLiteral("data")));
     auto *vault = ashdesk::MainWindowTestAccess::credentialVault(window);
     ASSERT_NE(vault, nullptr);
-    vault->upsertEntry(ashdesk::CredentialVault::itemKeyForFixedPassword(QStringLiteral("111222333")),
-                       ashdesk::SecretEntry::Kind::FixedPassword, QStringLiteral("111222333"),
-                       QByteArrayLiteral("LocalRealPass"), false);
-    vault->upsertEntry(ashdesk::CredentialVault::itemKeyForFixedPassword(QStringLiteral("333444555")),
-                       ashdesk::SecretEntry::Kind::FixedPassword, QStringLiteral("333444555"),
-                       QByteArrayLiteral("LocalKeepPass"), false);
+    {
+        ashdesk::SecretEntry localReal;
+        localReal.itemKey = ashdesk::CredentialVault::itemKeyForFixedPassword(QStringLiteral("111222333"));
+        localReal.secretValue = QByteArrayLiteral("LocalRealPass");
+        localReal.fromCloudSync = false;
+        vault->upsertEntry(localReal, false);
+
+        ashdesk::SecretEntry localKeep;
+        localKeep.itemKey = ashdesk::CredentialVault::itemKeyForFixedPassword(QStringLiteral("333444555"));
+        localKeep.secretValue = QByteArrayLiteral("LocalKeepPass");
+        localKeep.fromCloudSync = false;
+        vault->upsertEntry(localKeep, false);
+    }
 
     auto *ap = ashdesk::MainWindowTestAccess::accountPage(window);
     ashdesk::MainWindowTestAccess::accountClient(window).setTokens(QStringLiteral("acc"), QStringLiteral("ref"));
@@ -18304,21 +18329,41 @@ TEST(DesktopSecretsUi, RejectsSwappedTargetKeyPreservesLocalEntryAndHonorsLogout
     sess.cfgKeyEpoch = 1;
     ap->setSignedInSession(sess, false);
 
+    // Note cores.storeKey() already created psk.dpapi on disk (with non-cloud bytes) BEFORE sync!
+    // First test: remove psk.dpapi temporarily to verify fresh import & PSK flag, then restore for R7 test.
+    ASSERT_TRUE(QFile::remove(cores.directory.filePath(QStringLiteral("data/psk.dpapi"))));
+
     auto &secSync = ashdesk::MainWindowTestAccess::secretsSync(window);
     secSync.setSessionContext(&sess, true, false);
     secSync.setUnlockedKey(kSec, 1, true);
     secSync.syncNow();
 
     ASSERT_TRUE(waitUntil([&] {
-        return vault->findEntry(cloudFpw.itemKey).has_value() && vault->pskImportedFromCloud();
+        return vault->findEntry(cloudFpw.itemKey) != nullptr && vault->pskImportedFromCloud();
     }));
 
     // Honeypot swapped target rejected, local 111222333 and 333444555 untouched!
     EXPECT_EQ(vault->fixedPassword(QStringLiteral("111222333")), QByteArrayLiteral("LocalRealPass"));
     EXPECT_EQ(vault->fixedPassword(QStringLiteral("333444555")), QByteArrayLiteral("LocalKeepPass"));
     EXPECT_EQ(vault->fixedPassword(QStringLiteral("222333444")), QByteArrayLiteral("CloudPass222"));
-    EXPECT_TRUE(vault->findEntry(cloudProxy.itemKey).has_value());
-    EXPECT_TRUE(vault->findEntry(cloudPsk.itemKey).has_value());
+    EXPECT_NE(vault->findEntry(cloudProxy.itemKey), nullptr);
+    EXPECT_NE(vault->findEntry(cloudPsk.itemKey), nullptr);
+
+    // Verify tombstone push uses base_version >= 1 (NOT hardcoded 0) and reuses identical client_mutation_id across retry!
+    const QString cloudFpwHex = ashdesk::SecretsSyncEngine::computeSecretIdHex(kSec, cloudFpw.itemKey);
+    srv.transientFailOnceHex = cloudFpwHex;
+    ASSERT_TRUE(vault->removeFixedPassword(QStringLiteral("222333444")));
+    secSync.syncNow();
+    ASSERT_TRUE(waitUntil([&] { return srv.putMutationIdsByHex.value(cloudFpwHex).size() == 1; }));
+    // Retry after transient 503 must reuse the exact same client_mutation_id and send base_version == 1
+    secSync.syncNow();
+    ASSERT_TRUE(waitUntil([&] { return srv.putMutationIdsByHex.value(cloudFpwHex).size() == 2; }));
+    EXPECT_EQ(srv.lastPutBaseVersions.value(cloudFpwHex), 1ULL);
+    EXPECT_EQ(srv.putMutationIdsByHex.value(cloudFpwHex).at(0), srv.putMutationIdsByHex.value(cloudFpwHex).at(1));
+
+    // Wait until fake_core --psk-import wrote data/psk.dpapi
+    const QString diskPskPath = cores.directory.filePath(QStringLiteral("data/psk.dpapi"));
+    ASSERT_TRUE(waitUntil([&] { return QFileInfo::exists(diskPskPath); }));
 
     // Verify AccountLogoutDialog shows PSK retention notice & R7 logout purge preserves local entries & psk.dpapi
     control<QPushButton>(window, "accountLogoutBtn")->click();
@@ -18328,13 +18373,35 @@ TEST(DesktopSecretsUi, RejectsSwappedTargetKeyPreservesLocalEntryAndHonorsLogout
     control<QCheckBox>(window, "logoutClearSecrets")->setChecked(true);
     control<QPushButton>(window, "logoutConfirm")->click();
 
-    EXPECT_FALSE(vault->findEntry(cloudFpw.itemKey).has_value());
-    EXPECT_FALSE(vault->findEntry(cloudProxy.itemKey).has_value());
-    EXPECT_FALSE(vault->findEntry(cloudPsk.itemKey).has_value());
+    EXPECT_EQ(vault->findEntry(cloudFpw.itemKey), nullptr);
+    EXPECT_EQ(vault->findEntry(cloudProxy.itemKey), nullptr);
+    EXPECT_EQ(vault->findEntry(cloudPsk.itemKey), nullptr);
     EXPECT_FALSE(vault->loadCachedSecKey(srv.accountId).has_value());
     EXPECT_EQ(vault->fixedPassword(QStringLiteral("111222333")), QByteArrayLiteral("LocalRealPass"));
     EXPECT_EQ(vault->fixedPassword(QStringLiteral("333444555")), QByteArrayLiteral("LocalKeepPass"));
-    EXPECT_TRUE(QFileInfo::exists(cores.directory.filePath(QStringLiteral("data/psk.dpapi"))));
+    EXPECT_TRUE(QFileInfo::exists(diskPskPath));
+
+    // Re-login after R7 logout with surviving different psk.dpapi on disk -> MUST show PSK conflict dialog, NOT overwrite!
+    const QByteArray localSurvivorRaw(32, '\x3c');
+    {
+        QFile f(diskPskPath);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write("ADPSK1:" + localSurvivorRaw.toHex());
+    }
+    ashdesk::MainWindowTestAccess::accountClient(window).setTokens(QStringLiteral("acc"), QStringLiteral("ref"));
+    ap->setSignedInSession(sess, false);
+    secSync.setSessionContext(&sess, true, false);
+    secSync.setUnlockedKey(kSec, 1, true);
+    secSync.syncNow();
+
+    auto *pskConflictDlg = ashdesk::MainWindowTestAccess::secretsPskConflictDialog(window);
+    ASSERT_NE(pskConflictDlg, nullptr);
+    ASSERT_TRUE(waitUntil([&] { return pskConflictDlg->isVisible(); }));
+    {
+        QFile f(diskPskPath);
+        ASSERT_TRUE(f.open(QIODevice::ReadOnly));
+        EXPECT_EQ(f.readAll(), QByteArray("ADPSK1:" + localSurvivorRaw.toHex()));
+    }
     window.close();
 }
 

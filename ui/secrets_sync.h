@@ -6,6 +6,7 @@
 
 #include <QByteArray>
 #include <QByteArrayView>
+#include <QHash>
 #include <QJsonObject>
 #include <QList>
 #include <QObject>
@@ -17,9 +18,15 @@
 
 namespace ashdesk {
 
+enum class SecretItemKind {
+    FixedPassword = 0,
+    ProxyPassword = 1,
+    Psk = 2,
+};
+
 struct DecryptedSecretPayload {
     QString itemKey;
-    SecretEntry::Kind kind = SecretEntry::Kind::FixedPassword;
+    SecretItemKind kind = SecretItemKind::FixedPassword;
     QString targetKey;
     QByteArray secret;
     QJsonObject meta;
@@ -46,7 +53,9 @@ public:
     QString accountId() const { return session_ ? session_->accountId : QString(); }
     QString accountEmail() const { return session_ ? session_->email : QString(); }
 
-    void setLocalPskReader(std::function<std::optional<QByteArray>()> reader);
+    // Async disk PSK detector/reader (e.g. runs --psk-show when psk.dpapi exists on disk without a vault entry).
+    using LocalPskFetcher = std::function<void(std::function<void(bool hasDiskPsk, std::optional<QByteArray> pskRaw)> done)>;
+    void setLocalPskFetcher(LocalPskFetcher fetcher);
 
     // Trigger interactive enable check (checks GET /api/v1/sync/secrets/envelope before toggling ON).
     void beginInteractiveEnable();
@@ -58,6 +67,8 @@ public:
     QList<SyncSecretItem> buildRotatedItems(QByteArrayView newSecKey32, uint32_t newEpoch) const;
 
     // Crypto primitives & envelope/AAD helpers exposed for unit tests and recovery rotation.
+    static SecretItemKind kindFromItemKey(const QString &itemKey);
+    static QString targetKeyFromItemKey(const QString &itemKey);
     static QByteArray deriveSecretIdKey(QByteArrayView secKey32);
     static QByteArray computeSecretIdRaw(QByteArrayView secKey32, const QString &itemKey);
     static QString computeSecretIdHex(QByteArrayView secKey32, const QString &itemKey);
@@ -90,6 +101,8 @@ signals:
 private:
     struct PendingPushOp {
         bool deleted = false;
+        bool retriedTombstoneCas = false;
+        std::optional<uint64_t> baseVersionOverride;
         SecretEntry entry;
         QString itemKey;
     };
@@ -111,9 +124,13 @@ private:
     bool syncInFlight_ = false;
     bool syncPendingAgain_ = false;
     bool enableCheckInFlight_ = false;
+    bool diskHasPsk_ = false;
+    std::optional<QByteArray> diskPskRaw_;
+    QHash<QString, uint64_t> knownCloudVersions_;
+    QHash<QString, QString> tombstoneMutationIds_;
     QList<PendingPushOp> pushQueue_;
     QTimer autoSyncDebounceTimer_;
-    std::function<std::optional<QByteArray>()> localPskReader_;
+    LocalPskFetcher localPskFetcher_;
 };
 
 } // namespace ashdesk

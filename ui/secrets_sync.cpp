@@ -35,22 +35,22 @@ bool validSecretItemKey(const QString &itemKey) {
            itemKey == QLatin1String("proxy:default") || itemKey == QLatin1String("psk:default");
 }
 
-QString kindToString(SecretEntry::Kind kind) {
+QString kindToString(SecretItemKind kind) {
     switch (kind) {
-    case SecretEntry::Kind::FixedPassword:
+    case SecretItemKind::FixedPassword:
         return QStringLiteral("fixed_password");
-    case SecretEntry::Kind::ProxyPassword:
+    case SecretItemKind::ProxyPassword:
         return QStringLiteral("proxy_password");
-    case SecretEntry::Kind::Psk:
+    case SecretItemKind::Psk:
         return QStringLiteral("psk");
     }
     return QStringLiteral("fixed_password");
 }
 
-std::optional<SecretEntry::Kind> stringToKind(const QString &s) {
-    if (s == QLatin1String("fixed_password")) return SecretEntry::Kind::FixedPassword;
-    if (s == QLatin1String("proxy_password")) return SecretEntry::Kind::ProxyPassword;
-    if (s == QLatin1String("psk")) return SecretEntry::Kind::Psk;
+std::optional<SecretItemKind> stringToKind(const QString &s) {
+    if (s == QLatin1String("fixed_password")) return SecretItemKind::FixedPassword;
+    if (s == QLatin1String("proxy_password")) return SecretItemKind::ProxyPassword;
+    if (s == QLatin1String("psk")) return SecretItemKind::Psk;
     return std::nullopt;
 }
 
@@ -81,6 +81,8 @@ void SecretsSyncEngine::setSessionContext(const AccountSessionData *session, boo
         syncEnabled_ = false;
         syncInFlight_ = false;
         syncPendingAgain_ = false;
+        knownCloudVersions_.clear();
+        tombstoneMutationIds_.clear();
         pushQueue_.clear();
         autoSyncDebounceTimer_.stop();
         return;
@@ -94,6 +96,8 @@ void SecretsSyncEngine::setSessionContext(const AccountSessionData *session, boo
         clearRuntimeKey();
         syncInFlight_ = false;
         syncPendingAgain_ = false;
+        knownCloudVersions_.clear();
+        tombstoneMutationIds_.clear();
         pushQueue_.clear();
     }
 
@@ -105,9 +109,9 @@ void SecretsSyncEngine::setSessionContext(const AccountSessionData *session, boo
 
     vault_.bindSyncedAccount(session_->accountId);
     if (!isUnlocked()) {
-        if (const auto cached = vault_.loadCachedSecKey(session_->accountId)) {
-            if (cached->secKey.size() == 32 && cached->secKeyEpoch > 0) {
-                secKey_ = cached->secKey;
+        if (const std::optional<CredentialVault::CachedSecKey> cached = vault_.loadCachedSecKey(session_->accountId)) {
+            if (cached->kSec.size() == 32 && cached->secKeyEpoch > 0) {
+                secKey_ = cached->kSec;
                 secKeyEpoch_ = cached->secKeyEpoch;
             }
         }
@@ -128,6 +132,10 @@ void SecretsSyncEngine::clearSessionContext(bool purgeCloudSyncedEntries) {
     syncInFlight_ = false;
     syncPendingAgain_ = false;
     enableCheckInFlight_ = false;
+    diskHasPsk_ = false;
+    diskPskRaw_.reset();
+    knownCloudVersions_.clear();
+    tombstoneMutationIds_.clear();
     pushQueue_.clear();
     autoSyncDebounceTimer_.stop();
 
@@ -146,7 +154,7 @@ void SecretsSyncEngine::setUnlockedKey(QByteArrayView secKey32, uint32_t secKeyE
         secKeyEpoch_ = secKeyEpoch;
         if (session_.has_value()) {
             vault_.bindSyncedAccount(session_->accountId);
-            vault_.setSyncCursor(vault_.syncSeq(), secKeyEpoch_);
+            vault_.setSyncCursor(vault_.localSecretsSyncSeq(), secKeyEpoch_);
             if (persistToCache) {
                 vault_.saveCachedSecKey(session_->accountId, secKeyEpoch_, secKey_);
             }
@@ -167,6 +175,8 @@ void SecretsSyncEngine::applyCloudSecretsCleared() {
     syncEnabled_ = false;
     syncInFlight_ = false;
     syncPendingAgain_ = false;
+    knownCloudVersions_.clear();
+    tombstoneMutationIds_.clear();
     pushQueue_.clear();
     autoSyncDebounceTimer_.stop();
 
@@ -181,9 +191,7 @@ bool SecretsSyncEngine::isUnlocked() const {
     return session_.has_value() && secKey_.size() == 32 && secKeyEpoch_ > 0;
 }
 
-void SecretsSyncEngine::setLocalPskReader(std::function<std::optional<QByteArray>()> reader) {
-    localPskReader_ = std::move(reader);
-}
+void SecretsSyncEngine::setLocalPskFetcher(LocalPskFetcher fetcher) { localPskFetcher_ = std::move(fetcher); }
 
 void SecretsSyncEngine::beginInteractiveEnable() {
     if (!session_.has_value() || enableCheckInFlight_) return;
@@ -224,46 +232,72 @@ void SecretsSyncEngine::syncNow() {
     }
     syncInFlight_ = true;
     syncPendingAgain_ = false;
+    diskHasPsk_ = false;
+    diskPskRaw_.reset();
     emit syncStarted();
 
     const QString expectedAccountId = session_->accountId;
     QPointer<SecretsSyncEngine> self(this);
-    client_.getSecretsEnvelope([this, self, expectedAccountId](const SecretsEnvelopeResponse &env) {
+    const auto startEnvelopeStep = [this, self, expectedAccountId]() {
         if (!self) return;
         if (!session_.has_value() || !syncEnabled_ || session_->accountId != expectedAccountId) {
             finishSyncCycle(false);
             return;
         }
-        if (!env.status.ok) {
-            emit syncError(AccountClient::localizedErrorMessage(env.status));
-            finishSyncCycle(false);
-            return;
-        }
-        if (!env.configured) {
-            if (vault_.syncedAccountId() == expectedAccountId && vault_.localSecEpoch() > 0) {
-                applyCloudSecretsCleared();
-                emit syncStatusNotice(tr("云端凭据库已被清空，已关闭本机的密码与密钥同步"));
-                finishSyncCycle(true);
-            } else {
+        client_.getSecretsEnvelope([this, self, expectedAccountId](const SecretsEnvelopeResponse &env) {
+            if (!self) return;
+            if (!session_.has_value() || !syncEnabled_ || session_->accountId != expectedAccountId) {
+                finishSyncCycle(false);
+                return;
+            }
+            if (!env.status.ok) {
+                emit syncError(AccountClient::localizedErrorMessage(env.status));
+                finishSyncCycle(false);
+                return;
+            }
+            if (!env.configured) {
+                if (vault_.secretsAccountId() == expectedAccountId && vault_.localSecEpoch() > 0) {
+                    applyCloudSecretsCleared();
+                    emit syncStatusNotice(tr("云端凭据库已被清空，已关闭本机的密码与密钥同步"));
+                    finishSyncCycle(true);
+                } else {
+                    clearRuntimeKey();
+                    vault_.clearCachedSecKey();
+                    finishSyncCycle(false);
+                    emit setupPassphraseRequired();
+                }
+                return;
+            }
+
+            if (!isUnlocked() || secKeyEpoch_ != env.secKeyEpoch) {
+                const bool epochChanged = (vault_.localSecEpoch() > 0 && vault_.localSecEpoch() != env.secKeyEpoch);
                 clearRuntimeKey();
                 vault_.clearCachedSecKey();
                 finishSyncCycle(false);
-                emit setupPassphraseRequired();
+                emit unlockPassphraseRequired(env, epochChanged);
+                return;
             }
-            return;
-        }
 
-        if (!isUnlocked() || secKeyEpoch_ != env.secKeyEpoch) {
-            const bool epochChanged = (vault_.localSecEpoch() > 0 && vault_.localSecEpoch() != env.secKeyEpoch);
-            clearRuntimeKey();
-            vault_.clearCachedSecKey();
-            finishSyncCycle(false);
-            emit unlockPassphraseRequired(env, epochChanged);
-            return;
-        }
+            runPullPage(vault_.localSecretsSyncSeq());
+        });
+    };
 
-        runPullPage(vault_.syncSeq());
-    });
+    if (localPskFetcher_) {
+        localPskFetcher_([this, self, startEnvelopeStep](bool hasDiskPsk, std::optional<QByteArray> pskRaw) {
+            if (!self) return;
+            diskHasPsk_ = hasDiskPsk;
+            diskPskRaw_ = std::move(pskRaw);
+            startEnvelopeStep();
+        });
+    } else {
+        if (const SecretEntry *existingPsk = vault_.findEntry(CredentialVault::itemKeyForPsk())) {
+            if (!existingPsk->secretValue.isEmpty() && !existingPsk->fromCloudSync) {
+                diskHasPsk_ = true;
+                diskPskRaw_ = existingPsk->secretValue;
+            }
+        }
+        startEnvelopeStep();
+    }
 }
 
 void SecretsSyncEngine::runPullPage(uint64_t sinceSeq) {
@@ -305,7 +339,8 @@ void SecretsSyncEngine::runPullPage(uint64_t sinceSeq) {
                                     emit syncStatusNotice(tr("检测到异常加密凭据条目，已拒绝并忽略"));
                                 }
 
-                                vault_.setSyncCursor(std::max(vault_.syncSeq(), res.serverSeq), secKeyEpoch_);
+                                vault_.setSyncCursor(std::max(vault_.localSecretsSyncSeq(), res.serverSeq),
+                                                     secKeyEpoch_);
                                 vault_.save();
 
                                 if (res.hasMore) {
@@ -324,10 +359,14 @@ bool SecretsSyncEngine::applyPulledItem(const SyncSecretItem &item) {
         return !tamperRejected;
     }
 
+    if (item.version > 0) {
+        knownCloudVersions_.insert(opened->itemKey, item.version);
+    }
+
     if (opened->deleted) {
-        const std::optional<SecretEntry> local = vault_.findEntry(opened->itemKey);
-        if (local.has_value() && !local->dirty && local->fromCloudSync) {
-            if (local->kind == SecretEntry::Kind::ProxyPassword) {
+        const SecretEntry *local = vault_.findEntry(opened->itemKey);
+        if (local && !local->dirty && local->fromCloudSync) {
+            if (opened->kind == SecretItemKind::ProxyPassword) {
                 emit cloudProxyPasswordDeleted();
             }
             vault_.removeEntry(opened->itemKey, false);
@@ -335,31 +374,49 @@ bool SecretsSyncEngine::applyPulledItem(const SyncSecretItem &item) {
         return true;
     }
 
-    const std::optional<SecretEntry> local = vault_.findEntry(opened->itemKey);
-    if (opened->kind == SecretEntry::Kind::Psk) {
-        std::optional<QByteArray> diskPsk = localPskReader_ ? localPskReader_() : std::nullopt;
-        if (!diskPsk.has_value() && local.has_value() && !local->fromCloudSync && !local->secret.isEmpty()) {
-            diskPsk = local->secret;
-        }
-        if (diskPsk.has_value() && !diskPsk->isEmpty() && *diskPsk != opened->secret) {
-            emit pskConflictDetected(*diskPsk, opened->secret, item.version);
+    const SecretEntry *local = vault_.findEntry(opened->itemKey);
+    if (opened->kind == SecretItemKind::Psk) {
+        const bool localVaultDiffers = local && !local->fromCloudSync && !local->secretValue.isEmpty() &&
+                                       local->secretValue != opened->secret;
+        const bool diskDiffersOrUnreadable =
+            diskHasPsk_ && (!diskPskRaw_.has_value() || diskPskRaw_->isEmpty() || *diskPskRaw_ != opened->secret);
+        if (localVaultDiffers || diskDiffersOrUnreadable) {
+            const QByteArray localBytes =
+                diskPskRaw_.has_value() && !diskPskRaw_->isEmpty()
+                    ? *diskPskRaw_
+                    : (local ? local->secretValue : QByteArray());
+            emit pskConflictDetected(localBytes, opened->secret, item.version);
             return true;
         }
-        vault_.upsertEntry(opened->itemKey, SecretEntry::Kind::Psk, QString(), opened->secret, true, item.version,
-                           opened->meta);
+        SecretEntry entry;
+        entry.itemKey = opened->itemKey;
+        entry.secretValue = opened->secret;
+        entry.fromCloudSync = true;
+        entry.updatedAt = opened->updatedAtMs > 0 ? opened->updatedAtMs : QDateTime::currentMSecsSinceEpoch();
+        entry.syncVersion = item.version;
+        entry.syncSecEpoch = item.keyEpoch;
+        entry.dirty = false;
+        vault_.upsertEntry(entry, false);
         vault_.setPskImportedFromCloud(true);
         emit cloudPskReceived(opened->secret);
         return true;
     }
 
     // Preserve unsynced local entries (including non-cloud entries whose secret differs) against silent clobber.
-    if (local.has_value() && (local->dirty || (!local->fromCloudSync && local->secret != opened->secret))) {
+    if (local && (local->dirty || (!local->fromCloudSync && local->secretValue != opened->secret))) {
         return true;
     }
 
-    vault_.upsertEntry(opened->itemKey, opened->kind, opened->targetKey, opened->secret, true, item.version,
-                       opened->meta);
-    if (opened->kind == SecretEntry::Kind::ProxyPassword) {
+    SecretEntry entry;
+    entry.itemKey = opened->itemKey;
+    entry.secretValue = opened->secret;
+    entry.fromCloudSync = true;
+    entry.updatedAt = opened->updatedAtMs > 0 ? opened->updatedAtMs : QDateTime::currentMSecsSinceEpoch();
+    entry.syncVersion = item.version;
+    entry.syncSecEpoch = item.keyEpoch;
+    entry.dirty = false;
+    vault_.upsertEntry(entry, false);
+    if (opened->kind == SecretItemKind::ProxyPassword) {
         emit cloudProxyPasswordReceived(opened->secret);
     }
     return true;
@@ -373,7 +430,7 @@ void SecretsSyncEngine::beginPushQueue() {
     pushQueue_.clear();
     const QList<SecretEntry> all = vault_.entries();
     for (const SecretEntry &entry : all) {
-        if (entry.dirty) {
+        if (entry.dirty || (!entry.fromCloudSync && entry.syncVersion == 0)) {
             PendingPushOp op;
             op.deleted = false;
             op.entry = entry;
@@ -405,22 +462,49 @@ void SecretsSyncEngine::pushNextOp() {
         return;
     }
 
-    const PendingPushOp op = pushQueue_.takeFirst();
+    PendingPushOp op = pushQueue_.takeFirst();
     const QString expectedAccountId = session_->accountId;
     const uint32_t epoch = secKeyEpoch_;
-    const uint64_t baseVer = op.deleted ? 0 : op.entry.syncVersion;
+
+    QString mutationId;
+    uint64_t baseVer = 0;
+    if (op.deleted) {
+        baseVer = op.baseVersionOverride.has_value() ? *op.baseVersionOverride : knownCloudVersions_.value(op.itemKey, 0);
+        mutationId = tombstoneMutationIds_.value(op.itemKey);
+        if (mutationId.isEmpty()) {
+            mutationId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            tombstoneMutationIds_.insert(op.itemKey, mutationId);
+        }
+    } else {
+        baseVer = op.entry.syncVersion;
+        if (baseVer == 0 && knownCloudVersions_.contains(op.itemKey) && op.entry.fromCloudSync) {
+            baseVer = knownCloudVersions_.value(op.itemKey);
+        }
+        SecretEntry *mut = vault_.findMutableEntry(op.itemKey);
+        if (mut) {
+            if (mut->pendingMutationId.isEmpty()) {
+                mut->pendingMutationId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+                vault_.save();
+            }
+            mutationId = mut->pendingMutationId;
+        } else {
+            mutationId = !op.entry.pendingMutationId.isEmpty()
+                             ? op.entry.pendingMutationId
+                             : QUuid::createUuid().toString(QUuid::WithoutBraces);
+        }
+    }
     const uint64_t targetVer = baseVer + 1;
 
     SyncSecretPutRequest req;
     req.secretIdHex = computeSecretIdHex(secKey_, op.itemKey);
     req.baseVersion = baseVer;
-    req.clientMutationId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    req.clientMutationId = mutationId;
     req.keyEpoch = epoch;
     req.deleted = op.deleted;
     req.ciphertext = sealSecretEntryCiphertext(op.entry, op.deleted, expectedAccountId, secKey_, epoch, targetVer);
 
     QPointer<SecretsSyncEngine> self(this);
-    client_.putSyncSecret(req, [this, self, op, expectedAccountId, epoch](const SyncSecretPutResult &res) {
+    client_.putSyncSecret(req, [this, self, op, expectedAccountId, epoch](const SyncSecretPutResult &res) mutable {
         if (!self) return;
         if (!session_.has_value() || !syncEnabled_ || session_->accountId != expectedAccountId ||
             secKeyEpoch_ != epoch) {
@@ -430,15 +514,21 @@ void SecretsSyncEngine::pushNextOp() {
         }
         if (res.status.ok) {
             if (op.deleted) {
+                tombstoneMutationIds_.remove(op.itemKey);
+                knownCloudVersions_.insert(op.itemKey, res.version);
                 vault_.removePendingTombstoneKey(op.itemKey);
             } else {
-                const std::optional<SecretEntry> latest = vault_.findEntry(op.itemKey);
-                if (latest.has_value() && latest->secret == op.entry.secret) {
-                    vault_.upsertEntry(latest->itemKey, latest->kind, latest->targetKey, latest->secret, false,
-                                       res.version, latest->meta);
+                knownCloudVersions_.insert(op.itemKey, res.version);
+                if (SecretEntry *latest = vault_.findMutableEntry(op.itemKey)) {
+                    if (latest->secretValue == op.entry.secretValue) {
+                        latest->dirty = false;
+                        latest->syncVersion = res.version;
+                        latest->syncSecEpoch = epoch;
+                        latest->pendingMutationId.clear();
+                    }
                 }
             }
-            vault_.setSyncCursor(std::max(vault_.syncSeq(), res.syncSeq), epoch);
+            vault_.setSyncCursor(std::max(vault_.localSecretsSyncSeq(), res.syncSeq), epoch);
             pushNextOp();
             return;
         }
@@ -451,7 +541,24 @@ void SecretsSyncEngine::pushNextOp() {
                 syncNow();
                 return;
             }
-            // 409 version conflict: keep local entry intact without silently overwriting local secret.
+            if (op.deleted && res.serverRecord.has_value() && res.serverRecord->keyEpoch == epoch) {
+                knownCloudVersions_.insert(op.itemKey, res.serverRecord->version);
+                if (res.serverRecord->deleted) {
+                    tombstoneMutationIds_.remove(op.itemKey);
+                    vault_.removePendingTombstoneKey(op.itemKey);
+                    pushNextOp();
+                    return;
+                }
+                if (!op.retriedTombstoneCas) {
+                    op.baseVersionOverride = res.serverRecord->version;
+                    op.retriedTombstoneCas = true;
+                    tombstoneMutationIds_.insert(op.itemKey, QUuid::createUuid().toString(QUuid::WithoutBraces));
+                    pushQueue_.prepend(std::move(op));
+                    pushNextOp();
+                    return;
+                }
+            }
+            // 409 version conflict on live item: preserve local entry intact without silently clobbering.
             pushNextOp();
             return;
         }
@@ -474,8 +581,16 @@ void SecretsSyncEngine::finishSyncCycle(bool clean) {
 
 void SecretsSyncEngine::resolvePskConflictKeepLocal(const QByteArray &localPskRaw, uint64_t remoteVersion) {
     if (localPskRaw.isEmpty()) return;
-    vault_.upsertEntry(CredentialVault::itemKeyForPsk(), SecretEntry::Kind::Psk, QString(), localPskRaw, false,
-                       remoteVersion);
+    SecretEntry entry;
+    entry.itemKey = CredentialVault::itemKeyForPsk();
+    entry.secretValue = localPskRaw;
+    entry.fromCloudSync = false;
+    entry.updatedAt = QDateTime::currentMSecsSinceEpoch();
+    entry.syncVersion = remoteVersion;
+    entry.syncSecEpoch = secKeyEpoch_;
+    entry.dirty = true;
+    entry.pendingMutationId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    vault_.upsertEntry(entry, false);
     vault_.setPskImportedFromCloud(false);
     vault_.save();
     if (syncEnabled_ && isUnlocked()) {
@@ -485,8 +600,15 @@ void SecretsSyncEngine::resolvePskConflictKeepLocal(const QByteArray &localPskRa
 
 void SecretsSyncEngine::resolvePskConflictUseCloud(const QByteArray &cloudPskRaw, uint64_t remoteVersion) {
     if (cloudPskRaw.isEmpty()) return;
-    vault_.upsertEntry(CredentialVault::itemKeyForPsk(), SecretEntry::Kind::Psk, QString(), cloudPskRaw, true,
-                       remoteVersion);
+    SecretEntry entry;
+    entry.itemKey = CredentialVault::itemKeyForPsk();
+    entry.secretValue = cloudPskRaw;
+    entry.fromCloudSync = true;
+    entry.updatedAt = QDateTime::currentMSecsSinceEpoch();
+    entry.syncVersion = remoteVersion;
+    entry.syncSecEpoch = secKeyEpoch_;
+    entry.dirty = false;
+    vault_.upsertEntry(entry, false);
     vault_.setPskImportedFromCloud(true);
     vault_.save();
     emit cloudPskReceived(cloudPskRaw);
@@ -510,6 +632,17 @@ QList<SyncSecretItem> SecretsSyncEngine::buildRotatedItems(QByteArrayView newSec
         out.append(std::move(item));
     }
     return out;
+}
+
+SecretItemKind SecretsSyncEngine::kindFromItemKey(const QString &itemKey) {
+    if (itemKey == QLatin1String("proxy:default")) return SecretItemKind::ProxyPassword;
+    if (itemKey == QLatin1String("psk:default")) return SecretItemKind::Psk;
+    return SecretItemKind::FixedPassword;
+}
+
+QString SecretsSyncEngine::targetKeyFromItemKey(const QString &itemKey) {
+    if (itemKey.startsWith(QLatin1String("fpw:"))) return itemKey.mid(4);
+    return {};
 }
 
 QByteArray SecretsSyncEngine::deriveSecretIdKey(QByteArrayView secKey32) {
@@ -565,18 +698,17 @@ QByteArray SecretsSyncEngine::sealSecretEntryCiphertext(const SecretEntry &entry
                                                         uint32_t secKeyEpoch, uint64_t targetVersion) {
     const QByteArray secretIdRaw = computeSecretIdRaw(secKey32, entry.itemKey);
     const QByteArray aad = buildSecretItemAad(accountId, secretIdRaw, secKeyEpoch, targetVersion, deleted);
+    const SecretItemKind kind = kindFromItemKey(entry.itemKey);
+    const QString targetKey = targetKeyFromItemKey(entry.itemKey);
 
     QJsonObject payload;
     payload.insert(QStringLiteral("item_key"), entry.itemKey);
-    payload.insert(QStringLiteral("kind"), kindToString(entry.kind));
+    payload.insert(QStringLiteral("kind"), kindToString(kind));
     if (!deleted) {
-        payload.insert(QStringLiteral("target_key"), entry.targetKey);
-        payload.insert(QStringLiteral("secret_b64"), QString::fromLatin1(entry.secret.toBase64()));
-        if (!entry.meta.isEmpty()) {
-            payload.insert(QStringLiteral("meta"), entry.meta);
-        }
+        payload.insert(QStringLiteral("target_key"), targetKey);
+        payload.insert(QStringLiteral("secret_b64"), QString::fromLatin1(entry.secretValue.toBase64()));
         payload.insert(QStringLiteral("updated_at_ms"),
-                       entry.updatedAtMs > 0 ? entry.updatedAtMs : QDateTime::currentMSecsSinceEpoch());
+                       entry.updatedAt > 0 ? entry.updatedAt : QDateTime::currentMSecsSinceEpoch());
     } else {
         payload.insert(QStringLiteral("deleted_at_ms"), QDateTime::currentMSecsSinceEpoch());
     }
@@ -627,28 +759,18 @@ std::optional<DecryptedSecretPayload> SecretsSyncEngine::openAndVerifySecretItem
     DecryptedSecretPayload out;
     out.itemKey = itemKey;
     out.deleted = item.deleted;
+    out.kind = kindFromItemKey(itemKey);
 
-    if (itemKey.startsWith(QLatin1String("fpw:"))) {
-        out.kind = SecretEntry::Kind::FixedPassword;
+    if (out.kind == SecretItemKind::FixedPassword) {
         out.targetKey = obj.value(QStringLiteral("target_key")).toString().trimmed();
         if (!out.deleted && out.targetKey != itemKey.mid(4)) {
             if (antiTamperRejected) *antiTamperRejected = true;
             return std::nullopt;
         }
-    } else if (itemKey == QLatin1String("proxy:default")) {
-        out.kind = SecretEntry::Kind::ProxyPassword;
-        if (const auto k = stringToKind(obj.value(QStringLiteral("kind")).toString());
-            k.has_value() && *k != SecretEntry::Kind::ProxyPassword) {
-            if (antiTamperRejected) *antiTamperRejected = true;
-            return std::nullopt;
-        }
-    } else if (itemKey == QLatin1String("psk:default")) {
-        out.kind = SecretEntry::Kind::Psk;
-        if (const auto k = stringToKind(obj.value(QStringLiteral("kind")).toString());
-            k.has_value() && *k != SecretEntry::Kind::Psk) {
-            if (antiTamperRejected) *antiTamperRejected = true;
-            return std::nullopt;
-        }
+    } else if (const auto k = stringToKind(obj.value(QStringLiteral("kind")).toString());
+               k.has_value() && *k != out.kind) {
+        if (antiTamperRejected) *antiTamperRejected = true;
+        return std::nullopt;
     }
 
     if (!out.deleted) {

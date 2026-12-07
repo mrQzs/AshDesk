@@ -38,6 +38,7 @@
 #include <QNetworkInterface>
 #include <QPainter>
 #include <QProcess>
+#include <QUuid>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -2922,17 +2923,50 @@ QWidget *MainWindow::buildAccount() {
         }
     });
 
-    secretsSync_.setLocalPskReader([this]() -> std::optional<QByteArray> {
-        if (!QFileInfo::exists(QDir(dataDirectory_).filePath(QStringLiteral("psk.dpapi")))) {
-            return std::nullopt;
-        }
-        if (credentialVault_) {
-            if (const auto entry = credentialVault_->findEntry(CredentialVault::itemKeyForPsk())) {
-                if (!entry->secret.isEmpty()) return entry->secret;
+    secretsSync_.setLocalPskFetcher(
+        [this](std::function<void(bool hasDiskPsk, std::optional<QByteArray> pskRaw)> done) {
+            if (!QFileInfo::exists(QDir(dataDirectory_).filePath(QStringLiteral("psk.dpapi")))) {
+                if (done) done(false, std::nullopt);
+                return;
             }
-        }
-        return std::nullopt;
-    });
+            if (credentialVault_) {
+                if (const SecretEntry *entry = credentialVault_->findEntry(CredentialVault::itemKeyForPsk())) {
+                    if (!entry->secretValue.isEmpty() && !entry->fromCloudSync) {
+                        if (done) done(true, entry->secretValue);
+                        return;
+                    }
+                }
+            }
+            const QString clientProg = coreProgram(false);
+            if (!QFileInfo(clientProg).isExecutable()) {
+                if (done) done(true, std::nullopt);
+                return;
+            }
+            auto *tool = new CoreProcess(this);
+            auto keyHex = std::make_shared<QString>();
+            connect(tool, &CoreProcess::message, this, [keyHex](const CoreMessage &msg) {
+                if (msg.topic == "psk" && !msg.value("key").trimmed().isEmpty()) {
+                    *keyHex = msg.value("key").trimmed();
+                }
+            });
+            connect(tool, &CoreProcess::finished, this,
+                    [tool, keyHex, done = std::move(done)](int code) {
+                        tool->deleteLater();
+                        if (code == 0 && !keyHex->isEmpty()) {
+                            const QByteArray raw = QByteArray::fromHex(keyHex->toLatin1());
+                            if (!raw.isEmpty()) {
+                                if (done) done(true, raw);
+                                return;
+                            }
+                        }
+                        if (done) done(true, std::nullopt);
+                    });
+            if (!tool->start(clientProg, {QStringLiteral("--psk-show"), QDir::toNativeSeparators(dataDirectory_),
+                                          QStringLiteral("--ui-control")})) {
+                tool->deleteLater();
+                if (done) done(true, std::nullopt);
+            }
+        });
     connect(&secretsSync_, &SecretsSyncEngine::syncStarted, this, [this] {
         if (accountPage_) accountPage_->setSyncBusy(true);
     });
@@ -10938,11 +10972,25 @@ void MainWindow::commitProxyPassword(const QString &secret) {
             self->syncHostSettings();
             if (self->credentialVault_) {
                 if (clearing || !**setState) {
-                    self->credentialVault_->removeEntry(CredentialVault::itemKeyForProxy(), false);
+                    self->credentialVault_->removeEntry(CredentialVault::itemKeyForProxy(), true);
+                    self->credentialVault_->save();
                 } else {
-                    self->credentialVault_->upsertEntry(CredentialVault::itemKeyForProxy(),
-                                                        SecretEntry::Kind::ProxyPassword, QString(), secret.toUtf8(),
-                                                        false);
+                    SecretEntry entry;
+                    if (const SecretEntry *existing = self->credentialVault_->findEntry(CredentialVault::itemKeyForProxy())) {
+                        entry = *existing;
+                    }
+                    entry.itemKey = CredentialVault::itemKeyForProxy();
+                    entry.secretValue = secret.toUtf8();
+                    entry.fromCloudSync = false;
+                    entry.updatedAt = QDateTime::currentMSecsSinceEpoch();
+                    entry.dirty = true;
+                    if (entry.pendingMutationId.isEmpty()) {
+                        entry.pendingMutationId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+                    }
+                    self->credentialVault_->removePendingTombstoneKey(entry.itemKey);
+                    self->credentialVault_->upsertEntry(entry, true);
+                    entry.wipe();
+                    self->credentialVault_->save();
                 }
             }
             if (clearing) self->message(tr("已清除代理密码"));
@@ -11765,8 +11813,7 @@ void MainWindow::buildAccountSheets() {
                         }
                     }
                     secretsSync_.setUnlockedKey(secKey, epoch, true);
-                    syncLocalPskFromCore();
-                    secretsSync_.syncNow();
+                    syncLocalPskFromCore([this] { secretsSync_.syncNow(); });
                 });
         connect(secretsSetupDialog_, &SecretsSetupDialog::concurrentSetupDetected, this, [this](uint32_t) {
             closeOverlay();
@@ -12056,10 +12103,16 @@ void MainWindow::applyCloudPskToCore(const QByteArray &pskRaw) {
     }
 }
 
-void MainWindow::syncLocalPskFromCore() {
-    if (!QFileInfo::exists(QDir(dataDirectory_).filePath(QStringLiteral("psk.dpapi")))) return;
+void MainWindow::syncLocalPskFromCore(std::function<void()> onDone) {
+    if (!QFileInfo::exists(QDir(dataDirectory_).filePath(QStringLiteral("psk.dpapi")))) {
+        if (onDone) onDone();
+        return;
+    }
     const QString clientProg = coreProgram(false);
-    if (!QFileInfo(clientProg).isExecutable()) return;
+    if (!QFileInfo(clientProg).isExecutable()) {
+        if (onDone) onDone();
+        return;
+    }
     const QPointer<MainWindow> self(this);
     auto *tool = new CoreProcess(this);
     auto keyHex = std::make_shared<QString>();
@@ -12068,17 +12121,36 @@ void MainWindow::syncLocalPskFromCore() {
             *keyHex = msg.value("key").trimmed();
         }
     });
-    connect(tool, &CoreProcess::finished, this, [self, tool, keyHex](int code) {
+    connect(tool, &CoreProcess::finished, this, [self, tool, keyHex, onDone](int code) {
         tool->deleteLater();
-        if (!self || code != 0 || keyHex->isEmpty() || !self->credentialVault_) return;
-        const QByteArray raw = QByteArray::fromHex(keyHex->toLatin1());
-        if (raw.isEmpty()) return;
-        self->credentialVault_->upsertEntry(CredentialVault::itemKeyForPsk(), SecretEntry::Kind::Psk, QString(), raw,
-                                            false);
+        if (!self) return;
+        if (code == 0 && !keyHex->isEmpty() && self->credentialVault_) {
+            const QByteArray raw = QByteArray::fromHex(keyHex->toLatin1());
+            if (!raw.isEmpty()) {
+                SecretEntry entry;
+                if (const SecretEntry *existing = self->credentialVault_->findEntry(CredentialVault::itemKeyForPsk())) {
+                    entry = *existing;
+                }
+                entry.itemKey = CredentialVault::itemKeyForPsk();
+                entry.secretValue = raw;
+                entry.fromCloudSync = false;
+                entry.updatedAt = QDateTime::currentMSecsSinceEpoch();
+                entry.dirty = true;
+                if (entry.pendingMutationId.isEmpty()) {
+                    entry.pendingMutationId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+                }
+                self->credentialVault_->removePendingTombstoneKey(entry.itemKey);
+                self->credentialVault_->upsertEntry(entry, false);
+                entry.wipe();
+                self->credentialVault_->save();
+            }
+        }
+        if (onDone) onDone();
     });
     if (!tool->start(clientProg, {QStringLiteral("--psk-show"), QDir::toNativeSeparators(dataDirectory_),
                                   QStringLiteral("--ui-control")})) {
         tool->deleteLater();
+        if (onDone) onDone();
     }
 }
 

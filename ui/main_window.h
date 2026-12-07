@@ -487,7 +487,7 @@ private:
     void performAccountLogout(bool clearSyncedSecrets, std::function<void()> onLocalCleared = {});
     void applyCloudProxySecretToCore(const QByteArray &secretUtf8, bool clearing);
     void applyCloudPskToCore(const QByteArray &pskRaw);
-    void syncLocalPskFromCore();
+    void syncLocalPskFromCore(std::function<void()> onDone = {});
     void openSecretsSetupDialog();
     void openSecretsUnlockDialog(const SecretsEnvelopeResponse &envelope, bool epochChanged,
                                  const QString &overrideNotice = {});

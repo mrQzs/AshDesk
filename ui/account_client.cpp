@@ -73,36 +73,6 @@ QNetworkProxy buildOutboundProxy(const DesktopOptions &options) {
     return proxy;
 }
 
-std::optional<SyncSecretItem> parseSyncSecretItem(const QJsonObject &obj) {
-    const QString hex = obj.value(QStringLiteral("secret_id")).toString().trimmed().toLower();
-    const QByteArray raw = QByteArray::fromHex(hex.toLatin1());
-    if (raw.size() != 16 || hex.size() != 32) return std::nullopt;
-    SyncSecretItem item;
-    item.secretIdRaw = raw;
-    item.secretIdHex = hex;
-    item.keyEpoch = clampUint32(obj.value(QStringLiteral("key_epoch")).toInteger());
-    item.version = clampUint64(obj.value(QStringLiteral("version")).toInteger());
-    item.syncSeq = clampUint64(obj.value(QStringLiteral("sync_seq")).toInteger());
-    item.deleted = obj.value(QStringLiteral("deleted")).toBool();
-    item.updatedAtMs = obj.value(QStringLiteral("updated_at_ms")).toInteger();
-    item.updatedByDevice = obj.value(QStringLiteral("updated_by_device")).toString();
-    item.ciphertext = QByteArray::fromBase64(obj.value(QStringLiteral("ciphertext_b64")).toString().toLatin1());
-    return item;
-}
-
-PreloginKdfParams parseSecretsKdfObject(const QJsonObject &kdfObj) {
-    PreloginKdfParams kdf;
-    const QString alg = kdfObj.value(QStringLiteral("alg")).toString().trimmed().toLower();
-    kdf.alg = (alg == QLatin1String("argon2id")) ? KdfAlgorithm::Argon2id : static_cast<KdfAlgorithm>(0);
-    kdf.salt = QByteArray::fromBase64(kdfObj.value(QStringLiteral("salt")).toString().toLatin1());
-    const qint64 memVal = kdfObj.contains(QStringLiteral("m_kib")) ? kdfObj.value(QStringLiteral("m_kib")).toInteger()
-                                                                   : kdfObj.value(QStringLiteral("m")).toInteger();
-    kdf.memoryKib = clampUint32(memVal);
-    kdf.iterations = clampUint32(kdfObj.value(QStringLiteral("t")).toInteger());
-    kdf.parallelism = clampUint32(kdfObj.value(QStringLiteral("p")).toInteger());
-    return kdf;
-}
-
 } // namespace
 
 AccountClient::AccountClient(QObject *parent) : QObject(parent) {}
@@ -950,36 +920,6 @@ void AccountClient::authedPutJson(const QString &path, const QJsonObject &body, 
 
 void AccountClient::authedDeleteJson(const QString &path, const QJsonObject &body, JsonCallback done) {
     sendJsonRequest(QByteArrayLiteral("DELETE"), path, body, true, false, kDefaultHttpTimeoutMs, std::move(done));
-}
-
-std::optional<SyncSecretItem> parseSyncSecretItem(const QJsonObject &obj) {
-    const QString hex = obj.value(QStringLiteral("secret_id")).toString().trimmed().toLower();
-    const QByteArray raw = QByteArray::fromHex(hex.toLatin1());
-    if (raw.size() != 16 || hex.size() != 32) return std::nullopt;
-    SyncSecretItem item;
-    item.secretIdRaw = raw;
-    item.secretIdHex = hex;
-    item.keyEpoch = clampUint32(obj.value(QStringLiteral("key_epoch")).toInteger());
-    item.version = clampUint64(obj.value(QStringLiteral("version")).toInteger());
-    item.syncSeq = clampUint64(obj.value(QStringLiteral("sync_seq")).toInteger());
-    item.deleted = obj.value(QStringLiteral("deleted")).toBool();
-    item.updatedAtMs = obj.value(QStringLiteral("updated_at_ms")).toInteger();
-    item.updatedByDevice = obj.value(QStringLiteral("updated_by_device")).toString();
-    item.ciphertext = QByteArray::fromBase64(obj.value(QStringLiteral("ciphertext_b64")).toString().toLatin1());
-    return item;
-}
-
-PreloginKdfParams parseSecretsKdfObject(const QJsonObject &kdfObj) {
-    PreloginKdfParams kdf;
-    const QString alg = kdfObj.value(QStringLiteral("alg")).toString().trimmed().toLower();
-    kdf.alg = (alg == QLatin1String("argon2id")) ? KdfAlgorithm::Argon2id : static_cast<KdfAlgorithm>(0);
-    kdf.salt = QByteArray::fromBase64(kdfObj.value(QStringLiteral("salt")).toString().toLatin1());
-    const qint64 memVal = kdfObj.contains(QStringLiteral("m_kib")) ? kdfObj.value(QStringLiteral("m_kib")).toInteger()
-                                                                   : kdfObj.value(QStringLiteral("m")).toInteger();
-    kdf.memoryKib = clampUint32(memVal);
-    kdf.iterations = clampUint32(kdfObj.value(QStringLiteral("t")).toInteger());
-    kdf.parallelism = clampUint32(kdfObj.value(QStringLiteral("p")).toInteger());
-    return kdf;
 }
 
 } // namespace ashdesk
