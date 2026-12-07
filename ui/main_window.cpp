@@ -1251,14 +1251,29 @@ QWidget *MainWindow::buildAdvancedSettings() {
     settingsSubRow(passwordGroupLayout_, tr("固定密码"), fixedState_, fixedRow);
     connect(setFixed_, &QPushButton::clicked, this, &MainWindow::openFixedPasswordSheet);
     connect(clearFixed_, &QPushButton::clicked, this, &MainWindow::openClearFixedSheet);
-    // 临时密码（号码连接设计 §4.3）：存在主机上，界面只把改动发给在跑的主机，开关照主机报回来的摆（showTemp）
+    // 临时密码（号码连接设计 §4.3）：存在主机上，界面只把改动发给在跑的主机，开关与长度照主机报回来的摆（showTemp）
     tempPassword_ = toggleSwitch("tempPassword", tr("临时密码"), false);
+    tempLength_ = new QComboBox;
+    tempLength_->setObjectName("tempLength");
+    tempLength_->setMinimumWidth(150);
+    tempLength_->setAccessibleName(tr("临时密码长度"));
+    tempLength_->addItem(tr("6 位"), 6);
+    tempLength_->addItem(tr("8 位"), 8);
+    tempLength_->addItem(tr("10 位"), 10);
+    tempLength_->setCurrentIndex(1);
     tempKeep_ = toggleSwitch("tempKeep", tr("临时密码用过以后不换"), false);
     passwordGroupLayout_->addWidget(tempPassword_);
+    settingsRow(passwordGroupLayout_, tr("临时密码长度"), tempLength_);
     passwordGroupLayout_->addWidget(tempKeep_);
     connect(tempPassword_, &QCheckBox::clicked, this, [this](bool on) {
         tempAsked_ = true;
         host_.send(on ? QStringLiteral("password temp on") : QStringLiteral("password temp off"));
+    });
+    connect(tempLength_, &QComboBox::activated, this, [this](int index) {
+        const int len = tempLength_->itemData(index).toInt();
+        if (len == hostTempLen_) return;
+        tempAsked_ = true;
+        host_.send(QStringLiteral("password temp %1").arg(len));
     });
     connect(tempKeep_, &QCheckBox::clicked, this, [this](bool keep) {
         tempAsked_ = true;
@@ -2824,6 +2839,7 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         hostOnline_.reset();
         hostFixed_.reset();
         hostTempOn_.reset();
+        hostTempLen_ = 8;
         showLocal();
         showFixed();
         showTemp();
@@ -3082,12 +3098,14 @@ void MainWindow::fixedReported(const CoreMessage &fixed) {
     showFixed();
 }
 
-// @ui temp on=0|1 keep=0|1 [error=…]：主机启动、改了设置以后各来一条；带 error 时设置没改，行里是原来的
+// @ui temp on=0|1 keep=0|1 [len=6|8|10] [error=…]：主机启动、改了设置以后各来一条；带 error 时设置没改，行里是原来的
 void MainWindow::tempReported(const CoreMessage &temp) {
     const bool asked = std::exchange(tempAsked_, false);
     const QString error = temp.value("error");
     hostTempOn_ = temp.value("on") == "1";
     hostTempKeep_ = temp.value("keep") == "1";
+    const int len = temp.value("len").toInt();
+    hostTempLen_ = isTempPasswordDigits(len) ? len : 8;
     if (error == "off") {
         // 同固定密码：这个主机没有连接密码，行里的两个值是默认的，不是它的设置
         hostTempOn_.reset();
@@ -3110,12 +3128,16 @@ void MainWindow::showTemp() {
     const QString tip = known          ? QString()
                         : host_.busy() ? tr("这个主机没开密码连接，用不了临时密码")
                                        : tr("主机在运行时才能设置临时密码");
-    // setChecked 不发 clicked：照主机报的摆开关，不会又发一遍命令
+    // setChecked / setCurrentIndex 不发 clicked / activated：照主机报的摆，不会又发一遍命令
     tempPassword_->setChecked(on);
+    const int lenIndex = tempLength_->findData(hostTempLen_);
+    tempLength_->setCurrentIndex(lenIndex >= 0 ? lenIndex : 1);
     tempKeep_->setChecked(known && hostTempKeep_);
     tempPassword_->setEnabled(known);
+    tempLength_->setEnabled(on);
     tempKeep_->setEnabled(on);
     tempPassword_->setToolTip(tip);
+    tempLength_->setToolTip(tip);
     tempKeep_->setToolTip(tip);
 }
 
@@ -3205,6 +3227,7 @@ void MainWindow::hostFinished() {
     hostOnline_.reset();
     hostFixed_.reset();
     hostTempOn_.reset();
+    hostTempLen_ = 8;
     showLocal();
     showFixed();
     showTemp();

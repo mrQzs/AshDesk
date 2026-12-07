@@ -132,7 +132,6 @@ namespace {
 
 constexpr qsizetype kNumberDigits = 9;
 constexpr qsizetype kNumberGroup = 3;
-constexpr qsizetype kPasswordDigits = 8;
 constexpr qsizetype kPasswordGroup = 4;
 // 固定密码的长度和字符范围，同 proto/common/adp_dev.h 的 adp_password_kind
 constexpr qsizetype kFixedPasswordMin = 8;
@@ -206,7 +205,7 @@ int parseNumber(const QString &text, QString &number) {
 }
 
 QString groupDigits(const QString &digits) {
-    const qsizetype group = digits.size() == kPasswordDigits ? kPasswordGroup : kNumberGroup;
+    const qsizetype group = (digits.size() == 6 || digits.size() == kNumberDigits) ? kNumberGroup : kPasswordGroup;
     QString grouped;
     for (qsizetype i = 0; i < digits.size(); i += group) {
         if (i != 0) {
@@ -234,7 +233,7 @@ bool validFixedPassword(const QString &text) {
 QString parsePassword(const QString &text) {
     bool plain = false;
     const QString digits = digitsOf(text, &plain);
-    if (plain && digits.size() == kPasswordDigits) {
+    if (plain && isTempPasswordDigits(digits.size())) {
         return digits;
     }
     const QString fixed = text.trimmed();
@@ -247,7 +246,7 @@ bool parseNumberTarget(const QString &text, NumberTarget &target) {
     }
     bool plain = false;
     const QString digits = digitsOf(text, &plain);
-    if (digits.size() != kNumberDigits + kPasswordDigits || digits.front() == u'0') {
+    if (!isTempPasswordDigits(digits.size() - kNumberDigits) || digits.front() == u'0') {
         return false;
     }
     target.number = digits.first(kNumberDigits);

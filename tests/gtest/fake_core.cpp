@@ -111,15 +111,17 @@ void reply(const char *file, const std::string &fallback) {
 
 bool startsWith(const std::string &text, const char *prefix) { return text.rfind(prefix, 0) == 0; }
 
-// 假主机的连接密码：带没带 --password 起的，临时密码开不开、用过以后换不换（真主机的 PR.pw、PR.temp_off、PR.temp_keep）
+// 假主机的连接密码：带没带 --password 起的，临时密码开不开、用过以后换不换、位数（真主机的 PR.pw、PR.temp_off、PR.temp_keep、PR.temp_len）
 struct Passwords {
     bool on;
     bool temp;
     bool keep;
+    int len = 8;
 };
 
 std::string tempLine(const Passwords &passwords) {
-    return std::string("@ui temp on=") + (passwords.temp ? "1" : "0") + " keep=" + (passwords.keep ? "1" : "0");
+    return std::string("@ui temp on=") + (passwords.temp ? "1" : "0") + " keep=" + (passwords.keep ? "1" : "0") +
+           " len=" + std::to_string(passwords.len);
 }
 
 // 真主机的 pw_new_code：临时密码关着时报的 code 是空的
@@ -127,25 +129,36 @@ std::string codeLine(const Passwords &passwords, const char *code) {
     return std::string("@ui password code=") + (passwords.temp ? code : "");
 }
 
-// password temp on|off|keep|rotate，照真主机的 temp_set：先认词，再看能不能改，改不了报原来的值和原因
+const char *codeForLength(int len, bool renew) {
+    if (renew) {
+        return len == 6 ? "876543" : len == 10 ? "8765432109" : "87654321";
+    }
+    return len == 6 ? "135724" : len == 10 ? "1357246890" : "13572468";
+}
+
+// password temp on|off|keep|rotate|6|8|10，照真主机的 temp_set：先认词，再看能不能改，改不了报原来的值和原因
 void setTemp(Passwords &passwords, const std::string &what) {
     const bool onOff = what == "on" || what == "off";
-    if (!onOff && what != "keep" && what != "rotate") {
+    const bool lenChange = what == "6" || what == "8" || what == "10";
+    if (!onOff && !lenChange && what != "keep" && what != "rotate") {
         return;
     }
     if (!passwords.on || std::ifstream("temp-store.txt").good()) {
         line(tempLine(passwords) + (passwords.on ? " error=store" : " error=off"));
         return;
     }
-    const bool was = passwords.temp;
+    const bool wasTemp = passwords.temp;
+    const int wasLen = passwords.len;
     if (onOff) {
         passwords.temp = what == "on";
+    } else if (lenChange) {
+        passwords.len = std::stoi(what);
     } else {
         passwords.keep = what == "keep";
     }
     line(tempLine(passwords));
-    if (passwords.temp != was) {
-        line(codeLine(passwords, "13572468"));
+    if (passwords.temp != wasTemp || (passwords.temp && passwords.len != wasLen)) {
+        line(codeLine(passwords, codeForLength(passwords.len, false)));
     }
 }
 
@@ -158,7 +171,7 @@ int serve(Passwords passwords = {false, true, false}) {
     while (std::getline(std::cin, command) && command != "stop") {
         line("command " + command);
         if (command == "password new" && passwords.on) {
-            line(codeLine(passwords, "87654321"));
+            line(codeLine(passwords, codeForLength(passwords.len, true)));
         } else if (startsWith(command, temp.c_str())) {
             setTemp(passwords, command.substr(temp.size()));
         } else if (startsWith(command, "password fixed ")) {
@@ -322,16 +335,17 @@ int run(int argc, char **argv) {
     if (has(argc, argv, "--number")) {
         line("@ui number id=123456789");
     }
-    Passwords passwords{has(argc, argv, "--password"), true, false};
+    Passwords passwords{has(argc, argv, "--password"), true, false, 8};
     if (passwords.on) {
         // 真主机启动时的顺序：固定密码设没设、临时密码的设置（存在主机上，重启照旧）、这次的临时密码
         std::string words;
         std::getline(std::ifstream("temp.txt"), words);
         passwords.temp = words.find("off") == std::string::npos;
         passwords.keep = words.find("keep") != std::string::npos;
+        passwords.len = words.find("len10") != std::string::npos ? 10 : words.find("len6") != std::string::npos ? 6 : 8;
         line(std::ifstream("fixed.txt").good() ? "@ui fixed set=1" : "@ui fixed set=0");
         line(tempLine(passwords));
-        line(codeLine(passwords, "12345678"));
+        line(codeLine(passwords, passwords.len == 6 ? "123456" : passwords.len == 10 ? "1234567890" : "12345678"));
     }
     if (has(argc, argv, "--pair")) line("@ui pair code=135792 ttl=600 temp=0");
     if (has(argc, argv, "--pair-temp")) line("@ui pair code=246801 ttl=600 temp=1");

@@ -1505,9 +1505,16 @@ TEST(DesktopLanguage, EnglishCoversLiveStatusTrayPairedDevicesDiagnosticsAndDial
     }
     host->consume("@ui fixed set=0\n");
     collect();
-    // 临时密码的两个开关和各句：关了而固定密码也没设时的提醒，存不下来、认不得的原因、主机没开连接密码
-    host->consume("@ui temp on=1 keep=0\n");
+    // 临时密码的开关、长度下拉和各句：关了而固定密码也没设时的提醒，存不下来、认不得的原因、主机没开连接密码
+    host->consume("@ui temp on=1 keep=0 len=8\n");
     collect();
+    {
+        auto *tempLength = control<QComboBox>(window, "tempLength");
+        EXPECT_EQ(tempLength->accessibleName(), "One-time password length");
+        EXPECT_EQ(tempLength->itemText(0), "6 digits");
+        EXPECT_EQ(tempLength->itemText(1), "8 digits");
+        EXPECT_EQ(tempLength->itemText(2), "10 digits");
+    }
     control<QCheckBox>(window, "tempPassword")->click();
     host->consume("@ui temp on=0 keep=0\n");
     EXPECT_EQ(control<QLabel>(window, "message")->text(),
@@ -2023,7 +2030,7 @@ TEST(DesktopNavigation, SettingsSplitIntoBasicFiveAndAdvancedSevenSubsectionsAnd
                  {QStringLiteral("传输"), {"port"}},
                  {QStringLiteral("端口转发"), {"forward", "socks5", "forwardAllow"}},
                  {QStringLiteral("安全"),
-                  {"confirm", "totp", "totpSetup", "tempPassword", "tempKeep", "fixedState", "setFixed", "clearFixed",
+                  {"confirm", "totp", "totpSetup", "tempPassword", "tempLength", "tempKeep", "fixedState", "setFixed", "clearFixed",
                    "authentication", "credStored", "credFile", "keyFile", "browseKey", "identityExport", "identityImport"}},
                  {QStringLiteral("权限"), {"hostControl", "numberHost", "clipboard", "files", "viewOnly"}},
                  {QStringLiteral("连接记录"), {}},
@@ -3938,10 +3945,21 @@ TEST(DesktopNumber, NumbersAndPasswordsAreRecognisedWithSeparatorsAndFullWidthDi
         EXPECT_EQ(ashdesk::parseNumber(address, number), 0) << address;
     }
     EXPECT_EQ(ashdesk::groupDigits("123456789"), "123 456 789");
+    EXPECT_EQ(ashdesk::groupDigits("482917"), "482 917");
     EXPECT_EQ(ashdesk::groupDigits("12345678"), "1234 5678");
+    EXPECT_EQ(ashdesk::groupDigits("4829173560"), "4829 1735 60");
     EXPECT_EQ(ashdesk::groupDigits(""), "");
+    EXPECT_TRUE(ashdesk::isTempPasswordDigits(6));
+    EXPECT_TRUE(ashdesk::isTempPasswordDigits(8));
+    EXPECT_TRUE(ashdesk::isTempPasswordDigits(10));
+    EXPECT_FALSE(ashdesk::isTempPasswordDigits(7));
+    EXPECT_FALSE(ashdesk::isTempPasswordDigits(9));
+    EXPECT_EQ(ashdesk::parsePassword("482 917"), "482917");
+    EXPECT_EQ(ashdesk::parsePassword(QStringLiteral("４８２-９１７")), "482917");
     EXPECT_EQ(ashdesk::parsePassword("1234 5678"), "12345678");
     EXPECT_EQ(ashdesk::parsePassword(QStringLiteral("１２３４-５６７８")), "12345678");
+    EXPECT_EQ(ashdesk::parsePassword("4829 1735 60"), "4829173560");
+    EXPECT_EQ(ashdesk::parsePassword(QStringLiteral("４８２９-１７３５-６０")), "4829173560");
     // 固定密码（N4）：只去掉首尾空白，其余原样。规则同核心的 adp_password_kind：8–64 个可打印 ASCII 字符，
     // 不能只有数字、空格、连字符
     constexpr qsizetype kFixedMax = 64;
@@ -3949,20 +3967,21 @@ TEST(DesktopNumber, NumbersAndPasswordsAreRecognisedWithSeparatorsAndFullWidthDi
     EXPECT_EQ(ashdesk::parsePassword("1234 567a"), "1234 567a");
     EXPECT_EQ(ashdesk::parsePassword("pass~!@#"), "pass~!@#");
     EXPECT_EQ(ashdesk::parsePassword(QString(kFixedMax, u'x')), QString(kFixedMax, u'x'));
-    const QStringList wrongPasswords{"1234567",    "123456789",      "",          "abcdefg",   "1234-5678-9", "12 34 56 78 90",
+    const QStringList wrongPasswords{"1234567",    "123456789",      "",          "abcdefg",   "1234-5678-9", "12 34 56 78 90 12",
                                      "tab\tinside", QString(kFixedMax + 1, u'x'), QStringLiteral("密码password"),
                                      QStringLiteral("１２３４abcd"), QStringLiteral("pässword1")};
     for (const QString &wrong : wrongPasswords) {
         EXPECT_TRUE(ashdesk::parsePassword(wrong).isEmpty()) << wrong.toStdString();
     }
-    // 设固定密码时不认 8 位数字（那是临时密码的格式），也不替用户去掉空格
+    EXPECT_EQ(ashdesk::parsePassword(QStringLiteral("12 34 56 78 90")), QStringLiteral("1234567890"));
+    // 设固定密码时不认 6 / 8 / 10 位纯数字（那是临时密码的格式），也不替用户去掉空格
     for (const char *fixed : {"Summer-2026", "a b c d e", "abcdefgh"}) {
         EXPECT_TRUE(ashdesk::validFixedPassword(fixed)) << fixed;
     }
-    for (const char *weak : {"12345678", " Summer-2026", "Summer-2026 ", "abcdefg", "1234-5678 9", ""}) {
+    for (const char *weak : {"123456", "12345678", "1234567890", " Summer-2026", "Summer-2026 ", "abcdefg", "1234-5678 9", ""}) {
         EXPECT_FALSE(ashdesk::validFixedPassword(weak)) << weak;
     }
-    // 号码和密码写在一起（对方复制过来的）：夹着文字、标点、全角数字都认，前 9 位是号码、后 8 位是密码
+    // 号码和密码写在一起（对方复制过来的）：夹着文字、标点、全角数字都认，前 9 位是号码、后 6 / 8 / 10 位是密码
     for (const QString &both : {QStringLiteral("123 456 789 1234 5678"), QStringLiteral("号码 123 456 789，密码 1234 5678"),
                                 QStringLiteral("Number 123-456-789, password 1234-5678"), QStringLiteral("１２３４５６７８９１２３４５６７８")}) {
         ashdesk::NumberTarget target;
@@ -3970,9 +3989,20 @@ TEST(DesktopNumber, NumbersAndPasswordsAreRecognisedWithSeparatorsAndFullWidthDi
         EXPECT_EQ(target.number, "123456789");
         EXPECT_EQ(target.password, "12345678");
     }
-    // 不是 17 位、号码以 0 开头、带着地址里才有的字符：不当成“号码 + 密码”，原样留给后面按号码或地址去认
-    for (const char *other : {"123456789", "123 456 789 1234 567", "123 456 789 1234 56789", "023 456 789 1234 5678", "",
-                              "1234567.8912345678", "123456789@12345678", "[1234:5678:9123::4567]:8", "http://12345678912345678/"}) {
+    {
+        ashdesk::NumberTarget target6;
+        EXPECT_TRUE(ashdesk::parseNumberTarget(QStringLiteral("设备代码 123 456 789，密码 482 917"), target6));
+        EXPECT_EQ(target6.number, "123456789");
+        EXPECT_EQ(target6.password, "482917");
+        ashdesk::NumberTarget target10;
+        EXPECT_TRUE(ashdesk::parseNumberTarget(QStringLiteral("设备代码 123 456 789，密码 4829 1735 60"), target10));
+        EXPECT_EQ(target10.number, "123456789");
+        EXPECT_EQ(target10.password, "4829173560");
+    }
+    // 不是 15 / 17 / 19 位、号码以 0 开头、带着地址里才有的字符：不当成“号码 + 密码”，原样留给后面按号码或地址去认
+    for (const char *other : {"123456789", "123 456 789 1234 567", "123 456 789 1234 56789", "123 456 789 1234 5678 901",
+                              "023 456 789 1234 5678", "", "1234567.8912345678", "123456789@12345678",
+                              "[1234:5678:9123::4567]:8", "http://12345678912345678/"}) {
         ashdesk::NumberTarget target{"keep", "keep"};
         EXPECT_FALSE(ashdesk::parseNumberTarget(other, target)) << other;
         EXPECT_EQ(target.number, "keep");
@@ -6005,6 +6035,110 @@ TEST(DesktopTempPassword, SwitchesFollowTheRunningHostAndTheHomePageDropsThePass
     window.close();
 }
 
+TEST(DesktopTempPassword, LengthSelectionUpdatesHostAndHomeGroupingAndPersistsAcrossRestart) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    const CoreOutput hostOutput(host);
+    auto *message = control<QLabel>(window, "message");
+    auto *temp = control<QCheckBox>(window, "tempPassword");
+    auto *length = control<QComboBox>(window, "tempLength");
+    auto *number = control<QPushButton>(window, "copyNumber");
+    auto *password = control<QLabel>(window, "localPassword");
+    auto *reveal = control<QPushButton>(window, "showPassword");
+    const auto start = [&] {
+        control<QPushButton>(window, "startHost")->click();
+        return waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); });
+    };
+    const auto stop = [&] {
+        control<QPushButton>(window, "stopHost")->click();
+        return waitUntil([&] { return !host->busy(); });
+    };
+    const auto sent = [&](const char *command) { return commandsSeen(hostOutput.text()).count(QLatin1String(command)); };
+    const auto pickLength = [&](int index) {
+        window.message({});
+        length->setCurrentIndex(index);
+        emit length->activated(index);
+        return waitUntil([&] { return !message->text().isEmpty(); });
+    };
+
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav3")->click();
+    EXPECT_FALSE(length->accessibleName().isEmpty());
+    EXPECT_FALSE(length->isEnabled());
+    EXPECT_EQ(length->currentData().toInt(), 8);
+    EXPECT_EQ(length->toolTip(), QStringLiteral("主机在运行时才能设置临时密码"));
+
+    ASSERT_TRUE(start());
+    ASSERT_TRUE(waitUntil([&] { return length->isEnabled(); }));
+    EXPECT_EQ(length->currentData().toInt(), 8);
+
+    // 切到 6 位：主页按 3+3 分组，隐藏仍固定为 •••• ••••，分享文本可被 parseNumberTarget 还原
+    reveal->setChecked(true);
+    ASSERT_TRUE(pickLength(0));
+    EXPECT_EQ(sent("password temp 6"), 1);
+    EXPECT_EQ(message->text(), QStringLiteral("设置已保存"));
+    ASSERT_TRUE(waitUntil([&] { return password->text() == QStringLiteral("135 724"); }));
+    EXPECT_EQ(number->property("share").toString(), QStringLiteral("设备代码 123 456 789，密码 135 724"));
+    {
+        ashdesk::NumberTarget parsed;
+        EXPECT_TRUE(ashdesk::parseNumberTarget(number->property("share").toString(), parsed));
+        EXPECT_EQ(parsed.number, "123456789");
+        EXPECT_EQ(parsed.password, "135724");
+    }
+    reveal->setChecked(false);
+    EXPECT_EQ(password->text(), QStringLiteral("•••• ••••"));
+
+    // 切到 10 位：主页按 4+4+2 分组，隐藏仍固定为 •••• ••••
+    reveal->setChecked(true);
+    ASSERT_TRUE(pickLength(2));
+    EXPECT_EQ(sent("password temp 10"), 1);
+    ASSERT_TRUE(waitUntil([&] { return password->text() == QStringLiteral("1357 2468 90"); }));
+    EXPECT_EQ(number->property("share").toString(), QStringLiteral("设备代码 123 456 789，密码 1357 2468 90"));
+    {
+        ashdesk::NumberTarget parsed;
+        EXPECT_TRUE(ashdesk::parseNumberTarget(number->property("share").toString(), parsed));
+        EXPECT_EQ(parsed.number, "123456789");
+        EXPECT_EQ(parsed.password, "1357246890");
+    }
+    reveal->setChecked(false);
+    EXPECT_EQ(password->text(), QStringLiteral("•••• ••••"));
+
+    // 存盘失败（error=store）：下拉回滚为原来的 10 位
+    cores.write("temp-store.txt", "1");
+    ASSERT_TRUE(pickLength(0));
+    EXPECT_EQ(sent("password temp 6"), 2);
+    EXPECT_EQ(message->text(), QStringLiteral("临时密码的设置没能保存，原因写在主机日志里（高级设置 → 诊断 → 打包诊断）"));
+    EXPECT_EQ(length->currentData().toInt(), 10);
+    cores.remove("temp-store.txt");
+
+    // 关掉临时密码：长度下拉置灰但保留 10 位
+    window.message({});
+    temp->click();
+    ASSERT_TRUE(waitUntil([&] { return !length->isEnabled(); }));
+    EXPECT_EQ(length->currentData().toInt(), 10);
+
+    // 收到旧版核心不带 len= 的 @ui temp 时，默认归一为 8 位
+    host->consume("@ui temp on=1 keep=0\n");
+    EXPECT_TRUE(length->isEnabled());
+    EXPECT_EQ(length->currentData().toInt(), 8);
+
+    // 主机带 len6 重启：启动即同步为 6 位与 3+3 分组
+    ASSERT_TRUE(stop());
+    EXPECT_FALSE(length->isEnabled());
+    EXPECT_EQ(length->currentData().toInt(), 8);
+    cores.write("temp.txt", "len6");
+    reveal->setChecked(true);
+    ASSERT_TRUE(start());
+    ASSERT_TRUE(waitUntil([&] { return length->isEnabled() && length->currentData().toInt() == 6; }));
+    ASSERT_TRUE(waitUntil([&] { return password->text() == QStringLiteral("123 456"); }));
+
+    ASSERT_TRUE(stop());
+    window.close();
+}
+
 // 界面上统一叫“设备代码 / 临时密码 / 固定密码”，中英文都是。主页复制出去的那一句（share）贴回地址栏要认得出设备代码和密码：
 // 译文里不能有地址才有的 . : @ /，比如写成 “Device code: …”，parseNumberTarget 就把整句当成地址了
 TEST(DesktopTerminology, ChineseAndEnglishScreensUseDeviceCodeOneTimeAndFixedPasswordAndShareParsesBack) {
@@ -6765,6 +6899,14 @@ TEST(DesktopCore, HostReportsItsNumberAndPasswordAndIssuesANewPasswordOnRequest)
     host.send("password temp rotate");
     ASSERT_TRUE(waitUntil([&] { return temps.size() == 5; })) << output.toStdString();
     EXPECT_EQ(temps[4], "1:0:");
+    host.send("password temp 6");
+    ASSERT_TRUE(waitUntil([&] { return temps.size() == 6 && passwords.constLast().size() == 6; })) << output.toStdString();
+    EXPECT_EQ(temps[5], "1:0:");
+    EXPECT_TRUE(QRegularExpression("^\\d{6}$").match(passwords.constLast()).hasMatch());
+    host.send("password temp 10");
+    ASSERT_TRUE(waitUntil([&] { return temps.size() == 7 && passwords.constLast().size() == 10; })) << output.toStdString();
+    EXPECT_EQ(temps[6], "1:0:");
+    EXPECT_TRUE(QRegularExpression("^\\d{10}$").match(passwords.constLast()).hasMatch());
     EXPECT_TRUE(QFileInfo::exists(numberFile + ".pwopt"));
     // 明文的固定密码不进主机的输出
     EXPECT_FALSE(output.contains("Summer-2026")) << output.toStdString();

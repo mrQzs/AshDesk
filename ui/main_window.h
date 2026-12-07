@@ -285,6 +285,7 @@ private:
     // 主机报的临时密码开不开（@ui temp on=），没报过时为空；用过以后换不换（keep=1 不换）
     std::optional<bool> hostTempOn_;
     bool hostTempKeep_ = false;
+    int hostTempLen_ = 8;
     // 界面刚发了改临时密码设置的命令，下一条 @ui temp 是它的结果
     bool tempAsked_ = false;
     // 正连着的、可以点“信任这台设备”的临时设备的设备号（phase 行 trust=1 时的 dev=）；空 = 现在没有可以信任的
@@ -386,6 +387,7 @@ private:
     QCheckBox *numberHost_ = nullptr;
     QCheckBox *virtualDisplay_ = nullptr;
     QCheckBox *tempPassword_ = nullptr;
+    QComboBox *tempLength_ = nullptr;
     QCheckBox *tempKeep_ = nullptr;
     QLabel *message_ = nullptr;
     QLabel *addressError_ = nullptr;
