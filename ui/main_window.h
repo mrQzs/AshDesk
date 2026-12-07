@@ -8,6 +8,7 @@
 #include "connection_history.h"
 #include "controls.h"
 #include "core_process.h"
+#include "credential_vault.h"
 #include "desktop_options.h"
 #include "device_book.h"
 #include "device_collection_view.h"
@@ -477,6 +478,7 @@ private:
     void buildAccountSheets();
     void restoreAccountSession();
     void updateAccountRailBadge();
+    void updateRememberPasswordState();
     void openAccountServerSettings();
     void openAccountChangePassword();
     void openAccountLogout();
@@ -493,6 +495,7 @@ private:
     QString dataDirectory_;
     QString committedAccountServer_;
     std::unique_ptr<AccountSessionStore> accountSessionStore_;
+    std::unique_ptr<CredentialVault> credentialVault_;
     AccountClient accountClient_;
     AccountPage *accountPage_ = nullptr;
     GlassPanel *accountChangePasswordSheet_ = nullptr;
@@ -514,6 +517,7 @@ private:
     std::function<QString(const QString &suggestedName)> diagnosticsFilePicker_;
 #ifdef ASHDESK_BUILD_TESTS
     inline static std::function<std::unique_ptr<ISessionKeystore>()> testKeystoreFactory_{};
+    inline static std::function<std::unique_ptr<IVaultKeystore>()> testVaultKeystoreFactory_{};
 #endif
     QString pendingAddress_;
     // 这次是按号码连的：号码（9 位数字）；按地址连时为空
@@ -535,6 +539,11 @@ private:
     QString lastPassword_, lastCode_;
     // 这次连接报过 stream（第一帧上了屏）：那以后核心退出不算没连上，不弹浮层（一次性密码断了线的 25 除外）
     bool streamed_ = false;
+    bool inPasswordRetryFlow_ = false;
+    bool autoTriedSavedPassword_ = false;
+    bool savedPasswordRejected_ = false;
+    bool pendingRememberFixedPassword_ = false;
+    QString pendingRememberTargetKey_;
     // 按号码连、没带密码的那次试连：核心报了阶段（对方认得这台设备）才算真的在连，那时才记进“最近”、在状态栏报阶段
     bool numberTrial_ = false;
     // 这次连接要不要只看画面（--no-input）：主页、“最近”列表发起时取卡片上的「仅查看」，设备列表发起时取设置里的
@@ -942,6 +951,7 @@ private:
     QWidget *passwordField_ = nullptr;
     QLineEdit *passwordEdit_ = nullptr;
     QPushButton *revealPassword_ = nullptr;
+    QCheckBox *rememberPasswordCheck_ = nullptr;
     QWidget *codeField_ = nullptr;
     CodeInput *codeInput_ = nullptr;
     QPushButton *submitPassword_ = nullptr;

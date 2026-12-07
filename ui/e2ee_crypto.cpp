@@ -5,6 +5,8 @@
 #include <QCryptographicHash>
 #include <QMessageAuthenticationCode>
 #include <QRandomGenerator>
+#include <QUuid>
+#include <QtEndian>
 #include <algorithm>
 #include <cstring>
 #include <vector>
@@ -284,6 +286,196 @@ bool parseEnvelopeKdf(QByteArrayView sealed, PreloginKdfParams &outParams) {
     }
     outParams = std::move(*parsed);
     return true;
+}
+
+namespace {
+
+constexpr const char kCrockfordAlphabet[] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+constexpr qsizetype kRecoveryEntropyBytes = 10;
+constexpr qsizetype kRecoveryCodeChars = 16;
+
+QByteArray accountIdBytes16Helper(const QString &accountId) {
+    const QUuid uuid = QUuid::fromString(accountId);
+    if (!uuid.isNull()) return uuid.toRfc4122();
+    return QCryptographicHash::hash(accountId.toUtf8(), QCryptographicHash::Sha256).left(16);
+}
+
+QByteArray deriveSecretsWrapKey(QByteArrayView secretBytes, const PreloginKdfParams &params) {
+    if (!validatePreloginKdf(params) || secretBytes.size() > 1024) return {};
+    const size_t workBytes = static_cast<size_t>(params.memoryKib) * 1024ULL;
+    std::vector<uint8_t> workArea(workBytes);
+    std::array<uint8_t, 32> masterKey{};
+
+    crypto_argon2_config config{};
+    config.algorithm = CRYPTO_ARGON2_ID;
+    config.nb_blocks = params.memoryKib;
+    config.nb_passes = params.iterations;
+    config.nb_lanes = params.parallelism;
+
+    crypto_argon2_inputs inputs{};
+    inputs.pass = secretBytes.isEmpty() ? reinterpret_cast<const uint8_t *>("")
+                                        : reinterpret_cast<const uint8_t *>(secretBytes.constData());
+    inputs.salt = reinterpret_cast<const uint8_t *>(params.salt.constData());
+    inputs.pass_size = static_cast<uint32_t>(secretBytes.size());
+    inputs.salt_size = static_cast<uint32_t>(params.salt.size());
+
+    crypto_argon2(masterKey.data(), static_cast<uint32_t>(masterKey.size()), workArea.data(), config, inputs,
+                  crypto_argon2_no_extras);
+
+    const QByteArrayView masterView(reinterpret_cast<const char *>(masterKey.data()),
+                                    static_cast<qsizetype>(masterKey.size()));
+    QByteArray wrapKey = hkdfSha256(masterView, {}, QByteArrayView("ashdesk-sec-wrap-v1"), 32);
+
+    secureWipe(masterKey.data(), masterKey.size());
+    secureWipe(workArea.data(), workArea.size());
+    return wrapKey;
+}
+
+} // namespace
+
+QString generateRecoveryCode() {
+    QByteArray entropy = randomBytes(kRecoveryEntropyBytes);
+    QString encoded;
+    encoded.reserve(kRecoveryCodeChars + 3);
+    int bitBuffer = 0;
+    int bitCount = 0;
+    int emitted = 0;
+    for (const char byte : std::as_const(entropy)) {
+        bitBuffer = (bitBuffer << 8) | static_cast<uint8_t>(byte);
+        bitCount += 8;
+        while (bitCount >= 5) {
+            bitCount -= 5;
+            const int idx = (bitBuffer >> bitCount) & 0x1F;
+            if (emitted > 0 && (emitted % 4) == 0) encoded.append(u'-');
+            encoded.append(QChar::fromLatin1(kCrockfordAlphabet[idx]));
+            ++emitted;
+        }
+    }
+    secureWipe(entropy);
+    return encoded;
+}
+
+std::optional<QByteArray> normalizeRecoveryCode(const QString &input) {
+    QString clean;
+    clean.reserve(kRecoveryCodeChars);
+    for (const QChar ch : input) {
+        if (ch.isSpace() || ch == u'-') continue;
+        QChar upper = ch.toUpper();
+        if (upper == u'O') upper = u'0';
+        else if (upper == u'I' || upper == u'L') upper = u'1';
+        clean.append(upper);
+    }
+    if (clean.size() != kRecoveryCodeChars) return std::nullopt;
+
+    QByteArray entropy;
+    entropy.reserve(kRecoveryEntropyBytes);
+    int bitBuffer = 0;
+    int bitCount = 0;
+    for (const QChar ch : clean) {
+        const char latin = ch.toLatin1();
+        const char *pos = std::find(kCrockfordAlphabet, kCrockfordAlphabet + 32, latin);
+        if (pos == kCrockfordAlphabet + 32) {
+            secureWipe(entropy);
+            return std::nullopt;
+        }
+        const int val = static_cast<int>(pos - kCrockfordAlphabet);
+        bitBuffer = (bitBuffer << 5) | val;
+        bitCount += 5;
+        if (bitCount >= 8) {
+            bitCount -= 8;
+            entropy.append(static_cast<char>((bitBuffer >> bitCount) & 0xFF));
+        }
+    }
+    if (entropy.size() != kRecoveryEntropyBytes) {
+        secureWipe(entropy);
+        return std::nullopt;
+    }
+    return entropy;
+}
+
+QByteArray deriveSecProofKey(QByteArrayView secKey32) {
+    if (secKey32.size() != kAccountKeyBytes) return {};
+    return hkdfSha256(secKey32, {}, QByteArrayView("ashdesk-sec-proof-v1"), 32);
+}
+
+QByteArray computeSecProofVerifier(QByteArrayView secKey32) {
+    QByteArray proofKey = deriveSecProofKey(secKey32);
+    if (proofKey.size() != kAccountKeyBytes) return {};
+    const QByteArray verifier = QCryptographicHash::hash(proofKey, QCryptographicHash::Sha256);
+    secureWipe(proofKey);
+    return verifier;
+}
+
+QByteArray computeSecProofHmac(QByteArrayView secKey32, uint32_t newEpoch) {
+    QByteArray proofKey = deriveSecProofKey(secKey32);
+    if (proofKey.size() != kAccountKeyBytes) return {};
+    const QByteArray msg = QByteArray("envelope:") + QByteArray::number(static_cast<qulonglong>(newEpoch));
+    const QByteArray mac = hmacSha256(proofKey, msg);
+    secureWipe(proofKey);
+    return mac;
+}
+
+QByteArray buildSecretsEnvelopeAad(const QString &accountId, uint32_t secKeyEpoch, uint8_t slotType) {
+    QByteArray aad;
+    aad.reserve(39);
+    aad.append("ashdesk-sec-env-v1", 18);
+    aad.append(accountIdBytes16Helper(accountId));
+    const quint32 beEpoch = qToBigEndian(static_cast<quint32>(secKeyEpoch));
+    aad.append(reinterpret_cast<const char *>(&beEpoch), 4);
+    aad.append(static_cast<char>(slotType));
+    return aad;
+}
+
+QByteArray sealSecretsEnvelope(QByteArrayView secretUtf8OrEntropy, const PreloginKdfParams &kdf,
+                               QByteArrayView secKey32, const QString &accountId, uint32_t secKeyEpoch,
+                               uint8_t slotType) {
+    if (secKey32.size() != kAccountKeyBytes || !validatePreloginKdf(kdf)) return {};
+    QByteArray wrapKey = deriveSecretsWrapKey(secretUtf8OrEntropy, kdf);
+    if (wrapKey.size() != kAccountKeyBytes) return {};
+    const QByteArray aad = buildSecretsEnvelopeAad(accountId, secKeyEpoch, slotType);
+    const QByteArray sealed = aeadSeal(wrapKey, secKey32, aad, kdf);
+    secureWipe(wrapKey);
+    return sealed;
+}
+
+std::optional<QByteArray> openSecretsEnvelope(QByteArrayView secretUtf8OrEntropy, QByteArrayView envelope,
+                                              const QString &accountId, uint32_t secKeyEpoch, uint8_t slotType) {
+    PreloginKdfParams kdf;
+    if (!parseEnvelopeKdf(envelope, kdf) || !validatePreloginKdf(kdf)) return std::nullopt;
+    QByteArray wrapKey = deriveSecretsWrapKey(secretUtf8OrEntropy, kdf);
+    if (wrapKey.size() != kAccountKeyBytes) return std::nullopt;
+    const QByteArray aad = buildSecretsEnvelopeAad(accountId, secKeyEpoch, slotType);
+    std::optional<QByteArray> opened = aeadOpen(wrapKey, envelope, aad);
+    secureWipe(wrapKey);
+    if (!opened.has_value() || opened->size() != kAccountKeyBytes) {
+        if (opened.has_value()) secureWipe(*opened);
+        return std::nullopt;
+    }
+    return opened;
+}
+
+std::optional<QByteArray> decryptCfgEnvelopeWithPassword(QByteArrayView candidatePasswordUtf8,
+                                                       QByteArrayView cfgKeyEnvelope, const QString &accountId,
+                                                       uint32_t cfgKeyEpoch, const QString &email) {
+    PreloginKdfParams kdf;
+    if (!parseEnvelopeKdf(cfgKeyEnvelope, kdf) || !validatePreloginKdf(kdf)) return std::nullopt;
+    DerivedAccountKeys keys = deriveAccountKeys(candidatePasswordUtf8, kdf);
+    if (!keys.valid) {
+        keys.wipe();
+        return std::nullopt;
+    }
+    const QByteArrayView wrapView(reinterpret_cast<const char *>(keys.cfgWrapKey.data()),
+                                  static_cast<qsizetype>(keys.cfgWrapKey.size()));
+    std::optional<QByteArray> opened = aeadOpen(wrapView, cfgKeyEnvelope, buildCfgKeyAad(accountId, cfgKeyEpoch));
+    if (!opened.has_value() && !email.trimmed().isEmpty()) {
+        opened = aeadOpen(wrapView, cfgKeyEnvelope,
+                          QByteArray("ashdesk:cfg-key:v1:") + email.trimmed().toLower().toUtf8());
+    }
+    if (!opened.has_value()) {
+        opened = aeadOpen(wrapView, cfgKeyEnvelope, QByteArray());
+    }
+    keys.wipe();
+    return opened;
 }
 
 } // namespace ashdesk

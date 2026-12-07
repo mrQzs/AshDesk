@@ -827,12 +827,22 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
           createPlatformSessionKeystore()
 #endif
               )),
+      credentialVault_(std::make_unique<CredentialVault>(
+          dataDirectory_,
+#ifdef ASHDESK_BUILD_TESTS
+          testVaultKeystoreFactory_ ? testVaultKeystoreFactory_() : createPlatformVaultKeystore()
+#else
+          createPlatformVaultKeystore()
+#endif
+          ,
+          this)),
       accountClient_(this),
       sessionViewOnly_(options_.viewOnly),
       deviceSync_(deviceBook_, accountClient_, this),
       client_(this), host_(this),
       lastSyncedBitrate_(options_.bitrate) {
     accountClient_.applyNetworkOptions(options_);
+    if (credentialVault_) credentialVault_->load();
     setWindowTitle(tr("AshDesk · 极帧"));
     setObjectName("desktopWindow");
     client_.setObjectName("clientCore");
@@ -1734,6 +1744,11 @@ QWidget *MainWindow::buildDevices() {
         const DeviceRecord *rec = deviceBook_.findByKey(key);
         if (!rec || !rec->paired || rec->paired->temp) return;
         openTrustPeriodDialog(rec->paired->id, rec->displayName(), rec->paired->expiresUnix, rec->paired->skipTotp);
+    });
+    connect(deviceRowMenu_, &DeviceRowMenu::clearSavedPasswordRequested, this, [this](const QString &key) {
+        if (credentialVault_ && credentialVault_->removeFixedPassword(key)) {
+            message(tr("已清除保存的密码"));
+        }
     });
     connect(deviceRowMenu_, &DeviceRowMenu::unpairRequested, this, &MainWindow::promptUnpairDevice);
     connect(deviceRowMenu_, &DeviceRowMenu::removeRequested, this, &MainWindow::promptRemoveDevice);
@@ -5170,6 +5185,7 @@ void MainWindow::connectDirect(const Endpoint &endpoint, const QString &password
 }
 
 void MainWindow::connectAgain(const QString &password, const QString &totp) {
+    inPasswordRetryFlow_ = true;
     if (!pendingCrossTarget_.server.isEmpty()) {
         NumberTarget retryTarget = pendingCrossTarget_;
         retryTarget.password = password;
@@ -5181,6 +5197,7 @@ void MainWindow::connectAgain(const QString &password, const QString &totp) {
     } else {
         connectToAddress(pendingAddress_, totp, true);
     }
+    inPasswordRetryFlow_ = false;
 }
 
 bool MainWindow::canReplaceEndedClient() const {
@@ -5241,6 +5258,12 @@ void MainWindow::launchClientWithMeta(QStringList arguments, const ClientLaunchM
         appendOpenInWindowOption(arguments, true);
     }
     if (!client_.busy() || canReplaceEndedClient()) {
+        if (!inPasswordRetryFlow_ && meta.password.isEmpty() && meta.totp.isEmpty()) {
+            autoTriedSavedPassword_ = false;
+            savedPasswordRejected_ = false;
+            pendingRememberFixedPassword_ = false;
+            pendingRememberTargetKey_.clear();
+        }
         pendingCrossTarget_ = meta.crossTarget;
         pendingAddress_ = meta.address;
         pendingNumber_ = meta.number;
@@ -5536,6 +5559,10 @@ void MainWindow::cancelConnecting() {
         return;
     }
     forgetCredentials();
+    autoTriedSavedPassword_ = false;
+    savedPasswordRejected_ = false;
+    pendingRememberFixedPassword_ = false;
+    pendingRememberTargetKey_.clear();
     showPage(kHomePage);
     connectingRecordKey_.clear();
     refreshDeviceViews();
@@ -5600,6 +5627,9 @@ void MainWindow::buildPasswordSheet() {
     inside->addWidget(revealPassword_);
     field->addWidget(caption);
     field->addWidget(passwordEdit_);
+    rememberPasswordCheck_ = new QCheckBox(tr("记住固定密码"));
+    rememberPasswordCheck_->setObjectName(QStringLiteral("rememberPassword"));
+    field->addWidget(rememberPasswordCheck_);
     layout->addWidget(passwordField_);
     // 动态码（.otp6）：标签、6 格、下面一行说明
     codeField_ = new QWidget;
@@ -5650,11 +5680,19 @@ void MainWindow::askPassword(PasswordReason reason) {
     passwordSheet_->setAccessibleName(passwordTitle_->text());
     const auto *note = std::find_if(std::begin(kPasswordNotes), std::end(kPasswordNotes),
                                     [reason](const auto &entry) { return entry.first == reason; });
-    const bool noted = note != std::end(kPasswordNotes);
-    passwordNoteText_->setText(noted ? QCoreApplication::translate("ashdesk", note->second) : QString());
+    bool noted = note != std::end(kPasswordNotes);
+    QString noteText = noted ? QCoreApplication::translate("ashdesk", note->second) : QString();
+    if (savedPasswordRejected_ &&
+        (reason == PasswordReason::Wrong || reason == PasswordReason::KindOff || reason == PasswordReason::Format ||
+         reason == PasswordReason::Need)) {
+        noteText = tr("保存的固定密码已不对，请重新输入");
+        noted = true;
+    }
+    passwordNoteText_->setText(noteText);
     passwordNote_->setVisible(noted);
     passwordField_->setVisible(password);
     passwordEdit_->setText(code ? lastPassword_ : QString());
+    rememberPasswordCheck_->setChecked(false);
     setStyleFlag(passwordEdit_, "invalid", reason == PasswordReason::Wrong || reason == PasswordReason::Format);
     revealPassword_->setChecked(false);
     codeField_->setVisible(code);
@@ -5673,7 +5711,24 @@ void MainWindow::askPassword(PasswordReason reason) {
     }
 }
 
+void MainWindow::updateRememberPasswordState() {
+    if (!rememberPasswordCheck_ || !passwordEdit_) return;
+    const bool persistent = credentialVault_ && credentialVault_->isPersistentAvailable();
+    const QString parsed = parsePassword(passwordEdit_->text());
+    const bool canRemember = persistent && validFixedPassword(parsed);
+    rememberPasswordCheck_->setEnabled(canRemember);
+    if (!canRemember) {
+        rememberPasswordCheck_->setChecked(false);
+        rememberPasswordCheck_->setToolTip(persistent
+                                               ? tr("临时密码用过会换，只能记住固定密码")
+                                               : tr("当前系统钥匙串不可用，无法在本地保存密码"));
+    } else {
+        rememberPasswordCheck_->setToolTip({});
+    }
+}
+
 void MainWindow::updatePasswordReady() {
+    updateRememberPasswordState();
     submitPassword_->setEnabled((passwordField_->isHidden() || !parsePassword(passwordEdit_->text()).isEmpty()) &&
                                 (codeField_->isHidden() || !codeInput_->code().isEmpty()));
 }
@@ -5682,6 +5737,12 @@ void MainWindow::submitPassword() {
     if (!submitPassword_->isEnabled()) return;
     const QString password = passwordField_->isHidden() ? QString() : parsePassword(passwordEdit_->text());
     const QString code = codeField_->isHidden() ? QString() : codeInput_->code();
+    const QString targetKey = !pendingNumber_.isEmpty() ? pendingNumber_ : canonicalTargetKey(pendingAddress_);
+    pendingRememberFixedPassword_ = !passwordField_->isHidden() && rememberPasswordCheck_ &&
+                                    rememberPasswordCheck_->isEnabled() && rememberPasswordCheck_->isChecked() &&
+                                    validFixedPassword(password);
+    pendingRememberTargetKey_ = pendingRememberFixedPassword_ ? targetKey : QString();
+    savedPasswordRejected_ = false;
     closeOverlay();
     connectAgain(password, code);
 }
@@ -7251,6 +7312,12 @@ void MainWindow::clientMessage(const CoreMessage &message) {
         if (!modalOverlay_->isHidden() && !connectingSlot_) showConnectingPhase();
         if (clientPhase_ == QLatin1String("stream")) {
             streamed_ = true;
+            if (pendingRememberFixedPassword_ && !lastPassword_.isEmpty() && !pendingRememberTargetKey_.isEmpty() &&
+                credentialVault_) {
+                credentialVault_->setFixedPassword(pendingRememberTargetKey_, lastPassword_.toUtf8(), false);
+                pendingRememberFixedPassword_ = false;
+                pendingRememberTargetKey_.clear();
+            }
             updateConnectState();
             if (!activePeerKey_.isEmpty()) {
                 if (deviceBook_.updateOnlineState(activePeerKey_, true, QString(),
@@ -8703,6 +8770,20 @@ void MainWindow::clientFinished(int code) {
     showStatus();
     checkDeferredUpdateOnSessionEnd();
     if (const auto *asked = std::get_if<PasswordReason>(&failure)) {
+        const QString targetKey = !pendingNumber_.isEmpty() ? pendingNumber_ : canonicalTargetKey(pendingAddress_);
+        if ((*asked == PasswordReason::Need || *asked == PasswordReason::Untrusted) && !autoTriedSavedPassword_ &&
+            credentialVault_) {
+            if (const std::optional<QByteArray> saved = credentialVault_->fixedPassword(targetKey);
+                saved.has_value() && !saved->isEmpty()) {
+                autoTriedSavedPassword_ = true;
+                const QString savedPass = QString::fromUtf8(*saved);
+                connectAgain(savedPass, {});
+                return;
+            }
+        } else if (autoTriedSavedPassword_) {
+            savedPasswordRejected_ = true;
+            pendingRememberFixedPassword_ = false;
+        }
         // 密码不对这一类，刚才的密码作废；要动态码时密码已经对了，留着
         if (*asked != PasswordReason::CodeNeeded && *asked != PasswordReason::CodeWrong) wipe(lastPassword_);
         if (*asked == PasswordReason::Untrusted && pendingNumber_.isEmpty() && pendingDirect_.host.isEmpty()) {
@@ -11038,7 +11119,8 @@ void MainWindow::openRowMoreMenu(const QString &key, const QPoint &, QWidget *an
     const bool showPermissions = inDevices && devicesView_->isNarrowMode();
     QWidget *viewport = inDevices ? devicesView_->scrollArea()->viewport()
                                   : (homeDevicesView_ ? homeDevicesView_->scrollArea()->viewport() : nullptr);
-    deviceRowMenu_->openForRecord(*rec, showPermissions, anchorButton, viewport);
+    const bool hasSaved = credentialVault_ && credentialVault_->hasFixedPassword(rec->key);
+    deviceRowMenu_->openForRecord(*rec, showPermissions, anchorButton, viewport, hasSaved);
 }
 
 void MainWindow::promptRenameAndGroup(const QString &key) {

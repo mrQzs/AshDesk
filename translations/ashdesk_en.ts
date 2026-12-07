@@ -1253,6 +1253,10 @@
         <source>账号服务器返回的数据无效</source>
         <translation>Invalid response from the account server.</translation>
     </message>
+    <message>
+        <source>清除已保存的密码</source>
+        <translation>Clear saved password</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::CodeInput</name>
@@ -4019,6 +4023,26 @@ Log file: %3</translation>
     <message>
         <source>已登录 %1</source>
         <translation>Signed in as %1</translation>
+    </message>
+    <message>
+        <source>已清除保存的密码</source>
+        <translation>Saved password cleared</translation>
+    </message>
+    <message>
+        <source>记住固定密码</source>
+        <translation>Remember fixed password</translation>
+    </message>
+    <message>
+        <source>保存的固定密码已不对，请重新输入</source>
+        <translation>The saved fixed password no longer works. Enter it again.</translation>
+    </message>
+    <message>
+        <source>临时密码用过会换，只能记住固定密码</source>
+        <translation>One-time passwords change after use. Only fixed passwords can be saved.</translation>
+    </message>
+    <message>
+        <source>当前系统钥匙串不可用，无法在本地保存密码</source>
+        <translation>System keychain is unavailable. Passwords cannot be saved on this computer.</translation>
     </message>
 </context>
 <context>

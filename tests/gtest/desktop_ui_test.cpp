@@ -7,6 +7,7 @@
 #include "connection_history.h"
 #include "controls.h"
 #include "core_process.h"
+#include "credential_vault.h"
 #include "desktop_options.h"
 #include "device_book.h"
 #include "device_collection_view.h"
@@ -176,6 +177,10 @@ struct MainWindowTestAccess {
     static void setKeystoreFactory(std::function<std::unique_ptr<ISessionKeystore>()> factory) {
         MainWindow::testKeystoreFactory_ = std::move(factory);
     }
+    static void setVaultKeystoreFactory(std::function<std::unique_ptr<IVaultKeystore>()> factory) {
+        MainWindow::testVaultKeystoreFactory_ = std::move(factory);
+    }
+    static CredentialVault *credentialVault(const MainWindow &w) { return w.credentialVault_.get(); }
 };
 } // namespace ashdesk
 
@@ -17516,6 +17521,264 @@ TEST(DesktopDeviceSync, FirstLoginReconcilesExistingLocalCloudAndTombstones) {
     ASSERT_EQ(engine.conflicts().size(), 2);
     EXPECT_NE(book.findByKey(QStringLiteral("222000222")), nullptr);
     EXPECT_NE(book.findByKey(QStringLiteral("333000333")), nullptr);
+}
+
+namespace {
+
+struct SharedMemoryVaultKeystore final : public ashdesk::IVaultKeystore {
+    struct Backing {
+        bool available = true;
+        QByteArray vaultBlob;
+        QByteArray secKeyBlob;
+    };
+    explicit SharedMemoryVaultKeystore(std::shared_ptr<Backing> b) : backing(std::move(b)) {}
+    bool isPersistentAvailable() const override { return backing->available; }
+    bool writeVaultBlob(const QString &, const QByteArray &blob) override {
+        if (!backing->available) return false;
+        backing->vaultBlob = blob;
+        return true;
+    }
+    std::optional<QByteArray> readVaultBlob(const QString &) override {
+        if (!backing->available || backing->vaultBlob.isEmpty()) return std::nullopt;
+        return backing->vaultBlob;
+    }
+    bool clearVaultBlob(const QString &) override {
+        backing->vaultBlob.clear();
+        return true;
+    }
+    bool writeSecKeyBlob(const QString &, const QByteArray &blob) override {
+        if (!backing->available) return false;
+        backing->secKeyBlob = blob;
+        return true;
+    }
+    std::optional<QByteArray> readSecKeyBlob(const QString &) override {
+        if (!backing->available || backing->secKeyBlob.isEmpty()) return std::nullopt;
+        return backing->secKeyBlob;
+    }
+    bool clearSecKeyBlob(const QString &) override {
+        backing->secKeyBlob.clear();
+        return true;
+    }
+    std::shared_ptr<Backing> backing;
+};
+
+struct ScopedVaultKeystoreFactory {
+    explicit ScopedVaultKeystoreFactory(std::shared_ptr<SharedMemoryVaultKeystore::Backing> b) {
+        ashdesk::MainWindowTestAccess::setVaultKeystoreFactory(
+            [b = std::move(b)]() { return std::make_unique<SharedMemoryVaultKeystore>(b); });
+    }
+    ~ScopedVaultKeystoreFactory() { ashdesk::MainWindowTestAccess::setVaultKeystoreFactory({}); }
+};
+
+} // namespace
+
+TEST(DesktopSecretsCrypto, DualEnvelopeUnlocksByPassphraseOr16CharNormalizedRecoveryCode) {
+    const QString accountId = QStringLiteral("11112222-3333-4444-5555-666677778888");
+    const QByteArray kSec = ashdesk::randomBytes(32);
+
+    const QString recovery = ashdesk::generateRecoveryCode();
+    EXPECT_EQ(recovery.size(), 19); // XXXX-XXXX-XXXX-XXXX
+    const auto recEntropy = ashdesk::normalizeRecoveryCode(recovery);
+    ASSERT_TRUE(recEntropy.has_value());
+    EXPECT_EQ(recEntropy->size(), 10);
+
+    // Lowercase, spaces, hyphens, and ambiguous O/I/L characters normalize to identical entropy
+    QString messy = recovery.toLower();
+    messy.replace(u'-', QStringLiteral("  "));
+    const auto messyEntropy = ashdesk::normalizeRecoveryCode(messy);
+    ASSERT_TRUE(messyEntropy.has_value());
+    EXPECT_EQ(*messyEntropy, *recEntropy);
+
+    const auto ambig = ashdesk::normalizeRecoveryCode(QStringLiteral("o0il-11oo-00ll-iiii"));
+    const auto canonical = ashdesk::normalizeRecoveryCode(QStringLiteral("0011-1100-0011-1111"));
+    ASSERT_TRUE(ambig.has_value());
+    ASSERT_TRUE(canonical.has_value());
+    EXPECT_EQ(*ambig, *canonical);
+
+    ashdesk::PreloginKdfParams pwKdf;
+    pwKdf.alg = ashdesk::KdfAlgorithm::Argon2id;
+    pwKdf.salt = ashdesk::randomBytes(16);
+    pwKdf.memoryKib = 16384;
+    pwKdf.iterations = 2;
+    pwKdf.parallelism = 1;
+
+    ashdesk::PreloginKdfParams rcKdf = pwKdf;
+    rcKdf.salt = ashdesk::randomBytes(16);
+
+    const QByteArray envPw = ashdesk::sealSecretsEnvelope(
+        QByteArrayView("MySyncPassphrase10"), pwKdf, kSec, accountId, 1, ashdesk::kSecEnvelopeSlotPassphrase);
+    const QByteArray envRc = ashdesk::sealSecretsEnvelope(
+        *recEntropy, rcKdf, kSec, accountId, 1, ashdesk::kSecEnvelopeSlotRecovery);
+    ASSERT_FALSE(envPw.isEmpty());
+    ASSERT_FALSE(envRc.isEmpty());
+
+    const auto decPw = ashdesk::openSecretsEnvelope(
+        QByteArrayView("MySyncPassphrase10"), envPw, accountId, 1, ashdesk::kSecEnvelopeSlotPassphrase);
+    const auto decRc = ashdesk::openSecretsEnvelope(
+        *messyEntropy, envRc, accountId, 1, ashdesk::kSecEnvelopeSlotRecovery);
+    ASSERT_TRUE(decPw.has_value());
+    ASSERT_TRUE(decRc.has_value());
+    EXPECT_EQ(*decPw, kSec);
+    EXPECT_EQ(*decRc, kSec);
+
+    // Swapping slotType in AAD fails closed
+    EXPECT_FALSE(
+        ashdesk::openSecretsEnvelope(QByteArrayView("MySyncPassphrase10"), envPw, accountId, 1,
+                                     ashdesk::kSecEnvelopeSlotRecovery)
+            .has_value());
+
+    // Sec proof verifier & HMAC
+    const QByteArray proofKey = ashdesk::deriveSecProofKey(kSec);
+    const QByteArray proofVerifier = ashdesk::computeSecProofVerifier(kSec);
+    EXPECT_EQ(proofKey.size(), 32);
+    EXPECT_EQ(QCryptographicHash::hash(proofKey, QCryptographicHash::Sha256), proofVerifier);
+    EXPECT_EQ(ashdesk::computeSecProofHmac(kSec, 2).size(), 32);
+}
+
+TEST(DesktopSecretsCrypto, RejectsSyncPassphraseMatchingAccountPasswordViaRestoredEnvelope) {
+    const QString accountId = QStringLiteral("22223333-4444-5555-6666-777788889999");
+    ashdesk::PreloginKdfParams acctKdf;
+    acctKdf.alg = ashdesk::KdfAlgorithm::Argon2id;
+    acctKdf.salt = ashdesk::randomBytes(16);
+    acctKdf.memoryKib = 16384;
+    acctKdf.iterations = 2;
+    acctKdf.parallelism = 1;
+
+    const ashdesk::DerivedAccountKeys acctKeys = ashdesk::deriveAccountKeys("AccountSecret99!", acctKdf);
+    ASSERT_TRUE(acctKeys.valid);
+    const QByteArray wrapKey(reinterpret_cast<const char *>(acctKeys.cfgWrapKey.data()),
+                             static_cast<qsizetype>(acctKeys.cfgWrapKey.size()));
+    const QByteArray kCfg = ashdesk::randomBytes(32);
+    const QByteArray cfgEnv = ashdesk::aeadSeal(wrapKey, kCfg, ashdesk::buildCfgKeyAad(accountId, 1), acctKdf);
+
+    // Simulate keeping signed in where plaintext account password is NOT in memory; only cfgKeyEnvelope is restored
+    auto backing = std::make_shared<SharedMemoryKeystore::Backing>();
+    QTemporaryDir dir;
+    {
+        ashdesk::AccountSessionStore store(dir.path(), std::make_unique<SharedMemoryKeystore>(backing));
+        ashdesk::AccountSessionData s;
+        s.accountId = accountId;
+        s.email = QStringLiteral("alex@example.com");
+        s.refreshToken = QStringLiteral("ref_tok");
+        s.cachedCfgKey = kCfg;
+        s.cfgWrapKey = wrapKey;
+        s.cfgKeyEnvelope = cfgEnv;
+        s.cfgKeyEpoch = 1;
+        ASSERT_TRUE(store.saveSession(s, true));
+    }
+
+    ashdesk::AccountSessionStore restoredStore(dir.path(), std::make_unique<SharedMemoryKeystore>(backing));
+    const auto restored = restoredStore.loadSession();
+    ASSERT_TRUE(restored.has_value());
+    EXPECT_TRUE(ashdesk::decryptCfgEnvelopeWithPassword(
+                    QByteArrayView("AccountSecret99!"), restored->cfgKeyEnvelope, restored->accountId,
+                    restored->cfgKeyEpoch, restored->email)
+                    .has_value());
+    EXPECT_FALSE(ashdesk::decryptCfgEnvelopeWithPassword(
+                     QByteArrayView("DistinctSyncPass99!"), restored->cfgKeyEnvelope, restored->accountId,
+                     restored->cfgKeyEpoch, restored->email)
+                     .has_value());
+}
+
+TEST(DesktopCredentialVault, EnforcesNoDiskFallbackWithoutKeystoreAndReconnectsOnceOnError30) {
+    const FakeCores cores;
+    const QString ini = cores.directory.filePath("desktop.ini");
+    const QString dataPath = cores.directory.filePath("data");
+
+    // 1. Unavailable vault keystore (Linux simulation): no .enc written and Remember checkbox disabled
+    auto backing = std::make_shared<SharedMemoryVaultKeystore::Backing>();
+    backing->available = false;
+    const ScopedVaultKeystoreFactory vaultGuard(backing);
+    {
+        QSettings sNoKs(ini, QSettings::IniFormat);
+        ashdesk::MainWindow wNoKs(sNoKs, cores.directory.path(), dataPath);
+        wNoKs.show();
+        control<QLineEdit>(wNoKs, "address")->setText(QStringLiteral("123 456 789"));
+        control<QPushButton>(wNoKs, "connect")->click();
+        auto *pwdSheet = control<QWidget>(wNoKs, "passwordDialog");
+        ASSERT_TRUE(waitUntil([&] { return !pwdSheet->isHidden(); }));
+        control<QLineEdit>(wNoKs, "passwordEdit")->setText(QStringLiteral("SavedFixed1!"));
+        EXPECT_FALSE(control<QCheckBox>(wNoKs, "rememberPassword")->isEnabled());
+        EXPECT_FALSE(QFileInfo::exists(QDir(dataPath).filePath(QStringLiteral("credentials.enc"))));
+        control<QPushButton>(wNoKs, "cancelPassword")->click();
+        wNoKs.close();
+    }
+
+    // 2. Available vault keystore + remember fixed password + auto-reconnect on error=30 + halt on error=20
+    backing->available = true;
+    cores.write("password.txt", "SavedFixed1!");
+    QSettings s(ini, QSettings::IniFormat);
+    ashdesk::MainWindow window(s, cores.directory.path(), dataPath);
+    window.show();
+
+    auto &book = ashdesk::MainWindowTestAccess::deviceBook(window);
+    book.upsertManual(QStringLiteral("123456789"), 44100, QStringLiteral("OfficeBox"), {});
+
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("123 456 789"));
+    control<QPushButton>(window, "connect")->click();
+    auto *pwdSheet = control<QWidget>(window, "passwordDialog");
+    ASSERT_TRUE(waitUntil([&] { return !pwdSheet->isHidden(); }));
+
+    // 6-digit temporary numeric password disables Remember checkbox
+    auto *pwdEdit = control<QLineEdit>(window, "passwordEdit");
+    auto *remCheck = control<QCheckBox>(window, "rememberPassword");
+    pwdEdit->setText(QStringLiteral("123456"));
+    EXPECT_FALSE(remCheck->isEnabled());
+
+    // Valid fixed password enables Remember checkbox; check & connect
+    pwdEdit->setText(QStringLiteral("SavedFixed1!"));
+    EXPECT_TRUE(remCheck->isEnabled());
+    remCheck->setChecked(true);
+    control<QPushButton>(window, "submitPassword")->click();
+
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    ASSERT_TRUE(waitUntil([&] {
+        return client->busy() && ashdesk::MainWindowTestAccess::credentialVault(window)->hasFixedPassword(
+                                     QStringLiteral("123456789"));
+    }));
+    // Stop active stream session cleanly
+    control<QPushButton>(window, "cancelConnect")->click();
+    if (client->busy()) {
+        client->stop();
+        ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    }
+
+    // Reconnect: error=30 automatically feeds saved password once with --password - without popping passwordDialog
+    const qsizetype connBefore = cores.connections().size();
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("123 456 789"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] {
+        return client->busy() && cores.connections().size() >= connBefore + 2 && pwdSheet->isHidden();
+    }));
+    EXPECT_TRUE(cores.typed().contains(QStringLiteral("SavedFixed1!")));
+
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+
+    // Remote changed fixed password -> error=20 stops after 1 auto-try and pops passwordDialog with rejection note
+    cores.write("password.txt", "RotatedPass9!");
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("123 456 789"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return !pwdSheet->isHidden(); }));
+    EXPECT_EQ(control<QLabel>(window, "passwordReasonText")->text(), QStringLiteral("保存的固定密码已不对，请重新输入"));
+    control<QPushButton>(window, "cancelPassword")->click();
+
+    // Device menu "清除已保存的密码" removes entry from vault
+    control<QPushButton>(window, "nav1")->click();
+    QTest::qWait(20);
+    auto *moreBtn = window.findChild<QPushButton *>();
+    for (QPushButton *btn : window.findChildren<QPushButton *>()) {
+        if (btn->property("role").toString() == QLatin1String("rowMore")) {
+            moreBtn = btn;
+            break;
+        }
+    }
+    ASSERT_NE(moreBtn, nullptr);
+    moreBtn->click();
+    auto *clearBtn = control<QPushButton>(window, "rowMenuClearSavedPasswordBtn");
+    clearBtn->click();
+    EXPECT_FALSE(ashdesk::MainWindowTestAccess::credentialVault(window)->hasFixedPassword(QStringLiteral("123456789")));
+    window.close();
 }
 
 int main(int argc, char **argv) {

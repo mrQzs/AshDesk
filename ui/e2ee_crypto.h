@@ -68,4 +68,23 @@ QByteArray aeadSeal(QByteArrayView key32, QByteArrayView plaintext, QByteArrayVi
 std::optional<QByteArray> aeadOpen(QByteArrayView key32, QByteArrayView sealed, QByteArrayView aad);
 bool parseEnvelopeKdf(QByteArrayView sealed, PreloginKdfParams &outParams);
 
+// D1-03 secrets E2EE helpers: 16-char (80-bit) Crockford Base32 recovery code, K_sec proof, dual envelopes.
+inline constexpr uint8_t kSecEnvelopeSlotPassphrase = 1;
+inline constexpr uint8_t kSecEnvelopeSlotRecovery = 2;
+
+QString generateRecoveryCode();
+std::optional<QByteArray> normalizeRecoveryCode(const QString &input);
+QByteArray deriveSecProofKey(QByteArrayView secKey32);
+QByteArray computeSecProofVerifier(QByteArrayView secKey32);
+QByteArray computeSecProofHmac(QByteArrayView secKey32, uint32_t newEpoch);
+QByteArray buildSecretsEnvelopeAad(const QString &accountId, uint32_t secKeyEpoch, uint8_t slotType);
+QByteArray sealSecretsEnvelope(QByteArrayView secretUtf8OrEntropy, const PreloginKdfParams &kdf,
+                               QByteArrayView secKey32, const QString &accountId, uint32_t secKeyEpoch,
+                               uint8_t slotType);
+std::optional<QByteArray> openSecretsEnvelope(QByteArrayView secretUtf8OrEntropy, QByteArrayView envelope,
+                                              const QString &accountId, uint32_t secKeyEpoch, uint8_t slotType);
+std::optional<QByteArray> decryptCfgEnvelopeWithPassword(QByteArrayView candidatePasswordUtf8,
+                                                       QByteArrayView cfgKeyEnvelope, const QString &accountId,
+                                                       uint32_t cfgKeyEpoch, const QString &email = {});
+
 } // namespace ashdesk

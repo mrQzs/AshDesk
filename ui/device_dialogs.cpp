@@ -330,7 +330,7 @@ DeviceRowMenu::DeviceRowMenu(QWidget *parent) : QWidget(parent) {
 }
 
 void DeviceRowMenu::openForRecord(const DeviceRecord &record, bool showPermissions, QWidget *anchorButton,
-                                  QWidget *viewportWidget) {
+                                  QWidget *viewportWidget, bool hasSavedPassword) {
     if (!anchorButton) return;
     if (watchedViewport_) watchedViewport_->removeEventFilter(this);
     if (watchedWindow_) watchedWindow_->removeEventFilter(this);
@@ -376,6 +376,11 @@ void DeviceRowMenu::openForRecord(const DeviceRecord &record, bool showPermissio
     if (record.paired && !record.paired->temp) {
         addItem(QStringLiteral("rowMenuTrustBtn"), QCoreApplication::translate("ashdesk", "信任期限…"), false,
                 [this, key] { emit trustPeriodRequested(key); });
+    }
+    if (hasSavedPassword) {
+        addItem(QStringLiteral("rowMenuClearSavedPasswordBtn"),
+                QCoreApplication::translate("ashdesk", "清除已保存的密码"), false,
+                [this, key] { emit clearSavedPasswordRequested(key); });
     }
 
     auto *sep = new QFrame;
