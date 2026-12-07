@@ -605,6 +605,85 @@ TEST(DesktopArguments, GrabKeysPersistenceAndUiControlSync) {
     window.close();
 }
 
+TEST(DesktopArguments, SwapCtrlCmdRememberedPerPeer) {
+    const FakeCores cores;
+    const QString ini = cores.directory.filePath("desktop.ini");
+    const ashdesk::Endpoint ep1{"192.0.2.1", 44100};
+    const ashdesk::Endpoint ep6{"[2001:DB8::1]", 44100};
+    const ashdesk::NumberTarget num1{"123456789", "12345678"};
+    const ashdesk::NumberTarget num2{"987654321", "12345678"};
+
+    // 规范化键与未覆盖默认不带 --swap-ctrl-cmd
+    EXPECT_EQ(ashdesk::normalizePeerKey(" 123 456 789 "), QStringLiteral("123456789"));
+    EXPECT_EQ(ashdesk::normalizePeerKey("MyHost.local"), QStringLiteral("myhost.local:44100"));
+    EXPECT_EQ(ashdesk::normalizePeerKey("[2001:DB8::1]:44100"), QStringLiteral("[2001:db8::1]:44100"));
+
+    ashdesk::DesktopOptions opts;
+    EXPECT_FALSE(ashdesk::clientArguments(ep1, opts).contains("--swap-ctrl-cmd"));
+    EXPECT_FALSE(ashdesk::numberArguments(num1, opts).contains("--swap-ctrl-cmd"));
+    EXPECT_FALSE(ashdesk::directArguments(ep1, false, opts).contains("--swap-ctrl-cmd"));
+    EXPECT_FALSE(ashdesk::hostArguments(opts).contains("--swap-ctrl-cmd"));
+
+    // IPv6 与空格设备代码做 INI/URL 安全编码且往返不丢；超出 256 条裁剪最早项
+    opts.setSwapCtrlCmdForPeer("[2001:db8::1]:44100", false);
+    for (int i = 0; i < 260; ++i) {
+        opts.setSwapCtrlCmdForPeer(QStringLiteral("10.0.%1.%2:44100").arg(i / 256).arg(i % 256), (i % 2) == 0);
+    }
+    EXPECT_EQ(opts.swapCtrlCmdByPeer.size(), ashdesk::kMaxSwapCtrlCmdPeers);
+    EXPECT_FALSE(opts.swapCtrlCmdForPeer("[2001:db8::1]:44100").has_value());
+    EXPECT_FALSE(opts.swapCtrlCmdForPeer("10.0.0.0:44100").has_value());
+    EXPECT_TRUE(opts.swapCtrlCmdForPeer("10.0.1.3:44100").has_value());
+
+    // 连接设备 123 456 789 期间收到 @ui pref swap_ctrl_cmd=off，按设备记住且不重启主机
+    cores.write("known.txt", "trusted");
+    QSettings settings(ini, QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("123 456 789"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return client->busy(); }));
+    const qsizetype callsBeforePref = cores.calls().size();
+
+    client->consume("@ui pref swap_ctrl_cmd=off\n");
+    EXPECT_TRUE(host->busy());
+    EXPECT_EQ(cores.calls().size(), callsBeforePref);
+
+    const ashdesk::DesktopOptions saved = ashdesk::DesktopOptions::load(settings);
+    EXPECT_EQ(saved.swapCtrlCmdForPeer("123456789"), std::optional<bool>(false));
+    EXPECT_FALSE(saved.swapCtrlCmdForPeer("987654321").has_value());
+    EXPECT_FALSE(saved.swapCtrlCmdForPeer("192.0.2.1:44100").has_value());
+
+    const QStringList num1Args = ashdesk::numberArguments(num1, saved);
+    const qsizetype swapIdx = num1Args.indexOf("--swap-ctrl-cmd");
+    ASSERT_GE(swapIdx, 0);
+    EXPECT_EQ(num1Args.value(swapIdx + 1), QStringLiteral("off"));
+    EXPECT_FALSE(ashdesk::numberArguments(num2, saved).contains("--swap-ctrl-cmd"));
+    EXPECT_FALSE(ashdesk::clientArguments(ep1, saved).contains("--swap-ctrl-cmd"));
+    EXPECT_FALSE(ashdesk::directArguments(ep6, false, saved).contains("--swap-ctrl-cmd"));
+
+    // IPv6 地址偏好也能持久化并带入 directArguments
+    ashdesk::DesktopOptions v6Opts = saved;
+    v6Opts.setSwapCtrlCmdForPeer("[2001:DB8::1]:44100", true);
+    {
+        QSettings v6Settings(ini, QSettings::IniFormat);
+        v6Opts.save(v6Settings);
+    }
+    const QSettings v6ReadSettings(ini, QSettings::IniFormat);
+    const ashdesk::DesktopOptions v6Loaded = ashdesk::DesktopOptions::load(v6ReadSettings);
+    EXPECT_EQ(v6Loaded.swapCtrlCmdForPeer("[2001:db8::1]:44100"), std::optional<bool>(true));
+    const QStringList v6Args = ashdesk::directArguments(ep6, false, v6Loaded);
+    const qsizetype v6Idx = v6Args.indexOf("--swap-ctrl-cmd");
+    ASSERT_GE(v6Idx, 0);
+    EXPECT_EQ(v6Args.value(v6Idx + 1), QStringLiteral("on"));
+
+    window.close();
+}
+
 // 全彩 4:4:4：控制别人时的设置，默认关。开着时三种连法（按地址、按号码、按地址连按号码认）的客户端都带 --yuv444，
 // 主机不带；存了再读回来还是开着
 TEST(DesktopArguments, FullColorOptionReachesClientCommandLinesOnly) {

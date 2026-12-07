@@ -516,6 +516,7 @@ private:
     // 当前正在进行的客户端会话传给 adrd_client 的转发 / SOCKS5 端口：设置页试探 127.0.0.1 占用时豁免它们，
     // 收到 @ui fwd ok=0 或 clientFinished 时清空
     QSet<quint16> activeClientForwardPorts_;
+    QString activePeerKey_;
     QColor forwardTextColor_, forwardMutedColor_;
     QComboBox *theme_ = nullptr;
     QComboBox *material_ = nullptr;

@@ -97,6 +97,16 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     };
     options.shortcutsWin = loadShortcutGroup("shortcutsWin", ShortcutPlatform::Windows);
     options.shortcutsMac = loadShortcutGroup("shortcutsMac", ShortcutPlatform::Mac);
+    {
+        auto &mutableSettings = const_cast<QSettings &>(settings);
+        mutableSettings.beginGroup(QStringLiteral("swapCtrlCmd"));
+        for (const QString &encoded : mutableSettings.childKeys()) {
+            const QString key = normalizePeerKey(QUrl::fromPercentEncoding(encoded.toUtf8()));
+            if (key.isEmpty()) continue;
+            options.setSwapCtrlCmdForPeer(key, mutableSettings.value(encoded).toBool());
+        }
+        mutableSettings.endGroup();
+    }
     return options;
 }
 
@@ -145,6 +155,13 @@ void DesktopOptions::save(QSettings &settings) const {
     };
     saveShortcutGroup("shortcutsWin", shortcutsWin);
     saveShortcutGroup("shortcutsMac", shortcutsMac);
+    settings.beginGroup(QStringLiteral("swapCtrlCmd"));
+    settings.remove(QString());
+    for (auto it = swapCtrlCmdByPeer.cbegin(); it != swapCtrlCmdByPeer.cend(); ++it) {
+        const QString encoded = QString::fromLatin1(QUrl::toPercentEncoding(it.key()));
+        settings.setValue(encoded, it.value());
+    }
+    settings.endGroup();
     settings.sync();
 }
 
@@ -247,6 +264,12 @@ void addClientOptions(QStringList &arguments, const DesktopOptions &options, con
     const QString hotkeys = serializeHotkeysArg(options.shortcuts(platform), platform, false);
     if (!hotkeys.isEmpty()) arguments << "--hotkeys" << hotkeys;
 }
+
+void addSwapCtrlCmdOption(QStringList &arguments, const DesktopOptions &options, const QString &peerTarget) {
+    if (const std::optional<bool> swap = options.swapCtrlCmdForPeer(peerTarget)) {
+        arguments << "--swap-ctrl-cmd" << (*swap ? "on" : "off");
+    }
+}
 } // namespace
 
 QStringList clientArguments(const Endpoint &endpoint, const DesktopOptions &options, const QString &totp,
@@ -257,6 +280,7 @@ QStringList clientArguments(const Endpoint &endpoint, const DesktopOptions &opti
         arguments << "--totp" << totp;
     }
     addClientOptions(arguments, options, myNumber);
+    addSwapCtrlCmdOption(arguments, options, endpoint.address());
     return arguments;
 }
 
@@ -358,6 +382,7 @@ QStringList numberArguments(const NumberTarget &target, const DesktopOptions &op
         arguments << "--totp" << totp;
     }
     addClientOptions(arguments, options, myNumber);
+    addSwapCtrlCmdOption(arguments, options, target.number);
     return arguments;
 }
 
@@ -372,6 +397,7 @@ QStringList directArguments(const Endpoint &endpoint, bool password, const Deskt
         arguments << "--totp" << totp;
     }
     addClientOptions(arguments, options, myNumber);
+    addSwapCtrlCmdOption(arguments, options, endpoint.address());
     return arguments;
 }
 
@@ -1361,6 +1387,37 @@ QString DesktopOptions::shortcutSpec(const QString &id, ShortcutPlatform platfor
 
 QString DesktopOptions::shortcutText(const QString &id, ShortcutPlatform platform) const {
     return formatShortcutSpec(id, shortcutSpec(id, platform), platform);
+}
+
+QString normalizePeerKey(const QString &target) {
+    const QString trimmed = target.trimmed();
+    if (trimmed.isEmpty()) return {};
+    QString number;
+    if (parseNumber(trimmed, number) > 0) return number;
+    Endpoint endpoint;
+    QString error;
+    if (parseEndpoint(trimmed, 44100, endpoint, error)) {
+        return endpoint.address().toLower();
+    }
+    return trimmed.toLower();
+}
+
+std::optional<bool> DesktopOptions::swapCtrlCmdForPeer(const QString &peerKey) const {
+    const QString key = normalizePeerKey(peerKey);
+    if (key.isEmpty() || !swapCtrlCmdByPeer.contains(key)) return std::nullopt;
+    return swapCtrlCmdByPeer.value(key);
+}
+
+void DesktopOptions::setSwapCtrlCmdForPeer(const QString &peerKey, bool on) {
+    const QString key = normalizePeerKey(peerKey);
+    if (key.isEmpty()) return;
+    swapCtrlCmdByPeer.insert(key, on);
+    swapCtrlCmdOrder.removeAll(key);
+    swapCtrlCmdOrder.append(key);
+    while (swapCtrlCmdByPeer.size() > kMaxSwapCtrlCmdPeers) {
+        const QString oldest = !swapCtrlCmdOrder.isEmpty() ? swapCtrlCmdOrder.takeFirst() : swapCtrlCmdByPeer.firstKey();
+        swapCtrlCmdByPeer.remove(oldest);
+    }
 }
 
 } // namespace ashdesk

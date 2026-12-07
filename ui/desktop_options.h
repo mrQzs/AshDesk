@@ -111,6 +111,9 @@ struct DesktopOptions {
     // 自定义快捷键：Windows 与 macOS 分组独立存盘，仅存非默认项（"-" 表示已清空）
     QMap<QString, QString> shortcutsWin;
     QMap<QString, QString> shortcutsMac;
+    // 按被控设备记住是否交换 Control 和 Command（[swapCtrlCmd]，上限 256 条）
+    QMap<QString, bool> swapCtrlCmdByPeer;
+    QStringList swapCtrlCmdOrder;
 
     const QMap<QString, QString> &shortcuts(ShortcutPlatform platform = currentShortcutPlatform()) const {
         return platform == ShortcutPlatform::Mac ? shortcutsMac : shortcutsWin;
@@ -120,10 +123,16 @@ struct DesktopOptions {
     }
     QString shortcutSpec(const QString &id, ShortcutPlatform platform = currentShortcutPlatform()) const;
     QString shortcutText(const QString &id, ShortcutPlatform platform = currentShortcutPlatform()) const;
+    std::optional<bool> swapCtrlCmdForPeer(const QString &peerKey) const;
+    void setSwapCtrlCmdForPeer(const QString &peerKey, bool on);
 
     static DesktopOptions load(const QSettings &settings);
     void save(QSettings &settings) const;
 };
+
+constexpr int kMaxSwapCtrlCmdPeers = 256;
+// 规范化被控设备标识键：9 位设备代码取纯数字串，直连地址取小写 主机:端口
+QString normalizePeerKey(const QString &target);
 
 // 主机带着哪种配对窗口启动：Device 配对新设备，Temporary 临时口令（配上的设备只管一次会话）
 enum class Pairing { None, Device, Temporary };
