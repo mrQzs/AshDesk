@@ -1657,6 +1657,73 @@ TEST(DesktopSettings, ConnectConfirmationDefaultsToNoPromptAndOldChoiceCarriesOv
     EXPECT_EQ(box->currentIndex(), 1);
 }
 
+TEST(DesktopSettings, ReconfirmOptionPersistsAndReachesHostArguments) {
+    const FakeCores cores;
+    const QString path = cores.directory.filePath("desktop.ini");
+    {
+        QSettings fresh(path, QSettings::IniFormat);
+        const ashdesk::DesktopOptions def = ashdesk::DesktopOptions::load(fresh);
+        EXPECT_EQ(def.reconfirm, 1);
+        EXPECT_FALSE(ashdesk::hostArguments(def).contains(QStringLiteral("--reconfirm")));
+    }
+
+    {
+        QSettings settings(path, QSettings::IniFormat);
+        ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+        window.show();
+        auto *reconfirm = control<QComboBox>(window, "reconfirm");
+        EXPECT_EQ(reconfirm->count(), 3);
+        EXPECT_EQ(reconfirm->currentIndex(), 1);
+
+        // Switching during idle local host syncs --reconfirm 0 / 60 and persists
+        auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+        const CoreOutput hostOutput(host);
+        control<QPushButton>(window, "startHost")->click();
+        ASSERT_TRUE(waitUntil([&] { return cores.calls().size() >= 1; }));
+
+        reconfirm->setCurrentIndex(0);
+        ASSERT_TRUE(waitUntil([&] { return cores.calls().size() >= 2; }));
+        EXPECT_TRUE(cores.calls().last().contains(QStringLiteral("--reconfirm 0")));
+        EXPECT_EQ(ashdesk::DesktopOptions::load(settings).reconfirm, 0);
+
+        // Switching while in stream sends reconfirm pipe command without restarting host
+        const qsizetype callsBeforeStream = cores.calls().size();
+        host->consume("@ui phase=stream peer=192.0.2.7:50000 name=Laptop perms=control\n");
+        reconfirm->setCurrentIndex(2);
+        ASSERT_TRUE(waitUntil([&] { return hostOutput.text().contains("command reconfirm 60"); }));
+        EXPECT_EQ(cores.calls().size(), callsBeforeStream);
+
+        host->stop();
+        ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+        window.close();
+    }
+
+    QSettings reloaded(path, QSettings::IniFormat);
+    const ashdesk::DesktopOptions after = ashdesk::DesktopOptions::load(reloaded);
+    EXPECT_EQ(after.reconfirm, 2);
+    const QStringList args60 = ashdesk::hostArguments(after);
+    ASSERT_TRUE(args60.contains(QStringLiteral("--reconfirm")));
+    EXPECT_EQ(args60[args60.indexOf(QStringLiteral("--reconfirm")) + 1], QStringLiteral("60"));
+
+    // English mode security page passes expectNoChinese
+    const struct English {
+        English() { ashdesk::useLanguage(2); }
+        ~English() { ashdesk::useLanguage(1); }
+    } english;
+    QSettings enSettings(path, QSettings::IniFormat);
+    ashdesk::MainWindow enWindow(enSettings, cores.directory.path(), cores.directory.filePath("data"));
+    enWindow.show();
+    control<QPushButton>(enWindow, "nav3")->click();
+    control<QPushButton>(enWindow, "advNav3")->click();
+    auto *enReconfirm = control<QComboBox>(enWindow, "reconfirm");
+    QStringList reconfirmTexts;
+    for (int i = 0; i < enReconfirm->count(); ++i) {
+        reconfirmTexts << enReconfirm->itemText(i);
+    }
+    expectNoChinese(screenTexts(enWindow) + reconfirmTexts);
+    enWindow.close();
+}
+
 TEST(DesktopSettings, UnreadableFileIsKeptAsBackupAndDefaultsAreUsed) {
     QTemporaryDir directory;
     const QString path = directory.filePath("desktop.ini");

@@ -106,6 +106,7 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     // 选过“每次都询问”的照旧，其余按新的默认（不问）
     options.confirm = settings.contains("security/confirmMode") ? std::clamp(settings.value("security/confirmMode").toInt(), 0, 2)
                       : settings.value("security/confirm", 0).toInt() == 1 ? 2 : 0;
+    options.reconfirm = std::clamp(settings.value("security/reconfirm", 1).toInt(), 0, 2);
     options.forwardAllow = settings.value("network/forwardAllow").toString();
     options.forward = settings.value("network/forward").toString();
     options.socks5 = std::clamp(settings.value("network/socks5", 0).toInt(), 0, 65535);
@@ -187,6 +188,7 @@ void DesktopOptions::save(QSettings &settings) const {
     settings.setValue("host/number", numberHost);
     settings.setValue("security/confirmMode", confirm);
     settings.remove("security/confirm");
+    settings.setValue("security/reconfirm", std::clamp(reconfirm, 0, 2));
     settings.setValue("network/forwardAllow", forwardAllow);
     settings.setValue("network/forward", forward);
     settings.setValue("network/socks5", socks5);
@@ -864,6 +866,9 @@ QStringList hostArguments(const DesktopOptions &options, Pairing pairing, const 
                           "--keep-desktop", "--takeover-confirm",
                           options.confirm == 2 ? "always" : options.confirm == 1 ? "attended" : "never",
                           "--takeover-default", "deny", "--control-indicator"};
+    if (options.reconfirm != 1) {
+        arguments << "--reconfirm" << (options.reconfirm == 0 ? "0" : "60");
+    }
     // 号码连接开着、又没存过共享密钥：不带 --psk-stored（带了核心会因为没有密钥退出），对方靠连接密码或已配对的设备密钥进来
     if (!options.numberHost || options.authentication == 1 || store.storedKey) {
         addAuthentication(arguments, options);

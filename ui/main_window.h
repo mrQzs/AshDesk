@@ -738,6 +738,7 @@ private:
     QVBoxLayout *passwordGroupLayout_ = nullptr;
     QComboBox *totp_ = nullptr;
     QComboBox *confirm_ = nullptr;
+    QComboBox *reconfirm_ = nullptr;
     QSpinBox *port_ = nullptr;
     QWidget *qualityHostGroup_ = nullptr;
     QWidget *qualityClientGroup_ = nullptr;

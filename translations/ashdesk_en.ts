@@ -3782,6 +3782,26 @@
         <source>时长 %1</source>
         <translation>Duration %1</translation>
     </message>
+    <message>
+        <source>多久再确认一次</source>
+        <translation>Re-confirm every</translation>
+    </message>
+    <message>
+        <source>只问用临时密码连进来的会话</source>
+        <translation>Only sessions that used a one-time password</translation>
+    </message>
+    <message>
+        <source>不确认</source>
+        <translation>Never</translation>
+    </message>
+    <message>
+        <source>30 分钟</source>
+        <translation>30 minutes</translation>
+    </message>
+    <message>
+        <source>1 小时</source>
+        <translation>1 hour</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::PairingDialog</name>

@@ -2252,6 +2252,10 @@ QWidget *MainWindow::buildAdvancedSettings() {
     QVBoxLayout *incoming = settingsGroup(security, "secIncomingGroup", tr("有人来连时"));
     confirm_ = choiceBox("confirm", {tr("密码对了就直接连"), tr("电脑前有人时询问"), tr("每次都询问")}, options_.confirm);
     settingsRow(incoming, tr("确认方式"), confirm_);
+    reconfirm_ = choiceBox("reconfirm", {tr("不确认"), tr("30 分钟"), tr("1 小时")}, options_.reconfirm);
+    auto *reconfirmSub = label(tr("只问用临时密码连进来的会话"));
+    reconfirmSub->setProperty("role", "subtitle");
+    settingsSubRow(incoming, tr("多久再确认一次"), reconfirmSub, reconfirm_);
     auto *totpRow = new QWidget;
     auto *totpLayout = new QHBoxLayout(totpRow);
     totpLayout->setContentsMargins(0, 0, 0, 0);
@@ -2908,7 +2912,7 @@ void MainWindow::restoreFromTray() {
 }
 
 void MainWindow::bindSettings() {
-    for (auto *control : {theme_, material_, language_, totp_, confirm_})
+    for (auto *control : {theme_, material_, language_, totp_, confirm_, reconfirm_})
         connect(control, &QComboBox::currentIndexChanged, this, [this] { saveOptions(); });
     connect(audioOutput_, &QComboBox::currentIndexChanged, this, [this] { saveOptions(); });
     connect(credGroup_, &QButtonGroup::idClicked, this, [this] {
@@ -3066,6 +3070,22 @@ void MainWindow::bindSettings() {
                                             : QStringLiteral("never");
             appliedHostArgs_ = hostArguments(options_, Pairing::None, hostStore());
             host_.send(QStringLiteral("confirm ") + mode);
+            return;
+        }
+        syncHostSettings();
+    });
+    connect(reconfirm_, &QComboBox::currentIndexChanged, this, [this](int index) {
+        const QString mins = index == 0 ? QStringLiteral("0")
+                           : index == 2 ? QStringLiteral("60")
+                                        : QStringLiteral("30");
+        if (host_.attached() && host_.busy()) {
+            appliedHostArgs_ = hostArguments(options_, Pairing::None, hostStore());
+            host_.send(QStringLiteral("reconfirm ") + mins);
+            return;
+        }
+        if (host_.busy() && hostPhase_ == QLatin1String("stream")) {
+            appliedHostArgs_ = hostArguments(options_, hostPairing_, hostStore());
+            host_.send(QStringLiteral("reconfirm ") + mins);
             return;
         }
         syncHostSettings();
@@ -3822,6 +3842,7 @@ void MainWindow::saveOptions() {
     options_.virtualDisplay = virtualDisplay_->isChecked();
     options_.totp = totp_->currentIndex();
     options_.confirm = confirm_->currentIndex();
+    if (reconfirm_) options_.reconfirm = std::clamp(reconfirm_->currentIndex(), 0, 2);
     options_.rendezvous = rendezvous_->text().trimmed();
     if (relayServer_) options_.relayServer = relayServer_->text().trimmed();
     if (serverKey_ && serverKey_->isEnabled() && !isBuiltInServer(options_.rendezvous)) {
@@ -6911,6 +6932,8 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         showPairing(message);
     } else if (message.topic == "incoming") {
         // C1-01 引擎原生弹窗接管来访询问期间的状态行；DS-28 未在主窗口卡片定义独立来访提示，仅识别忽略
+    } else if (message.topic == "reconfirm") {
+        // C2-02 引擎原生窗口接管临时密码定时再确认；界面不自创额外弹窗
     } else if (message.topic == "number") {
         hostNumber_ = message.value("id");
         lanDiscovery_.setLocalIdentity(hostNumber_, options_.port);
