@@ -8878,6 +8878,9 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         }
         return;
     }
+    const bool wasHidden = isHidden();
+    closing_ = true;
+    inTray_ = false;
     QGuiApplication::setQuitOnLastWindowClosed(true);
     if (tray_) tray_->hide();
     // 服务拉起的主机不归界面停：断开管道就走
@@ -8894,11 +8897,14 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     serviceTimer_.stop();
     lanDiscovery_.stopImmediately();
     host_.stop();
-    if (!isHidden()) {
+    if (!wasHidden) {
         settings_.setValue("window/geometry", saveGeometry());
     }
     settings_.sync();
     event->accept();
+    if (wasHidden && qApp) {
+        QMetaObject::invokeMethod(qApp, &QCoreApplication::quit, Qt::QueuedConnection);
+    }
 }
 
 } // namespace ashdesk

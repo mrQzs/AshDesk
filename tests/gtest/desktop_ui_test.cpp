@@ -13086,6 +13086,18 @@ TEST(DesktopSingleInstance, SecondLaunchAndConcurrentRaceActivateSinglePrimary) 
     const bool aWon = a.tryBecomePrimary();
     const bool bWon = b.tryBecomePrimary();
     EXPECT_NE(aWon, bWon);
+
+    // Dead-PID stale lock recovery: orphaned lock file is automatically reaped.
+    const QString staleDir = dir.filePath(QStringLiteral("stale"));
+    ASSERT_TRUE(QDir().mkpath(staleDir));
+    {
+        QFile lockFile(QDir(staleDir).filePath(QStringLiteral("ashdesk-ui.lock")));
+        ASSERT_TRUE(lockFile.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        lockFile.write("99999999\nashdesk\nstale-host\n");
+        lockFile.close();
+    }
+    ashdesk::SingleInstance recovered(staleDir);
+    EXPECT_TRUE(recovered.tryBecomePrimary());
 }
 
 TEST(DesktopTray, IdleMenuHidesControlledGroupAndSyncsAllowSwitchAndAdaptiveCopy) {
@@ -13205,6 +13217,68 @@ TEST(DesktopTray, ControlledSessionShowsFourActionsCountsSessionAndSurvivesChild
     host->stop();
     ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
     window.close();
+}
+
+TEST(DesktopTray, TrayQuitWhileHiddenAndServiceAttachedDetachesCleanlyWithoutFlashing) {
+#ifndef Q_OS_WIN
+    GTEST_SKIP() << "The system service exists only on Windows";
+#else
+    const FakeCores cores;
+    const QString svcName = QStringLiteral("AshDeskSvcTrayQuit%1").arg(QCoreApplication::applicationPid());
+    QLocalServer::removeServer(svcName + QStringLiteral(".ui"));
+    QLocalServer service;
+    ASSERT_TRUE(service.listen(svcName + QStringLiteral(".ui")));
+
+    QPointer<QLocalSocket> pipe;
+    QByteArray pipeReceived;
+    bool pipeDisconnected = false;
+    QObject::connect(&service, &QLocalServer::newConnection, &service, [&] {
+        pipe = service.nextPendingConnection();
+        QObject::connect(pipe, &QLocalSocket::readyRead, pipe, [&] { pipeReceived += pipe->readAll(); });
+        QObject::connect(pipe, &QLocalSocket::disconnected, pipe, [&] { pipeDisconnected = true; });
+    });
+
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("serviceName"), svcName);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto *tray = window.findChild<QSystemTrayIcon *>("tray");
+    if (!tray) GTEST_SKIP() << "no tray on this platform";
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    ASSERT_TRUE(waitUntil([&] { return pipe && host->attached(); }));
+    pipe->write("@ui service agent=4242\n@ui phase=listening\n@ui number id=123456789\n");
+    pipe->flush();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "localCode")->text() == QStringLiteral("123 456 789"); }));
+
+    window.close();
+    EXPECT_FALSE(window.isVisible());
+    EXPECT_TRUE(tray->isVisible());
+    EXPECT_TRUE(host->attached());
+    EXPECT_TRUE(host->busy());
+
+    struct ShowSpy final : public QObject {
+        int showCount = 0;
+        bool eventFilter(QObject *, QEvent *ev) override {
+            if (ev->type() == QEvent::Show) ++showCount;
+            return false;
+        }
+    } showSpy;
+    window.installEventFilter(&showSpy);
+
+    auto *quitAct = window.findChild<QAction *>("trayQuit");
+    ASSERT_NE(quitAct, nullptr);
+    quitAct->trigger();
+
+    EXPECT_FALSE(window.isVisible());
+    EXPECT_EQ(showSpy.showCount, 0);
+    EXPECT_FALSE(tray->isVisible());
+    EXPECT_FALSE(host->busy());
+    EXPECT_FALSE(host->attached());
+    EXPECT_TRUE(QGuiApplication::quitOnLastWindowClosed());
+    ASSERT_TRUE(waitUntil([&] { return pipeDisconnected; }));
+    EXPECT_FALSE(pipeReceived.contains("stop\n"));
+#endif
 }
 
 int main(int argc, char **argv) {
