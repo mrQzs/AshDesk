@@ -1021,7 +1021,7 @@ QWidget *MainWindow::buildHome() {
     recentBox->addWidget(recent_);
     connect(recent_, &QListWidget::itemActivated, this, [this](QListWidgetItem *item) {
         // 正连着的时候连不了别的，什么都不动：问到密码、验证码再连的那一次还要用这次会话的「仅查看」
-        if (!item->data(Qt::UserRole).isValid() || client_.busy()) return;
+        if (!item->data(Qt::UserRole).isValid() || (client_.busy() && !canReplaceEndedClient())) return;
         address_->setText(item->data(Qt::UserRole).toString());
         sessionViewOnly_ = connectViewOnly_->isChecked();
         connectToAddress(address_->text());
@@ -1099,7 +1099,8 @@ QWidget *MainWindow::buildDevices() {
     });
     connect(devices_, &QTableWidget::itemSelectionChanged, this, [this] {
         const bool selected = devices_->currentRow() >= 0;
-        connectDevice_->setEnabled(selected && !client_.busy() && QFileInfo(coreProgram(false)).isExecutable());
+        connectDevice_->setEnabled(selected && (!client_.busy() || canReplaceEndedClient()) &&
+                                   QFileInfo(coreProgram(false)).isExecutable());
         removeDevice_->setEnabled(selected);
     });
     return page;
@@ -2422,7 +2423,7 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
 }
 
 void MainWindow::updateConnectState() {
-    connect_->setEnabled(QFileInfo(coreProgram(false)).isExecutable() && !client_.busy() &&
+    connect_->setEnabled(QFileInfo(coreProgram(false)).isExecutable() && (!client_.busy() || canReplaceEndedClient()) &&
                          !address_->text().trimmed().isEmpty() && !addressErrorShown_);
 }
 
@@ -2552,7 +2553,7 @@ void MainWindow::connectToAddress(const QString &address, const QString &totp) {
         message(validateConnectInput(address, options_.port));
         return;
     }
-    if (!authenticationReady() || client_.busy()) return;
+    if (!authenticationReady() || (client_.busy() && !canReplaceEndedClient())) return;
     // 没存过共享密钥、也没选密钥文件：按号码认，号码从对方的发现应答拿，要密码就问（docs/CrossDesk借鉴设计.md CD10）
     if (options_.authentication != 1 && !QFileInfo::exists(QDir(dataDirectory_).filePath("psk.dpapi"))) {
         connectDirect(endpoint, {}, totp);
@@ -2567,7 +2568,7 @@ void MainWindow::connectToAddress(const QString &address, const QString &totp) {
 }
 
 void MainWindow::connectToNumber(const NumberTarget &target, const QString &totp) {
-    if (client_.busy()) {
+    if (client_.busy() && !canReplaceEndedClient()) {
         return;
     }
     pendingAddress_ = groupDigits(target.number);
@@ -2581,7 +2582,7 @@ void MainWindow::connectToNumber(const NumberTarget &target, const QString &totp
 }
 
 void MainWindow::connectDirect(const Endpoint &endpoint, const QString &password, const QString &totp) {
-    if (client_.busy()) {
+    if (client_.busy() && !canReplaceEndedClient()) {
         return;
     }
     pendingAddress_ = endpoint.address();
@@ -2604,7 +2605,19 @@ void MainWindow::connectAgain(const QString &password, const QString &totp) {
     }
 }
 
+bool MainWindow::canReplaceEndedClient() const {
+    return clientErrorCode_ == kSessionEnded && !pendingClientLaunch_.has_value();
+}
+
 void MainWindow::launchClient(const QStringList &arguments) {
+    if (client_.busy() && canReplaceEndedClient()) {
+        pendingClientLaunch_ = arguments;
+        pendingClientPassword_ = pendingPassword_;
+        wipe(pendingPassword_);
+        client_.stop();
+        updateProcesses();
+        return;
+    }
     // 上一次的结果先清掉：Windows 上程序没能跑起来时 QProcess 在 start 里当场就报完了，clientFinished 已经走过
     clientLogLines_.clear();
     clientError_.clear();
@@ -3435,9 +3448,10 @@ QString MainWindow::coreLog(const QString &name) const {
 }
 
 void MainWindow::clientMessage(const CoreMessage &message) {
-    // 点了「取消」、核心还在收尾：它再报什么都不算，这时才连上的也不进“最近”
-    if (userCancelled_) return;
+    // 点了「取消」或正在停掉旧客户端换新连接：旧核心收尾期间再报什么都不算，以免吞掉新连接的 numberTrial_ 或清掉凭据
+    if (userCancelled_ || pendingClientLaunch_.has_value()) return;
     if (message.topic == "phase") {
+        const bool wasEnded = clientErrorCode_ == kSessionEnded;
         clientPhase_ = message.value("phase");
         clientPath_ = message.value("path");
         // 报过的问题过去了（握手 3 s 没完成的提醒之类），核心再退出时不按它算
@@ -3457,10 +3471,19 @@ void MainWindow::clientMessage(const CoreMessage &message) {
             // 用户一按键、点鼠标，提到前台的准许就可能作废：第一帧以前每到一步都再给一次
             client_.allowForeground();
         }
+        if (wasEnded) {
+            updateProcesses();
+            return;
+        }
     } else if (message.topic == "error") {
+        const int previousError = clientErrorCode_;
         clientErrorCode_ = message.value("error").toInt();
         clientError_ = message.value("text");
         clientErrorWait_ = clientErrorCode_ == kRateLimited ? retryWaitSeconds(message.value("wait"), clientError_) : 0;
+        if (clientErrorCode_ == kSessionEnded || previousError == kSessionEnded) {
+            updateProcesses();
+            return;
+        }
     } else if (message.topic == "remembered") {
         this->message(message.value("remembered") == "1" ? tr("对方已信任这台设备，下次连接不用密码")
                                                          : tr("对方已信任这台设备，但密钥没能存下来，下次连接还要密码"));
@@ -4029,9 +4052,19 @@ void MainWindow::showFixed() {
 }
 
 void MainWindow::clientFinished(int code) {
-    const bool cancelled = std::exchange(userCancelled_, false);
     activeClientForwardPorts_.clear();
     revalidateClientForwarding(false);
+    if (const std::optional<QStringList> nextLaunch = std::exchange(pendingClientLaunch_, std::nullopt);
+        nextLaunch.has_value() && !closing_) {
+        pendingPassword_ = pendingClientPassword_;
+        wipe(pendingClientPassword_);
+        userCancelled_ = false;
+        clientPhase_.clear();
+        launchClient(*nextLaunch);
+        return;
+    }
+    wipe(pendingClientPassword_);
+    const bool cancelled = std::exchange(userCancelled_, false);
     numberTrial_ = false;
     wipe(pendingPassword_);
     clientPhase_.clear();
@@ -4701,7 +4734,8 @@ void MainWindow::updateProcesses() {
     stopHost_->setToolTip(serviceTip);
     hostControl_->setEnabled(!host_.busy());
     numberHost_->setEnabled(!host_.busy());
-    connectDevice_->setEnabled(clientAvailable && !client_.busy() && devices_->currentRow() >= 0);
+    connectDevice_->setEnabled(clientAvailable && (!client_.busy() || canReplaceEndedClient()) &&
+                               devices_->currentRow() >= 0);
     showStatus();
     showFixed();
     showTemp();
@@ -5014,6 +5048,8 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         event->ignore();
         if (!closing_ && confirm(this, tr("退出 AshDesk"), tr("停止本窗口启动的核心进程并退出？"))) {
             closing_ = true;
+            pendingClientLaunch_.reset();
+            wipe(pendingClientPassword_);
             client_.stop();
             host_.stop();
             message(tr("等待核心正常清理；不会强制终止进程。"));

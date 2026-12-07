@@ -130,6 +130,7 @@ private:
     void connectDirect(const Endpoint &endpoint, const QString &password, const QString &totp = {});
     // 照这次的连法（按号码、按地址按号码认、按地址用共享密钥）再连同一个目标：问到了密码、动态码，或点了「重试」
     void connectAgain(const QString &password, const QString &totp);
+    bool canReplaceEndedClient() const;
     void launchClient(const QStringList &arguments);
     // 遮罩里一次只露一张：连接中、输入密码、连接失败。遮罩没开就打开，记下焦点在哪
     void showSheet(GlassPanel *sheet);
@@ -291,6 +292,9 @@ private:
     Endpoint pendingDirect_;
     // 这次按号码连要给客户端核心的密码：核心起来以后写进它的 stdin（launched），随即清空
     QString pendingPassword_;
+    // 旧会话停在终态卡片（@ui error=14）时，主窗口点新连接先经 stop() 优雅退出旧客户端，再带着这里的参数与密码重拉
+    std::optional<QStringList> pendingClientLaunch_;
+    QString pendingClientPassword_;
     // 这次连接带的密码（规整过的）、动态码。核心说要动态码时密码接着用，没连上点「重试」时密码也接着用；
     // 说密码不对、连上了、关掉浮层时清掉（forgetCredentials）
     QString lastPassword_, lastCode_;
