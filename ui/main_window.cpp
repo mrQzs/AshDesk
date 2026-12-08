@@ -3811,6 +3811,21 @@ void MainWindow::clampModalSheets() {
     }
 }
 
+bool MainWindow::event(QEvent *event) {
+    if (event->type() == QEvent::WindowActivate) {
+        windowFocused_ = true;
+        updatePresencePolling();
+    } else if (event->type() == QEvent::WindowDeactivate) {
+        if (!QApplication::activePopupWidget() || QApplication::activePopupWidget()->window() != this) {
+            windowFocused_ = false;
+            restoreGuardTimer_.invalidate();
+            restoreGuardPollTimer_.stop();
+        }
+        updatePresencePolling();
+    }
+    return QMainWindow::event(event);
+}
+
 void MainWindow::changeEvent(QEvent *event) {
     QMainWindow::changeEvent(event);
     // 最小化、还原只告诉窗口自己。侧栏状态收到的显示事件可能赶在还原之前，那时窗口还算最小化，它的脉冲就不会再动了
@@ -3822,14 +3837,6 @@ void MainWindow::changeEvent(QEvent *event) {
         }
         railStatus_->syncAnimation();
         updateLanDiscoveryState();
-        updatePresencePolling();
-    } else if (event->type() == QEvent::WindowActivate) {
-        windowFocused_ = true;
-        updatePresencePolling();
-    } else if (event->type() == QEvent::WindowDeactivate) {
-        if (!QApplication::activePopupWidget() || QApplication::activePopupWidget()->window() != this) {
-            windowFocused_ = false;
-        }
         updatePresencePolling();
     }
 }

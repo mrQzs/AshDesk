@@ -13474,7 +13474,10 @@ TEST(DesktopPresence, PausesWhenMinimizedHiddenOrBlurredCapsIdlePollsAndQueuesPr
 TEST(DesktopPresence, ConnectButtonShowsSpinnerImmediatelyAndResetsOnCancelOrFinish) {
     const FakeCores cores;
     cores.write("probe.hold", {});
-    cores.write("probe.txt", "@ui probe addr=482113905@ashdesk.net:44100 online=1 name=LabNode busy=0\n");
+    cores.write("probe.txt",
+                QStringLiteral("@ui probe addr=482113905@%1 online=1 name=LabNode busy=0\n")
+                    .arg(ashdesk::signalServer(ashdesk::DesktopOptions{}))
+                    .toUtf8());
     cores.write("known.txt", "trusted");
 
     const QString iniPath = cores.directory.filePath("desktop.ini");

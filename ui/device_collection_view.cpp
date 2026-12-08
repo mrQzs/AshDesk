@@ -528,12 +528,12 @@ void DeviceCollectionView::rebuild() {
     if (items_.isEmpty()) {
         listContainer_->hide();
         cardsContainer_->hide();
+        emptyLabel_->setText(emptyMessage_);
         if (loading_) {
             emptyLabel_->hide();
             skeletonContainer_->show();
         } else {
             skeletonContainer_->hide();
-            emptyLabel_->setText(emptyMessage_);
             emptyLabel_->show();
         }
         return;
