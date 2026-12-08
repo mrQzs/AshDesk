@@ -52,6 +52,7 @@
 #include <QSet>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QSysInfo>
 #include <QSystemTrayIcon>
 #include <QTcpServer>
 #include <QTemporaryDir>
@@ -13093,7 +13094,10 @@ TEST(DesktopSingleInstance, SecondLaunchAndConcurrentRaceActivateSinglePrimary) 
     {
         QFile lockFile(QDir(staleDir).filePath(QStringLiteral("ashdesk-ui.lock")));
         ASSERT_TRUE(lockFile.open(QIODevice::WriteOnly | QIODevice::Truncate));
-        lockFile.write("99999999\nashdesk\nstale-host\n");
+        const QByteArray payload = QByteArray("99999999\n") +
+                                   QCoreApplication::applicationName().toUtf8() + "\n" +
+                                   QSysInfo::machineHostName().toUtf8() + "\n";
+        lockFile.write(payload);
         lockFile.close();
     }
     ashdesk::SingleInstance recovered(staleDir);
@@ -13128,7 +13132,9 @@ TEST(DesktopTray, IdleMenuHidesControlledGroupAndSyncsAllowSwitchAndAdaptiveCopy
     EXPECT_TRUE(copyAct->isEnabled());
     EXPECT_EQ(copyAct->text(), QStringLiteral("复制设备代码和密码"));
     copyAct->trigger();
-    EXPECT_EQ(QGuiApplication::clipboard()->text(), QStringLiteral("设备代码 123 456 789，密码 1234 5678"));
+    ASSERT_TRUE(waitUntil([&] {
+        return QGuiApplication::clipboard()->text() == QStringLiteral("设备代码 123 456 789，密码 1234 5678");
+    }));
 
     for (const char *hiddenWhenIdle : {"trayViewSession", "trayTrust", "trayDisconnect"}) {
         auto *act = window.findChild<QAction *>(QLatin1String(hiddenWhenIdle));
@@ -13142,8 +13148,11 @@ TEST(DesktopTray, IdleMenuHidesControlledGroupAndSyncsAllowSwitchAndAdaptiveCopy
     // 关掉临时密码：自适应为「复制设备代码」
     host->consume("@ui temp on=0 keep=0\n@ui password code=\n");
     EXPECT_EQ(copyAct->text(), QStringLiteral("复制设备代码"));
+    QTest::qWait(50);
     copyAct->trigger();
-    EXPECT_EQ(QGuiApplication::clipboard()->text(), QStringLiteral("123 456 789"));
+    ASSERT_TRUE(waitUntil([&] {
+        return QGuiApplication::clipboard()->text() == QStringLiteral("123 456 789");
+    }));
 
     // 托盘关掉允许远程控制 -> 发送 accept off，同步主页开关并保留托盘可见
     auto *trayAllow = window.findChild<QAction *>("trayAllowRemote");

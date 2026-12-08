@@ -2,9 +2,11 @@
 
 #include <QCryptographicHash>
 #include <QDir>
+#include <QEventLoop>
 #include <QLocalSocket>
 #include <QStandardPaths>
 #include <QThread>
+#include <QTimer>
 #include <algorithm>
 #include <memory>
 
@@ -111,7 +113,10 @@ bool SingleInstance::startServer() {
                 }
             };
             connect(client, &QLocalSocket::readyRead, this, handleBytes);
-            connect(client, &QLocalSocket::disconnected, client, &QObject::deleteLater);
+            connect(client, &QLocalSocket::disconnected, client, [client, handleBytes] {
+                handleBytes();
+                client->deleteLater();
+            });
             handleBytes();
         }
     });
@@ -120,15 +125,30 @@ bool SingleInstance::startServer() {
 
 bool SingleInstance::sendActivateToRunning(int timeoutMs) const {
     QLocalSocket socket;
-    socket.connectToServer(serverName_, QIODevice::WriteOnly);
+    socket.connectToServer(serverName_, QIODevice::ReadWrite);
     if (!socket.waitForConnected(timeoutMs)) {
         return false;
     }
-    socket.write("activate\n");
+    if (socket.write("activate\n") < 0) {
+        socket.abort();
+        return false;
+    }
     socket.flush();
-    socket.waitForBytesWritten(std::max(timeoutMs, 300));
-    socket.disconnectFromServer();
-    return true;
+    QEventLoop loop;
+    QTimer deadline;
+    deadline.setSingleShot(true);
+    QObject::connect(&deadline, &QTimer::timeout, &loop, &QEventLoop::quit);
+    QObject::connect(&socket, &QLocalSocket::disconnected, &loop, &QEventLoop::quit);
+    QObject::connect(&socket, &QLocalSocket::errorOccurred, &loop, &QEventLoop::quit);
+    deadline.start(std::max(timeoutMs, 300));
+    if (socket.state() == QLocalSocket::ConnectedState) {
+        loop.exec(QEventLoop::ExcludeUserInputEvents);
+    }
+    const bool sent = socket.bytesToWrite() == 0;
+    if (socket.state() != QLocalSocket::UnconnectedState) {
+        socket.disconnectFromServer();
+    }
+    return sent;
 }
 
 } // namespace ashdesk
