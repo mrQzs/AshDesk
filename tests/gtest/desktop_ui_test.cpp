@@ -534,7 +534,7 @@ TEST(DesktopEndpoint, ConnectInputSaysWhetherTheDeviceCodeThePortOrTheAddressIsW
         {"[2001:db8::1]:99999", port},
         {"2001:db8::1:44100", address},
         {"https://host", address},
-        {"user@host", address},
+        {"user@host", code},
         {"host/path", address},
         {"host:+80", address},
         {"two hosts", address},
@@ -14121,7 +14121,7 @@ TEST(DesktopConfigImport, ImportDialogPreviewsDiffPreservesUnmentionedSettingsAn
     const QString iniPath = cores.directory.filePath(QStringLiteral("desktop.ini"));
     QSettings settings(iniPath, QSettings::IniFormat);
     settings.setValue(QStringLiteral("network/rendezvous"), QStringLiteral("old-rv.example:44200"));
-    settings.setValue(QStringLiteral("network/relayServer"), QStringLiteral("keep-relay.example:44200"));
+    settings.setValue(QStringLiteral("network/relay"), QStringLiteral("keep-relay.example:44200"));
     settings.setValue(QStringLiteral("network/serverKey"), QStringLiteral("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="));
     settings.setValue(QStringLiteral("network/accountServer"), QStringLiteral("https://keep-api.example"));
 
@@ -14249,8 +14249,9 @@ TEST(DesktopCrossServer, CrossServerTargetConnectsOnceWithoutModifyingSavedSetti
     const QString conn1 = cores.connections().last();
     EXPECT_TRUE(conn1.contains(QStringLiteral("--connect 987654321@b.example:44200")));
     EXPECT_TRUE(conn1.contains(QStringLiteral("--server-key ") + keyB));
-    EXPECT_EQ(control<QLabel>(window, "connectingTitle")->text(), QStringLiteral("987 654 321@b.example:44200"));
-    EXPECT_FALSE(control<QLabel>(window, "connectingTitle")->text().contains(keyB));
+    auto *connDlg = control<QWidget>(window, "connectingDialog");
+    EXPECT_EQ(control<QLabel>(*connDlg, "dialogTitle")->text(), QStringLiteral("987 654 321@b.example:44200"));
+    EXPECT_FALSE(control<QLabel>(*connDlg, "dialogTitle")->text().contains(keyB));
 
     control<QPushButton>(window, "cancelConnect")->click();
     ASSERT_TRUE(waitUntil([&] { return !control<ashdesk::CoreProcess>(window, "clientCore")->busy(); }));
