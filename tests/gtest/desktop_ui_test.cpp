@@ -724,6 +724,7 @@ TEST(DesktopArguments, KeyboardModeDefaultAndPrefSync) {
         probe.sync();
     }
 
+    cores.storeKey();
     QSettings settings(ini, QSettings::IniFormat);
     EXPECT_EQ(ashdesk::DesktopOptions::load(settings).kbdMode, 1);
     ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
