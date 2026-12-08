@@ -1,5 +1,6 @@
 #include "ashdesk_version.h"
 #include "audio_devices.h"
+#include "config_import_dialog.h"
 #include "connection_history.h"
 #include "controls.h"
 #include "core_process.h"
@@ -45,6 +46,7 @@
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QNetworkDatagram>
+#include <QPlainTextEdit>
 #include <QWheelEvent>
 #include <QPushButton>
 #include <QProcess>
@@ -138,6 +140,12 @@ struct MainWindowTestAccess {
     static const WakeController &wakeController(const MainWindow &w) { return w.wakeController_; }
     static bool manageGroupsVisible(const MainWindow &w) {
         return w.manageGroupsSheet_ && !w.manageGroupsSheet_->isHidden();
+    }
+    static void setConfigFilePicker(MainWindow &w, std::function<QString()> picker) {
+        w.configFilePicker_ = picker;
+        if (w.importConfigDialog_) {
+            w.importConfigDialog_->setFilePicker(std::move(picker));
+        }
     }
 };
 } // namespace ashdesk
@@ -526,7 +534,7 @@ TEST(DesktopEndpoint, ConnectInputSaysWhetherTheDeviceCodeThePortOrTheAddressIsW
         {"[2001:db8::1]:99999", port},
         {"2001:db8::1:44100", address},
         {"https://host", address},
-        {"user@host", address},
+        {"user@host", code},
         {"host/path", address},
         {"host:+80", address},
         {"two hosts", address},
@@ -10387,6 +10395,9 @@ TEST(DesktopNarrowLayout, AllPagesAndTwelveSettingsSubsectionsHaveZeroHorizontal
             QCoreApplication::processEvents();
             auto *scroll = qobject_cast<QScrollArea *>(pages->currentWidget());
             ASSERT_NE(scroll, nullptr);
+            for (int tick = 0; tick < 10 && scroll->horizontalScrollBar()->maximum() > 0; ++tick) {
+                QTest::qWait(15);
+            }
             EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0) << "lang=" << lang << " page=" << p;
         }
 
@@ -13784,6 +13795,1050 @@ TEST(DesktopWakeOnLan, AllowWakeOnLanSwitchTogglesPipeCommandAndDisplaysPowerMan
 
     host->stop();
     ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
+TEST(DesktopServerKey, BuiltInServerDisablesKeyFieldAndCustomServerWarnsWhenEmpty) {
+    const FakeCores cores;
+    cores.write("netdiag.txt", "@ui diag item=verdict value=direct level=good reason=direct\n");
+    cores.write("probe.txt", "@ui probe addr=482113905@rv.example:44200 online=1 busy=0\n");
+
+    const QString iniPath = cores.directory.filePath(QStringLiteral("desktop.ini"));
+    {
+        ashdesk::DeviceBook book;
+        book.upsertManual(QStringLiteral("482113905"), 44100, QStringLiteral("CustomPeer"), {});
+        QSettings initSettings(iniPath, QSettings::IniFormat);
+        initSettings.setValue(QStringLiteral("meta/version"), ashdesk::kSettingsVersion);
+        ASSERT_TRUE(book.save(initSettings));
+    }
+
+    {
+        QSettings settings(iniPath, QSettings::IniFormat);
+        ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+        window.show();
+        control<QPushButton>(window, "nav3")->click();
+
+        auto *rv = control<QLineEdit>(window, "rendezvous");
+        auto *relay = control<QLineEdit>(window, "relayServer");
+        auto *skey = control<QLineEdit>(window, "serverKey");
+        auto *acct = control<QLineEdit>(window, "accountServer");
+        auto *missingNote = control<QFrame>(window, "serverKeyMissingNote");
+        auto *errorNote = control<QFrame>(window, "serverKeyErrorNote");
+
+        EXPECT_TRUE(rv->text().isEmpty());
+        EXPECT_EQ(rv->placeholderText(), QStringLiteral("内置服务器"));
+        EXPECT_FALSE(skey->isEnabled());
+        EXPECT_EQ(skey->placeholderText(), QStringLiteral("内置服务器自动校验，不用填"));
+        EXPECT_TRUE(missingNote->isHidden());
+        EXPECT_TRUE(errorNote->isHidden());
+
+        ashdesk::DesktopOptions builtinOpts;
+        EXPECT_TRUE(ashdesk::isBuiltInServer(QString()));
+        EXPECT_TRUE(ashdesk::isBuiltInServer(QStringLiteral("5.253.17.21")));
+        EXPECT_TRUE(ashdesk::isBuiltInServer(QStringLiteral("5.253.17.21:44200")));
+        EXPECT_FALSE(ashdesk::hostArguments(builtinOpts).contains(QStringLiteral("--server-key")));
+        EXPECT_FALSE(ashdesk::numberArguments({QStringLiteral("123456789"), {}}, builtinOpts)
+                         .contains(QStringLiteral("--server-key")));
+
+        // Custom signaling without key shows amber missing-key warning
+        rv->setText(QStringLiteral("rv.example:44200"));
+        EXPECT_TRUE(skey->isEnabled());
+        EXPECT_EQ(skey->placeholderText(), QStringLiteral("自建服务器的密钥"));
+        EXPECT_FALSE(missingNote->isHidden());
+        EXPECT_TRUE(errorNote->isHidden());
+
+        // Filling key, relay, and account server clears warning and persists
+        const QString fakeKey = QStringLiteral("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+        skey->setText(fakeKey);
+        relay->setText(QStringLiteral("relay.example:44200"));
+        acct->setText(QStringLiteral("https://acct.example"));
+        EXPECT_TRUE(missingNote->isHidden());
+        EXPECT_TRUE(errorNote->isHidden());
+
+        // Diagnostics and probe carry --relay and --server-key; redaction hides --server-key / serverKey=
+        control<QPushButton>(window, "advNav6")->click();
+        control<QPushButton>(window, "startNetdiag")->click();
+        ASSERT_TRUE(waitUntil([&] {
+            for (const QString &call : cores.calls()) {
+                if (call.contains(QStringLiteral("--netdiag")) &&
+                    call.contains(QStringLiteral("--relay relay.example:44200")) &&
+                    call.contains(QStringLiteral("--server-key ") + fakeKey)) {
+                    return true;
+                }
+            }
+            return false;
+        }));
+        control<QPushButton>(window, "nav1")->click();
+        EXPECT_TRUE(waitUntil([&] {
+            for (const QString &p : cores.probes()) {
+                if (p.contains(QStringLiteral("--relay relay.example:44200")) &&
+                    p.contains(QStringLiteral("--server-key ") + fakeKey)) {
+                    return true;
+                }
+            }
+            return false;
+        }));
+
+        const ashdesk::DesktopOptions loaded = ashdesk::DesktopOptions::load(settings);
+        EXPECT_EQ(loaded.rendezvous, QStringLiteral("rv.example:44200"));
+        EXPECT_EQ(loaded.relayServer, QStringLiteral("relay.example:44200"));
+        EXPECT_EQ(loaded.serverKey, fakeKey);
+        EXPECT_EQ(loaded.accountServer, QStringLiteral("https://acct.example"));
+        EXPECT_TRUE(ashdesk::hostArguments(loaded).contains(QStringLiteral("--relay")));
+        EXPECT_TRUE(ashdesk::hostArguments(loaded).contains(QStringLiteral("--server-key")));
+        const auto svcArgs = ashdesk::serviceHostArguments(loaded, cores.directory.filePath("data"));
+        ASSERT_TRUE(svcArgs.has_value());
+        EXPECT_TRUE(svcArgs->contains(QStringLiteral("--relay")));
+        EXPECT_TRUE(svcArgs->contains(QStringLiteral("--server-key")));
+        EXPECT_TRUE(ashdesk::numberArguments({QStringLiteral("482113905"), {}}, loaded)
+                        .contains(QStringLiteral("--server-key")));
+
+        const QString redactedCmd = ashdesk::redactSecrets(
+            QStringLiteral("adrd_client --connect 482113905@rv.example:44200 --server-key ") + fakeKey);
+        EXPECT_FALSE(redactedCmd.contains(fakeKey));
+        EXPECT_TRUE(redactedCmd.contains(QStringLiteral("<已隐藏>")));
+        const QString redactedIni = ashdesk::redactSecrets(QStringLiteral("serverKey=") + fakeKey);
+        EXPECT_FALSE(redactedIni.contains(fakeKey));
+        window.close();
+    }
+
+    // Reopen window -> all 4 fields restore cleanly; clearing rendezvous hides key & omits --server-key
+    QSettings reopenedSettings(iniPath, QSettings::IniFormat);
+    ashdesk::MainWindow reopened(reopenedSettings, cores.directory.path(), cores.directory.filePath("data"));
+    reopened.show();
+    control<QPushButton>(reopened, "nav3")->click();
+    auto *rv = control<QLineEdit>(reopened, "rendezvous");
+    auto *skey = control<QLineEdit>(reopened, "serverKey");
+    EXPECT_EQ(rv->text(), QStringLiteral("rv.example:44200"));
+    EXPECT_EQ(control<QLineEdit>(reopened, "relayServer")->text(), QStringLiteral("relay.example:44200"));
+    EXPECT_EQ(skey->text(), QStringLiteral("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="));
+    EXPECT_EQ(control<QLineEdit>(reopened, "accountServer")->text(), QStringLiteral("https://acct.example"));
+
+    rv->clear();
+    EXPECT_FALSE(skey->isEnabled());
+    EXPECT_TRUE(skey->text().isEmpty());
+    EXPECT_TRUE(ashdesk::effectiveServerKey(ashdesk::DesktopOptions::load(reopenedSettings)).isEmpty());
+
+    const QString expectedKey = QStringLiteral("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+    rv->setText(QStringLiteral("rv.example:44200"));
+    EXPECT_TRUE(skey->isEnabled());
+    EXPECT_EQ(skey->text(), expectedKey);
+    EXPECT_EQ(ashdesk::DesktopOptions::load(reopenedSettings).serverKey, expectedKey);
+    reopened.close();
+}
+
+TEST(DesktopServerKey, WrongServerKeyShowsFailedOverlayAndOpensNetworkSettingsWithRedField) {
+    const FakeCores cores;
+    cores.write("presence.txt", "@ui error=36 text=wrong\\sserver\\skey\n");
+
+    QSettings settings(cores.directory.filePath(QStringLiteral("desktop.ini")), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("network/rendezvous"), QStringLiteral("rv.example:44200"));
+    settings.setValue(QStringLiteral("network/serverKey"),
+                      QStringLiteral("BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="));
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("482 113 905"));
+    control<QPushButton>(window, "connect")->click();
+
+    auto *failed = control<QWidget>(window, "connectFailedDialog");
+    ASSERT_TRUE(waitUntil([&] { return failed->isVisible(); }));
+    EXPECT_EQ(control<QLabel>(*failed, "dialogTitle")->text(), QStringLiteral("服务器密钥不对"));
+    auto *openBtn = control<QPushButton>(*failed, "openKeySettings");
+    EXPECT_TRUE(openBtn->isVisible());
+
+    openBtn->click();
+    EXPECT_FALSE(failed->isVisible());
+    EXPECT_EQ(control<QStackedWidget>(window, "pages")->currentIndex(), 3);
+    EXPECT_EQ(control<QStackedWidget>(window, "advStack")->currentIndex(), 0);
+
+    auto *skey = control<QLineEdit>(window, "serverKey");
+    auto *errorNote = control<QFrame>(window, "serverKeyErrorNote");
+    EXPECT_TRUE(skey->property("invalid").toBool());
+    EXPECT_FALSE(errorNote->isHidden());
+    EXPECT_EQ(control<QLabel>(*errorNote, "serverKeyErrorNoteText")->text(),
+              QStringLiteral("服务器密钥不对，已停止连接"));
+
+    skey->setText(QStringLiteral("CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC="));
+    EXPECT_FALSE(skey->property("invalid").toBool());
+    EXPECT_TRUE(errorNote->isHidden());
+    window.close();
+}
+
+TEST(DesktopServerKey, HostAndServicePipePropagateWrongServerKeyState) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath(QStringLiteral("desktop.ini")), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("network/rendezvous"), QStringLiteral("rv.example:44200"));
+    settings.setValue(QStringLiteral("network/serverKey"),
+                      QStringLiteral("DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD="));
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav3")->click();
+
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return host->busy(); }));
+
+    auto *skey = control<QLineEdit>(window, "serverKey");
+    auto *errorNote = control<QFrame>(window, "serverKeyErrorNote");
+    host->consume("@ui server-key ok=0\n");
+    EXPECT_TRUE(skey->property("invalid").toBool());
+    EXPECT_FALSE(errorNote->isHidden());
+
+    host->consume("@ui server-key ok=1\n");
+    EXPECT_FALSE(skey->property("invalid").toBool());
+    EXPECT_TRUE(errorNote->isHidden());
+
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
+TEST(DesktopConfigImport, ParsesEncodedKeyValueJsonAndIniConfigsAndRejectsCorruptedPayloads) {
+    ashdesk::DesktopOptions base;
+    base.rendezvous = QStringLiteral("rv.corp.example:44200");
+    base.relayServer = QStringLiteral("relay.corp.example:44200");
+    base.serverKey = QStringLiteral("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+    base.accountServer = QStringLiteral("https://api.corp.example");
+
+    const QString encoded = ashdesk::encodeConfigString(base);
+    EXPECT_TRUE(encoded.startsWith(QStringLiteral("ashcfg1_")));
+    EXPECT_FALSE(encoded.contains(u'+'));
+    EXPECT_FALSE(encoded.contains(u'/'));
+    EXPECT_FALSE(encoded.contains(u'='));
+
+    ashdesk::ServerConfigPatch patch;
+    ASSERT_TRUE(ashdesk::parseConfigString(encoded, patch));
+    EXPECT_EQ(patch.rendezvous, base.rendezvous);
+    EXPECT_EQ(patch.relayServer, base.relayServer);
+    EXPECT_EQ(patch.serverKey, base.serverKey);
+    EXPECT_EQ(patch.accountServer, base.accountServer);
+    EXPECT_EQ(ashdesk::abbreviateServerKey(base.serverKey), QStringLiteral("AAAAAAAA…AAAA="));
+
+    // key=value format & clearing rendezvous clears serverKey
+    ashdesk::ServerConfigPatch kvPatch;
+    ASSERT_TRUE(ashdesk::parseConfigString(
+        QStringLiteral("host=rv2.example:44200,key=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="), kvPatch));
+    EXPECT_EQ(kvPatch.rendezvous, QStringLiteral("rv2.example:44200"));
+    EXPECT_EQ(kvPatch.serverKey, QStringLiteral("BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="));
+    EXPECT_FALSE(kvPatch.relayServer.has_value());
+
+    ashdesk::ServerConfigPatch builtinPatch;
+    ASSERT_TRUE(ashdesk::parseConfigString(QStringLiteral("{\"rv\":\"\"}"), builtinPatch));
+    EXPECT_EQ(builtinPatch.rendezvous, QString());
+    EXPECT_EQ(builtinPatch.serverKey, QString());
+
+    // Config files: JSON, INI, and oversized/invalid rejection
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE(tmpDir.isValid());
+    const QString jsonFile = tmpDir.filePath(QStringLiteral("srv.json"));
+    {
+        QFile f(jsonFile);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        f.write("{\"host\":\"rv-file.example:44200\",\"relay\":\"[2001:db8::1]:44200\",\"api\":\"api.example:8443\"}");
+    }
+    ashdesk::ServerConfigPatch filePatch;
+    ASSERT_TRUE(ashdesk::parseConfigFile(jsonFile, filePatch));
+    EXPECT_EQ(filePatch.rendezvous, QStringLiteral("rv-file.example:44200"));
+    EXPECT_EQ(filePatch.relayServer, QStringLiteral("[2001:db8::1]:44200"));
+    EXPECT_EQ(filePatch.accountServer, QStringLiteral("api.example:8443"));
+
+    const QString iniFile = tmpDir.filePath(QStringLiteral("srv.ini"));
+    {
+        QSettings ini(iniFile, QSettings::IniFormat);
+        ini.setValue(QStringLiteral("network/rendezvous"), QStringLiteral("rv-ini.example:44200"));
+        ini.setValue(QStringLiteral("network/serverKey"), QStringLiteral("CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC="));
+        ini.sync();
+    }
+    ashdesk::ServerConfigPatch iniPatch;
+    ASSERT_TRUE(ashdesk::parseConfigFile(iniFile, iniPatch));
+    EXPECT_EQ(iniPatch.rendezvous, QStringLiteral("rv-ini.example:44200"));
+    EXPECT_EQ(iniPatch.serverKey, QStringLiteral("CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC="));
+
+    const QString bigFile = tmpDir.filePath(QStringLiteral("too_big.json"));
+    {
+        QFile f(bigFile);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        f.write(QByteArray(65 * 1024, 'a'));
+    }
+    EXPECT_FALSE(ashdesk::parseConfigFile(bigFile, filePatch));
+
+    // Reject truncated, unknown B2 fields (proxy/transport/allow_insecure_tls), bad port, bad key, empty object
+    EXPECT_FALSE(ashdesk::parseConfigString(encoded.left(encoded.size() - 3), patch));
+    EXPECT_FALSE(ashdesk::parseConfigString(QStringLiteral("{}"), patch));
+    EXPECT_FALSE(ashdesk::parseConfigString(QStringLiteral("{\"rv\":\"rv.example\",\"proxy\":\"socks5://127.0.0.1:1080\"}"), patch));
+    EXPECT_FALSE(ashdesk::parseConfigString(QStringLiteral("{\"rv\":\"rv.example\",\"transport\":\"ws\"}"), patch));
+    EXPECT_FALSE(ashdesk::parseConfigString(QStringLiteral("{\"rv\":\"rv.example\",\"allow_insecure_tls\":\"1\"}"), patch));
+    EXPECT_FALSE(ashdesk::parseConfigString(QStringLiteral("{\"rv\":\"rv.example:99999\"}"), patch));
+    EXPECT_FALSE(ashdesk::parseConfigString(QStringLiteral("{\"rv\":\"rv.example\",\"key\":\"not-a-valid-key\"}"), patch));
+}
+
+TEST(DesktopConfigImport, ExtractsConfigFromRenamedExecutableIgnoringBrowserDuplicateSuffixes) {
+    ashdesk::DesktopOptions seed;
+    seed.rendezvous = QStringLiteral("rv-rename.example:44200");
+    seed.serverKey = QStringLiteral("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+    const QString ashcfg = ashdesk::encodeConfigString(seed);
+
+    ashdesk::ServerConfigPatch out;
+    ASSERT_TRUE(ashdesk::extractConfigFromName(
+        QStringLiteral("C:/Users/İsmail/下载目录/ashdesk--%1-- (1).exe").arg(ashcfg), out));
+    EXPECT_EQ(out.rendezvous, seed.rendezvous);
+    EXPECT_EQ(out.serverKey, seed.serverKey);
+
+    ashdesk::ServerConfigPatch kvOut;
+    ASSERT_TRUE(ashdesk::extractConfigFromName(
+        QStringLiteral("ashdesk-host=rv-kv.example:44200,key=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB= (2) - 副本.exe"),
+        kvOut));
+    EXPECT_EQ(kvOut.rendezvous, QStringLiteral("rv-kv.example:44200"));
+    EXPECT_EQ(kvOut.serverKey, QStringLiteral("BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="));
+
+    ashdesk::ServerConfigPatch bundleOut;
+    bool fromPreset = false;
+    ASSERT_TRUE(ashdesk::discoverLaunchConfigPatch(
+        QStringLiteral("/Users/İsmail/桌面/AshDesk--%1--.app/Contents/MacOS/AshDesk").arg(ashcfg),
+        QString(), bundleOut, fromPreset));
+    EXPECT_FALSE(fromPreset);
+    EXPECT_EQ(bundleOut.rendezvous, seed.rendezvous);
+
+    // P-A102-1 Option A: launch sheet opens on Step 2 confirm, and dismissing once writes digest so it never nags again
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath(QStringLiteral("desktop.ini")), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    ASSERT_TRUE(window.offerConfigPatch(out, false));
+    auto *dlg = window.findChild<ashdesk::ImportConfigDialog *>(QStringLiteral("importConfigDialogContent"));
+    ASSERT_NE(dlg, nullptr);
+    EXPECT_TRUE(dlg->isVisible());
+    EXPECT_EQ(dlg->currentStep(), 1);
+    EXPECT_EQ(control<QLabel>(*dlg, "importConfirmHeading")->text(), QStringLiteral("会改这些设置，其他不变："));
+    control<QPushButton>(*dlg, "importConfirmCancel")->click();
+    EXPECT_FALSE(dlg->isVisible());
+    EXPECT_FALSE(settings.value(QStringLiteral("network/appliedPresetHash")).toString().isEmpty());
+    EXPECT_FALSE(window.offerConfigPatch(out, false));
+    window.close();
+}
+
+TEST(DesktopConfigImport, ImportDialogPreviewsDiffPreservesUnmentionedSettingsAndReconnectsHost) {
+    const FakeCores cores;
+    const QString iniPath = cores.directory.filePath(QStringLiteral("desktop.ini"));
+    QSettings settings(iniPath, QSettings::IniFormat);
+    settings.setValue(QStringLiteral("network/rendezvous"), QStringLiteral("old-rv.example:44200"));
+    settings.setValue(QStringLiteral("network/relay"), QStringLiteral("keep-relay.example:44200"));
+    settings.setValue(QStringLiteral("network/serverKey"), QStringLiteral("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="));
+    settings.setValue(QStringLiteral("network/accountServer"), QStringLiteral("https://keep-api.example"));
+
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return host->busy() && !cores.calls().isEmpty(); }));
+    const qsizetype callsBefore = cores.calls().size();
+
+    control<QPushButton>(window, "importConfig")->click();
+    auto *dlg = window.findChild<ashdesk::ImportConfigDialog *>(QStringLiteral("importConfigDialogContent"));
+    ASSERT_NE(dlg, nullptr);
+    ASSERT_TRUE(dlg->isVisible());
+    EXPECT_EQ(dlg->currentStep(), 0);
+
+    // Invalid string -> red border + inline error
+    auto *paste = control<QPlainTextEdit>(*dlg, "importConfigPaste");
+    paste->setPlainText(QStringLiteral("ashcfg1_broken_truncated"));
+    control<QPushButton>(*dlg, "importNext")->click();
+    EXPECT_EQ(dlg->currentStep(), 0);
+    EXPECT_TRUE(paste->property("invalid").toBool());
+    EXPECT_EQ(control<QLabel>(*dlg, "importConfigError")->text(),
+              QStringLiteral("看不懂这段配置。确认复制完整，或者改用配置文件"));
+
+    // Valid partial patch (rv + key only)
+    const QString newKey = QStringLiteral("12345678ABCDEFGHIJKLMNOPQRSTUVWXYZ0123ABCDE=");
+    ashdesk::ServerConfigPatch partial;
+    partial.rendezvous = QStringLiteral("new-rv.example:44200");
+    partial.serverKey = newKey;
+    const QString partialStr = ashdesk::encodeConfigPatch(partial);
+    paste->setPlainText(partialStr);
+    EXPECT_FALSE(paste->property("invalid").toBool());
+    control<QPushButton>(*dlg, "importNext")->click();
+    ASSERT_EQ(dlg->currentStep(), 1);
+    EXPECT_EQ(control<QLabel>(*dlg, "importConfirmHeading")->text(), QStringLiteral("会改这些设置，其他不变："));
+    EXPECT_NE(dlg->findChild<QFrame *>(QStringLiteral("importDiffRow-0")), nullptr);
+    EXPECT_NE(dlg->findChild<QFrame *>(QStringLiteral("importDiffRow-1")), nullptr);
+    EXPECT_EQ(dlg->findChild<QFrame *>(QStringLiteral("importDiffRow-2")), nullptr);
+    EXPECT_EQ(control<QLabel>(*dlg, "importDiffTo-1")->text(), QStringLiteral("12345678…BCDE="));
+    EXPECT_TRUE(control<QLabel>(*dlg, "importDiffFrom-0")->font().strikeOut());
+
+    // Back -> Next -> Import
+    control<QPushButton>(*dlg, "importBack")->click();
+    EXPECT_EQ(dlg->currentStep(), 0);
+    control<QPushButton>(*dlg, "importNext")->click();
+    ASSERT_EQ(dlg->currentStep(), 1);
+    control<QPushButton>(*dlg, "importConfirm")->click();
+    ASSERT_EQ(dlg->currentStep(), 2);
+    EXPECT_EQ(control<QLabel>(*dlg, "importDoneStatus")->text(),
+              QStringLiteral("已导入 2 项设置，正在重新连接服务器"));
+    control<QPushButton>(*dlg, "importDone")->click();
+    EXPECT_FALSE(dlg->isVisible());
+
+    // Unmentioned fields kept intact; network widgets updated; running host restarted with new --rendezvous and --server-key
+    EXPECT_EQ(control<QLineEdit>(window, "rendezvous")->text(), QStringLiteral("new-rv.example:44200"));
+    EXPECT_EQ(control<QLineEdit>(window, "relayServer")->text(), QStringLiteral("keep-relay.example:44200"));
+    EXPECT_EQ(control<QLineEdit>(window, "serverKey")->text(), newKey);
+    EXPECT_EQ(control<QLineEdit>(window, "accountServer")->text(), QStringLiteral("https://keep-api.example"));
+    ASSERT_TRUE(waitUntil([&] {
+        const QStringList all = cores.calls();
+        for (qsizetype i = callsBefore; i < all.size(); ++i) {
+            if (all.at(i).contains(QStringLiteral("--rendezvous new-rv.example:44200")) &&
+                all.at(i).contains(QStringLiteral("--server-key ") + newKey)) {
+                return true;
+            }
+        }
+        return false;
+    }));
+
+    // Identical patch shows no-op message + Done button
+    control<QPushButton>(window, "importConfig")->click();
+    paste->setPlainText(partialStr);
+    control<QPushButton>(*dlg, "importNext")->click();
+    ASSERT_EQ(dlg->currentStep(), 1);
+    EXPECT_EQ(control<QLabel>(*dlg, "importConfirmHeading")->text(),
+              QStringLiteral("当前已经是这套设置，无需改动"));
+    EXPECT_EQ(control<QPushButton>(*dlg, "importConfirm")->text(), QStringLiteral("完成"));
+    control<QPushButton>(*dlg, "importConfirm")->click();
+    EXPECT_FALSE(dlg->isVisible());
+
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
+TEST(DesktopCrossServer, CrossServerTargetConnectsOnceWithoutModifyingSavedSettings) {
+    // Unit parsing & error cases (+ preserved, %3D decoded, @public?key rejected)
+    ashdesk::NumberTarget parsed;
+    QString err;
+    ASSERT_TRUE(ashdesk::parseCrossServerTarget(
+        QStringLiteral("482 113 905@rv.example:44200?key=YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXoxMjM0NTY%3D&relay=[2001:db8::1]:44200"),
+        parsed, err));
+    EXPECT_EQ(parsed.number, QStringLiteral("482113905"));
+    EXPECT_EQ(parsed.server, QStringLiteral("rv.example:44200"));
+    EXPECT_EQ(parsed.serverKey, QStringLiteral("YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXoxMjM0NTY="));
+    EXPECT_EQ(parsed.relay, QStringLiteral("[2001:db8::1]:44200"));
+
+    ashdesk::NumberTarget plusKey;
+    ASSERT_TRUE(ashdesk::parseCrossServerTarget(
+        QStringLiteral("482113905@rv.example?key=A+B/CDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcde="), plusKey, err));
+    EXPECT_TRUE(plusKey.serverKey.contains(u'+'));
+
+    EXPECT_FALSE(ashdesk::parseCrossServerTarget(QStringLiteral("482113905@public?key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="),
+                                                 parsed, err));
+    EXPECT_EQ(err, QStringLiteral("服务器密钥格式不对"));
+
+    const FakeCores cores;
+    const QString iniPath = cores.directory.filePath(QStringLiteral("desktop.ini"));
+    const QString keyA = QStringLiteral("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+    const QString keyB = QStringLiteral("BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=");
+    QSettings settings(iniPath, QSettings::IniFormat);
+    settings.setValue(QStringLiteral("network/rendezvous"), QStringLiteral("a.example:44200"));
+    settings.setValue(QStringLiteral("network/serverKey"), keyA);
+
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("987 654 321@b.example:44200?key=") + keyB);
+    control<QPushButton>(window, "connect")->click();
+
+    ASSERT_TRUE(waitUntil([&] { return !cores.connections().isEmpty(); }));
+    const QString conn1 = cores.connections().last();
+    EXPECT_TRUE(conn1.contains(QStringLiteral("--connect 987654321@b.example:44200")));
+    EXPECT_TRUE(conn1.contains(QStringLiteral("--server-key ") + keyB));
+    auto *connDlg = control<QWidget>(window, "connectingDialog");
+    EXPECT_EQ(control<QLabel>(*connDlg, "dialogTitle")->text(), QStringLiteral("987 654 321@b.example:44200"));
+    EXPECT_FALSE(control<QLabel>(*connDlg, "dialogTitle")->text().contains(keyB));
+
+    control<QPushButton>(window, "cancelConnect")->click();
+    ASSERT_TRUE(waitUntil([&] { return !control<ashdesk::CoreProcess>(window, "clientCore")->busy(); }));
+
+    // Global desktop.ini remains unchanged on server A
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).rendezvous, QStringLiteral("a.example:44200"));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).serverKey, keyA);
+
+    // @public uses built-in rendezvous and omits A's --server-key
+    const qsizetype beforePub = cores.connections().size();
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("987654321@public"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() > beforePub; }));
+    const QString connPub = cores.connections().last();
+    EXPECT_TRUE(connPub.contains(QStringLiteral("--connect 987654321@5.253.17.21:44200")));
+    EXPECT_FALSE(connPub.contains(QStringLiteral("--server-key")));
+    control<QPushButton>(window, "cancelConnect")->click();
+    ASSERT_TRUE(waitUntil([&] { return !control<ashdesk::CoreProcess>(window, "clientCore")->busy(); }));
+    window.close();
+}
+
+TEST(DesktopCrossServer, CrossServerWithoutKeyShowsWarningAndRequiresConfirmation) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath(QStringLiteral("desktop.ini")), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("network/rendezvous"), QStringLiteral("a.example:44200"));
+    settings.setValue(QStringLiteral("network/serverKey"), QStringLiteral("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="));
+
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto *addr = control<QLineEdit>(window, "address");
+    auto *errLbl = control<QLabel>(window, "addressError");
+    auto *connBtn = control<QPushButton>(window, "connect");
+    addr->setText(QStringLiteral("987 654 321@b.example:44200"));
+    EXPECT_FALSE(errLbl->isHidden());
+    EXPECT_EQ(errLbl->text(), QStringLiteral("未填写服务器密钥，不校验服务器身份"));
+    EXPECT_TRUE(errLbl->property("warn").toBool());
+    EXPECT_TRUE(connBtn->isEnabled());
+
+    // Clicking connect opens D-6 modal without launching adrd_client
+    connBtn->click();
+    auto *confirmDlg = window.findChild<ashdesk::CrossServerConfirmDialog *>(QStringLiteral("crossServerConfirmDialogContent"));
+    ASSERT_NE(confirmDlg, nullptr);
+    EXPECT_TRUE(confirmDlg->isVisible());
+    EXPECT_EQ(control<QLabel>(*confirmDlg, "crossServerConfirmTitle")->text(),
+              QStringLiteral("不校验服务器身份继续连接？"));
+    EXPECT_TRUE(cores.connections().isEmpty());
+
+    // Cancel aborts launch
+    control<QPushButton>(*confirmDlg, "crossServerConfirmCancel")->click();
+    EXPECT_FALSE(confirmDlg->isVisible());
+    EXPECT_TRUE(cores.connections().isEmpty());
+
+    // Continue launches adrd_client without --server-key
+    connBtn->click();
+    ASSERT_TRUE(confirmDlg->isVisible());
+    control<QPushButton>(*confirmDlg, "crossServerConfirmContinue")->click();
+    EXPECT_FALSE(confirmDlg->isVisible());
+    ASSERT_TRUE(waitUntil([&] { return !cores.connections().isEmpty(); }));
+    const QString conn = cores.connections().last();
+    EXPECT_TRUE(conn.contains(QStringLiteral("--connect 987654321@b.example:44200")));
+    EXPECT_FALSE(conn.contains(QStringLiteral("--server-key")));
+    control<QPushButton>(window, "cancelConnect")->click();
+    ASSERT_TRUE(waitUntil([&] { return !control<ashdesk::CoreProcess>(window, "clientCore")->busy(); }));
+    window.close();
+}
+
+TEST(DesktopProxy, ArgumentsAndServiceBoundary) {
+    ashdesk::DesktopOptions offOpts;
+    EXPECT_FALSE(ashdesk::isProxyActive(offOpts));
+    EXPECT_FALSE(ashdesk::hostArguments(offOpts).contains(QStringLiteral("--proxy")));
+    EXPECT_FALSE(ashdesk::numberArguments({QStringLiteral("482113905"), {}}, offOpts).contains(QStringLiteral("--proxy")));
+    EXPECT_FALSE(ashdesk::clientArguments({QStringLiteral("192.0.2.10"), 44100}, offOpts).contains(QStringLiteral("--proxy")));
+    EXPECT_FALSE(ashdesk::directArguments({QStringLiteral("192.0.2.10"), 44100}, false, offOpts).contains(QStringLiteral("--proxy")));
+
+    // Valid & invalid proxy address formats
+    QString norm, err;
+    EXPECT_TRUE(ashdesk::validProxyAddress(QStringLiteral("127.0.0.1:1080"), &norm, &err));
+    EXPECT_EQ(norm, QStringLiteral("127.0.0.1:1080"));
+    EXPECT_TRUE(ashdesk::validProxyAddress(QStringLiteral("[::1]:8080"), &norm, &err));
+    EXPECT_EQ(norm, QStringLiteral("[::1]:8080"));
+    EXPECT_FALSE(ashdesk::validProxyAddress(QStringLiteral("127.0.0.1"), &norm, &err));
+    EXPECT_FALSE(ashdesk::validProxyAddress(QStringLiteral("socks5://127.0.0.1:1080"), &norm, &err));
+    EXPECT_FALSE(ashdesk::validProxyAddress(QStringLiteral("127.0.0.1:65536"), &norm, &err));
+
+    // SOCKS5 / HTTP / HTTPS + username + stored password
+    for (int ptype : {1, 2, 3}) {
+        ashdesk::DesktopOptions opts;
+        opts.proxyType = ptype;
+        opts.proxyAddress = (ptype == 3) ? QStringLiteral("proxy.example.com:443") : QStringLiteral("127.0.0.1:1080");
+        opts.proxyUsername = QStringLiteral("alice");
+        opts.proxyPasswordSaved = true;
+        ASSERT_TRUE(ashdesk::isProxyActive(opts));
+
+        const QString expectedUri = ashdesk::proxySchemeName(ptype) + QStringLiteral("://") + opts.proxyAddress;
+        for (const QStringList &args : {
+                 ashdesk::clientArguments({QStringLiteral("127.0.0.1"), 44100}, opts),
+                 ashdesk::numberArguments({QStringLiteral("482113905"), {}}, opts),
+                 ashdesk::directArguments({QStringLiteral("127.0.0.1"), 44100}, false, opts),
+                 ashdesk::hostArguments(opts),
+             }) {
+            const qsizetype pxIdx = args.indexOf(QStringLiteral("--proxy"));
+            ASSERT_GE(pxIdx, 0);
+            EXPECT_EQ(args.value(pxIdx + 1), expectedUri);
+            const qsizetype uIdx = args.indexOf(QStringLiteral("--proxy-user"));
+            ASSERT_GE(uIdx, 0);
+            EXPECT_EQ(args.value(uIdx + 1), QStringLiteral("alice"));
+            EXPECT_TRUE(args.contains(QStringLiteral("--proxy-pass-stored")));
+        }
+
+        // Stored proxy secret cannot run under LocalSystem service; passwordless proxy works normally
+        EXPECT_FALSE(ashdesk::serviceHostArguments(opts, QStringLiteral("C:/ProgramData/AshDesk")).has_value());
+        opts.proxyPasswordSaved = false;
+        const auto svcArgs = ashdesk::serviceHostArguments(opts, QStringLiteral("C:/ProgramData/AshDesk"));
+        ASSERT_TRUE(svcArgs.has_value());
+        EXPECT_TRUE(svcArgs->contains(QStringLiteral("--proxy")));
+    }
+
+    // Netdiag and Probe pass --proxy*
+    const FakeCores cores;
+    cores.write("netdiag.txt", "@ui diag item=verdict value=tcp level=info reason=proxy\n");
+    cores.write("probe.txt", "@ui probe addr=482113905@5.253.17.21:44200 online=1 busy=0\n");
+    const QString iniPath = cores.directory.filePath(QStringLiteral("desktop.ini"));
+    {
+        ashdesk::DeviceBook book;
+        book.upsertManual(QStringLiteral("482113905"), 44100, QStringLiteral("ProxyPeer"), {});
+        QSettings initSettings(iniPath, QSettings::IniFormat);
+        initSettings.setValue(QStringLiteral("meta/version"), ashdesk::kSettingsVersion);
+        ASSERT_TRUE(book.save(initSettings));
+    }
+    QSettings settings(iniPath, QSettings::IniFormat);
+    settings.setValue(QStringLiteral("network/proxyType"), 1);
+    settings.setValue(QStringLiteral("network/proxyAddress"), QStringLiteral("127.0.0.1:1080"));
+    settings.setValue(QStringLiteral("network/proxyUsername"), QStringLiteral("alice"));
+    settings.setValue(QStringLiteral("network/proxyPasswordSaved"), true);
+    ASSERT_TRUE(QDir(cores.directory.filePath(QStringLiteral("data"))).mkpath(QStringLiteral(".")));
+    {
+        QFile dpapi(cores.directory.filePath(QStringLiteral("data/proxy.dpapi")));
+        ASSERT_TRUE(dpapi.open(QIODevice::WriteOnly));
+        dpapi.write("ADPX1:secret");
+    }
+
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav6")->click();
+    control<QPushButton>(window, "startNetdiag")->click();
+    ASSERT_TRUE(waitUntil([&] {
+        const QStringList calls = cores.calls();
+        return std::any_of(calls.cbegin(), calls.cend(), [](const QString &call) {
+            return call.contains(QStringLiteral("--netdiag")) &&
+                   call.contains(QStringLiteral("--proxy socks5://127.0.0.1:1080")) &&
+                   call.contains(QStringLiteral("--proxy-user alice")) &&
+                   call.contains(QStringLiteral("--proxy-pass-stored"));
+        });
+    }));
+    control<QPushButton>(window, "nav0")->click();
+    ashdesk::MainWindowTestAccess::probeController(window).probeNow(
+        {QStringLiteral("482113905@5.253.17.21:44200")}, ashdesk::ProbeController::ProbeReason::ManualRefresh);
+    ASSERT_TRUE(waitUntil([&] {
+        const QStringList probes = cores.probes();
+        return std::any_of(probes.cbegin(), probes.cend(), [](const QString &call) {
+            return call.contains(QStringLiteral("--proxy socks5://127.0.0.1:1080")) &&
+                   call.contains(QStringLiteral("--proxy-pass-stored"));
+        });
+    }));
+    window.close();
+}
+
+TEST(DesktopProxy, SettingsUiAndSecretPipe) {
+    const FakeCores cores;
+    const QString iniPath = cores.directory.filePath(QStringLiteral("desktop.ini"));
+    QSettings settings(iniPath, QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto *routeAuto = control<QPushButton>(window, "routeAuto");
+    auto *routeRelay = control<QPushButton>(window, "routeRelay");
+    EXPECT_TRUE(routeAuto->isChecked());
+    EXPECT_TRUE(routeAuto->isEnabled());
+
+    control<QPushButton>(window, "nav3")->click();
+    auto *pxOff = control<QPushButton>(window, "proxyOff");
+    auto *pxHttp = control<QPushButton>(window, "proxyHttp");
+    auto *pxHttps = control<QPushButton>(window, "proxyHttps");
+    auto *pxAddr = control<QLineEdit>(window, "proxyAddress");
+    auto *pxUser = control<QLineEdit>(window, "proxyUsername");
+    auto *pxPass = control<QLineEdit>(window, "proxyPassword");
+    auto *pxClear = control<QPushButton>(window, "proxyPasswordClear");
+    auto *pxDownNote = control<QFrame>(window, "proxyDownNote");
+
+    EXPECT_TRUE(pxOff->isChecked());
+    EXPECT_FALSE(pxAddr->isEnabled());
+    EXPECT_FALSE(pxUser->isEnabled());
+    EXPECT_FALSE(pxPass->isEnabled());
+    EXPECT_TRUE(pxClear->isHidden());
+
+    pxHttp->click();
+    EXPECT_TRUE(pxAddr->isEnabled());
+    EXPECT_EQ(pxAddr->placeholderText(), QStringLiteral("主机:端口，如 127.0.0.1:8080"));
+    pxHttps->click();
+    EXPECT_EQ(pxAddr->placeholderText(), QStringLiteral("主机:端口，如 proxy.example.com:443"));
+
+    // Invalid proxy address shows red border + inline error
+    pxAddr->setText(QStringLiteral("127.0.0.1"));
+    EXPECT_TRUE(pxAddr->property("invalid").toBool());
+    EXPECT_FALSE(pxDownNote->isHidden());
+
+    // Valid address clears error, locks home route to 仅中转, and strips pasted socks5:// scheme
+    pxAddr->setText(QStringLiteral("socks5://127.0.0.1:1080"));
+    EXPECT_EQ(pxAddr->text(), QStringLiteral("127.0.0.1:1080"));
+    EXPECT_TRUE(control<QPushButton>(window, "proxySocks5")->isChecked());
+    EXPECT_FALSE(pxAddr->property("invalid").toBool());
+    EXPECT_TRUE(pxDownNote->isHidden());
+    EXPECT_TRUE(routeRelay->isChecked());
+    EXPECT_FALSE(routeAuto->isEnabled());
+    EXPECT_FALSE(routeRelay->isEnabled());
+
+    // Non-loopback direct IP connection blocked while proxy active (both home input & LAN tab connectDirect)
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("198.51.100.42:44100"));
+    control<QPushButton>(window, "connect")->click();
+    EXPECT_TRUE(cores.connections().isEmpty());
+
+    cores.write("lan.txt", "@ui lan ip=192.168.1.50 port=44100 code= name=LANBox busy=0 closed=0\n");
+    control<QPushButton>(window, "nav1")->click();
+    control<QPushButton>(window, "devTabLan")->click();
+    auto *devicesView = control<ashdesk::DeviceCollectionView>(window, "allDevices");
+    ASSERT_TRUE(waitUntil([&] { return devicesView->connectButton(QStringLiteral("192.168.1.50:44100")) != nullptr; }));
+    devicesView->connectButton(QStringLiteral("192.168.1.50:44100"))->click();
+    EXPECT_TRUE(cores.connections().isEmpty());
+    control<QPushButton>(window, "nav3")->click();
+
+    // Password goes via stdin to --proxy-secret-set, never into argv or desktop.ini
+    pxUser->setText(QStringLiteral("bob"));
+    pxPass->setText(QStringLiteral("SuperSecretPx!"));
+    emit pxPass->editingFinished();
+    ASSERT_TRUE(waitUntil([&] {
+        return !pxClear->isHidden() && pxPass->placeholderText() == QStringLiteral("已保存（输入新密码可替换）");
+    }));
+    EXPECT_TRUE(pxPass->text().isEmpty());
+    EXPECT_TRUE(cores.typed().contains(QStringLiteral("SuperSecretPx!")));
+    for (const QString &call : cores.calls()) {
+        EXPECT_FALSE(call.contains(QStringLiteral("SuperSecretPx!")));
+    }
+    QFile iniFile(iniPath);
+    ASSERT_TRUE(iniFile.open(QIODevice::ReadOnly));
+    EXPECT_FALSE(iniFile.readAll().contains("SuperSecretPx!"));
+
+    // Clear password removes proxy.dpapi and resets placeholder
+    pxClear->click();
+    ASSERT_TRUE(waitUntil([&] {
+        return pxClear->isHidden() && pxPass->placeholderText() == QStringLiteral("密码");
+    }));
+
+    pxOff->click();
+    EXPECT_TRUE(routeAuto->isChecked());
+    EXPECT_TRUE(routeAuto->isEnabled());
+    window.close();
+}
+
+TEST(DesktopProxy, ProxyDownAndAuthErrorStates) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath(QStringLiteral("desktop.ini")), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("network/proxyType"), 1);
+    settings.setValue(QStringLiteral("network/proxyAddress"), QStringLiteral("127.0.0.1:1080"));
+    settings.setValue(QStringLiteral("network/proxyUsername"), QStringLiteral("alice"));
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    // 1. Client @ui error=37 -> ProxyDown failure card -> 去设置 focuses proxyAddress and lights red banner
+    cores.write("presence.txt", "@ui error=37 proxy=127.0.0.1:1080 text=proxy\\sdown\n");
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("482 113 905"));
+    control<QPushButton>(window, "connect")->click();
+
+    auto *failed = control<QWidget>(window, "connectFailedDialog");
+    ASSERT_TRUE(waitUntil([&] { return failed->isVisible(); }));
+    EXPECT_EQ(control<QLabel>(*failed, "dialogTitle")->text(), QStringLiteral("连不上代理"));
+    EXPECT_EQ(control<QLabel>(*failed, "failBody")->text(),
+              QStringLiteral("代理 127.0.0.1:1080 没有回应。检查代理地址，或者先不用代理。"));
+    auto *openBtn = control<QPushButton>(*failed, "openKeySettings");
+    ASSERT_TRUE(openBtn->isVisible());
+    openBtn->click();
+    EXPECT_FALSE(failed->isVisible());
+
+    auto *pxAddr = control<QLineEdit>(window, "proxyAddress");
+    auto *pxDownNote = control<QFrame>(window, "proxyDownNote");
+    EXPECT_TRUE(pxAddr->property("invalid").toBool());
+    EXPECT_FALSE(pxDownNote->isHidden());
+    EXPECT_EQ(control<QLabel>(*pxDownNote, "proxyDownNoteText")->text(),
+              QStringLiteral("连不上代理 127.0.0.1:1080，AshDesk 现在连不上服务器"));
+
+    pxAddr->setText(QStringLiteral("127.0.0.1:1081"));
+    EXPECT_FALSE(pxAddr->property("invalid").toBool());
+    EXPECT_TRUE(pxDownNote->isHidden());
+
+    // 2. Client @ui error=38 -> ProxyAuth failure card -> 去设置 lights proxyAuthNote; editing user clears
+    cores.write("presence.txt", "@ui error=38 text=proxy\\sauth\n");
+    control<QPushButton>(window, "nav0")->click();
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return failed->isVisible(); }));
+    EXPECT_EQ(control<QLabel>(*failed, "dialogTitle")->text(), QStringLiteral("代理认证失败"));
+    EXPECT_EQ(control<QLabel>(*failed, "failBody")->text(),
+              QStringLiteral("代理不接受这组用户名和密码。"));
+    openBtn->click();
+
+    auto *pxUser = control<QLineEdit>(window, "proxyUsername");
+    auto *pxAuthNote = control<QFrame>(window, "proxyAuthNote");
+    EXPECT_TRUE(pxUser->property("invalid").toBool());
+    EXPECT_FALSE(pxAuthNote->isHidden());
+    EXPECT_EQ(control<QLabel>(*pxAuthNote, "proxyAuthNoteText")->text(),
+              QStringLiteral("代理认证失败，检查用户名和密码"));
+
+    pxUser->setText(QStringLiteral("charlie"));
+    EXPECT_FALSE(pxUser->property("invalid").toBool());
+    EXPECT_TRUE(pxAuthNote->isHidden());
+
+    // 3. Host @ui proxy ok=0 / ok=1 propagation
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return host->busy(); }));
+    host->consume("@ui proxy ok=0 reason=down addr=127.0.0.1:1081\n");
+    EXPECT_FALSE(pxDownNote->isHidden());
+    host->consume("@ui proxy ok=0 reason=auth\n");
+    EXPECT_TRUE(pxDownNote->isHidden());
+    EXPECT_FALSE(pxAuthNote->isHidden());
+    host->consume("@ui proxy ok=1\n");
+    EXPECT_TRUE(pxAuthNote->isHidden());
+
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
+TEST(DesktopTransport, SwitchesNotesAndPersistence) {
+    ashdesk::DesktopOptions def;
+    EXPECT_FALSE(def.useWebSocket);
+    EXPECT_FALSE(def.disableUdp);
+    EXPECT_FALSE(def.allowInsecureTls);
+    EXPECT_TRUE(def.lanDiscovery);
+    EXPECT_FALSE(ashdesk::hostArguments(def).contains(QStringLiteral("--ws")));
+    EXPECT_FALSE(ashdesk::hostArguments(def).contains(QStringLiteral("--disable-udp")));
+    EXPECT_FALSE(ashdesk::hostArguments(def).contains(QStringLiteral("--insecure-tls")));
+    EXPECT_FALSE(ashdesk::hostArguments(def).contains(QStringLiteral("--no-lan-disc")));
+    EXPECT_FALSE(ashdesk::numberArguments({QStringLiteral("482113905"), {}}, def).contains(QStringLiteral("--ws")));
+
+    const FakeCores cores;
+    const QString iniPath = cores.directory.filePath(QStringLiteral("desktop.ini"));
+    {
+        QSettings settings(iniPath, QSettings::IniFormat);
+        ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+        window.show();
+
+        auto *routeAuto = control<QPushButton>(window, "routeAuto");
+        auto *routeRelay = control<QPushButton>(window, "routeRelay");
+        EXPECT_TRUE(routeAuto->isChecked());
+        EXPECT_TRUE(routeAuto->isEnabled());
+
+        control<QPushButton>(window, "nav3")->click();
+        control<QPushButton>(window, "advNav1")->click();
+
+        auto *ws = control<QCheckBox>(window, "useWebSocket");
+        auto *noUdp = control<QCheckBox>(window, "disableUdp");
+        auto *insecure = control<QCheckBox>(window, "allowInsecureTls");
+        auto *lanDisc = control<QCheckBox>(window, "lanDiscovery");
+        auto *tcpNote = control<QFrame>(window, "tcpOnlyNote");
+        auto *tcpNoteText = control<QLabel>(window, "tcpOnlyNoteText");
+        auto *tlsNote = control<QFrame>(window, "insecureTlsNote");
+
+        EXPECT_TRUE(tcpNote->isHidden());
+        EXPECT_TRUE(tlsNote->isHidden());
+        EXPECT_TRUE(lanDisc->isChecked());
+
+        noUdp->click();
+        EXPECT_FALSE(tcpNote->isHidden());
+        EXPECT_EQ(tcpNoteText->text(), QStringLiteral("无法 UDP 打洞，直连成功率下降，更多连接会走中转"));
+        EXPECT_TRUE(routeRelay->isChecked());
+        EXPECT_FALSE(routeAuto->isEnabled());
+
+        ws->click();
+        EXPECT_FALSE(tcpNote->isHidden());
+        EXPECT_EQ(tcpNoteText->text(), QStringLiteral("经 WebSocket 走中继，无法建立 P2P 直连，延迟可能升高"));
+
+        insecure->click();
+        EXPECT_FALSE(tlsNote->isHidden());
+
+        lanDisc->click();
+        EXPECT_FALSE(lanDisc->isChecked());
+        window.close();
+    }
+
+    QSettings reopenedSettings(iniPath, QSettings::IniFormat);
+    const ashdesk::DesktopOptions loaded = ashdesk::DesktopOptions::load(reopenedSettings);
+    EXPECT_TRUE(loaded.useWebSocket);
+    EXPECT_TRUE(loaded.disableUdp);
+    EXPECT_TRUE(loaded.allowInsecureTls);
+    EXPECT_FALSE(loaded.lanDiscovery);
+    EXPECT_TRUE(ashdesk::hostArguments(loaded).contains(QStringLiteral("--ws")));
+    EXPECT_FALSE(ashdesk::hostArguments(loaded).contains(QStringLiteral("--disable-udp")));
+    EXPECT_TRUE(ashdesk::hostArguments(loaded).contains(QStringLiteral("--insecure-tls")));
+    EXPECT_TRUE(ashdesk::hostArguments(loaded).contains(QStringLiteral("--no-lan-disc")));
+    EXPECT_TRUE(ashdesk::numberArguments({QStringLiteral("482113905"), {}}, loaded).contains(QStringLiteral("--ws")));
+    EXPECT_TRUE(ashdesk::numberArguments({QStringLiteral("482113905"), {}}, loaded).contains(QStringLiteral("--insecure-tls")));
+
+    // Fake client WS stream reports "已连接 · WebSocket 中转" & tls-fallback toast
+    cores.write("known.txt", "trusted\n");
+    cores.write("tls-fallback.txt", "1\n");
+    ashdesk::MainWindow reopened(reopenedSettings, cores.directory.path(), cores.directory.filePath("data"));
+    reopened.show();
+    control<QLineEdit>(reopened, "address")->setText(QStringLiteral("482 113 905"));
+    control<QPushButton>(reopened, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] {
+        return control<QLabel>(reopened, "clientStatus")->text() == QStringLiteral("已连接 · WebSocket 中转") &&
+               control<QLabel>(reopened, "message")->text() == QStringLiteral("证书校验未通过，本次连接已按设置回退");
+    }));
+    auto *client = control<ashdesk::CoreProcess>(reopened, "clientCore");
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    reopened.close();
+}
+
+TEST(DesktopTransport, LanDiscoveryDisabledAndDirectIpInterception) {
+    const FakeCores cores;
+    cores.write("lan.txt", "@ui lan ip=192.168.1.50 port=44100 code= name=LANBox busy=0 closed=0\n");
+
+    QSettings settings(cores.directory.filePath(QStringLiteral("desktop.ini")), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.resize(960, 680);
+    window.show();
+
+    control<QPushButton>(window, "nav1")->click();
+    control<QPushButton>(window, "devTabLan")->click();
+    auto *devicesView = control<ashdesk::DeviceCollectionView>(window, "allDevices");
+    ASSERT_TRUE(waitUntil([&] { return devicesView->rowWidget(QStringLiteral("192.168.1.50:44100")) != nullptr; }));
+
+    // Disabling LAN discovery immediately clears stale discovered rows and shows disabled empty text
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav1")->click();
+    control<QCheckBox>(window, "lanDiscovery")->click();
+    EXPECT_FALSE(ashdesk::MainWindowTestAccess::lanDiscovery(window).isActive());
+
+    control<QPushButton>(window, "nav1")->click();
+    control<QPushButton>(window, "devTabLan")->click();
+    EXPECT_EQ(devicesView->rowWidget(QStringLiteral("192.168.1.50:44100")), nullptr);
+    auto *emptyLabel = control<QLabel>(*devicesView, "collectionEmpty");
+    EXPECT_TRUE(emptyLabel->isVisible());
+    EXPECT_EQ(emptyLabel->text(), QStringLiteral("已关闭局域网发现"));
+
+    // Turning WebSocket or Disable UDP on blocks non-loopback direct IP connections while keeping loopback allowed
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav1")->click();
+    control<QCheckBox>(window, "useWebSocket")->click();
+    control<QPushButton>(window, "nav0")->click();
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("192.168.1.50:44100"));
+    control<QPushButton>(window, "connect")->click();
+    EXPECT_TRUE(cores.connections().isEmpty());
+    EXPECT_EQ(control<QLabel>(window, "message")->text(),
+              QStringLiteral("已开启 WebSocket，暂不支持按 IP 地址直连非本机设备，请改用 9 位设备代码连接"));
+
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav1")->click();
+    control<QCheckBox>(window, "useWebSocket")->click();
+    control<QCheckBox>(window, "disableUdp")->click();
+    control<QPushButton>(window, "nav0")->click();
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("192.168.1.50:44100"));
+    control<QPushButton>(window, "connect")->click();
+    EXPECT_TRUE(cores.connections().isEmpty());
+    EXPECT_EQ(control<QLabel>(window, "message")->text(),
+              QStringLiteral("已禁用 UDP，暂不支持按 IP 地址直连非本机设备，请改用 9 位设备代码连接"));
+
+    // Loopback direct IP remains permitted even with Disable UDP enabled
+    cores.write("known.txt", "trusted\n");
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("127.0.0.1:44100"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return !cores.connections().isEmpty(); }));
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    window.close();
+}
+
+TEST(DesktopTransport, UntrustedTlsErrorNavigatesToTransportSettings) {
+    const FakeCores cores;
+    cores.write("presence.txt", "@ui error=39 text=certificate\\suntrusted\n");
+
+    QSettings settings(cores.directory.filePath(QStringLiteral("desktop.ini")), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("network/useWebSocket"), true);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("482 113 905"));
+    control<QPushButton>(window, "connect")->click();
+
+    auto *failed = control<QWidget>(window, "connectFailedDialog");
+    ASSERT_TRUE(waitUntil([&] { return failed->isVisible(); }));
+    EXPECT_EQ(control<QLabel>(*failed, "dialogTitle")->text(), QStringLiteral("服务器的证书无法验证"));
+    auto *openBtn = control<QPushButton>(*failed, "openKeySettings");
+    ASSERT_TRUE(openBtn->isVisible());
+    openBtn->click();
+    EXPECT_FALSE(failed->isVisible());
+    EXPECT_EQ(control<QStackedWidget>(window, "pages")->currentIndex(), 3);
+    EXPECT_EQ(control<QStackedWidget>(window, "advStack")->currentIndex(), 1);
+    window.close();
+}
+
+TEST(DesktopTransport, HomeRouteThreeWayAndForcedRelayLock) {
+    const ashdesk::NumberTarget numTarget{QStringLiteral("482113905"), {}};
+    ashdesk::DesktopOptions defaultOpts;
+    EXPECT_FALSE(ashdesk::numberArguments(numTarget, defaultOpts, {}, {}, ashdesk::RouteMode::Auto)
+                     .contains(QStringLiteral("--direct-only")));
+    EXPECT_FALSE(ashdesk::numberArguments(numTarget, defaultOpts, {}, {}, ashdesk::RouteMode::Auto)
+                     .contains(QStringLiteral("--no-direct")));
+    EXPECT_TRUE(ashdesk::numberArguments(numTarget, defaultOpts, {}, {}, ashdesk::RouteMode::DirectOnly)
+                    .contains(QStringLiteral("--direct-only")));
+    EXPECT_TRUE(ashdesk::numberArguments(numTarget, defaultOpts, {}, {}, ashdesk::RouteMode::RelayOnly)
+                    .contains(QStringLiteral("--no-direct")));
+
+    const FakeCores cores;
+    cores.write("password.txt", "Secret99\n");
+    QSettings settings(cores.directory.filePath(QStringLiteral("desktop.ini")), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto *routeAuto = control<QPushButton>(window, "routeAuto");
+    auto *routeDirect = control<QPushButton>(window, "routeDirect");
+    auto *routeRelay = control<QPushButton>(window, "routeRelay");
+    EXPECT_TRUE(routeAuto->isEnabled());
+    EXPECT_TRUE(routeDirect->isEnabled());
+    EXPECT_TRUE(routeRelay->isEnabled());
+    EXPECT_TRUE(routeAuto->isChecked());
+
+    // 1. DirectOnly -> prompt password (error=30) -> retry retains --direct-only
+    routeDirect->click();
+    EXPECT_TRUE(routeDirect->isChecked());
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("482 113 905"));
+    control<QPushButton>(window, "connect")->click();
+
+    auto *pwdSheet = control<QWidget>(window, "passwordDialog");
+    ASSERT_TRUE(waitUntil([&] { return pwdSheet->isVisible(); }));
+    const qsizetype connsAfterPrecheck = cores.connections().size();
+    control<QLineEdit>(*pwdSheet, "passwordEdit")->setText(QStringLiteral("Secret99"));
+    control<QPushButton>(*pwdSheet, "submitPassword")->click();
+    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() > connsAfterPrecheck; }));
+    EXPECT_TRUE(cores.connections().last().contains(QStringLiteral("--direct-only")));
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+
+    // 2. DirectOnly error=24 -> targeted DirectOnly guidance body
+    cores.write("presence.txt", "@ui error=24 text=timeout\n");
+    control<QPushButton>(window, "connect")->click();
+    auto *failed = control<QWidget>(window, "connectFailedDialog");
+    ASSERT_TRUE(waitUntil([&] { return failed->isVisible(); }));
+    EXPECT_EQ(control<QLabel>(*failed, "failBody")->text(),
+              QStringLiteral("仅直连模式下未能打通点对点连接。可把线路改回「自动」经中转连接，或稍后重试。"));
+    control<QPushButton>(*failed, "closeFail")->click();
+    EXPECT_FALSE(failed->isVisible());
+
+    // 3. RelayOnly + direct IP blocked inline without spawning client; switching back to Auto clears error
+    routeRelay->click();
+    const qsizetype beforeRelayIp = cores.connections().size();
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("192.168.1.23"));
+    control<QPushButton>(window, "connect")->click();
+    EXPECT_EQ(cores.connections().size(), beforeRelayIp);
+    EXPECT_TRUE(control<QLabel>(window, "addressError")->isVisible());
+    EXPECT_EQ(control<QLabel>(window, "addressError")->text(),
+              QStringLiteral("「仅中转」模式不支持按 IP 地址直连，请改用 9 位设备代码或切回「自动」"));
+
+    routeAuto->click();
+    EXPECT_FALSE(control<QLabel>(window, "addressError")->isVisible());
+
+    // 4. WebSocket / Disable UDP locks route to RelayOnly, unlocking returns to Auto
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav1")->click();
+    control<QCheckBox>(window, "useWebSocket")->click();
+    EXPECT_TRUE(routeRelay->isChecked());
+    EXPECT_FALSE(routeAuto->isEnabled());
+    EXPECT_FALSE(routeDirect->isEnabled());
+    EXPECT_FALSE(routeRelay->isEnabled());
+
+    control<QCheckBox>(window, "useWebSocket")->click();
+    EXPECT_TRUE(routeAuto->isChecked());
+    EXPECT_TRUE(routeAuto->isEnabled());
+    EXPECT_TRUE(routeDirect->isEnabled());
+    EXPECT_TRUE(routeRelay->isEnabled());
     window.close();
 }
 

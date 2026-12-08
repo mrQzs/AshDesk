@@ -36,7 +36,23 @@ int main(int argc, char **argv) {
     window.show();
     window.goOnline();
     // 窗口先画出来再问
-    QTimer::singleShot(0, &window, [&window] { window.offerService(); });
+    QTimer::singleShot(0, &window, [&window] {
+        ashdesk::ServerConfigPatch launchPatch;
+        bool fromServicePreset = false;
+        QString presetPath;
+#ifdef Q_OS_WIN
+        const QString programData = qEnvironmentVariable("ProgramData");
+        if (!programData.isEmpty()) {
+            presetPath = QDir(programData).filePath(QStringLiteral("AshDesk/preset.ashcfg"));
+        }
+#endif
+        if (ashdesk::discoverLaunchConfigPatch(QCoreApplication::applicationFilePath(), presetPath, launchPatch,
+                                               fromServicePreset) &&
+            window.offerConfigPatch(launchPatch, fromServicePreset)) {
+            return;
+        }
+        window.offerService();
+    });
     // 放在上线之后：主机启动成功会清掉状态栏，配置被恢复过的提示不能跟着没了
     if (!notice.isEmpty()) window.message(notice);
     return application.exec();

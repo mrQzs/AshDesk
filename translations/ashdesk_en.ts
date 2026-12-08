@@ -868,6 +868,14 @@
         <translation>Not connected to the signaling server; status is temporarily unknown</translation>
     </message>
     <message>
+        <source>服务器密钥不对</source>
+        <translation>Wrong server key</translation>
+    </message>
+    <message>
+        <source>已停止连接。核对高级设置里的服务器密钥，或者问服务器管理员要正确的密钥。</source>
+        <translation>Connection stopped. Check the server key in Advanced settings, or ask the server admin for the right key.</translation>
+    </message>
+    <message>
         <source>未配对</source>
         <translation>Not paired</translation>
     </message>
@@ -1044,6 +1052,138 @@
     <message>
         <source>重命名与分组</source>
         <translation>Rename &amp; group</translation>
+    </message>
+    <message>
+        <source>内置服务器</source>
+        <translation>Built-in server</translation>
+    </message>
+    <message>
+        <source>自动</source>
+        <translation>Auto</translation>
+    </message>
+    <message>
+        <source>未填写</source>
+        <translation>Not set</translation>
+    </message>
+    <message>
+        <source>默认</source>
+        <translation>Default</translation>
+    </message>
+    <message>
+        <source>信令服务器</source>
+        <translation>Signaling server</translation>
+    </message>
+    <message>
+        <source>中继服务器</source>
+        <translation>Relay server</translation>
+    </message>
+    <message>
+        <source>服务器密钥</source>
+        <translation>Server key</translation>
+    </message>
+    <message>
+        <source>账号服务器</source>
+        <translation>Account server</translation>
+    </message>
+    <message>
+        <source>服务器密钥格式不对</source>
+        <translation>Invalid server key format</translation>
+    </message>
+    <message>
+        <source>导入配置</source>
+        <translation>Import configuration</translation>
+    </message>
+    <message>
+        <source>配置字符串</source>
+        <translation>Configuration string</translation>
+    </message>
+    <message>
+        <source>粘贴别人发来的配置</source>
+        <translation>Paste the configuration you were sent</translation>
+    </message>
+    <message>
+        <source>看不懂这段配置。确认复制完整，或者改用配置文件</source>
+        <translation>Couldn&apos;t read this configuration. Make sure you copied all of it, or use the file instead.</translation>
+    </message>
+    <message>
+        <source>选择文件…</source>
+        <translation>Choose file…</translation>
+    </message>
+    <message>
+        <source>下一步</source>
+        <translation>Next</translation>
+    </message>
+    <message>
+        <source>返回</source>
+        <translation>Back</translation>
+    </message>
+    <message>
+        <source>导入</source>
+        <translation>Import</translation>
+    </message>
+    <message>
+        <source>已导入 %1 项设置，正在重新连接服务器</source>
+        <translation>Imported %1 settings. Reconnecting to the server.</translation>
+    </message>
+    <message>
+        <source>选择配置文件</source>
+        <translation>Choose configuration file</translation>
+    </message>
+    <message>
+        <source>AshDesk 配置 (*.ashcfg *.json *.ini *.txt);;所有文件 (*)</source>
+        <translation>AshDesk Configuration (*.ashcfg *.json *.ini *.txt);;All Files (*)</translation>
+    </message>
+    <message>
+        <source>当前已经是这套设置，无需改动</source>
+        <translation>Already using these settings. Nothing to change.</translation>
+    </message>
+    <message>
+        <source>会改这些设置，其他不变：</source>
+        <translation>These settings will change. Nothing else will:</translation>
+    </message>
+    <message>
+        <source>不校验服务器身份继续连接？</source>
+        <translation>Connect without checking server identity?</translation>
+    </message>
+    <message>
+        <source>未填写服务器密钥，不校验服务器身份</source>
+        <translation>No server key. The server&apos;s identity isn&apos;t checked.</translation>
+    </message>
+    <message>
+        <source>继续连接</source>
+        <translation>Continue</translation>
+    </message>
+    <message>
+        <source>地址写法不对</source>
+        <translation>Invalid address format</translation>
+    </message>
+    <message>
+        <source>写成 主机:端口，如 127.0.0.1:1080；IPv6 写成 [::1]:1080</source>
+        <translation>Enter host:port, e.g. 127.0.0.1:1080; for IPv6 use [::1]:1080</translation>
+    </message>
+    <message>
+        <source>连不上代理</source>
+        <translation>Can&apos;t reach the proxy</translation>
+    </message>
+    <message>
+        <source>代理认证失败</source>
+        <translation>Proxy sign-in failed</translation>
+    </message>
+    <message>
+        <source>代理不接受这组用户名和密码。</source>
+        <translation>The proxy didn&apos;t accept this username and password.</translation>
+    </message>
+    <message>
+        <source>已连接 · WebSocket 中转</source>
+        <translation>Connected · WebSocket relay</translation>
+    </message>
+    <message>
+        <source>服务器的证书无法验证</source>
+        <translation>Couldn&apos;t verify the server&apos;s certificate</translation>
+    </message>
+    <message>
+        <source>服务器提供的 TLS 证书无效或不受系统信任，已停止连接。核对服务器地址，或在高级设置里检查传输设置。</source>
+        <translation>The server&apos;s TLS certificate isn&apos;t valid or trusted by this computer, so the connection stopped. Check the server address or review Transport settings.</translation>
     </message>
 </context>
 <context>
@@ -1699,10 +1839,6 @@
     <message>
         <source>已配对设备</source>
         <translation>Paired devices</translation>
-    </message>
-    <message>
-        <source>主机:端口，留空用内置的</source>
-        <translation>host:port, empty = built-in server</translation>
     </message>
     <message>
         <source>导出…</source>
@@ -3401,6 +3537,230 @@
     <message>
         <source>没能唤醒「%1」</source>
         <translation>Couldn&apos;t wake “%1”</translation>
+    </message>
+    <message>
+        <source>服务器</source>
+        <translation>Servers</translation>
+    </message>
+    <message>
+        <source>内置服务器</source>
+        <translation>Built-in server</translation>
+    </message>
+    <message>
+        <source>中继服务器</source>
+        <translation>Relay server</translation>
+    </message>
+    <message>
+        <source>自动（跟随信令服务器）</source>
+        <translation>Auto (same as signaling server)</translation>
+    </message>
+    <message>
+        <source>服务器密钥</source>
+        <translation>Server key</translation>
+    </message>
+    <message>
+        <source>信令和中继共用。会话本身端到端加密，密钥防服务器被冒充，也防陌生人用你的服务器</source>
+        <translation>Shared by the signal and relay servers. Sessions are end-to-end encrypted; the key stops anyone impersonating the server or strangers using your server.</translation>
+    </message>
+    <message>
+        <source>内置服务器自动校验，不用填</source>
+        <translation>Built-in servers are checked automatically</translation>
+    </message>
+    <message>
+        <source>自建服务器的密钥</source>
+        <translation>Your server&apos;s key</translation>
+    </message>
+    <message>
+        <source>未填写服务器密钥，不校验服务器身份</source>
+        <translation>No server key. The server&apos;s identity isn&apos;t checked.</translation>
+    </message>
+    <message>
+        <source>服务器密钥不对，已停止连接</source>
+        <translation>Wrong server key. Connection stopped.</translation>
+    </message>
+    <message>
+        <source>去设置</source>
+        <translation>Open settings</translation>
+    </message>
+    <message>
+        <source>账号服务器</source>
+        <translation>Account server</translation>
+    </message>
+    <message>
+        <source>默认</source>
+        <translation>Default</translation>
+    </message>
+    <message>
+        <source>粘贴配置字符串或选配置文件，导入前会列出改动</source>
+        <translation>Paste a configuration string or choose a file. You&apos;ll see the changes first.</translation>
+    </message>
+    <message>
+        <source>导入配置…</source>
+        <translation>Import configuration…</translation>
+    </message>
+    <message>
+        <source>导入配置</source>
+        <translation>Import configuration</translation>
+    </message>
+    <message>
+        <source>不校验服务器身份继续连接？</source>
+        <translation>Connect without checking server identity?</translation>
+    </message>
+    <message>
+        <source>AshDesk 联网代理</source>
+        <translation>AshDesk network proxy</translation>
+    </message>
+    <message>
+        <source>代理类型</source>
+        <translation>Proxy type</translation>
+    </message>
+    <message>
+        <source>不使用</source>
+        <translation>Off</translation>
+    </message>
+    <message>
+        <source>AshDesk 连服务器和对方时走的代理，和端口转发里的 SOCKS5 端口无关</source>
+        <translation>The proxy AshDesk uses to reach servers and other devices. Not the SOCKS5 port in Port forwarding.</translation>
+    </message>
+    <message>
+        <source>主机:端口，如 127.0.0.1:1080</source>
+        <translation>host:port, e.g. 127.0.0.1:1080</translation>
+    </message>
+    <message>
+        <source>主机:端口，如 127.0.0.1:8080</source>
+        <translation>host:port, e.g. 127.0.0.1:8080</translation>
+    </message>
+    <message>
+        <source>主机:端口，如 proxy.example.com:443</source>
+        <translation>host:port, e.g. proxy.example.com:443</translation>
+    </message>
+    <message>
+        <source>代理地址</source>
+        <translation>Proxy address</translation>
+    </message>
+    <message>
+        <source>用户名（可选）</source>
+        <translation>Username (optional)</translation>
+    </message>
+    <message>
+        <source>代理用户名</source>
+        <translation>Proxy username</translation>
+    </message>
+    <message>
+        <source>代理密码</source>
+        <translation>Proxy password</translation>
+    </message>
+    <message>
+        <source>清除密码</source>
+        <translation>Clear password</translation>
+    </message>
+    <message>
+        <source>认证</source>
+        <translation>Sign-in</translation>
+    </message>
+    <message>
+        <source>代理认证失败，检查用户名和密码</source>
+        <translation>Proxy sign-in failed. Check the username and password.</translation>
+    </message>
+    <message>
+        <source>已保存（输入新密码可替换）</source>
+        <translation>Saved (enter a new password to replace)</translation>
+    </message>
+    <message>
+        <source>连不上代理 %1，AshDesk 现在连不上服务器</source>
+        <translation>Can&apos;t reach proxy %1. AshDesk can&apos;t reach the server.</translation>
+    </message>
+    <message>
+        <source>代理 %1 没有回应。检查代理地址，或者先不用代理。</source>
+        <translation>Proxy %1 isn&apos;t responding. Check the address, or turn the proxy off for now.</translation>
+    </message>
+    <message>
+        <source>已开启联网代理，连接固定走中转</source>
+        <translation>Network proxy is on, so connections always use a relay</translation>
+    </message>
+    <message>
+        <source>已开启联网代理，暂不支持按 IP 地址直连非本机设备，请改用 9 位设备代码连接</source>
+        <translation>Direct IP connections to remote devices aren&apos;t supported while a network proxy is on. Use a 9-digit device code instead.</translation>
+    </message>
+    <message>
+        <source>找不到核心程序</source>
+        <translation>Core program not found</translation>
+    </message>
+    <message>
+        <source>已清除代理密码</source>
+        <translation>Proxy password cleared</translation>
+    </message>
+    <message>
+        <source>代理密码过长</source>
+        <translation>Proxy password is too long</translation>
+    </message>
+    <message>
+        <source>代理密码保存失败</source>
+        <translation>Couldn&apos;t save proxy password</translation>
+    </message>
+    <message>
+        <source>连接方式</source>
+        <translation>Connection</translation>
+    </message>
+    <message>
+        <source>使用 WebSocket</source>
+        <translation>Use WebSocket</translation>
+    </message>
+    <message>
+        <source>禁用 UDP</source>
+        <translation>Disable UDP</translation>
+    </message>
+    <message>
+        <source>允许回退到不安全的 TLS 连接</source>
+        <translation>Allow fallback to insecure TLS</translation>
+    </message>
+    <message>
+        <source>经 WebSocket 走中继，无法建立 P2P 直连，延迟可能升高</source>
+        <translation>Traffic relays over WebSocket. Direct P2P won&apos;t be available, and latency may be higher.</translation>
+    </message>
+    <message>
+        <source>无法 UDP 打洞，直连成功率下降，更多连接会走中转</source>
+        <translation>UDP hole-punching is turned off, so fewer direct connections will succeed and more will use a relay.</translation>
+    </message>
+    <message>
+        <source>证书校验失败时仍会连接，连接可能被窃听或篡改</source>
+        <translation>Connections still go through when certificate checks fail, so traffic could be intercepted or altered.</translation>
+    </message>
+    <message>
+        <source>局域网发现</source>
+        <translation>LAN discovery</translation>
+    </message>
+    <message>
+        <source>已开启 WebSocket，连接固定走中转</source>
+        <translation>WebSocket is on, so connections always use a relay</translation>
+    </message>
+    <message>
+        <source>已禁用 UDP，连接固定走中转</source>
+        <translation>UDP is turned off, so connections always use a relay</translation>
+    </message>
+    <message>
+        <source>证书校验未通过，本次连接已按设置回退</source>
+        <translation>Certificate check failed; fell back for this connection per your settings</translation>
+    </message>
+    <message>
+        <source>已关闭局域网发现</source>
+        <translation>LAN discovery is turned off</translation>
+    </message>
+    <message>
+        <source>已开启 WebSocket，暂不支持按 IP 地址直连非本机设备，请改用 9 位设备代码连接</source>
+        <translation>WebSocket is on, so direct non-local IP connections aren&apos;t supported. Connect with a 9-digit device code instead</translation>
+    </message>
+    <message>
+        <source>已禁用 UDP，暂不支持按 IP 地址直连非本机设备，请改用 9 位设备代码连接</source>
+        <translation>UDP is turned off, so direct non-local IP connections aren&apos;t supported. Connect with a 9-digit device code instead</translation>
+    </message>
+    <message>
+        <source>「仅中转」模式不支持按 IP 地址直连，请改用 9 位设备代码或切回「自动」</source>
+        <translation>Relay-only mode doesn&apos;t support direct IP connections. Use a 9-digit device code or switch back to Auto.</translation>
+    </message>
+    <message>
+        <source>仅直连模式下未能打通点对点连接。可把线路改回「自动」经中转连接，或稍后重试。</source>
+        <translation>Couldn&apos;t establish a peer-to-peer connection in Direct-only mode. Switch Route back to Auto to use a relay, or try again later.</translation>
     </message>
 </context>
 <context>

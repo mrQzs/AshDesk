@@ -1,5 +1,7 @@
 #pragma once
 
+#include "audio_devices.h"
+#include "config_import_dialog.h"
 #include "connection_history.h"
 #include "controls.h"
 #include "core_process.h"
@@ -75,6 +77,7 @@ public:
     // goOnline 之后调：从安装包或绿色包第一次打开、系统服务还没装时问一次要不要装（关掉远程桌面以后、锁屏、登录界面、
     // 重启后没人登录都能连，靠的是它）。只问一次，以后在高级设置 → 安全 → 系统服务里装卸
     void offerService();
+    bool offerConfigPatch(const ServerConfigPatch &patch, bool fromServicePreset = false);
     void setRemoteControlAllowed(bool allowed);
 public slots:
     void restoreFromTray();
@@ -180,8 +183,10 @@ private:
     // 客户端核心这次用的选项：「仅查看」用这次连接定下的 sessionViewOnly_，别的同设置
     DesktopOptions effectiveClientOptions() const;
     QString effectiveLocalNumber() const;
+    QString directIpBlockedMessage(const QString &host) const;
     // totp：主机要二次验证时用户填的动态码，空 = 不带
     void connectToAddress(const QString &address, const QString &totp = {});
+    void connectToCrossServer(const NumberTarget &target, const QString &totp = {}, bool allowUnkeyed = false);
     // 按号码连（号码连接设计 N3 / N4）。target 里没有密码：先不带密码试一次，对方信任过这台设备就直接连上；
     // 核心说要密码（error=30）或对方不再信任这台设备（29），clientFinished 里问到密码再带着它来一次
     void connectToNumber(const NumberTarget &target, const QString &totp = {});
@@ -272,6 +277,7 @@ private:
     void lockOnEndReported(const CoreMessage &reply);
     void toggleAllowWakeOnLan(bool on);
     void wolHostReported(const CoreMessage &reply);
+    void updateServerKeyState();
     void startWakeForKey(const QString &key);
     void openWakeFailedDialog(const QString &key);
     void acceptReported(const CoreMessage &reply);
@@ -372,7 +378,22 @@ private:
     struct NetdiagInputs {
         int port = 44100;
         QString server;
-        bool operator==(const NetdiagInputs &other) const { return port == other.port && server == other.server; }
+        QString relay;
+        QString serverKey;
+        int proxyType = 0;
+        QString proxyAddress;
+        QString proxyUsername;
+        bool proxyPasswordSaved = false;
+        bool useWebSocket = false;
+        bool disableUdp = false;
+        bool allowInsecureTls = false;
+        bool operator==(const NetdiagInputs &other) const {
+            return port == other.port && server == other.server && relay == other.relay &&
+                   serverKey == other.serverKey && proxyType == other.proxyType &&
+                   proxyAddress == other.proxyAddress && proxyUsername == other.proxyUsername &&
+                   proxyPasswordSaved == other.proxyPasswordSaved && useWebSocket == other.useWebSocket &&
+                   disableUdp == other.disableUdp && allowInsecureTls == other.allowInsecureTls;
+        }
         bool operator!=(const NetdiagInputs &other) const { return !(*this == other); }
     };
     NetdiagInputs currentNetdiagInputs() const;
@@ -383,6 +404,15 @@ private:
     void setupTotp();
     void showTotp(const QString &uri, const QString &pendingPath);
 
+    void openImportConfigDialog();
+    void applyImportedServerConfig(const ServerConfigPatch &patch, bool fromServicePreset, const QString &presetDigest);
+    void dismissImportPresetDigest(const QString &presetDigest);
+    void updateProxyUiState();
+    void updateTransportNotes();
+    void updateRouteLockState();
+    void refreshProxySecretStatus();
+    void commitProxyPassword(const QString &secret);
+
     QSettings &settings_;
     DesktopOptions options_;
     QString coreDirectory_;
@@ -390,6 +420,9 @@ private:
     QString pendingAddress_;
     // 这次是按号码连的：号码（9 位数字）；按地址连时为空
     QString pendingNumber_;
+    NumberTarget pendingCrossTarget_;
+    NumberTarget pendingCrossConfirmTarget_;
+    QString pendingCrossConfirmTotp_;
     // 这次是按地址、按号码认连的（没存过共享密钥，CD10）：地址；别的连法时 host 为空
     Endpoint pendingDirect_;
     // 这次按号码连要给客户端核心的密码：核心起来以后写进它的 stdin（launched），随即清空
@@ -407,8 +440,17 @@ private:
     // 这次连接要不要只看画面（--no-input）：主页、“最近”列表发起时取卡片上的「仅查看」，设备列表发起时取设置里的
     // 「默认仅查看」；问到密码、验证码以后再连的那一次沿用它
     bool sessionViewOnly_;
+    RouteMode sessionRoute_ = RouteMode::Auto;
+    RouteMode activeRoute_ = RouteMode::Auto;
+    bool routeLocked_ = false;
     // 地址栏下面正报着错：报着错时每改一个字都再校验一次，改对或删空就收起
     bool addressErrorShown_ = false;
+    bool addressWarnShown_ = false;
+    FailureReason lastFailureReason_ = FailureReason::Display;
+    QString proxyDownAddr_;
+    bool proxyAuthFailed_ = false;
+    bool proxySecretPending_ = false;
+    bool clientWs_ = false;
     // 点了「取消」、客户端核心还没退出
     bool userCancelled_ = false;
     // 主机核心报来的本机号码、当前的连接密码；主机停了就清空
@@ -577,6 +619,40 @@ private:
     QLineEdit *address_ = nullptr;
     QLineEdit *keyFile_ = nullptr;
     QLineEdit *rendezvous_ = nullptr;
+    QLineEdit *relayServer_ = nullptr;
+    QLineEdit *serverKey_ = nullptr;
+    QLineEdit *accountServer_ = nullptr;
+    QFrame *serverKeyMissingNote_ = nullptr;
+    IconView *serverKeyMissingIcon_ = nullptr;
+    QFrame *serverKeyErrorNote_ = nullptr;
+    IconView *serverKeyErrorIcon_ = nullptr;
+    bool serverKeyWrong_ = false;
+    QButtonGroup *proxyTypeGroup_ = nullptr;
+    QBoxLayout *proxyTypeRow_ = nullptr;
+    QLineEdit *proxyAddressEdit_ = nullptr;
+    QFrame *proxyDownNote_ = nullptr;
+    IconView *proxyDownIcon_ = nullptr;
+    QLabel *proxyDownNoteText_ = nullptr;
+    QLineEdit *proxyUserEdit_ = nullptr;
+    QLineEdit *proxyPassEdit_ = nullptr;
+    QPushButton *proxyPassClear_ = nullptr;
+    QFrame *proxyAuthNote_ = nullptr;
+    IconView *proxyAuthIcon_ = nullptr;
+    QLabel *proxyAuthNoteText_ = nullptr;
+    QButtonGroup *routeGroup_ = nullptr;
+    QPushButton *routeAuto_ = nullptr;
+    QPushButton *routeDirect_ = nullptr;
+    QPushButton *routeRelay_ = nullptr;
+    QCheckBox *wsSwitch_ = nullptr;
+    QCheckBox *disableUdpSwitch_ = nullptr;
+    QFrame *tcpOnlyNote_ = nullptr;
+    IconView *tcpOnlyNoteIcon_ = nullptr;
+    QLabel *tcpOnlyNoteText_ = nullptr;
+    QCheckBox *insecureTlsSwitch_ = nullptr;
+    QFrame *insecureTlsNote_ = nullptr;
+    IconView *insecureTlsNoteIcon_ = nullptr;
+    QLabel *insecureTlsNoteText_ = nullptr;
+    QCheckBox *lanDiscSwitch_ = nullptr;
     struct ShortcutUiRow {
         QString id;
         bool host = false;
@@ -734,6 +810,7 @@ private:
     QPushButton *closeFailure_ = nullptr;
     QPushButton *retryConnect_ = nullptr;
     QPushButton *openDiagnostics_ = nullptr;
+    QPushButton *openKeySettings_ = nullptr;
     // 安全栏 6 个液态玻璃弹窗（DS-06）
     GlassPanel *totpReplaceSheet_ = nullptr;
     QPushButton *cancelTotpReplace_ = nullptr;
@@ -883,6 +960,11 @@ private:
     // 仅供测试注入的非阻塞文件选择器（空时走系统 QFileDialog）
     std::function<QString(bool out)> identityFilePicker_;
     std::function<QString(const QString &suggestedName)> historyCsvPathPicker_;
+    std::function<QString()> configFilePicker_;
+    GlassPanel *importConfigSheet_ = nullptr;
+    ImportConfigDialog *importConfigDialog_ = nullptr;
+    GlassPanel *crossServerConfirmSheet_ = nullptr;
+    CrossServerConfirmDialog *crossServerConfirmDialog_ = nullptr;
     // 琥珀、红、蓝信息三种警示/状态图标，跟着主题换色
     QIcon warnIcon_, errorIcon_, infoIcon_, alertIcon_;
     // 遮罩打开前焦点在哪，关上时还回去
@@ -927,6 +1009,7 @@ private:
     QPushButton *setFixed_ = nullptr;
     QPushButton *clearFixed_ = nullptr;
     QPushButton *totpSetup_ = nullptr;
+    QPushButton *importConfig_ = nullptr;
     QPushButton *netdiag_ = nullptr;
     int homeTab_ = 0; // 0 = Recent, 1 = Favorites
     QButtonGroup *homeTabGroup_ = nullptr;

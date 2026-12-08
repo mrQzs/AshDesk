@@ -129,6 +129,9 @@ QString DeviceRecord::displayId() const {
     if (isInboundOnly()) {
         return QCoreApplication::translate("ashdesk", "已配对设备");
     }
+    if (connectTarget.contains(u'@')) {
+        return formatConnectTargetDisplay(connectTarget);
+    }
     QString digits;
     if (parseNumber(key, digits) > 0) {
         return groupDigits(digits);
@@ -154,14 +157,18 @@ NormalizedDeviceKey normalizeDeviceKey(const QString &raw, int defaultPort) {
     QString trimmed = raw.trimmed();
     if (trimmed.isEmpty()) return {};
 
-    // Support "<9digits>@<signalServer>" persisted or pasted from rendezvous targets
+    // Support "<9digits>@<signalServer>[?key=...&relay=...]" and "<9digits>@public"
     const qsizetype atPos = trimmed.indexOf(u'@');
     if (atPos > 0) {
-        const QString candidateCode = trimmed.left(atPos).trimmed();
-        QString digits;
-        if (parseNumber(candidateCode, digits) > 0) {
-            return {true, true, digits, digits};
+        NumberTarget xTarget;
+        QString xErr;
+        if (parseCrossServerTarget(trimmed, xTarget, xErr)) {
+            const bool isCrossExtra = xTarget.publicServer || !xTarget.serverKey.isEmpty() ||
+                                      !xTarget.relay.isEmpty() || !isBuiltInServer(xTarget.server);
+            const QString target = isCrossExtra ? canonicalCrossServerTarget(xTarget) : xTarget.number;
+            return {true, true, xTarget.number, target};
         }
+        return {};
     }
 
     QString digits;
@@ -204,6 +211,21 @@ AddTargetValidation validateAddDeviceTarget(const QString &raw, int defaultPort,
     }
     if (num < 0) {
         return {false, false, {}, {}, {}, formatError};
+    }
+
+    // 1.5. 跨服目标：设备代码@服务器[?key=...&relay=...] 或 设备代码@public
+    if (s.contains(u'@')) {
+        NumberTarget xTarget;
+        QString xErr;
+        if (!parseCrossServerTarget(s, xTarget, xErr)) {
+            return {false, false, {}, {}, {}, xErr};
+        }
+        const QString canonical = canonicalCrossServerTarget(xTarget);
+        const QString disp = formatConnectTargetDisplay(canonical);
+        if (book.hasExplicitEntry(xTarget.number)) {
+            return {false, true, xTarget.number, canonical, disp, duplicateError};
+        }
+        return {true, true, xTarget.number, canonical, disp, {}};
     }
 
     // 2. 带方括号的输入仅允许合法无 %zone 作用域的 IPv6 字面量

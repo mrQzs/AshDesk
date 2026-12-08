@@ -160,7 +160,7 @@ add_library(ashdesk_qrcodegen STATIC third_party/qrcodegen/qrcodegen.cpp)
 target_compile_features(ashdesk_qrcodegen PUBLIC cxx_std_17)
 target_include_directories(ashdesk_qrcodegen SYSTEM PUBLIC third_party/qrcodegen)
 
-add_library(ashdesk_widgets STATIC ui/audio_devices.cpp ui/connection_history.cpp ui/desktop_options.cpp ui/core_process.cpp
+add_library(ashdesk_widgets STATIC ui/audio_devices.cpp ui/config_import_dialog.cpp ui/connection_history.cpp ui/desktop_options.cpp ui/core_process.cpp
   ui/device_book.cpp ui/device_collection_view.cpp ui/device_dialogs.cpp ui/lan_discovery_controller.cpp
   ui/manage_groups_dialog.cpp ui/liquid_glass.cpp ui/controls.cpp ui/pairing_dialog.cpp ui/security_dialogs.cpp
   ui/probe_controller.cpp ui/single_instance.cpp ui/update_controller.cpp ui/wake_controller.cpp ui/main_window.cpp ui/diagnostics.cpp ui/firewall.cpp ui/driver_install.cpp)

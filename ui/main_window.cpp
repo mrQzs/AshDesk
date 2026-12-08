@@ -304,14 +304,15 @@ QString permissionSummary(const QStringList &keys) {
 }
 
 // 核心还没报阶段，或报了界面不认识的阶段时返回空串。文案同设计稿文案表 DS-03
-QString clientPhaseText(const QString &phase, const QString &path) {
+QString clientPhaseText(const QString &phase, const QString &path, bool ws) {
     if (phase == QLatin1String("lookup")) return QCoreApplication::translate("ashdesk", "正在查找对方");
     if (phase == QLatin1String("handshake")) return QCoreApplication::translate("ashdesk", "正在握手");
     if (phase == QLatin1String("accept")) return QCoreApplication::translate("ashdesk", "等待对方接受");
     if (phase == QLatin1String("negotiate")) return QCoreApplication::translate("ashdesk", "正在协商");
     if (phase == QLatin1String("configure")) return QCoreApplication::translate("ashdesk", "等待第一帧画面");
     if (phase != QLatin1String("stream")) return {};
-    return path == QLatin1String("relay") ? QCoreApplication::translate("ashdesk", "已连接 · 中转")
+    return ws                             ? QCoreApplication::translate("ashdesk", "已连接 · WebSocket 中转")
+         : path == QLatin1String("relay") ? QCoreApplication::translate("ashdesk", "已连接 · 中转")
          : path == QLatin1String("tcp")   ? QCoreApplication::translate("ashdesk", "已连接 · TCP 中转")
                                           : QCoreApplication::translate("ashdesk", "已连接 · 直连");
 }
@@ -359,6 +360,15 @@ constexpr Failure kFailures[] = {
      false, true, false},
     {FailureReason::Handshake, QT_TRANSLATE_NOOP("ashdesk", "加密握手没有完成"), QT_TRANSLATE_NOOP("ashdesk", "握手失败或验证出错。"),
      false, true, false},
+    {FailureReason::KeyWrong, QT_TRANSLATE_NOOP("ashdesk", "服务器密钥不对"),
+     QT_TRANSLATE_NOOP("ashdesk", "已停止连接。核对高级设置里的服务器密钥，或者问服务器管理员要正确的密钥。"),
+     false, false, false},
+    {FailureReason::ProxyDown, QT_TRANSLATE_NOOP("ashdesk", "连不上代理"), nullptr, false, false, false},
+    {FailureReason::ProxyAuth, QT_TRANSLATE_NOOP("ashdesk", "代理认证失败"),
+     QT_TRANSLATE_NOOP("ashdesk", "代理不接受这组用户名和密码。"), false, false, false},
+    {FailureReason::TlsUntrusted, QT_TRANSLATE_NOOP("ashdesk", "服务器的证书无法验证"),
+     QT_TRANSLATE_NOOP("ashdesk", "服务器提供的 TLS 证书无效或不受系统信任，已停止连接。核对服务器地址，或在高级设置里检查传输设置。"),
+     false, false, false},
     {FailureReason::Display, QT_TRANSLATE_NOOP("ashdesk", "本机没法显示画面"),
      QT_TRANSLATE_NOOP("ashdesk", "解码或显示出错，诊断里能看到原因。"), false, false, true}};
 
@@ -571,6 +581,9 @@ QLineEdit, QComboBox, QSpinBox { background: @field; border: 1px solid @strong; 
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border: 2px solid @ring; padding: 0 8px; }
 QLineEdit[invalid=true] { border: 2px solid @danger; padding: 0 8px; }
 QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled { color: @muted; }
+QPlainTextEdit { background: @field; border: 1px solid @strong; border-radius: 8px; padding: 8px 9px; font-family: "Cascadia Mono", "SF Mono", Consolas, monospace; font-size: 13px; }
+QPlainTextEdit:focus { border: 2px solid @ring; padding: 7px 8px; }
+QPlainTextEdit[invalid=true] { border: 2px solid @danger; padding: 7px 8px; }
 QSpinBox::up-button, QSpinBox::down-button { subcontrol-origin: border; width: 26px; border: 0; background: transparent; }
 QSpinBox::up-button { subcontrol-position: top right; border-top-right-radius: 8px; }
 QSpinBox::down-button { subcontrol-position: bottom right; border-bottom-right-radius: 8px; }
@@ -585,6 +598,7 @@ QPushButton#addressHistory { background: transparent; border: 0; border-radius: 
 QPushButton#addressHistory:hover, QPushButton#addressHistory:checked { background: @hover; }
 QPushButton#addressHistory[focusVisible=true] { border: 2px solid @ring; min-width: 28px; max-width: 28px; min-height: 28px; max-height: 28px; }
 QLabel#addressError { color: @dangerText; font-size: 12px; font-weight: 500; }
+QLabel#addressError[warn=true] { color: @warnText; }
 QLabel#optionLabel { color: @muted; font-size: 13px; }
 QFrame#route, QFrame#authentication, QFrame[role=segmented], QFrame[role=segmentedFlat] { background: @hover; border-radius: 12px; }
 QFrame[role=segmentedFlat] { border-radius: 10px; }
@@ -632,8 +646,13 @@ QLabel#stepText[step=done] { color: @text; }
 QLabel#stepText[step=active] { color: @text; font-weight: 600; }
 QWidget#dialogIcon[tone=warn] { background: @warnSoft; }
 QWidget#dialogIcon[tone=error] { background: @dangerSoft; }
-QFrame#passwordReason, QFrame#importWarning, QFrame#wolPowerNote { background: @warnNote; border-radius: 10px; }
-QLabel#passwordReasonText, QLabel#importWarningText, QLabel#wolPowerNoteText { color: @warnText; font-size: 13px; font-weight: 500; }
+QLineEdit#serverKey { font-family: "Cascadia Mono", "SF Mono", Consolas, monospace; }
+QFrame#passwordReason, QFrame#importWarning, QFrame#wolPowerNote, QFrame#serverKeyMissingNote, QFrame#insecureTlsNote { background: @warnNote; border-radius: 10px; }
+QLabel#passwordReasonText, QLabel#importWarningText, QLabel#wolPowerNoteText, QLabel#serverKeyMissingNoteText, QLabel#insecureTlsNoteText { color: @warnText; font-size: 13px; font-weight: 500; }
+QFrame#tcpOnlyNote { background: @accentSoft; border: 1px solid @infoLine; border-radius: 10px; }
+QLabel#tcpOnlyNoteText { color: @accentText; font-size: 13px; font-weight: 500; }
+QFrame#serverKeyErrorNote, QFrame#proxyDownNote, QFrame#proxyAuthNote { background: @dangerSoft; border: 1px solid @dangerLine; border-radius: 10px; }
+QLabel#serverKeyErrorNoteText, QLabel#proxyDownNoteText, QLabel#proxyAuthNoteText { color: @dangerText; font-size: 13px; font-weight: 500; }
 QFrame#whitelistEmptyBanner { background: @warnNote; border: 1px solid @warnLine; border-radius: 10px; }
 QLabel#whitelistEmptyNote { color: @warnText; font-size: 13px; font-weight: 500; }
 QLabel#sheetTitle { font-size: 16px; font-weight: 600; }
@@ -725,7 +744,18 @@ QPushButton[role=menuitem] { background: transparent; border: 0; border-radius: 
 QPushButton[role=menuitem]:hover { background: @hover; }
 QPushButton[role=menuitem][danger=true] { color: @dangerText; }
 QFrame#addErrorBanner { background: @dangerSoft; border: 1px solid @dangerLine; border-radius: 10px; }
+QFrame#addErrorBanner[tone=warn] { background: @warnNote; border-color: @warnLine; }
 QLabel#addErrorLabel { color: @dangerText; font-size: 13px; font-weight: 500; }
+QLabel#addErrorLabel[tone=warn] { color: @warnText; }
+QLabel[role=kvLabel] { font-size: 13px; font-weight: 500; }
+QFrame#importDiffList { background: @hover; border: 1px solid @line; border-radius: 12px; }
+QFrame[role=importDiffRow] { border: 0; border-bottom: 1px solid @line; }
+QFrame[role=importDiffRow][last=true] { border-bottom: 0; }
+QLabel[role=diffFrom] { color: @muted; font-size: 12px; }
+QLabel[role=diffTo] { color: @text; font-size: 13px; font-weight: 600; }
+QLabel[role=goodNote] { color: @goodText; font-size: 13px; font-weight: 600; }
+QFrame#crossServerConfirmBanner { background: @warnNote; border: 1px solid @warnLine; border-radius: 10px; }
+QLabel#crossServerConfirmWarningText { color: @warnText; font-size: 13px; font-weight: 500; }
 QLineEdit#homeSearch, QLineEdit#devSearch { min-height: 32px; max-height: 32px; border-radius: 10px; min-width: 120px; }
 QToolTip { background: @field; color: @text; border: 1px solid @strong; padding: 4px 6px; }
 QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
@@ -1053,7 +1083,7 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     restoreGuardPollTimer_.setInterval(ProbeController::kRestoreGuardMs);
     connect(&restoreGuardPollTimer_, &QTimer::timeout, this, &MainWindow::updatePresencePolling);
 
-    probeController_.setCustomRendezvousServer(!options_.rendezvous.trimmed().isEmpty());
+    probeController_.setCustomRendezvousServer(!isBuiltInServer(options_.rendezvous));
     const QPointer<MainWindow> probeSelf(this);
     probeController_.setProbeRunner(
         [probeSelf](const QStringList &batch,
@@ -1063,10 +1093,24 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
                 if (onDone) onDone();
                 return;
             }
+            QStringList args{QStringLiteral("--probe"), batch.join(',')};
+            if (const QString relay = probeSelf->options_.relayServer.trimmed(); !relay.isEmpty()) {
+                args << QStringLiteral("--relay") << relay;
+            }
+            if (const QString skey = effectiveServerKey(probeSelf->options_); !skey.isEmpty()) {
+                args << QStringLiteral("--server-key") << skey;
+            }
+            appendProxyArguments(args, probeSelf->options_,
+                                 QDir::toNativeSeparators(QDir(probeSelf->dataDirectory_).filePath(QStringLiteral("proxy.dpapi"))));
+            appendTransportArguments(args, probeSelf->options_);
+            args << QStringLiteral("--ui-control");
             probeSelf->runCoreTool(
-                probeSelf->coreProgram(false), {"--probe", batch.join(','), "--ui-control"},
-                [onReply](const CoreMessage &probe) {
-                    if (probe.topic == "probe" && onReply) {
+                probeSelf->coreProgram(false), args,
+                [probeSelf, onReply](const CoreMessage &probe) {
+                    if (probe.topic == "server-key" && probeSelf) {
+                        probeSelf->serverKeyWrong_ = (probe.value("ok") == "0");
+                        probeSelf->updateServerKeyState();
+                    } else if (probe.topic == "probe" && onReply) {
                         onReply({probe.value("addr"), probe.value("online") == "1", probe.value("known") != "0",
                                  probe.value("busy") == "1", probe.value("name")});
                     }
@@ -1427,19 +1471,27 @@ QWidget *MainWindow::buildHome() {
     auto *routes = new QHBoxLayout(route);
     routes->setContentsMargins(3, 3, 3, 3);
     routes->setSpacing(2);
-    auto *routeGroup = new QButtonGroup(route);
+    routeGroup_ = new QButtonGroup(route);
     const QList<QPair<QString, QString>> routeChoices{
         {tr("自动"), "routeAuto"}, {tr("仅直连"), "routeDirect"}, {tr("仅中转"), "routeRelay"}};
     for (int i = 0; i < routeChoices.size(); ++i) {
         QPushButton *choice = button(routeChoices[i].first, routeChoices[i].second);
         choice->setCheckable(true);
         choice->setChecked(i == 0);
-        choice->setEnabled(i == 0);
-        if (i > 0) choice->setToolTip(tr("功能稍后做"));
-        routeGroup->addButton(choice);
+        choice->setEnabled(true);
+        routeGroup_->addButton(choice, i);
         routes->addWidget(choice);
+        if (i == 0) routeAuto_ = choice;
+        else if (i == 1) routeDirect_ = choice;
+        else routeRelay_ = choice;
     }
+    connect(routeGroup_, &QButtonGroup::idClicked, this, [this](int id) {
+        if (routeLocked_) return;
+        sessionRoute_ = static_cast<RouteMode>(std::clamp(id, 0, 2));
+        if (addressErrorShown_) checkAddressInput();
+    });
     option(tr("线路"), route);
+    updateRouteLockState();
     // 只管这一次连接，不存进设置；回到主页时照「默认仅查看」摆（showPage）
     connectViewOnly_ = toggleSwitch("connectViewOnly", {}, options_.viewOnly);
     connectViewOnly_->setAccessibleName(tr("仅查看"));
@@ -1472,7 +1524,7 @@ QWidget *MainWindow::buildHome() {
     connect(address_, &QLineEdit::returnPressed, this, &MainWindow::submitAddress);
     connect(address_, &QLineEdit::textChanged, this, [this](const QString &text) {
         if (!text.trimmed().isEmpty()) closeHistoryPopup();
-        if (addressErrorShown_) checkAddressInput();
+        if (addressErrorShown_ || addressWarnShown_ || text.contains(u'@')) checkAddressInput();
         else updateConnectState();
     });
     connect(historyButton_, &QPushButton::clicked, this, [this] {
@@ -1663,6 +1715,10 @@ QWidget *MainWindow::buildDevices() {
             if (const LanDevice *lan = findLanDeviceByKey(key)) {
                 if (lan->closed) return;
                 if (client_.busy() && !canReplaceEndedClient()) return;
+                if (const QString blocked = directIpBlockedMessage(lan->ip); !blocked.isEmpty()) {
+                    message(blocked);
+                    return;
+                }
                 address_->setText(lan->endpointAddress());
                 sessionViewOnly_ = options_.viewOnly;
                 connectDirect({lan->ip, lan->port}, {});
@@ -1945,8 +2001,62 @@ QWidget *MainWindow::buildAdvancedSettings() {
         page, tr("高级设置"), tr("高级设置分类"), "adv",
         {{tr("网络"), "wifi"}, {tr("传输"), "transport"}, {tr("端口转发"), "forward"}, {tr("安全"), "shield"},
          {tr("权限"), "lock"}, {tr("连接记录"), "history"}, {tr("诊断"), "diagnose"}});
-    rendezvous_ = textField("rendezvous", options_.rendezvous, tr("主机:端口，留空用内置的"));
-    settingsRow(sections[int(AdvancedSection::Network)], tr("信令服务器"), rendezvous_);
+    QVBoxLayout *serversGroup = settingsGroup(sections[int(AdvancedSection::Network)], "netServersGroup", tr("服务器"));
+    auto *importSub = label(tr("粘贴配置字符串或选配置文件，导入前会列出改动"));
+    importSub->setProperty("role", "subtitle");
+    importConfig_ = button(tr("导入配置…"), "importConfig");
+    connect(importConfig_, &QPushButton::clicked, this, &MainWindow::openImportConfigDialog);
+    settingsSubRow(serversGroup, tr("导入配置"), importSub, importConfig_);
+
+    rendezvous_ = textField("rendezvous", options_.rendezvous, tr("内置服务器"));
+    settingsRow(serversGroup, tr("信令服务器"), rendezvous_);
+    relayServer_ = textField("relayServer", options_.relayServer, tr("自动（跟随信令服务器）"));
+    settingsRow(serversGroup, tr("中继服务器"), relayServer_);
+
+    serverKey_ = textField("serverKey", {}, tr("自建服务器的密钥"));
+    {
+        QFont monoFont(QStringLiteral("Consolas"));
+        monoFont.setStyleHint(QFont::Monospace);
+        serverKey_->setFont(monoFont);
+    }
+    auto *serverKeySub = label(
+        tr("信令和中继共用。会话本身端到端加密，密钥防服务器被冒充，也防陌生人用你的服务器"));
+    serverKeySub->setProperty("role", "subtitle");
+    settingsSubRow(serversGroup, tr("服务器密钥"), serverKeySub, serverKey_);
+
+    serverKeyMissingNote_ = new QFrame;
+    serverKeyMissingNote_->setObjectName("serverKeyMissingNote");
+    {
+        auto *noteLayout = new QHBoxLayout(serverKeyMissingNote_);
+        noteLayout->setContentsMargins(12, 8, 12, 8);
+        noteLayout->setSpacing(8);
+        serverKeyMissingIcon_ = new IconView(16);
+        auto *noteText = label(tr("未填写服务器密钥，不校验服务器身份"), "serverKeyMissingNoteText");
+        noteText->setWordWrap(true);
+        noteLayout->addWidget(serverKeyMissingIcon_, 0, Qt::AlignTop);
+        noteLayout->addWidget(noteText, 1);
+    }
+    serverKeyMissingNote_->hide();
+    serversGroup->addWidget(serverKeyMissingNote_);
+
+    serverKeyErrorNote_ = new QFrame;
+    serverKeyErrorNote_->setObjectName("serverKeyErrorNote");
+    {
+        auto *noteLayout = new QHBoxLayout(serverKeyErrorNote_);
+        noteLayout->setContentsMargins(12, 8, 12, 8);
+        noteLayout->setSpacing(8);
+        serverKeyErrorIcon_ = new IconView(16);
+        auto *noteText = label(tr("服务器密钥不对，已停止连接"), "serverKeyErrorNoteText");
+        noteText->setWordWrap(true);
+        noteLayout->addWidget(serverKeyErrorIcon_, 0, Qt::AlignTop);
+        noteLayout->addWidget(noteText, 1);
+    }
+    serverKeyErrorNote_->hide();
+    serversGroup->addWidget(serverKeyErrorNote_);
+
+    accountServer_ = textField("accountServer", options_.accountServer, tr("默认"));
+    settingsRow(serversGroup, tr("账号服务器"), accountServer_);
+    updateServerKeyState();
 
     QVBoxLayout *lanGroup = settingsGroup(sections[int(AdvancedSection::Network)], "netLanGroup", tr("局域网"));
     auto *wolSub = label(
@@ -1971,9 +2081,144 @@ QWidget *MainWindow::buildAdvancedSettings() {
     }
     wolPowerNote_->hide();
     lanGroup->addWidget(wolPowerNote_);
+
+    QVBoxLayout *proxyGroup = settingsGroup(sections[int(AdvancedSection::Network)], "netProxyGroup", tr("AshDesk 联网代理"));
+    {
+        const SegmentedControl typeSeg = makeSegmentedControl(
+            QStringLiteral("proxyType"), tr("代理类型"),
+            {{0, tr("不使用"), QStringLiteral("proxyOff"), {}},
+             {1, QStringLiteral("SOCKS5"), QStringLiteral("proxySocks5"), {}},
+             {2, QStringLiteral("HTTP"), QStringLiteral("proxyHttp"), {}},
+             {3, QStringLiteral("HTTPS"), QStringLiteral("proxyHttps"), {}}},
+            options_.proxyType, true);
+        proxyTypeGroup_ = typeSeg.group;
+        auto *typeSub = label(tr("AshDesk 连服务器和对方时走的代理，和端口转发里的 SOCKS5 端口无关"));
+        typeSub->setProperty("role", "subtitle");
+        typeSeg.frame->setAccessibleName(tr("代理类型"));
+        proxyTypeRow_ = new QBoxLayout(QBoxLayout::LeftToRight);
+        proxyTypeRow_->setSpacing(16);
+        auto *typeLeft = new QVBoxLayout;
+        typeLeft->setContentsMargins(0, 4, 0, 4);
+        typeLeft->setSpacing(2);
+        auto *typeName = label(tr("代理类型"));
+        typeName->setBuddy(typeSeg.frame);
+        typeLeft->addWidget(typeName);
+        typeLeft->addWidget(typeSub);
+        proxyTypeRow_->addLayout(typeLeft, 1);
+        proxyTypeRow_->addWidget(typeSeg.frame, 0, Qt::AlignVCenter);
+        proxyGroup->addLayout(proxyTypeRow_);
+
+        proxyAddressEdit_ = textField("proxyAddress", options_.proxyAddress, tr("主机:端口，如 127.0.0.1:1080"));
+        proxyAddressEdit_->setAccessibleName(tr("代理地址"));
+        settingsRow(proxyGroup, tr("代理地址"), proxyAddressEdit_);
+
+        proxyDownNote_ = new QFrame;
+        proxyDownNote_->setObjectName("proxyDownNote");
+        {
+            auto *noteLayout = new QHBoxLayout(proxyDownNote_);
+            noteLayout->setContentsMargins(12, 8, 12, 8);
+            noteLayout->setSpacing(8);
+            proxyDownIcon_ = new IconView(16);
+            proxyDownNoteText_ = label({}, "proxyDownNoteText");
+            proxyDownNoteText_->setWordWrap(true);
+            noteLayout->addWidget(proxyDownIcon_, 0, Qt::AlignTop);
+            noteLayout->addWidget(proxyDownNoteText_, 1);
+        }
+        proxyDownNote_->hide();
+        proxyGroup->addWidget(proxyDownNote_);
+
+        auto *authRow = new QWidget;
+        auto *authLayout = new QHBoxLayout(authRow);
+        authLayout->setContentsMargins(0, 0, 0, 0);
+        authLayout->setSpacing(8);
+        proxyUserEdit_ = textField("proxyUsername", options_.proxyUsername, tr("用户名（可选）"));
+        proxyUserEdit_->setAccessibleName(tr("代理用户名"));
+        proxyUserEdit_->setMinimumWidth(96);
+        proxyUserEdit_->setMaxLength(255);
+        proxyPassEdit_ = textField("proxyPassword", {}, tr("密码"));
+        proxyPassEdit_->setAccessibleName(tr("代理密码"));
+        proxyPassEdit_->setMinimumWidth(96);
+        proxyPassEdit_->setEchoMode(QLineEdit::Password);
+        proxyPassEdit_->setMaxLength(255);
+        proxyPassClear_ = button(tr("清除密码"), "proxyPasswordClear");
+        proxyPassClear_->setVisible(false);
+        authLayout->addWidget(proxyUserEdit_, 1);
+        authLayout->addWidget(proxyPassEdit_, 1);
+        authLayout->addWidget(proxyPassClear_);
+        settingsRow(proxyGroup, tr("认证"), authRow);
+
+        proxyAuthNote_ = new QFrame;
+        proxyAuthNote_->setObjectName("proxyAuthNote");
+        {
+            auto *noteLayout = new QHBoxLayout(proxyAuthNote_);
+            noteLayout->setContentsMargins(12, 8, 12, 8);
+            noteLayout->setSpacing(8);
+            proxyAuthIcon_ = new IconView(16);
+            proxyAuthNoteText_ = label(tr("代理认证失败，检查用户名和密码"), "proxyAuthNoteText");
+            proxyAuthNoteText_->setWordWrap(true);
+            noteLayout->addWidget(proxyAuthIcon_, 0, Qt::AlignTop);
+            noteLayout->addWidget(proxyAuthNoteText_, 1);
+        }
+        proxyAuthNote_->hide();
+        proxyGroup->addWidget(proxyAuthNote_);
+
+        updateProxyUiState();
+    }
     connect(allowWakeOnLan_, &QCheckBox::toggled, this, &MainWindow::toggleAllowWakeOnLan);
+
+    QVBoxLayout *transportPage = sections[int(AdvancedSection::Transport)];
+    QVBoxLayout *connGroup = settingsGroup(transportPage, "transConnectionGroup", tr("连接方式"));
+    wsSwitch_ = toggleSwitch("useWebSocket", {}, options_.useWebSocket);
+    wsSwitch_->setAccessibleName(tr("使用 WebSocket"));
+    settingsRow(connGroup, tr("使用 WebSocket"), wsSwitch_);
+
+    disableUdpSwitch_ = toggleSwitch("disableUdp", {}, options_.disableUdp);
+    disableUdpSwitch_->setAccessibleName(tr("禁用 UDP"));
+    settingsRow(connGroup, tr("禁用 UDP"), disableUdpSwitch_);
+
+    tcpOnlyNote_ = new QFrame;
+    tcpOnlyNote_->setObjectName("tcpOnlyNote");
+    {
+        auto *noteLayout = new QHBoxLayout(tcpOnlyNote_);
+        noteLayout->setContentsMargins(12, 8, 12, 8);
+        noteLayout->setSpacing(8);
+        tcpOnlyNoteIcon_ = new IconView(16);
+        tcpOnlyNoteText_ = label({}, "tcpOnlyNoteText");
+        tcpOnlyNoteText_->setWordWrap(true);
+        noteLayout->addWidget(tcpOnlyNoteIcon_, 0, Qt::AlignTop);
+        noteLayout->addWidget(tcpOnlyNoteText_, 1);
+    }
+    tcpOnlyNote_->hide();
+    connGroup->addWidget(tcpOnlyNote_);
+
+    insecureTlsSwitch_ = toggleSwitch("allowInsecureTls", {}, options_.allowInsecureTls);
+    insecureTlsSwitch_->setAccessibleName(tr("允许回退到不安全的 TLS 连接"));
+    settingsRow(connGroup, tr("允许回退到不安全的 TLS 连接"), insecureTlsSwitch_);
+
+    insecureTlsNote_ = new QFrame;
+    insecureTlsNote_->setObjectName("insecureTlsNote");
+    {
+        auto *noteLayout = new QHBoxLayout(insecureTlsNote_);
+        noteLayout->setContentsMargins(12, 8, 12, 8);
+        noteLayout->setSpacing(8);
+        insecureTlsNoteIcon_ = new IconView(16);
+        insecureTlsNoteText_ = label(tr("证书校验失败时仍会连接，连接可能被窃听或篡改"), "insecureTlsNoteText");
+        insecureTlsNoteText_->setWordWrap(true);
+        noteLayout->addWidget(insecureTlsNoteIcon_, 0, Qt::AlignTop);
+        noteLayout->addWidget(insecureTlsNoteText_, 1);
+    }
+    insecureTlsNote_->hide();
+    connGroup->addWidget(insecureTlsNote_);
+
     port_ = spinBox("port", 1, 65535, options_.port, {});
-    settingsRow(sections[int(AdvancedSection::Transport)], tr("默认 UDP 端口"), port_);
+    settingsRow(connGroup, tr("默认 UDP 端口"), port_);
+
+    QVBoxLayout *transLanGroup = settingsGroup(transportPage, "transLanGroup", tr("局域网"));
+    lanDiscSwitch_ = toggleSwitch("lanDiscovery", {}, options_.lanDiscovery);
+    lanDiscSwitch_->setAccessibleName(tr("局域网发现"));
+    settingsRow(transLanGroup, tr("局域网发现"), lanDiscSwitch_);
+    updateTransportNotes();
+    updateRouteLockState();
 
     QVBoxLayout *forwarding = sections[int(AdvancedSection::PortForwarding)];
     buildPortForwardingSection(forwarding);
@@ -2650,10 +2895,91 @@ void MainWindow::bindSettings() {
     for (auto *control : {port_})
         connect(control, &QSpinBox::valueChanged, this, [this] { saveOptions(); });
     for (auto *control : {reduceTransparency_, reduceMotion_, audio_, microphone_, clipboard_, files_, allowCurtain_,
-                          viewOnly_, metered_, textTiles_, hostControl_, numberHost_, virtualDisplay_})
-        connect(control, &QCheckBox::toggled, this, [this] { saveOptions(); });
-    for (auto *control : {keyFile_, rendezvous_})
+                          viewOnly_, metered_, textTiles_, hostControl_, numberHost_, virtualDisplay_,
+                          wsSwitch_, disableUdpSwitch_, insecureTlsSwitch_, lanDiscSwitch_}) {
+        if (control) connect(control, &QCheckBox::toggled, this, [this] { saveOptions(); });
+    }
+    for (auto *control : {wsSwitch_, disableUdpSwitch_, insecureTlsSwitch_, lanDiscSwitch_}) {
+        if (control) connect(control, &QCheckBox::toggled, this, &MainWindow::syncHostSettings);
+    }
+    for (auto *control : {keyFile_})
         connect(control, &QLineEdit::textChanged, this, [this] { saveOptions(); });
+    for (auto *control : {rendezvous_, relayServer_, serverKey_}) {
+        connect(control, &QLineEdit::textChanged, this, [this] {
+            serverKeyWrong_ = false;
+            saveOptions();
+            updateServerKeyState();
+        });
+    }
+    if (accountServer_) {
+        connect(accountServer_, &QLineEdit::textChanged, this, [this] { saveOptions(); });
+    }
+    if (proxyTypeGroup_) {
+        connect(proxyTypeGroup_, &QButtonGroup::idClicked, this, [this](int id) {
+            const int prevType = options_.proxyType;
+            options_.proxyType = std::clamp(id, 0, 3);
+            proxyDownAddr_.clear();
+            proxyAuthFailed_ = false;
+            saveOptions();
+            updateProxyUiState();
+            updateRouteLockState();
+            if (prevType == 0 && options_.proxyType != 0) {
+                refreshProxySecretStatus();
+            }
+            syncHostSettings();
+        });
+    }
+    if (proxyAddressEdit_) {
+        connect(proxyAddressEdit_, &QLineEdit::textChanged, this, [this](const QString &raw) {
+            proxyDownAddr_.clear();
+            QString clean = raw;
+            if (const std::optional<int> inferred = stripProxySchemePrefix(clean)) {
+                options_.proxyType = *inferred;
+                if (proxyTypeGroup_) {
+                    if (QAbstractButton *btn = proxyTypeGroup_->button(*inferred)) btn->setChecked(true);
+                }
+                const QSignalBlocker blocker(proxyAddressEdit_);
+                proxyAddressEdit_->setText(clean);
+            }
+            saveOptions();
+            updateProxyUiState();
+            updateRouteLockState();
+        });
+        connect(proxyAddressEdit_, &QLineEdit::editingFinished, this, [this] {
+            if (options_.proxyType == 0 || validProxyAddress(proxyAddressEdit_->text())) {
+                syncHostSettings();
+            }
+        });
+    }
+    if (proxyUserEdit_) {
+        connect(proxyUserEdit_, &QLineEdit::textChanged, this, [this] {
+            proxyAuthFailed_ = false;
+            saveOptions();
+            updateProxyUiState();
+        });
+        connect(proxyUserEdit_, &QLineEdit::editingFinished, this, [this] { syncHostSettings(); });
+    }
+    if (proxyPassEdit_) {
+        connect(proxyPassEdit_, &QLineEdit::textChanged, this, [this] {
+            if (!proxyPassEdit_->text().isEmpty()) {
+                proxyAuthFailed_ = false;
+                updateProxyUiState();
+            }
+        });
+        connect(proxyPassEdit_, &QLineEdit::editingFinished, this, [this] {
+            const QString secret = proxyPassEdit_->text();
+            if (secret.isEmpty()) return;
+            proxyPassEdit_->clear();
+            commitProxyPassword(secret);
+        });
+    }
+    if (proxyPassClear_) {
+        connect(proxyPassClear_, &QPushButton::clicked, this, [this] {
+            proxyAuthFailed_ = false;
+            if (proxyPassEdit_) proxyPassEdit_->clear();
+            commitProxyPassword(QStringLiteral(""));
+        });
+    }
 
     connect(fpsGroup_, &QButtonGroup::idClicked, this, [this](int id) {
         if (id == 0) {
@@ -2719,7 +3045,7 @@ void MainWindow::bindSettings() {
     });
     for (auto *control : {port_})
         connect(control, &QSpinBox::editingFinished, this, &MainWindow::syncHostSettings);
-    for (auto *control : {keyFile_, rendezvous_})
+    for (auto *control : {keyFile_, rendezvous_, relayServer_, serverKey_})
         connect(control, &QLineEdit::editingFinished, this, &MainWindow::syncHostSettings);
     // 会话结束后锁定这台电脑：不经过 syncHostSettings()，免重启实时下发（V6-03 M1）
     connect(lockAfterSession_, &QCheckBox::toggled, this, &MainWindow::toggleLockAfterSession);
@@ -3464,13 +3790,30 @@ void MainWindow::saveOptions() {
     options_.totp = totp_->currentIndex();
     options_.confirm = confirm_->currentIndex();
     options_.rendezvous = rendezvous_->text().trimmed();
-    probeController_.setCustomRendezvousServer(!options_.rendezvous.trimmed().isEmpty());
+    if (relayServer_) options_.relayServer = relayServer_->text().trimmed();
+    if (serverKey_ && serverKey_->isEnabled() && !isBuiltInServer(options_.rendezvous)) {
+        options_.serverKey = serverKey_->text().trimmed();
+    }
+    if (accountServer_) options_.accountServer = accountServer_->text().trimmed();
+    if (proxyTypeGroup_ && proxyTypeGroup_->checkedId() >= 0) {
+        options_.proxyType = std::clamp(proxyTypeGroup_->checkedId(), 0, 3);
+    }
+    if (proxyAddressEdit_) options_.proxyAddress = proxyAddressEdit_->text().trimmed();
+    if (proxyUserEdit_) options_.proxyUsername = proxyUserEdit_->text().trimmed();
+    if (wsSwitch_) options_.useWebSocket = wsSwitch_->isChecked();
+    if (disableUdpSwitch_) options_.disableUdp = disableUdpSwitch_->isChecked();
+    if (insecureTlsSwitch_) options_.allowInsecureTls = insecureTlsSwitch_->isChecked();
+    if (lanDiscSwitch_) options_.lanDiscovery = lanDiscSwitch_->isChecked();
+    probeController_.setCustomRendezvousServer(!isBuiltInServer(options_.rendezvous));
     options_.whitelistOn = whitelistToggle_->isChecked();
     if (allowWakeOnLan_) options_.wakeOnLan = allowWakeOnLan_->isChecked();
     if (autoCheckUpdateToggle_) options_.autoCheckUpdate = autoCheckUpdateToggle_->isChecked();
     if (autoAfterSessionToggle_) options_.autoUpdateAfterSession = autoAfterSessionToggle_->isChecked();
     options_.save(settings_);
+    updateTransportNotes();
+    updateRouteLockState();
     updateLanDiscoveryState();
+    refreshDeviceViews();
     if (netdiagCompleted_ && !netdiagRunning_ && currentNetdiagInputs() != lastNetdiagInputs_) {
         netdiagNote_->setText(tr("网络或传输设置已更改，请重新诊断"));
     }
@@ -3704,7 +4047,7 @@ void MainWindow::applyTheme() {
     if (trayHeaderBrand_) trayHeaderBrand_->setIcon(brandIcon(dark));
     if (trayHeaderDot_) trayHeaderDot_->setMutedColor(muted);
     historyButton_->setIcon(lineIcon("clock", muted, text));
-    addressErrorIcon_->setIcon(lineIcon("alert", dangerText));
+    addressErrorIcon_->setIcon(addressWarnShown_ ? warnIcon_ : lineIcon("alert", dangerText));
     fixedPassErrorIcon_->setIcon(lineIcon("alert", dangerText));
     exportErrorIcon_->setIcon(lineIcon("alert", dangerText));
     importErrorIcon_->setIcon(lineIcon("alert", dangerText));
@@ -3720,6 +4063,12 @@ void MainWindow::applyTheme() {
     importWarnIcon_->setIcon(warnIcon_);
     whitelistEmptyIcon_->setIcon(warnIcon_);
     if (wolPowerNoteIcon_) wolPowerNoteIcon_->setIcon(warnIcon_);
+    if (serverKeyMissingIcon_) serverKeyMissingIcon_->setIcon(warnIcon_);
+    if (serverKeyErrorIcon_) serverKeyErrorIcon_->setIcon(alertIcon_);
+    if (proxyDownIcon_) proxyDownIcon_->setIcon(alertIcon_);
+    if (proxyAuthIcon_) proxyAuthIcon_->setIcon(alertIcon_);
+    if (tcpOnlyNoteIcon_) tcpOnlyNoteIcon_->setIcon(infoIcon_);
+    if (insecureTlsNoteIcon_) insecureTlsNoteIcon_->setIcon(warnIcon_);
     if (wakeFailedDialog_) wakeFailedDialog_->setColors(warnText, text, muted);
     if (pairingDialog_) {
         pairingDialog_->applyTheme(line, accent, text, text, muted, warnText, dangerText, goodText);
@@ -3745,7 +4094,9 @@ void MainWindow::applyTheme() {
     if (devicesView_) devicesView_->setColors(text, muted, starGold);
     if (groupFilterMenu_) groupFilterMenu_->setColors(accentText, text);
     if (manageGroupsDialog_) manageGroupsDialog_->setColors(text, muted);
-    if (addDeviceDialog_) addDeviceDialog_->setColors(dangerText);
+    if (addDeviceDialog_) addDeviceDialog_->setColors(dangerText, warnText);
+    if (importConfigDialog_) importConfigDialog_->setColors(dangerText, goodText, muted);
+    if (crossServerConfirmDialog_) crossServerConfirmDialog_->setColors(warnText);
     setProperty("darkTheme", dark);
 }
 
@@ -3757,6 +4108,17 @@ void MainWindow::showPage(int index) {
         connectViewOnly_->setChecked(options_.viewOnly);
     }
     pages_->setCurrentIndex(index);
+    if (auto *scroll = qobject_cast<QScrollArea *>(pages_->currentWidget())) {
+        QCoreApplication::sendPostedEvents(scroll, QEvent::LayoutRequest);
+        if (QWidget *content = scroll->widget()) {
+            if (QLayout *l = content->layout()) l->activate();
+            const int vpW = scroll->viewport()->width();
+            if (vpW > 0 && content->width() > vpW && content->minimumSizeHint().width() <= vpW) {
+                content->resize(vpW, content->height());
+                if (QLayout *l = content->layout()) l->activate();
+            }
+        }
+    }
     navigation_[index]->setChecked(true);
     if (index == kHomePage) {
         refreshDeviceViews();
@@ -3777,6 +4139,9 @@ void MainWindow::showPage(int index) {
         }
     }
     if (index == kAdvancedSettingsPage) {
+        if (advStack_ && advStack_->currentIndex() == int(AdvancedSection::Network)) {
+            refreshProxySecretStatus();
+        }
         if (isSecuritySectionVisible()) {
             queryHostWhitelist();
         }
@@ -3823,6 +4188,12 @@ void MainWindow::applyResponsiveLayout() {
     compactSettings_ = width() < kSettingsNarrowWidth;
     if (historyTop_) {
         historyTop_->setDirection(compactSettings_ ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    }
+    if (proxyTypeRow_) {
+        proxyTypeRow_->setDirection(compactSettings_ ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+        if (QWidget *typeWidget = proxyTypeRow_->itemAt(1) ? proxyTypeRow_->itemAt(1)->widget() : nullptr) {
+            proxyTypeRow_->setAlignment(typeWidget, compactSettings_ ? Qt::AlignLeft : Qt::AlignVCenter);
+        }
     }
     if (defaultPermsPicker_) {
         defaultPermsPicker_->setColumns(compactSettings_ ? 2 : 4);
@@ -3937,6 +4308,13 @@ void MainWindow::keyPressEvent(QKeyEvent *event) {
             pendingDangerAction_ = nullptr;
             closeOverlay();
         } else if (wakeFailedSheet_ && !wakeFailedSheet_->isHidden()) {
+            closeOverlay();
+        } else if (importConfigSheet_ && !importConfigSheet_->isHidden()) {
+            if (importConfigDialog_) importConfigDialog_->notifyDismissed();
+            else closeOverlay();
+        } else if (crossServerConfirmSheet_ && !crossServerConfirmSheet_->isHidden()) {
+            pendingCrossConfirmTarget_ = {};
+            pendingCrossConfirmTotp_.clear();
             closeOverlay();
         } else if (addDeviceSheet_ && !addDeviceSheet_->isHidden()) {
             closeOverlay();
@@ -4077,15 +4455,31 @@ void MainWindow::updateConnectState() {
 }
 
 bool MainWindow::checkAddressInput() {
-    const QString problem = validateConnectInput(address_->text(), options_.port);
+    const QString raw = address_->text();
+    const QString problem = validateConnectInput(raw, options_.port);
     const bool shown = !problem.isEmpty();
+    bool warnShown = false;
+    QString noteText = problem;
+    if (!shown && raw.contains(u'@')) {
+        NumberTarget target;
+        QString err;
+        if (parseCrossServerTarget(raw, target, err) && crossServerNeedsKeyWarning(target, options_)) {
+            warnShown = true;
+            noteText = tr("未填写服务器密钥，不校验服务器身份");
+        }
+    }
     if (shown != addressErrorShown_) {
         addressErrorShown_ = shown;
         setStyleFlag(address_, "invalid", shown);
-        addressErrorRow_->setVisible(shown);
     }
-    addressError_->setText(problem);
-    address_->setAccessibleDescription(problem);
+    if (warnShown != addressWarnShown_) {
+        addressWarnShown_ = warnShown;
+        setStyleFlag(addressError_, "warn", warnShown);
+        addressErrorIcon_->setIcon(warnShown ? warnIcon_ : alertIcon_);
+    }
+    addressErrorRow_->setVisible(shown || warnShown);
+    addressError_->setText(noteText);
+    address_->setAccessibleDescription(noteText);
     updateConnectState();
     return problem.isEmpty();
 }
@@ -4096,9 +4490,29 @@ void MainWindow::submitAddress() {
         address_->setFocus();
         return;
     }
+    const QString text = address_->text();
+    const bool forcedRelay = isProxyActive(options_) || options_.useWebSocket || options_.disableUdp;
+    activeRoute_ = forcedRelay ? RouteMode::Auto : sessionRoute_;
+    if (!forcedRelay && activeRoute_ == RouteMode::RelayOnly) {
+        NumberTarget tmp;
+        QString dummy;
+        if (!parseNumberTarget(text, tmp) && parseNumber(text, dummy) == 0 && !text.contains(u'@')) {
+            addressErrorShown_ = true;
+            addressWarnShown_ = false;
+            setStyleFlag(address_, "invalid", true);
+            setStyleFlag(addressError_, "warn", false);
+            addressErrorIcon_->setIcon(alertIcon_);
+            addressErrorRow_->show();
+            addressError_->setText(tr("「仅中转」模式不支持按 IP 地址直连，请改用 9 位设备代码或切回「自动」"));
+            address_->setAccessibleDescription(addressError_->text());
+            updateConnectState();
+            address_->setFocus();
+            return;
+        }
+    }
     sessionViewOnly_ = connectViewOnly_->isChecked();
     closeHistoryPopup();
-    connectToAddress(address_->text());
+    connectToAddress(text);
 }
 
 void MainWindow::openHistoryPopup() {
@@ -4136,11 +4550,12 @@ void MainWindow::openHistoryPopup() {
         for (QWidget *part : row->findChildren<QWidget *>()) part->setAttribute(Qt::WA_TransparentForMouseEvents);
         historyPopup_->layout()->addWidget(row);
         names.append({name, title});
-        connect(row, &QPushButton::clicked, this, [this, address = targetText] {
-            address_->setText(address);
-            closeHistoryPopup();
-            address_->setFocus();
-        });
+        connect(row, &QPushButton::clicked, this,
+                [this, fill = entry.connectTarget.contains(u'@') ? entry.connectTarget : targetText] {
+                    address_->setText(fill);
+                    closeHistoryPopup();
+                    address_->setFocus();
+                });
     }
     if (names.isEmpty()) return;
     historyPopup_->show();
@@ -4191,6 +4606,20 @@ static QString readValidNumberFile(const QString &path) {
     return parseNumber(QString::fromUtf8(file.readLine()).trimmed(), clean) > 0 ? clean : QString();
 }
 
+QString MainWindow::directIpBlockedMessage(const QString &host) const {
+    if (isLoopbackHost(host)) return {};
+    if (isProxyActive(options_)) {
+        return tr("已开启联网代理，暂不支持按 IP 地址直连非本机设备，请改用 9 位设备代码连接");
+    }
+    if (options_.useWebSocket) {
+        return tr("已开启 WebSocket，暂不支持按 IP 地址直连非本机设备，请改用 9 位设备代码连接");
+    }
+    if (options_.disableUdp) {
+        return tr("已禁用 UDP，暂不支持按 IP 地址直连非本机设备，请改用 9 位设备代码连接");
+    }
+    return {};
+}
+
 QString MainWindow::effectiveLocalNumber() const {
     QString clean;
     if (!hostNumber_.isEmpty() && parseNumber(hostNumber_, clean) > 0) {
@@ -4223,6 +4652,15 @@ void MainWindow::connectToAddress(const QString &address, const QString &totp) {
         connectToNumber(target, totp);
         return;
     }
+    if (address.contains(u'@')) {
+        QString crossErr;
+        if (!parseCrossServerTarget(address, target, crossErr)) {
+            message(crossErr);
+            return;
+        }
+        connectToCrossServer(target, totp, false);
+        return;
+    }
     // 主页地址栏里的先校验过了，走到这里还认不出的是“最近”、设备列表里手改过配置的地址。
     // 纯数字不往下当地址认：QUrl 会把它当成一个整数写的 IPv4 地址
     Endpoint endpoint;
@@ -4232,11 +4670,16 @@ void MainWindow::connectToAddress(const QString &address, const QString &totp) {
         return;
     }
     if (!authenticationReady() || (client_.busy() && !canReplaceEndedClient())) return;
+    if (const QString blocked = directIpBlockedMessage(endpoint.host); !blocked.isEmpty()) {
+        message(blocked);
+        return;
+    }
     // 没存过共享密钥、也没选密钥文件：按号码认，号码从对方的发现应答拿，要密码就问（docs/CrossDesk借鉴设计.md CD10）
     if (options_.authentication != 1 && !QFileInfo::exists(QDir(dataDirectory_).filePath("psk.dpapi"))) {
         connectDirect(endpoint, {}, totp);
         return;
     }
+    pendingCrossTarget_ = {};
     pendingAddress_ = endpoint.address();
     pendingNumber_.clear();
     pendingDirect_ = {};
@@ -4246,10 +4689,39 @@ void MainWindow::connectToAddress(const QString &address, const QString &totp) {
     launchClient(clientArguments(endpoint, effectiveClientOptions(), totp, effectiveLocalNumber()));
 }
 
+void MainWindow::connectToCrossServer(const NumberTarget &target, const QString &totp, bool allowUnkeyed) {
+    if (!allowUnkeyed && crossServerNeedsKeyWarning(target, options_)) {
+        if (closing_ || !crossServerConfirmSheet_ || !crossServerConfirmDialog_) return;
+        pendingCrossConfirmTarget_ = target;
+        pendingCrossConfirmTotp_ = totp;
+        crossServerConfirmDialog_->setTarget(target.number + u'@' + target.server);
+        crossServerConfirmSheet_->setAccessibleName(tr("不校验服务器身份继续连接？"));
+        showSheet(crossServerConfirmSheet_);
+        if (QWidget *focusTarget = crossServerConfirmDialog_->defaultFocusWidget()) {
+            focusTarget->setFocus(Qt::OtherFocusReason);
+        }
+        return;
+    }
+    if (client_.busy() && !canReplaceEndedClient()) {
+        return;
+    }
+    pendingCrossTarget_ = target;
+    pendingAddress_ = canonicalCrossServerTarget(target);
+    pendingNumber_ = target.number;
+    pendingDirect_ = {};
+    activePeerKey_ = normalizePeerKey(target.number);
+    pendingPassword_ = target.password;
+    lastPassword_ = target.password;
+    lastCode_ = totp;
+    numberTrial_ = target.password.isEmpty();
+    launchClient(numberArguments(target, effectiveClientOptions(), totp, effectiveLocalNumber(), activeRoute_));
+}
+
 void MainWindow::connectToNumber(const NumberTarget &target, const QString &totp) {
     if (client_.busy() && !canReplaceEndedClient()) {
         return;
     }
+    pendingCrossTarget_ = {};
     pendingAddress_ = groupDigits(target.number);
     pendingNumber_ = target.number;
     pendingDirect_ = {};
@@ -4258,13 +4730,18 @@ void MainWindow::connectToNumber(const NumberTarget &target, const QString &totp
     lastPassword_ = target.password;
     lastCode_ = totp;
     numberTrial_ = target.password.isEmpty();
-    launchClient(numberArguments(target, effectiveClientOptions(), totp, effectiveLocalNumber()));
+    launchClient(numberArguments(target, effectiveClientOptions(), totp, effectiveLocalNumber(), activeRoute_));
 }
 
 void MainWindow::connectDirect(const Endpoint &endpoint, const QString &password, const QString &totp) {
+    if (const QString blocked = directIpBlockedMessage(endpoint.host); !blocked.isEmpty()) {
+        message(blocked);
+        return;
+    }
     if (client_.busy() && !canReplaceEndedClient()) {
         return;
     }
+    pendingCrossTarget_ = {};
     pendingAddress_ = endpoint.address();
     pendingNumber_.clear();
     pendingDirect_ = endpoint;
@@ -4277,7 +4754,11 @@ void MainWindow::connectDirect(const Endpoint &endpoint, const QString &password
 }
 
 void MainWindow::connectAgain(const QString &password, const QString &totp) {
-    if (!pendingNumber_.isEmpty()) {
+    if (!pendingCrossTarget_.server.isEmpty()) {
+        NumberTarget retryTarget = pendingCrossTarget_;
+        retryTarget.password = password;
+        connectToCrossServer(retryTarget, totp, true);
+    } else if (!pendingNumber_.isEmpty()) {
         connectToNumber({pendingNumber_, password}, totp);
     } else if (!pendingDirect_.host.isEmpty()) {
         connectDirect(pendingDirect_, password, totp);
@@ -4421,7 +4902,7 @@ void MainWindow::buildConnecting() {
         words->setSpacing(0);
         words->addStretch();
         // 最后一步连上以前不知道走的哪条路
-        words->addWidget(label(phase == QLatin1String("stream") ? tr("已连接") : clientPhaseText(phase, {}), "stepText"));
+        words->addWidget(label(phase == QLatin1String("stream") ? tr("已连接") : clientPhaseText(phase, {}, false), "stepText"));
         if (phase == QLatin1String("accept")) {
             words->addWidget(label(tr("对方电脑上会弹出确认"), "stepNote"));
         }
@@ -4442,8 +4923,9 @@ void MainWindow::buildConnecting() {
 void MainWindow::openConnecting() {
     // 标题是“最近”里起的别名、设备列表里收藏时起的名字，下面一行写地址；都没有就只写地址
     const QString name = pendingName();
-    connectingTitle_->setText(name.isEmpty() ? pendingAddress_ : name);
-    connectingTarget_->setText(pendingAddress_);
+    const QString displayTarget = formatConnectTargetDisplay(pendingAddress_);
+    connectingTitle_->setText(name.isEmpty() ? displayTarget : name);
+    connectingTarget_->setText(displayTarget);
     connectingTarget_->setVisible(!name.isEmpty());
     connectingDialog_->setAccessibleName(connectingTitle_->text());
     for (qsizetype i = 0; i < connectSteps_.size(); ++i) {
@@ -4474,7 +4956,7 @@ void MainWindow::showConnectingPhase() {
         text->style()->polish(text);
         if (auto *note = row->findChild<QLabel *>("stepNote")) note->setVisible(active);
     }
-    connectSteps_.constLast()->findChild<QLabel *>("stepText")->setText(connected ? clientPhaseText(clientPhase_, clientPath_)
+    connectSteps_.constLast()->findChild<QLabel *>("stepText")->setText(connected ? clientPhaseText(clientPhase_, clientPath_, clientWs_)
                                                                                   : tr("已连接"));
 }
 
@@ -4491,6 +4973,7 @@ void MainWindow::cancelConnecting() {
     userCancelled_ = true;
     // 状态栏不再停在取消前的那一步：核心退出以前说“正在停止”
     clientPhase_.clear();
+    clientWs_ = false;
     client_.stopWithin(kCancelGrace);
 }
 
@@ -4589,7 +5072,8 @@ void MainWindow::askPassword(PasswordReason reason) {
     const bool password = !code || !lastPassword_.isEmpty();
     passwordTitle_->setText(password ? tr("输入密码") : tr("二次验证"));
     const QString name = pendingName();
-    passwordTarget_->setText(name.isEmpty() ? pendingAddress_ : name + QStringLiteral(" · ") + pendingAddress_);
+    const QString displayTarget = formatConnectTargetDisplay(pendingAddress_);
+    passwordTarget_->setText(name.isEmpty() ? displayTarget : name + QStringLiteral(" · ") + displayTarget);
     passwordSheet_->setAccessibleName(passwordTitle_->text());
     const auto *note = std::find_if(std::begin(kPasswordNotes), std::end(kPasswordNotes),
                                     [reason](const auto &entry) { return entry.first == reason; });
@@ -4646,9 +5130,11 @@ void MainWindow::buildFailureSheet() {
     closeFailure_ = button(tr("关闭"), "closeFail");
     retryConnect_ = button(tr("重试"), "retryConnect", "primary");
     openDiagnostics_ = button(tr("去诊断"), "openDiagnostics", "primary");
+    openKeySettings_ = button(tr("去设置"), "openKeySettings", "primary");
     actions->addWidget(closeFailure_);
     actions->addWidget(retryConnect_);
     actions->addWidget(openDiagnostics_);
+    actions->addWidget(openKeySettings_);
     layout->addLayout(actions);
     connect(closeFailure_, &QPushButton::clicked, this, &MainWindow::dismissSheet);
     connect(retryConnect_, &QPushButton::clicked, this, [this] {
@@ -4659,6 +5145,26 @@ void MainWindow::buildFailureSheet() {
         closeOverlay();
         forgetCredentials();
         openAdvancedSection(AdvancedSection::Diagnostics);
+    });
+    connect(openKeySettings_, &QPushButton::clicked, this, [this] {
+        closeOverlay();
+        forgetCredentials();
+        if (lastFailureReason_ == FailureReason::TlsUntrusted) {
+            openAdvancedSection(AdvancedSection::Transport);
+            if (insecureTlsSwitch_) insecureTlsSwitch_->setFocus(Qt::OtherFocusReason);
+            return;
+        }
+        openAdvancedSection(AdvancedSection::Network);
+        if (lastFailureReason_ == FailureReason::ProxyDown && proxyAddressEdit_) {
+            proxyAddressEdit_->setFocus(Qt::OtherFocusReason);
+            proxyAddressEdit_->selectAll();
+        } else if (lastFailureReason_ == FailureReason::ProxyAuth && proxyPassEdit_) {
+            proxyPassEdit_->setFocus(Qt::OtherFocusReason);
+            proxyPassEdit_->selectAll();
+        } else if (serverKey_ && serverKey_->isEnabled()) {
+            serverKey_->setFocus(Qt::OtherFocusReason);
+            serverKey_->selectAll();
+        }
     });
 }
 
@@ -5355,6 +5861,43 @@ void MainWindow::buildSecuritySheets() {
             startWakeForKey(key);
         });
     }
+
+    // 19. 导入配置三步浮层（A1-02 / DS-27）
+    importConfigSheet_ = addSheet(modalOverlay_, "importConfigDialog", 460);
+    allSheets_.append(importConfigSheet_);
+    {
+        auto *layout = sheetLayout(importConfigSheet_);
+        importConfigDialog_ = new ImportConfigDialog;
+        if (configFilePicker_) importConfigDialog_->setFilePicker(configFilePicker_);
+        layout->addWidget(importConfigDialog_);
+        connect(importConfigDialog_, &ImportConfigDialog::canceled, this, &MainWindow::dismissImportPresetDigest);
+        connect(importConfigDialog_, &ImportConfigDialog::importAccepted, this, &MainWindow::applyImportedServerConfig);
+        connect(importConfigDialog_, &ImportConfigDialog::closed, this, &MainWindow::closeOverlay);
+    }
+
+    // 20. 跨服无密钥确认浮层（A1-02 M1 / D-6）
+    crossServerConfirmSheet_ = addSheet(modalOverlay_, "crossServerConfirmDialog", 420);
+    allSheets_.append(crossServerConfirmSheet_);
+    {
+        auto *layout = sheetLayout(crossServerConfirmSheet_);
+        crossServerConfirmDialog_ = new CrossServerConfirmDialog;
+        layout->addWidget(crossServerConfirmDialog_);
+        connect(crossServerConfirmDialog_, &CrossServerConfirmDialog::canceled, this, [this] {
+            pendingCrossConfirmTarget_ = {};
+            pendingCrossConfirmTotp_.clear();
+            closeOverlay();
+        });
+        connect(crossServerConfirmDialog_, &CrossServerConfirmDialog::confirmed, this, [this] {
+            const NumberTarget target = pendingCrossConfirmTarget_;
+            const QString totp = pendingCrossConfirmTotp_;
+            pendingCrossConfirmTarget_ = {};
+            pendingCrossConfirmTotp_.clear();
+            closeOverlay();
+            if (!target.number.isEmpty() && !target.server.isEmpty()) {
+                connectToCrossServer(target, totp, true);
+            }
+        });
+    }
 }
 
 void MainWindow::buildShortcutsSection(QVBoxLayout *shortcuts) {
@@ -5707,17 +6250,41 @@ void MainWindow::showFailure(FailureReason reason) {
     failureTitle_->setText(QCoreApplication::translate("ashdesk", failure.title));
     // 这个地址没有回应：说的就是这个地址，不带名字
     const QString name = reason == FailureReason::AddressSilent ? QString() : pendingName();
-    failureTarget_->setText(name.isEmpty() ? pendingAddress_ : name + QStringLiteral(" · ") + pendingAddress_);
-    failureBody_->setText(reason != FailureReason::RateLimited ? QCoreApplication::translate("ashdesk", failure.body)
-                          : clientErrorWait_ > kLongestWaitInSeconds
-                              ? tr("试得太频繁，约 %1 分钟后再试。").arg(qRound(clientErrorWait_ / 60.0))
-                              : tr("试得太频繁，%n 秒后再试。", nullptr, clientErrorWait_));
+    const QString displayTarget = formatConnectTargetDisplay(pendingAddress_);
+    failureTarget_->setText(name.isEmpty() ? displayTarget : name + QStringLiteral(" · ") + displayTarget);
+    const bool isGlobalKeyWrong = reason == FailureReason::KeyWrong && pendingCrossTarget_.server.isEmpty();
+    const bool isProxyDown = reason == FailureReason::ProxyDown;
+    const bool isProxyAuth = reason == FailureReason::ProxyAuth;
+    const bool isTlsUntrusted = reason == FailureReason::TlsUntrusted;
+    lastFailureReason_ = reason;
+    if (isGlobalKeyWrong) {
+        serverKeyWrong_ = true;
+        updateServerKeyState();
+    }
+    QString bodyText = reason != FailureReason::RateLimited ? QCoreApplication::translate("ashdesk", failure.body)
+                     : clientErrorWait_ > kLongestWaitInSeconds
+                         ? tr("试得太频繁，约 %1 分钟后再试。").arg(qRound(clientErrorWait_ / 60.0))
+                         : tr("试得太频繁，%n 秒后再试。", nullptr, clientErrorWait_);
+    if (isProxyDown) {
+        const QString addr = !proxyDownAddr_.isEmpty() ? proxyDownAddr_ : options_.proxyAddress.trimmed();
+        bodyText = tr("代理 %1 没有回应。检查代理地址，或者先不用代理。").arg(addr);
+    } else if (isTlsUntrusted && !clientError_.trimmed().isEmpty()) {
+        bodyText = clientError_.trimmed();
+    } else if (reason == FailureReason::PeerSilent && activeRoute_ == RouteMode::DirectOnly) {
+        bodyText = tr("仅直连模式下未能打通点对点连接。可把线路改回「自动」经中转连接，或稍后重试。");
+    }
+    failureBody_->setText(bodyText);
+    const bool openNetSettings = isGlobalKeyWrong || isProxyDown || isProxyAuth || isTlsUntrusted;
     failureSheet_->setAccessibleName(failureTitle_->text());
     failureSheet_->setAccessibleDescription(failureBody_->text());
     retryConnect_->setVisible(failure.retry);
     openDiagnostics_->setVisible(failure.diagnose);
+    openKeySettings_->setVisible(openNetSettings);
     showSheet(failureSheet_);
-    QPushButton *focus = failure.retry ? retryConnect_ : failure.diagnose ? openDiagnostics_ : closeFailure_;
+    QPushButton *focus = failure.retry ? retryConnect_
+                         : failure.diagnose ? openDiagnostics_
+                         : openNetSettings  ? openKeySettings_
+                                            : closeFailure_;
     focus->setFocus(Qt::OtherFocusReason);
 }
 
@@ -5890,6 +6457,7 @@ void MainWindow::clientMessage(const CoreMessage &message) {
         const bool wasEnded = clientErrorCode_ == kSessionEnded;
         clientPhase_ = message.value("phase");
         clientPath_ = message.value("path");
+        clientWs_ = (message.value("ws") == QLatin1String("1") || clientPath_ == QLatin1String("ws"));
         // 报过的问题过去了（握手 3 s 没完成的提醒之类），核心再退出时不按它算
         clientError_.clear();
         clientErrorCode_ = 0;
@@ -5942,6 +6510,16 @@ void MainWindow::clientMessage(const CoreMessage &message) {
         clientErrorCode_ = message.value("error").toInt();
         clientError_ = message.value("text");
         clientErrorWait_ = clientErrorCode_ == kRateLimited ? retryWaitSeconds(message.value("wait"), clientError_) : 0;
+        if (clientErrorCode_ == 37) {
+            proxyDownAddr_ = message.value("proxy").trimmed();
+            if (proxyDownAddr_.isEmpty()) proxyDownAddr_ = options_.proxyAddress.trimmed();
+            proxyAuthFailed_ = false;
+            updateProxyUiState();
+        } else if (clientErrorCode_ == 38) {
+            proxyAuthFailed_ = true;
+            proxyDownAddr_.clear();
+            updateProxyUiState();
+        }
         if (clientErrorCode_ == kSessionEnded || previousError == kSessionEnded) {
             updateProcesses();
             return;
@@ -5952,6 +6530,11 @@ void MainWindow::clientMessage(const CoreMessage &message) {
     } else if (message.topic == "stats") {
         // 每秒的统计在会话窗口里看，主窗口只跟着它报的线路
         clientPath_ = message.value("path");
+        if (message.value("ws") == QLatin1String("1") || clientPath_ == QLatin1String("ws")) clientWs_ = true;
+    } else if (message.topic == "tls-fallback") {
+        if (message.value("used") == QLatin1String("1")) {
+            this->message(tr("证书校验未通过，本次连接已按设置回退"));
+        }
     } else if (message.topic == "fwd" && message.value("ok") == "0") {
         // 本机的转发入口没开起来（端口多半被别的程序占着）：画面照常，只是这次会话不转发
         activeClientForwardPorts_.clear();
@@ -6070,6 +6653,25 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         lockOnEndReported(message);
     } else if (message.topic == "wol-host") {
         wolHostReported(message);
+    } else if (message.topic == "server-key") {
+        serverKeyWrong_ = (message.value("ok") == QLatin1String("0"));
+        updateServerKeyState();
+    } else if (message.topic == "proxy") {
+        if (message.value("ok") == QLatin1String("1")) {
+            proxyDownAddr_.clear();
+            proxyAuthFailed_ = false;
+        } else if (message.value("ok") == QLatin1String("0")) {
+            const QString reason = message.value("reason");
+            if (reason == QLatin1String("down")) {
+                proxyDownAddr_ = message.value("addr").trimmed();
+                if (proxyDownAddr_.isEmpty()) proxyDownAddr_ = options_.proxyAddress.trimmed();
+                proxyAuthFailed_ = false;
+            } else if (reason == QLatin1String("auth")) {
+                proxyAuthFailed_ = true;
+                proxyDownAddr_.clear();
+            }
+        }
+        updateProxyUiState();
     } else if (message.topic == "whitelist-item") {
         if (whitelistQueryPending_) {
             whitelistQueried_.append(message.value("rule"));
@@ -6740,6 +7342,30 @@ void MainWindow::wolHostReported(const CoreMessage &reply) {
     }
 }
 
+void MainWindow::updateServerKeyState() {
+    if (!rendezvous_ || !serverKey_) return;
+    const bool builtin = isBuiltInServer(rendezvous_->text());
+    serverKey_->setEnabled(!builtin);
+    serverKey_->setPlaceholderText(builtin ? tr("内置服务器自动校验，不用填") : tr("自建服务器的密钥"));
+    {
+        const QSignalBlocker blocker(serverKey_);
+        const QString wantText = builtin ? QString() : options_.serverKey;
+        if (serverKey_->text() != wantText) {
+            serverKey_->setText(wantText);
+        }
+    }
+    if (serverKeyMissingNote_) {
+        serverKeyMissingNote_->setVisible(!builtin && options_.serverKey.trimmed().isEmpty() && !serverKeyWrong_);
+    }
+    if (serverKeyErrorNote_) {
+        serverKeyErrorNote_->setVisible(serverKeyWrong_);
+    }
+    setStyleFlag(serverKey_, "invalid", serverKeyWrong_);
+    setStyleFlag(serverKey_, "error", serverKeyWrong_);
+    serverKey_->setAccessibleDescription(serverKeyWrong_ ? tr("服务器密钥不对，已停止连接")
+                                                         : tr("信令和中继共用。会话本身端到端加密，密钥防服务器被冒充，也防陌生人用你的服务器"));
+}
+
 void MainWindow::startWakeForKey(const QString &key) {
     const DeviceRecord *rec = deviceBook_.findByKey(key);
     if (!rec || !rec->canWake()) return;
@@ -6945,6 +7571,7 @@ void MainWindow::clientFinished(int code) {
         wipe(pendingClientPassword_);
         userCancelled_ = false;
         clientPhase_.clear();
+        clientWs_ = false;
         launchClient(*nextLaunch);
         return;
     }
@@ -6955,6 +7582,7 @@ void MainWindow::clientFinished(int code) {
     numberTrial_ = false;
     wipe(pendingPassword_);
     clientPhase_.clear();
+    clientWs_ = false;
     refreshDeviceViews();
     updatePresencePolling();
     // 自己点了「取消」、正在关窗口：核心怎么退出的都不算没连上。连上过的会话结束了也不算，
@@ -7827,7 +8455,10 @@ void MainWindow::pairedChanged(const CoreMessage &result) {
 }
 
 MainWindow::NetdiagInputs MainWindow::currentNetdiagInputs() const {
-    return {options_.port, options_.numberHost ? signalServer(options_) : options_.rendezvous.trimmed()};
+    return {options_.port, options_.numberHost ? signalServer(options_) : options_.rendezvous.trimmed(),
+            options_.relayServer.trimmed(), effectiveServerKey(options_),
+            options_.proxyType, options_.proxyAddress.trimmed(), options_.proxyUsername.trimmed(),
+            options_.proxyPasswordSaved, options_.useWebSocket, options_.disableUdp, options_.allowInsecureTls};
 }
 
 void MainWindow::setNetdiagVerdict(const QString &level, const QString &text) {
@@ -7885,9 +8516,23 @@ void MainWindow::runNetdiag() {
     if (!server.isEmpty()) {
         arguments << "--rendezvous" << server;
     }
+    if (!lastNetdiagInputs_.relay.isEmpty()) {
+        arguments << "--relay" << lastNetdiagInputs_.relay;
+    }
+    if (!lastNetdiagInputs_.serverKey.isEmpty()) {
+        arguments << "--server-key" << lastNetdiagInputs_.serverKey;
+    }
+    appendProxyArguments(arguments, options_,
+                         QDir::toNativeSeparators(QDir(dataDirectory_).filePath(QStringLiteral("proxy.dpapi"))));
+    appendTransportArguments(arguments, options_);
     runHostTool(
         arguments,
         [this, server](const CoreMessage &diag) {
+            if (diag.topic == "server-key") {
+                serverKeyWrong_ = (diag.value("ok") == QLatin1String("0"));
+                updateServerKeyState();
+                return;
+            }
             if (diag.topic != "diag") return;
             const QString item = diag.value("item");
             if (item != "verdict") {
@@ -7926,11 +8571,18 @@ void MainWindow::runNetdiag() {
             } else if (reason == "nat_unknown") {
                 text = tr("UDP 能出去，但 NAT 类型没测出来：先按中转算，打得通会自动切直连");
             } else if (reason == "tcp_only") {
-                text = tr("只能 TCP 中转：UDP 出不去，TCP 连得上信令服务");
+                text = (options_.useWebSocket || options_.disableUdp) && !diag.value("text").isEmpty()
+                           ? diag.value("text")
+                           : tr("只能 TCP 中转：UDP 出不去，TCP 连得上信令服务");
             } else if (reason == "unreachable") {
                 text = tr("信令服务连不上：UDP、TCP 都没有回音，检查地址、端口和防火墙");
             } else if (reason == "no_server") {
                 text = tr("没填信令服务器：判断不了能不能直连，只能在同一个局域网里按地址连");
+            } else if (reason == "key_wrong") {
+                level = QStringLiteral("err");
+                text = tr("服务器密钥不对，已停止连接");
+                serverKeyWrong_ = true;
+                updateServerKeyState();
             } else if (!diag.value("text").isEmpty()) {
                 text = diag.value("text");
             } else {
@@ -7972,7 +8624,7 @@ void MainWindow::showDiagItem(const QString &item, bool ok, const QString &value
 }
 
 void MainWindow::showStatus() {
-    const QString phase = clientPhaseText(clientPhase_, clientPath_);
+    const QString phase = clientPhaseText(clientPhase_, clientPath_, clientWs_);
     const bool ended = clientErrorCode_ == kSessionEnded;
     // 没在连、上回也是好好退出的，这一行就空着。没带密码的试连那一会儿也空着：对方不认得这台设备的话，
     // 核心问一下信令服务（几十毫秒，信令服务不回话时一秒多）就退出、弹密码框，还不算在连
@@ -8672,10 +9324,254 @@ void MainWindow::updateProcesses() {
 
 void MainWindow::addDevice() {
     if (closing_ || !addDeviceSheet_ || !addDeviceDialog_) return;
-    addDeviceDialog_->resetForOpen(&deviceBook_, options_.port);
+    addDeviceDialog_->resetForOpen(&deviceBook_, options_.port, &options_);
     showSheet(addDeviceSheet_);
     if (QWidget *focusTarget = addDeviceDialog_->defaultFocusWidget()) {
         focusTarget->setFocus(Qt::OtherFocusReason);
+    }
+}
+
+void MainWindow::openImportConfigDialog() {
+    if (closing_ || !importConfigSheet_ || !importConfigDialog_) return;
+    importConfigDialog_->openPaste(options_);
+    importConfigSheet_->setAccessibleName(tr("导入配置"));
+    showSheet(importConfigSheet_);
+    if (QWidget *focusTarget = importConfigDialog_->defaultFocusWidget()) {
+        focusTarget->setFocus(Qt::OtherFocusReason);
+    }
+}
+
+bool MainWindow::offerConfigPatch(const ServerConfigPatch &patch, bool fromServicePreset) {
+    if (closing_ || patch.empty() || !importConfigSheet_ || !importConfigDialog_) return false;
+    const QString digest = configPatchDigest(patch);
+    if (!digest.isEmpty() && settings_.value(QStringLiteral("network/appliedPresetHash")).toString() == digest) {
+        return false;
+    }
+    if (computeConfigChanges(options_, patch).isEmpty()) {
+        return false;
+    }
+    importConfigDialog_->openConfirm(options_, patch, fromServicePreset, digest);
+    importConfigSheet_->setAccessibleName(tr("导入配置"));
+    showSheet(importConfigSheet_);
+    if (QWidget *focusTarget = importConfigDialog_->defaultFocusWidget()) {
+        focusTarget->setFocus(Qt::OtherFocusReason);
+    }
+    return true;
+}
+
+void MainWindow::dismissImportPresetDigest(const QString &presetDigest) {
+    if (!presetDigest.isEmpty()) {
+        settings_.setValue(QStringLiteral("network/appliedPresetHash"), presetDigest);
+        settings_.sync();
+    }
+    closeOverlay();
+}
+
+void MainWindow::applyImportedServerConfig(const ServerConfigPatch &patch, bool fromServicePreset,
+                                           const QString &presetDigest) {
+    const QList<ConfigChangeItem> changes = computeConfigChanges(options_, patch);
+    if (changes.isEmpty()) {
+        closeOverlay();
+        return;
+    }
+    applyConfigPatch(options_, patch);
+    serverKeyWrong_ = false;
+    {
+        const QSignalBlocker b1(rendezvous_);
+        const QSignalBlocker b2(relayServer_);
+        const QSignalBlocker b3(serverKey_);
+        const QSignalBlocker b4(accountServer_);
+        if (rendezvous_) rendezvous_->setText(options_.rendezvous);
+        if (relayServer_) relayServer_->setText(options_.relayServer);
+        if (serverKey_) serverKey_->setText(isBuiltInServer(options_.rendezvous) ? QString() : options_.serverKey);
+        if (accountServer_) accountServer_->setText(options_.accountServer);
+    }
+    probeController_.setCustomRendezvousServer(!isBuiltInServer(options_.rendezvous));
+    options_.save(settings_);
+    if (!presetDigest.isEmpty()) {
+        settings_.setValue(QStringLiteral("network/appliedPresetHash"), presetDigest);
+        settings_.sync();
+    }
+    updateServerKeyState();
+    updateLanDiscoveryState();
+    checkAddressInput();
+    if (netdiagCompleted_ && !netdiagRunning_ && currentNetdiagInputs() != lastNetdiagInputs_) {
+        netdiagNote_->setText(tr("网络或传输设置已更改，请重新诊断"));
+    }
+    if (host_.attached() && (fromServicePreset || serviceMatchesServerOptions(serviceCommandLine(serviceName_), options_))) {
+        appliedHostArgs_ = hostArguments(options_, Pairing::None, hostStore());
+    }
+    syncHostSettings();
+    syncProbeTargets(true);
+    if (importConfigDialog_) {
+        importConfigDialog_->showDone(static_cast<int>(changes.size()));
+    }
+}
+
+void MainWindow::updateProxyUiState() {
+    if (!proxyAddressEdit_ || !proxyUserEdit_ || !proxyPassEdit_) return;
+    const int ptype = std::clamp(options_.proxyType, 0, 3);
+    const bool enabled = ptype != 0;
+
+    proxyAddressEdit_->setEnabled(enabled);
+    proxyUserEdit_->setEnabled(enabled);
+    proxyPassEdit_->setEnabled(enabled);
+
+    if (ptype == 1) {
+        proxyAddressEdit_->setPlaceholderText(tr("主机:端口，如 127.0.0.1:1080"));
+    } else if (ptype == 2) {
+        proxyAddressEdit_->setPlaceholderText(tr("主机:端口，如 127.0.0.1:8080"));
+    } else if (ptype == 3) {
+        proxyAddressEdit_->setPlaceholderText(tr("主机:端口，如 proxy.example.com:443"));
+    } else {
+        proxyAddressEdit_->setPlaceholderText(tr("主机:端口，如 127.0.0.1:1080"));
+    }
+
+    proxyPassEdit_->setPlaceholderText(
+        options_.proxyPasswordSaved ? tr("已保存（输入新密码可替换）") : tr("密码"));
+    if (proxyPassClear_) {
+        proxyPassClear_->setVisible(enabled && options_.proxyPasswordSaved);
+    }
+
+    QString addrErr;
+    const QString rawAddr = proxyAddressEdit_->text().trimmed();
+    const bool badSyntax = enabled && !rawAddr.isEmpty() && !validProxyAddress(rawAddr, nullptr, &addrErr);
+    const bool downErr = enabled && !badSyntax && !proxyDownAddr_.isEmpty();
+    const bool addrInvalid = badSyntax || downErr;
+    setStyleFlag(proxyAddressEdit_, "invalid", addrInvalid);
+    setStyleFlag(proxyAddressEdit_, "error", addrInvalid);
+    if (proxyDownNote_ && proxyDownNoteText_) {
+        if (badSyntax) {
+            proxyDownNoteText_->setText(addrErr);
+            proxyDownNote_->show();
+        } else if (downErr) {
+            proxyDownNoteText_->setText(tr("连不上代理 %1，AshDesk 现在连不上服务器").arg(proxyDownAddr_));
+            proxyDownNote_->show();
+        } else {
+            proxyDownNote_->hide();
+        }
+    }
+
+    const bool authInvalid = enabled && proxyAuthFailed_;
+    setStyleFlag(proxyUserEdit_, "invalid", authInvalid);
+    setStyleFlag(proxyPassEdit_, "invalid", authInvalid);
+    if (proxyAuthNote_) {
+        proxyAuthNote_->setVisible(authInvalid);
+    }
+}
+
+void MainWindow::updateTransportNotes() {
+    if (tcpOnlyNote_ && tcpOnlyNoteText_) {
+        if (options_.useWebSocket) {
+            tcpOnlyNoteText_->setText(tr("经 WebSocket 走中继，无法建立 P2P 直连，延迟可能升高"));
+            tcpOnlyNote_->show();
+        } else if (options_.disableUdp) {
+            tcpOnlyNoteText_->setText(tr("无法 UDP 打洞，直连成功率下降，更多连接会走中转"));
+            tcpOnlyNote_->show();
+        } else {
+            tcpOnlyNote_->hide();
+        }
+    }
+    if (insecureTlsNote_) {
+        insecureTlsNote_->setVisible(options_.allowInsecureTls);
+    }
+}
+
+void MainWindow::updateRouteLockState() {
+    if (!routeAuto_ || !routeDirect_ || !routeRelay_) return;
+    const bool forcedRelay = isProxyActive(options_) || options_.useWebSocket || options_.disableUdp;
+    if (forcedRelay) {
+        routeLocked_ = true;
+        routeRelay_->setChecked(true);
+        const QString tip = options_.useWebSocket ? tr("已开启 WebSocket，连接固定走中转")
+                          : options_.disableUdp   ? tr("已禁用 UDP，连接固定走中转")
+                                                  : tr("已开启联网代理，连接固定走中转");
+        for (QPushButton *btn : {routeAuto_, routeDirect_, routeRelay_}) {
+            btn->setEnabled(false);
+            btn->setToolTip(tip);
+        }
+    } else {
+        if (std::exchange(routeLocked_, false)) {
+            sessionRoute_ = RouteMode::Auto;
+        }
+        for (QPushButton *btn : {routeAuto_, routeDirect_, routeRelay_}) {
+            btn->setEnabled(true);
+            btn->setToolTip(QString());
+        }
+        QPushButton *selected = sessionRoute_ == RouteMode::DirectOnly ? routeDirect_
+                              : sessionRoute_ == RouteMode::RelayOnly  ? routeRelay_
+                                                                       : routeAuto_;
+        selected->setChecked(true);
+    }
+}
+
+void MainWindow::refreshProxySecretStatus() {
+    if (proxySecretPending_) return;
+    const QString storePath = QDir(dataDirectory_).filePath(QStringLiteral("proxy.dpapi"));
+    if (options_.proxyType == 0 && !options_.proxyPasswordSaved && !QFileInfo::exists(storePath)) {
+        return;
+    }
+    const QString clientProg = coreProgram(false);
+    if (!QFileInfo(clientProg).isExecutable()) return;
+    proxySecretPending_ = true;
+    const QPointer<MainWindow> self(this);
+    auto *tool = new CoreProcess(this);
+    connect(tool, &CoreProcess::message, this, [self](const CoreMessage &msg) {
+        if (!self || msg.topic != "proxy-secret") return;
+        const bool saved = (msg.value("set") == QLatin1String("1"));
+        if (self->options_.proxyPasswordSaved != saved) {
+            self->options_.proxyPasswordSaved = saved;
+            self->options_.save(self->settings_);
+        }
+        self->updateProxyUiState();
+    });
+    connect(tool, &CoreProcess::finished, this, [self, tool](int) {
+        tool->deleteLater();
+        if (!self) return;
+        self->proxySecretPending_ = false;
+    });
+    if (!tool->start(clientProg, {QStringLiteral("--proxy-secret-status"), QDir::toNativeSeparators(dataDirectory_),
+                                  QStringLiteral("--ui-control")})) {
+        tool->deleteLater();
+        proxySecretPending_ = false;
+    }
+}
+
+void MainWindow::commitProxyPassword(const QString &secret) {
+    const QString clientProg = coreProgram(false);
+    if (!QFileInfo(clientProg).isExecutable()) {
+        message(tr("找不到核心程序"));
+        return;
+    }
+    const QPointer<MainWindow> self(this);
+    const bool clearing = secret.isEmpty();
+    auto *tool = new CoreProcess(this);
+    auto errState = std::make_shared<QString>();
+    auto setState = std::make_shared<std::optional<bool>>();
+    connect(tool, &CoreProcess::message, this, [errState, setState](const CoreMessage &msg) {
+        if (msg.topic != "proxy-secret") return;
+        *setState = (msg.value("set") == QLatin1String("1"));
+        *errState = msg.value("error");
+    });
+    connect(tool, &CoreProcess::launched, tool, [tool, secret] { tool->send(secret); });
+    connect(tool, &CoreProcess::finished, this, [self, tool, clearing, errState, setState](int code) {
+        tool->deleteLater();
+        if (!self) return;
+        if (code == 0 && setState->has_value()) {
+            self->options_.proxyPasswordSaved = **setState;
+            self->options_.save(self->settings_);
+            self->updateProxyUiState();
+            self->syncHostSettings();
+            if (clearing) self->message(tr("已清除代理密码"));
+            else self->message(tr("设置已保存"));
+        } else {
+            self->message(*errState == QLatin1String("range") ? tr("代理密码过长") : tr("代理密码保存失败"));
+        }
+    });
+    if (!tool->start(clientProg, {QStringLiteral("--proxy-secret-set"), QDir::toNativeSeparators(dataDirectory_),
+                                  QStringLiteral("--ui-control")})) {
+        tool->deleteLater();
+        message(tr("代理密码保存失败"));
     }
 }
 
@@ -8690,6 +9586,8 @@ void MainWindow::connectToRecordKey(const QString &key, bool fromHome) {
     if (!rec || rec->connectTarget.isEmpty()) return;
     address_->setText(rec->connectTarget);
     sessionViewOnly_ = fromHome ? connectViewOnly_->isChecked() : options_.viewOnly;
+    const bool forcedRelay = isProxyActive(options_) || options_.useWebSocket || options_.disableUdp;
+    activeRoute_ = (!forcedRelay && fromHome) ? sessionRoute_ : RouteMode::Auto;
     connectToAddress(rec->connectTarget);
 }
 
@@ -8774,6 +9672,9 @@ QString MainWindow::currentHomeEmptyMessage() const {
 
 QString MainWindow::currentDevicesEmptyMessage() const {
     if (devTab_ == 3) {
+        if (!options_.lanDiscovery) {
+            return tr("已关闭局域网发现");
+        }
         const QString search = devSearch_ ? devSearch_->text().trimmed() : QString();
         if (!search.isEmpty() && !lanDiscovery_.devices().isEmpty()) {
             return tr("没有匹配的设备");
@@ -8805,7 +9706,7 @@ QString MainWindow::currentDevicesEmptyMessage() const {
 void MainWindow::updateLanDiscoveryState() {
     lanDiscovery_.configure(coreProgram(false), options_.port);
     lanDiscovery_.setLocalIdentity(hostNumber_, options_.port);
-    const bool active = !closing_ && isVisible() && !inTray_ && !isMinimized() &&
+    const bool active = options_.lanDiscovery && !closing_ && isVisible() && !inTray_ && !isMinimized() &&
                         pages_ && pages_->currentIndex() == kDevicesPage && devTab_ == 3 && !client_.busy();
     lanDiscovery_.setActive(active);
 }
@@ -8820,6 +9721,9 @@ const LanDevice *MainWindow::findLanDeviceByKey(const QString &key) const {
 }
 
 QList<DeviceCollectionView::DeviceItem> MainWindow::buildLanCollectionItems(const QString &searchQuery) const {
+    if (!options_.lanDiscovery) {
+        return {};
+    }
     auto collapseSearch = [](const QString &raw) {
         QString out;
         out.reserve(raw.size());

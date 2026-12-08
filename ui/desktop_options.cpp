@@ -2,14 +2,18 @@
 #include "device_book.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDate>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
-#include <QHostAddress>
 #include <QFileInfo>
+#include <QHostAddress>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLibraryInfo>
 #include <QLocale>
+#include <QProcess>
 #include <QRegularExpression>
 #include <QTcpServer>
 #include <QTranslator>
@@ -86,6 +90,17 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     options.language = std::clamp(settings.value("appearance/language", 0).toInt(), 0, 2);
     options.totp = std::clamp(settings.value("security/totp", 0).toInt(), 0, 2);
     options.rendezvous = settings.value("network/rendezvous").toString();
+    options.relayServer = settings.value("network/relay").toString().trimmed();
+    options.serverKey = settings.value("network/serverKey").toString().trimmed();
+    options.accountServer = settings.value("network/accountServer").toString().trimmed();
+    options.proxyType = std::clamp(settings.value("network/proxyType", 0).toInt(), 0, 3);
+    options.proxyAddress = settings.value("network/proxyAddress").toString().trimmed();
+    options.proxyUsername = settings.value("network/proxyUsername").toString().trimmed();
+    options.proxyPasswordSaved = settings.value("network/proxyPasswordSaved", false).toBool();
+    options.useWebSocket = settings.value("network/useWebSocket", false).toBool();
+    options.disableUdp = settings.value("network/disableUdp", false).toBool();
+    options.allowInsecureTls = settings.value("network/allowInsecureTls", false).toBool();
+    options.lanDiscovery = settings.value("network/lanDiscovery", true).toBool();
     options.numberHost = settings.value("host/number", true).toBool();
     // 11-26 起三档，存在 security/confirmMode。以前的 security/confirm 只有两档（0 电脑前有人时询问、1 每次都询问）：
     // 选过“每次都询问”的照旧，其余按新的默认（不问）
@@ -158,6 +173,17 @@ void DesktopOptions::save(QSettings &settings) const {
     settings.setValue("appearance/language", language);
     settings.setValue("security/totp", totp);
     settings.setValue("network/rendezvous", rendezvous);
+    settings.setValue("network/relay", relayServer.trimmed());
+    settings.setValue("network/serverKey", serverKey.trimmed());
+    settings.setValue("network/accountServer", accountServer.trimmed());
+    settings.setValue("network/proxyType", std::clamp(proxyType, 0, 3));
+    settings.setValue("network/proxyAddress", proxyAddress.trimmed());
+    settings.setValue("network/proxyUsername", proxyUsername.trimmed());
+    settings.setValue("network/proxyPasswordSaved", proxyPasswordSaved);
+    settings.setValue("network/useWebSocket", useWebSocket);
+    settings.setValue("network/disableUdp", disableUdp);
+    settings.setValue("network/allowInsecureTls", allowInsecureTls);
+    settings.setValue("network/lanDiscovery", lanDiscovery);
     settings.setValue("host/number", numberHost);
     settings.setValue("security/confirmMode", confirm);
     settings.remove("security/confirm");
@@ -291,6 +317,8 @@ void addClientOptions(QStringList &arguments, const DesktopOptions &options, con
     if (!hotkeys.isEmpty()) arguments << "--hotkeys" << hotkeys;
     arguments << "--kbd-mode" << (options.kbdMode == 0 ? "scancode" : "unicode");
     if (options.localIme) arguments << "--local-ime";
+    appendProxyArguments(arguments, options);
+    appendTransportArguments(arguments, options);
 }
 
 void addSwapCtrlCmdOption(QStringList &arguments, const DesktopOptions &options, const QString &peerTarget) {
@@ -316,6 +344,15 @@ QString signalServer(const DesktopOptions &options) {
     const QString server = options.rendezvous.trimmed();
     // 内置的信令服务器（号码连接设计 §9 第 4 条）
     return server.isEmpty() ? QStringLiteral("5.253.17.21:44200") : server;
+}
+
+bool isBuiltInServer(QStringView rendezvous) {
+    const QString s = rendezvous.toString().trimmed();
+    return s.isEmpty() || s == QLatin1String("5.253.17.21") || s == QLatin1String("5.253.17.21:44200");
+}
+
+QString effectiveServerKey(const DesktopOptions &options) {
+    return isBuiltInServer(options.rendezvous) ? QString() : options.serverKey.trimmed();
 }
 
 int parseNumber(const QString &text, QString &number) {
@@ -393,15 +430,43 @@ QString validateConnectInput(const QString &text, int defaultPort) {
     if (numbered != 0) {
         return numbered > 0 ? QString() : QCoreApplication::translate("ashdesk", "设备代码是 9 位数字");
     }
-    Endpoint endpoint;
     QString error;
+    if (text.contains(u'@')) {
+        parseCrossServerTarget(text, target, error);
+        return error;
+    }
+    Endpoint endpoint;
     parseEndpoint(text, defaultPort, endpoint, error);
     return error;
 }
 
 QStringList numberArguments(const NumberTarget &target, const DesktopOptions &options, const QString &totp,
-                            const QString &myNumber) {
-    QStringList arguments{"--connect", target.number + u'@' + signalServer(options)};
+                            const QString &myNumber, RouteMode route) {
+    QStringList arguments;
+    if (target.publicServer) {
+        arguments << QStringLiteral("--connect") << target.number + QStringLiteral("@5.253.17.21:44200");
+    } else if (!target.server.isEmpty()) {
+        arguments << QStringLiteral("--connect") << target.number + u'@' + target.server;
+        const bool sameGlobal = (target.server == signalServer(options));
+        const QString relay = !target.relay.isEmpty() ? target.relay
+                                                      : (sameGlobal ? options.relayServer.trimmed() : QString());
+        if (!relay.isEmpty()) {
+            arguments << QStringLiteral("--relay") << relay;
+        }
+        const QString skey = !target.serverKey.isEmpty() ? target.serverKey
+                                                         : (sameGlobal ? effectiveServerKey(options) : QString());
+        if (!skey.isEmpty() && !isBuiltInServer(target.server)) {
+            arguments << QStringLiteral("--server-key") << skey;
+        }
+    } else {
+        arguments << QStringLiteral("--connect") << target.number + u'@' + signalServer(options);
+        if (!options.relayServer.trimmed().isEmpty()) {
+            arguments << QStringLiteral("--relay") << options.relayServer.trimmed();
+        }
+        if (const QString serverKey = effectiveServerKey(options); !serverKey.isEmpty()) {
+            arguments << QStringLiteral("--server-key") << serverKey;
+        }
+    }
     if (!target.password.isEmpty()) {
         arguments << "--password" << "-";
     }
@@ -410,6 +475,13 @@ QStringList numberArguments(const NumberTarget &target, const DesktopOptions &op
         arguments << "--totp" << totp;
     }
     addClientOptions(arguments, options, myNumber);
+    if (!isProxyActive(options) && !options.useWebSocket && !options.disableUdp) {
+        if (route == RouteMode::DirectOnly) {
+            arguments << QStringLiteral("--direct-only");
+        } else if (route == RouteMode::RelayOnly) {
+            arguments << QStringLiteral("--no-direct");
+        }
+    }
     addSwapCtrlCmdOption(arguments, options, target.number);
     return arguments;
 }
@@ -449,7 +521,8 @@ constexpr std::pair<int, FailureReason> kFailureReasons[] = {
     {23, FailureReason::RateLimited},   {4, FailureReason::Rejected},        {26, FailureReason::Offline},
     {33, FailureReason::AddressSilent}, {27, FailureReason::SignalSilent},   {24, FailureReason::PeerSilent},
     {3, FailureReason::PeerSilent},     {1, FailureReason::Handshake},       {10, FailureReason::Handshake},
-    {28, FailureReason::Handshake}};
+    {28, FailureReason::Handshake},     {36, FailureReason::KeyWrong},        {37, FailureReason::ProxyDown},
+    {38, FailureReason::ProxyAuth},     {39, FailureReason::TlsUntrusted}};
 constexpr int kSecondsPerMinute = 60;
 
 } // namespace
@@ -797,6 +870,12 @@ QStringList hostArguments(const DesktopOptions &options, Pairing pairing, const 
     }
     if (options.numberHost) {
         arguments << "--rendezvous" << signalServer(options) << "--number";
+        if (!options.relayServer.trimmed().isEmpty()) {
+            arguments << "--relay" << options.relayServer.trimmed();
+        }
+        if (const QString serverKey = effectiveServerKey(options); !serverKey.isEmpty()) {
+            arguments << "--server-key" << serverKey;
+        }
         if (!store.numberFile.isEmpty()) {
             arguments << "--number-file" << store.numberFile;
         }
@@ -824,13 +903,17 @@ QStringList hostArguments(const DesktopOptions &options, Pairing pairing, const 
     if (!options.wakeOnLan) arguments << "--no-wol";
     const QString hostHotkeys = serializeHotkeysArg(options.shortcutsWin, ShortcutPlatform::Windows, true);
     if (!hostHotkeys.isEmpty()) arguments << "--hotkeys" << hostHotkeys;
+    appendProxyArguments(arguments, options);
+    appendTransportArguments(arguments, options);
+    if (!options.lanDiscovery) arguments << QStringLiteral("--no-lan-disc");
     return arguments;
 }
 
 std::optional<QStringList> serviceHostArguments(const DesktopOptions &options, const QString &directory) {
     const QDir data(directory);
     QStringList arguments = hostArguments(options, Pairing::None, HostStore{false, QDir::toNativeSeparators(data.filePath("number.txt"))});
-    if (directory.isEmpty() || arguments.contains("--psk-stored") || arguments.contains("--totp")) {
+    if (directory.isEmpty() || arguments.contains("--psk-stored") || arguments.contains("--totp") ||
+        arguments.contains("--proxy-pass-stored")) {
         return std::nullopt;
     }
     arguments.removeAll("--ui-control");
@@ -1512,6 +1595,753 @@ QString formatOfflineStatus(qint64 lastSeenSecs, qint64 nowSecs) {
     }
     return QCoreApplication::translate("ashdesk", "离线 · %1")
         .arg(lastDt.date().toString(QStringLiteral("yyyy-MM-dd")));
+}
+
+namespace {
+
+constexpr qint64 kMaxConfigFileBytes = 64 * 1024;
+
+bool isHexChar(QChar c) {
+    return (c >= u'0' && c <= u'9') || (c >= u'a' && c <= u'f') || (c >= u'A' && c <= u'F');
+}
+
+bool validAccountServer(const QString &raw) {
+    const QString s = raw.trimmed();
+    if (s.isEmpty()) return true;
+    for (const QChar c : s) {
+        if (c.isSpace() || c < QChar(0x21) || c > QChar(0x7E)) {
+            return false;
+        }
+    }
+    if (s.contains(QLatin1String("://"))) {
+        const QUrl url(s, QUrl::StrictMode);
+        if (!url.isValid()) return false;
+        const QString scheme = url.scheme().toLower();
+        if (scheme != QLatin1String("http") && scheme != QLatin1String("https")) return false;
+        if (url.host().isEmpty() || !url.userInfo().isEmpty() || !url.fragment().isEmpty()) return false;
+        const int port = url.port(-1);
+        return port == -1 || (port >= 1 && port <= 65535);
+    }
+    if (s.contains(u'/') || s.contains(u'?') || s.contains(u'#') || s.contains(u'@')) {
+        return false;
+    }
+    Endpoint ep;
+    QString err;
+    return parseEndpoint(s, 443, ep, err);
+}
+
+bool finalizeServerConfigPatch(ServerConfigPatch &patch) {
+    if (patch.empty()) return false;
+
+    if (patch.rendezvous.has_value()) {
+        const QString rv = patch.rendezvous->trimmed();
+        if (!rv.isEmpty()) {
+            Endpoint ep;
+            QString err;
+            if (!parseEndpoint(rv, 44200, ep, err)) return false;
+        }
+        patch.rendezvous = rv;
+    }
+    if (patch.relayServer.has_value()) {
+        const QString relay = patch.relayServer->trimmed();
+        if (!relay.isEmpty()) {
+            Endpoint ep;
+            QString err;
+            if (!parseEndpoint(relay, 44200, ep, err)) return false;
+        }
+        patch.relayServer = relay;
+    }
+    if (patch.serverKey.has_value()) {
+        const QString skey = patch.serverKey->trimmed();
+        if (!skey.isEmpty() && !validServerKey(skey)) return false;
+        patch.serverKey = skey;
+    }
+    if (patch.accountServer.has_value()) {
+        const QString api = patch.accountServer->trimmed();
+        if (!api.isEmpty() && !validAccountServer(api)) return false;
+        patch.accountServer = api;
+    }
+    if (patch.rendezvous.has_value() && isBuiltInServer(*patch.rendezvous)) {
+        patch.serverKey = QString();
+    }
+    return !patch.empty();
+}
+
+bool parseConfigJsonObject(const QJsonObject &obj, ServerConfigPatch &patch) {
+    if (obj.isEmpty()) return false;
+    ServerConfigPatch out;
+    bool hasRv = false;
+    bool hasHost = false;
+    for (auto it = obj.constBegin(); it != obj.constEnd(); ++it) {
+        if (!it.value().isString()) return false;
+        const QString key = it.key();
+        const QString val = it.value().toString();
+        if (key == QLatin1String("rv")) {
+            if (hasHost && out.rendezvous != val.trimmed()) return false;
+            hasRv = true;
+            out.rendezvous = val;
+        } else if (key == QLatin1String("host")) {
+            if (hasRv && out.rendezvous != val.trimmed()) return false;
+            hasHost = true;
+            out.rendezvous = val;
+        } else if (key == QLatin1String("relay")) {
+            out.relayServer = val;
+        } else if (key == QLatin1String("key")) {
+            out.serverKey = val;
+        } else if (key == QLatin1String("api")) {
+            out.accountServer = val;
+        } else {
+            return false;
+        }
+    }
+    if (!finalizeServerConfigPatch(out)) return false;
+    patch = std::move(out);
+    return true;
+}
+
+bool parseConfigKeyValueString(const QString &trimmed, ServerConfigPatch &patch) {
+    if (!trimmed.contains(QLatin1String("host=")) && !trimmed.contains(QLatin1String("rv="))) {
+        return false;
+    }
+    const QStringList parts = trimmed.split(QRegularExpression(QStringLiteral("[,;]")), Qt::SkipEmptyParts);
+    if (parts.isEmpty()) return false;
+
+    ServerConfigPatch out;
+    bool hasRvOrHost = false;
+    for (const QString &rawPart : parts) {
+        const QString part = rawPart.trimmed();
+        const qsizetype eq = part.indexOf(u'=');
+        if (eq <= 0) return false;
+        const QString k = part.left(eq).trimmed();
+        const QString v = part.mid(eq + 1).trimmed();
+        if (k == QLatin1String("rv") || k == QLatin1String("host")) {
+            if (hasRvOrHost && out.rendezvous != v) return false;
+            hasRvOrHost = true;
+            out.rendezvous = v;
+        } else if (k == QLatin1String("relay")) {
+            if (out.relayServer.has_value()) return false;
+            out.relayServer = v;
+        } else if (k == QLatin1String("key")) {
+            if (out.serverKey.has_value()) return false;
+            out.serverKey = v;
+        } else if (k == QLatin1String("api")) {
+            if (out.accountServer.has_value()) return false;
+            out.accountServer = v;
+        } else {
+            return false;
+        }
+    }
+    if (!hasRvOrHost || !finalizeServerConfigPatch(out)) return false;
+    patch = std::move(out);
+    return true;
+}
+
+bool decodePercentPreservingPlus(const QString &input, QString &output) {
+    const QByteArray raw = input.toUtf8();
+    QByteArray decoded;
+    decoded.reserve(raw.size());
+    for (qsizetype i = 0; i < raw.size(); ++i) {
+        if (raw.at(i) == '%') {
+            if (i + 2 >= raw.size()) return false;
+            auto hexVal = [](char ch) -> int {
+                if (ch >= '0' && ch <= '9') return ch - '0';
+                if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+                if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+                return -1;
+            };
+            const int hi = hexVal(raw.at(i + 1));
+            const int lo = hexVal(raw.at(i + 2));
+            if (hi < 0 || lo < 0) return false;
+            decoded.append(static_cast<char>((hi << 4) | lo));
+            i += 2;
+        } else {
+            decoded.append(raw.at(i));
+        }
+    }
+    output = QString::fromUtf8(decoded);
+    return true;
+}
+
+QString stripDownloadDuplicatesAndSuffix(QString name) {
+    static const QRegularExpression kSuffixRe(
+        QStringLiteral(R"re((?:\.(?:exe|zip|app)|\(\d+\)|-\s*(?:副本|Copy))\s*$)re"),
+        QRegularExpression::CaseInsensitiveOption);
+    name = name.trimmed();
+    for (int i = 0; i < 16; ++i) {
+        QString next = name;
+        next.replace(kSuffixRe, QString());
+        next = next.trimmed();
+        if (next == name) break;
+        name = next;
+    }
+    return name;
+}
+
+bool parseCliOptionValue(const QStringList &args, const QString &flag, QString &out) {
+    for (qsizetype i = 0; i < args.size(); ++i) {
+        const QString &arg = args.at(i);
+        if (arg == flag && i + 1 < args.size()) {
+            out = args.at(i + 1).trimmed();
+            return true;
+        }
+        const QString eqPrefix = flag + u'=';
+        if (arg.startsWith(eqPrefix)) {
+            out = arg.mid(eqPrefix.size()).trimmed();
+            return true;
+        }
+    }
+    return false;
+}
+
+bool extractHostArgsServerOptions(const QStringList &args, QString &rv, QString &relay, QString &skey) {
+    bool found = false;
+    found |= parseCliOptionValue(args, QStringLiteral("--rendezvous"), rv);
+    found |= parseCliOptionValue(args, QStringLiteral("--relay"), relay);
+    found |= parseCliOptionValue(args, QStringLiteral("--server-key"), skey);
+    return found;
+}
+
+} // namespace
+
+bool validServerKey(const QString &key) {
+    const QString trimmed = key.trimmed();
+    if (trimmed.isEmpty()) return false;
+    for (const QChar c : trimmed) {
+        if (c.unicode() > 127) return false;
+    }
+    if (trimmed.size() == 64) {
+        return std::all_of(trimmed.cbegin(), trimmed.cend(), isHexChar);
+    }
+    if (trimmed.size() != 43 && trimmed.size() != 44) return false;
+    if (trimmed.size() == 43 && trimmed.contains(u'=')) return false;
+    if (trimmed.size() == 44 && (!trimmed.endsWith(u'=') || trimmed.first(43).contains(u'='))) return false;
+
+    const bool urlSafe = trimmed.contains(u'-') || trimmed.contains(u'_');
+    if (urlSafe && (trimmed.contains(u'+') || trimmed.contains(u'/'))) return false;
+
+    const auto opts = (urlSafe ? QByteArray::Base64UrlEncoding : QByteArray::Base64Encoding) |
+                      QByteArray::AbortOnBase64DecodingErrors;
+    const auto decoded = QByteArray::fromBase64Encoding(trimmed.toLatin1(), opts);
+    return decoded.decodingStatus == QByteArray::Base64DecodingStatus::Ok && decoded.decoded.size() == 32;
+}
+
+QString abbreviateServerKey(const QString &key) {
+    const QString k = key.trimmed();
+    if (k.size() <= 16) return k;
+    return k.left(8) + QStringLiteral("…") + k.right(5);
+}
+
+QString encodeConfigPatch(const ServerConfigPatch &patch) {
+    QJsonObject obj;
+    if (patch.rendezvous.has_value()) obj.insert(QStringLiteral("rv"), patch.rendezvous->trimmed());
+    if (patch.relayServer.has_value()) obj.insert(QStringLiteral("relay"), patch.relayServer->trimmed());
+    if (patch.serverKey.has_value()) obj.insert(QStringLiteral("key"), patch.serverKey->trimmed());
+    if (patch.accountServer.has_value()) obj.insert(QStringLiteral("api"), patch.accountServer->trimmed());
+    if (obj.isEmpty()) obj.insert(QStringLiteral("rv"), QString());
+    const QByteArray compact = QJsonDocument(obj).toJson(QJsonDocument::Compact);
+    const QByteArray b64 = compact.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+    return QStringLiteral("ashcfg1_") + QString::fromLatin1(b64);
+}
+
+QString encodeConfigString(const DesktopOptions &options) {
+    ServerConfigPatch patch;
+    if (!options.rendezvous.trimmed().isEmpty()) patch.rendezvous = options.rendezvous.trimmed();
+    if (!options.relayServer.trimmed().isEmpty()) patch.relayServer = options.relayServer.trimmed();
+    if (const QString skey = effectiveServerKey(options); !skey.isEmpty()) patch.serverKey = skey;
+    if (!options.accountServer.trimmed().isEmpty()) patch.accountServer = options.accountServer.trimmed();
+    if (patch.empty()) patch.rendezvous = QString();
+    return encodeConfigPatch(patch);
+}
+
+bool parseConfigString(const QString &text, ServerConfigPatch &patch) {
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty()) return false;
+
+    if (trimmed.startsWith(QLatin1String("ashcfg1_"))) {
+        const QString payload = trimmed.mid(8);
+        if (payload.isEmpty()) return false;
+        for (const QChar c : payload) {
+            if (c.unicode() > 127) return false;
+        }
+        const bool hasStd = payload.contains(u'+') || payload.contains(u'/');
+        const bool hasUrl = payload.contains(u'-') || payload.contains(u'_');
+        if (hasStd && hasUrl) return false;
+        const auto opts = (hasStd ? QByteArray::Base64Encoding : QByteArray::Base64UrlEncoding) |
+                          QByteArray::AbortOnBase64DecodingErrors;
+        const auto decoded = QByteArray::fromBase64Encoding(payload.toLatin1(), opts);
+        if (decoded.decodingStatus != QByteArray::Base64DecodingStatus::Ok || decoded.decoded.isEmpty()) {
+            return false;
+        }
+        QJsonParseError err{};
+        const QJsonDocument doc = QJsonDocument::fromJson(decoded.decoded, &err);
+        if (err.error != QJsonParseError::NoError || !doc.isObject()) return false;
+        return parseConfigJsonObject(doc.object(), patch);
+    }
+
+    if (trimmed.startsWith(u'{')) {
+        QJsonParseError err{};
+        const QJsonDocument doc = QJsonDocument::fromJson(trimmed.toUtf8(), &err);
+        if (err.error != QJsonParseError::NoError || !doc.isObject()) return false;
+        return parseConfigJsonObject(doc.object(), patch);
+    }
+
+    return parseConfigKeyValueString(trimmed, patch);
+}
+
+bool parseConfigFile(const QString &filePath, ServerConfigPatch &patch) {
+    const QFileInfo info(filePath);
+    if (!info.exists() || !info.isFile() || info.size() <= 0 || info.size() > kMaxConfigFileBytes) {
+        return false;
+    }
+    QFile file(filePath);
+    if (!file.open(QIODevice::ReadOnly)) return false;
+    const QByteArray bytes = file.read(kMaxConfigFileBytes + 1);
+    if (bytes.isEmpty() || bytes.size() > kMaxConfigFileBytes || bytes.contains('\0')) return false;
+
+    const QString content = QString::fromUtf8(bytes);
+    if (parseConfigString(content, patch)) return true;
+
+    QSettings ini(filePath, QSettings::IniFormat);
+    if (ini.status() != QSettings::NoError) return false;
+
+    ServerConfigPatch out;
+    auto readOpt = [&ini](const char *key1, const char *key2 = nullptr, const char *key3 = nullptr) -> std::optional<QString> {
+        if (ini.contains(QLatin1String(key1))) return ini.value(QLatin1String(key1)).toString();
+        if (key2 && ini.contains(QLatin1String(key2))) return ini.value(QLatin1String(key2)).toString();
+        if (key3 && ini.contains(QLatin1String(key3))) return ini.value(QLatin1String(key3)).toString();
+        return std::nullopt;
+    };
+    out.rendezvous = readOpt("network/rendezvous", "rv", "host");
+    out.relayServer = readOpt("network/relay", "network/relayServer", "relay");
+    out.serverKey = readOpt("network/serverKey", "key");
+    out.accountServer = readOpt("network/accountServer", "api");
+    if (!finalizeServerConfigPatch(out)) return false;
+    patch = std::move(out);
+    return true;
+}
+
+bool extractConfigFromName(const QString &fileOrDirName, ServerConfigPatch &patch) {
+    QString raw = fileOrDirName.trimmed();
+    if (raw.isEmpty()) return false;
+    const qsizetype slash = std::max(raw.lastIndexOf(u'/'), raw.lastIndexOf(u'\\'));
+    if (slash >= 0) {
+        raw = raw.mid(slash + 1);
+    }
+    const QString base = stripDownloadDuplicatesAndSuffix(raw);
+    if (base.isEmpty()) return false;
+
+    static const QRegularExpression kAshcfgRe(QStringLiteral(R"re(--(ashcfg1_[A-Za-z0-9_-]+)--(?=\s*$|-))re"));
+    const QRegularExpressionMatch m1 = kAshcfgRe.match(base);
+    if (m1.hasMatch() && parseConfigString(m1.captured(1), patch)) {
+        return true;
+    }
+
+    static const QRegularExpression kAnyAshcfgRe(QStringLiteral(R"re(--(ashcfg1_[A-Za-z0-9_-]+)--)re"));
+    const QRegularExpressionMatch m1b = kAnyAshcfgRe.match(base);
+    if (m1b.hasMatch() && parseConfigString(m1b.captured(1), patch)) {
+        return true;
+    }
+
+    static const QRegularExpression kKvRe(QStringLiteral(R"re(-((?:host|rv)=.+)$)re"));
+    const QRegularExpressionMatch m2 = kKvRe.match(base);
+    if (m2.hasMatch() && parseConfigString(m2.captured(1), patch)) {
+        return true;
+    }
+    return false;
+}
+
+QString configPatchDigest(const ServerConfigPatch &patch) {
+    if (patch.empty()) return {};
+    return QString::fromLatin1(
+        QCryptographicHash::hash(encodeConfigPatch(patch).toUtf8(), QCryptographicHash::Sha256).toHex());
+}
+
+QList<ConfigChangeItem> computeConfigChanges(const DesktopOptions &current, const ServerConfigPatch &patch) {
+    QList<ConfigChangeItem> items;
+    auto fmtRendezvous = [](const QString &v) {
+        const QString s = v.trimmed();
+        return s.isEmpty() ? QCoreApplication::translate("ashdesk", "内置服务器") : s;
+    };
+    auto fmtRelay = [](const QString &v) {
+        const QString s = v.trimmed();
+        return s.isEmpty() ? QCoreApplication::translate("ashdesk", "自动") : s;
+    };
+    auto fmtKey = [](const QString &v) {
+        const QString s = v.trimmed();
+        return s.isEmpty() ? QCoreApplication::translate("ashdesk", "未填写") : abbreviateServerKey(s);
+    };
+    auto fmtApi = [](const QString &v) {
+        const QString s = v.trimmed();
+        return s.isEmpty() ? QCoreApplication::translate("ashdesk", "默认") : s;
+    };
+
+    if (patch.rendezvous.has_value()) {
+        const QString next = patch.rendezvous->trimmed();
+        const QString prev = current.rendezvous.trimmed();
+        if (next != prev) {
+            items.append({QCoreApplication::translate("ashdesk", "信令服务器"), fmtRendezvous(prev), fmtRendezvous(next)});
+        }
+    }
+    if (patch.relayServer.has_value()) {
+        const QString next = patch.relayServer->trimmed();
+        const QString prev = current.relayServer.trimmed();
+        if (next != prev) {
+            items.append({QCoreApplication::translate("ashdesk", "中继服务器"), fmtRelay(prev), fmtRelay(next)});
+        }
+    }
+    if (patch.serverKey.has_value()) {
+        const QString next = patch.serverKey->trimmed();
+        const QString prev = effectiveServerKey(current);
+        if (next != prev) {
+            items.append({QCoreApplication::translate("ashdesk", "服务器密钥"), fmtKey(prev), fmtKey(next)});
+        }
+    }
+    if (patch.accountServer.has_value()) {
+        const QString next = patch.accountServer->trimmed();
+        const QString prev = current.accountServer.trimmed();
+        if (next != prev) {
+            items.append({QCoreApplication::translate("ashdesk", "账号服务器"), fmtApi(prev), fmtApi(next)});
+        }
+    }
+    return items;
+}
+
+void applyConfigPatch(DesktopOptions &options, const ServerConfigPatch &patch) {
+    if (patch.rendezvous.has_value()) options.rendezvous = patch.rendezvous->trimmed();
+    if (patch.relayServer.has_value()) options.relayServer = patch.relayServer->trimmed();
+    if (patch.serverKey.has_value()) options.serverKey = patch.serverKey->trimmed();
+    if (patch.accountServer.has_value()) options.accountServer = patch.accountServer->trimmed();
+    if (patch.rendezvous.has_value() && isBuiltInServer(*patch.rendezvous)) {
+        options.serverKey.clear();
+    }
+}
+
+bool discoverLaunchConfigPatch(const QString &applicationFilePath, const QString &presetFilePath,
+                               ServerConfigPatch &patch, bool &fromServicePreset) {
+    fromServicePreset = false;
+    QString normalized = applicationFilePath;
+    normalized.replace(u'\\', u'/');
+    const QStringList segs = normalized.split(u'/', Qt::SkipEmptyParts);
+    if (!segs.isEmpty() && extractConfigFromName(segs.last(), patch)) {
+        return true;
+    }
+    if (segs.size() >= 2 && extractConfigFromName(segs.at(segs.size() - 2), patch)) {
+        return true;
+    }
+    // macOS .app bundle: .../[<Parent>/]<BundleName>.app/Contents/MacOS/<Binary>
+    if (segs.size() >= 4 && segs.at(segs.size() - 2) == QLatin1String("MacOS") &&
+        segs.at(segs.size() - 3) == QLatin1String("Contents")) {
+        if (extractConfigFromName(segs.at(segs.size() - 4), patch)) {
+            return true;
+        }
+        if (segs.size() >= 5 && extractConfigFromName(segs.at(segs.size() - 5), patch)) {
+            return true;
+        }
+    }
+
+    if (!presetFilePath.isEmpty() && parseConfigFile(presetFilePath, patch)) {
+        fromServicePreset = true;
+        return true;
+    }
+    return false;
+}
+
+bool serviceMatchesServerOptions(const QString &serviceCmdLine, const DesktopOptions &options) {
+    const QString trimmed = serviceCmdLine.trimmed();
+    if (trimmed.isEmpty()) return false;
+    const QStringList tokens = QProcess::splitCommand(trimmed);
+    if (tokens.isEmpty()) return false;
+
+    QString svcRv, svcRelay, svcKey;
+    QString hostArgsStr;
+    bool hasAny = extractHostArgsServerOptions(tokens, svcRv, svcRelay, svcKey);
+    if (parseCliOptionValue(tokens, QStringLiteral("--host-args"), hostArgsStr) && !hostArgsStr.isEmpty()) {
+        hasAny |= extractHostArgsServerOptions(QProcess::splitCommand(hostArgsStr), svcRv, svcRelay, svcKey);
+    }
+    if (!hasAny && !isBuiltInServer(options.rendezvous)) return false;
+
+    const QString wantRv = isBuiltInServer(options.rendezvous) ? QString() : options.rendezvous.trimmed();
+    const QString gotRv = isBuiltInServer(svcRv) ? QString() : svcRv.trimmed();
+    if (gotRv != wantRv) return false;
+    if (svcRelay.trimmed() != options.relayServer.trimmed()) return false;
+    if (svcKey.trimmed() != effectiveServerKey(options)) return false;
+    return true;
+}
+
+bool parseCrossServerTarget(const QString &text, NumberTarget &target, QString &error) {
+    const QString trimmed = text.trimmed();
+    const qsizetype atPos = trimmed.indexOf(u'@');
+    if (atPos < 0) {
+        error = QCoreApplication::translate("ashdesk", "地址写法不对");
+        return false;
+    }
+
+    NumberTarget parsed;
+    const QString left = trimmed.left(atPos);
+    if (parseNumber(left, parsed.number) != 1) {
+        error = QCoreApplication::translate("ashdesk", "设备代码是 9 位数字");
+        return false;
+    }
+
+    const QString right = trimmed.mid(atPos + 1);
+    const qsizetype qPos = right.indexOf(u'?');
+    const QString hostPart = (qPos >= 0 ? right.left(qPos) : right).trimmed();
+    const QString queryPart = qPos >= 0 ? right.mid(qPos + 1) : QString();
+
+    if (hostPart.compare(QLatin1String("public"), Qt::CaseInsensitive) == 0) {
+        parsed.publicServer = true;
+        parsed.server = QStringLiteral("5.253.17.21:44200");
+    } else {
+        Endpoint ep;
+        if (!parseEndpoint(hostPart, 44200, ep, error)) {
+            return false;
+        }
+        parsed.publicServer = false;
+        parsed.server = ep.address();
+    }
+
+    if (qPos >= 0) {
+        if (queryPart.isEmpty()) {
+            error = QCoreApplication::translate("ashdesk", "地址写法不对");
+            return false;
+        }
+        const QStringList pairs = queryPart.split(u'&', Qt::KeepEmptyParts);
+        bool seenKey = false;
+        bool seenRelay = false;
+        for (const QString &pair : pairs) {
+            if (pair.isEmpty()) {
+                error = QCoreApplication::translate("ashdesk", "地址写法不对");
+                return false;
+            }
+            const qsizetype eq = pair.indexOf(u'=');
+            if (eq <= 0) {
+                error = QCoreApplication::translate("ashdesk", "地址写法不对");
+                return false;
+            }
+            const QString paramName = pair.left(eq);
+            QString decodedVal;
+            if (!decodePercentPreservingPlus(pair.mid(eq + 1), decodedVal) || decodedVal.trimmed().isEmpty()) {
+                error = (paramName == QLatin1String("key"))
+                            ? QCoreApplication::translate("ashdesk", "服务器密钥格式不对")
+                            : QCoreApplication::translate("ashdesk", "地址写法不对");
+                return false;
+            }
+            if (paramName == QLatin1String("key")) {
+                if (seenKey || parsed.publicServer || !validServerKey(decodedVal)) {
+                    error = QCoreApplication::translate("ashdesk", "服务器密钥格式不对");
+                    return false;
+                }
+                seenKey = true;
+                parsed.serverKey = decodedVal.trimmed();
+            } else if (paramName == QLatin1String("relay")) {
+                if (seenRelay || parsed.publicServer) {
+                    error = QCoreApplication::translate("ashdesk", "地址写法不对");
+                    return false;
+                }
+                Endpoint relayEp;
+                if (!parseEndpoint(decodedVal, 44200, relayEp, error)) {
+                    return false;
+                }
+                seenRelay = true;
+                parsed.relay = relayEp.address();
+            } else {
+                error = QCoreApplication::translate("ashdesk", "地址写法不对");
+                return false;
+            }
+        }
+    }
+
+    error.clear();
+    target = std::move(parsed);
+    return true;
+}
+
+bool crossServerNeedsKeyWarning(const NumberTarget &target, const DesktopOptions &options) {
+    if (target.server.isEmpty() || target.publicServer || isBuiltInServer(target.server)) {
+        return false;
+    }
+    if (!target.serverKey.isEmpty()) {
+        return false;
+    }
+    if (target.server == signalServer(options) && !effectiveServerKey(options).isEmpty()) {
+        return false;
+    }
+    return true;
+}
+
+QString canonicalCrossServerTarget(const NumberTarget &target) {
+    if (target.number.isEmpty()) return {};
+    if (target.publicServer) {
+        return target.number + QStringLiteral("@public");
+    }
+    if (target.server.isEmpty()) {
+        return target.number;
+    }
+    QString out = target.number + u'@' + target.server;
+    QStringList query;
+    if (!target.serverKey.isEmpty()) {
+        query << (QStringLiteral("key=") + QString::fromLatin1(QUrl::toPercentEncoding(target.serverKey, "+/")));
+    }
+    if (!target.relay.isEmpty()) {
+        query << (QStringLiteral("relay=") + QString::fromLatin1(QUrl::toPercentEncoding(target.relay, "[]:.-_")));
+    }
+    if (!query.isEmpty()) {
+        out += u'?' + query.join(u'&');
+    }
+    return out;
+}
+
+QString formatConnectTargetDisplay(const QString &rawTarget) {
+    const QString trimmed = rawTarget.trimmed();
+    const qsizetype atPos = trimmed.indexOf(u'@');
+    if (atPos <= 0) return trimmed;
+    const QString left = trimmed.left(atPos);
+    const QString right = trimmed.mid(atPos + 1);
+    const qsizetype qPos = right.indexOf(u'?');
+    const QString host = (qPos >= 0 ? right.left(qPos) : right).trimmed();
+    QString digits;
+    const QString formattedLeft = (parseNumber(left, digits) == 1) ? groupDigits(digits) : left.trimmed();
+    return formattedLeft + u'@' + host;
+}
+
+QString proxySchemeName(int proxyType) {
+    switch (proxyType) {
+    case 1: return QStringLiteral("socks5");
+    case 2: return QStringLiteral("http");
+    case 3: return QStringLiteral("https");
+    default: return {};
+    }
+}
+
+std::optional<int> stripProxySchemePrefix(QString &addressText) {
+    const QString s = addressText.trimmed();
+    const struct {
+        QLatin1String prefix;
+        int type;
+    } prefixes[] = {
+        {QLatin1String("socks5h://"), 1},
+        {QLatin1String("socks5://"), 1},
+        {QLatin1String("https://"), 3},
+        {QLatin1String("http://"), 2},
+    };
+    for (const auto &entry : prefixes) {
+        if (s.startsWith(entry.prefix, Qt::CaseInsensitive)) {
+            addressText = s.mid(entry.prefix.size()).trimmed();
+            return entry.type;
+        }
+    }
+    return std::nullopt;
+}
+
+bool validProxyAddress(const QString &text, QString *normalized, QString *error) {
+    const QString s = text.trimmed();
+    const QString formatErr = QCoreApplication::translate("ashdesk", "写成 主机:端口，如 127.0.0.1:1080；IPv6 写成 [::1]:1080");
+    const QString portErr = QCoreApplication::translate("ashdesk", "端口要在 1～65535 之间");
+    auto fail = [&](const QString &msg) {
+        if (error) *error = msg;
+        return false;
+    };
+
+    if (s.isEmpty() || s.contains(QLatin1String("://")) || s.contains(u'/') || s.contains(u'?') ||
+        s.contains(u'#') || s.contains(u'@') || s.contains(u'%')) {
+        return fail(formatErr);
+    }
+    for (const QChar c : s) {
+        if (c.isSpace() || c < QChar(0x21) || c > QChar(0x7E)) {
+            return fail(formatErr);
+        }
+    }
+
+    QString hostPart;
+    QString portPart;
+    if (s.startsWith(u'[')) {
+        const qsizetype close = s.indexOf(u']');
+        if (close <= 1 || close + 1 >= s.size() || s.at(close + 1) != u':') {
+            return fail(formatErr);
+        }
+        hostPart = s.mid(1, close - 1);
+        portPart = s.mid(close + 2);
+        QHostAddress addr;
+        if (!addr.setAddress(hostPart) || addr.protocol() != QAbstractSocket::IPv6Protocol) {
+            return fail(formatErr);
+        }
+    } else {
+        const qsizetype colon = s.lastIndexOf(u':');
+        if (colon <= 0 || s.left(colon).contains(u':')) {
+            return fail(formatErr);
+        }
+        hostPart = s.left(colon);
+        portPart = s.mid(colon + 1);
+        if (hostPart.size() > 255 || hostPart.contains(u'*') || hostPart.contains(u'[') || hostPart.contains(u']')) {
+            return fail(formatErr);
+        }
+        Endpoint ep;
+        QString epErr;
+        if (!parseEndpoint(hostPart, 1080, ep, epErr)) {
+            return fail(formatErr);
+        }
+    }
+
+    bool ok = false;
+    const int port = portPart.toInt(&ok);
+    if (portPart.isEmpty() || !std::all_of(portPart.cbegin(), portPart.cend(), [](QChar c) { return c >= u'0' && c <= u'9'; }) ||
+        !ok || port < 1 || port > 65535) {
+        return fail(portErr);
+    }
+
+    if (normalized) {
+        Endpoint normEp;
+        QString normErr;
+        if (parseEndpoint(s, port, normEp, normErr)) {
+            *normalized = normEp.address();
+        } else {
+            *normalized = s;
+        }
+    }
+    if (error) error->clear();
+    return true;
+}
+
+bool isProxyActive(const DesktopOptions &options) {
+    return options.proxyType >= 1 && options.proxyType <= 3 && validProxyAddress(options.proxyAddress);
+}
+
+bool isLoopbackHost(const QString &host) {
+    const QString h = host.trimmed();
+    if (h.compare(QLatin1String("localhost"), Qt::CaseInsensitive) == 0) {
+        return true;
+    }
+    QHostAddress addr;
+    return addr.setAddress(h) && addr.isLoopback();
+}
+
+void appendProxyArguments(QStringList &arguments, const DesktopOptions &options, const QString &proxyStorePath) {
+    const QString scheme = proxySchemeName(options.proxyType);
+    QString normAddr;
+    if (scheme.isEmpty() || !validProxyAddress(options.proxyAddress, &normAddr)) {
+        return;
+    }
+    arguments << QStringLiteral("--proxy") << (scheme + QStringLiteral("://") + normAddr);
+    if (!options.proxyUsername.trimmed().isEmpty()) {
+        arguments << QStringLiteral("--proxy-user") << options.proxyUsername.trimmed();
+    }
+    if (options.proxyPasswordSaved) {
+        arguments << QStringLiteral("--proxy-pass-stored");
+        if (!proxyStorePath.trimmed().isEmpty()) {
+            arguments << QStringLiteral("--proxy-store") << proxyStorePath.trimmed();
+        }
+    }
+}
+
+void appendTransportArguments(QStringList &arguments, const DesktopOptions &options) {
+    if (options.useWebSocket) {
+        arguments << QStringLiteral("--ws");
+    } else if (options.disableUdp) {
+        arguments << QStringLiteral("--disable-udp");
+    }
+    if (options.allowInsecureTls) {
+        arguments << QStringLiteral("--insecure-tls");
+    }
 }
 
 } // namespace ashdesk

@@ -35,6 +35,8 @@ param(
     # console session (before logon, on the lock screen and on UAC prompts) and restarts it when it exits.
     [switch]$Service,
     [string]$ServiceHostArgs = '--inject --control-indicator',
+    # Pre-seed server configuration (ashcfg1_..., "host=...,key=...", or path to a .ashcfg/.json/.ini file <= 64 KiB).
+    [string]$Config = '',
     # Let the service press Ctrl+Alt+Del for the client (sets the SoftwareSASGeneration policy).
     [switch]$AllowSas,
     # Let the service own the virtual display, e.g. 1920x1080@60: plugged when the service starts and
@@ -59,6 +61,12 @@ $UpdateTask = 'AshDesk Update'
 function Invoke-Main {
     [CmdletBinding(SupportsShouldProcess = $true)]
     param()
+    $parsedConfig = $null
+    $effectiveHostArgs = $ServiceHostArgs
+    if ($Config) {
+        $parsedConfig = Resolve-AshServerConfig $Config
+        $effectiveHostArgs = Merge-ServiceHostConfigArgs $ServiceHostArgs $parsedConfig
+    }
     $package = $PSScriptRoot
     if ($InPlace) { $Destination = $package }
     $bin = Join-Path $Destination 'bin'
@@ -83,7 +91,8 @@ function Invoke-Main {
         Register-AshUninstall $Destination
     }
     if (-not $SkipOpenH264) { Install-OpenH264 $bin }
-    if ($Service) { Install-AshService $bin $ServiceHostArgs $AllowSas $ServiceVirtualDisplay }
+    if ($parsedConfig) { Write-AshPresetConfig $parsedConfig.CanonicalAshcfg }
+    if ($Service) { Install-AshService $bin $effectiveHostArgs $AllowSas $ServiceVirtualDisplay }
     elseif ($resume) { Invoke-Native sc.exe @('start', $ServiceName) }
     if ($UpdateManifest) { Register-AshUpdateTask $bin $UpdateManifest }
     if (-not $WhatIfPreference) {
@@ -229,6 +238,237 @@ function Install-AshService {
     if ($VirtualDisplay) { $arguments += @('--vd', $VirtualDisplay) }
     Invoke-Native $svc $arguments
     Invoke-Native sc.exe @('start', $ServiceName)
+}
+
+function Test-AshBuiltInServer([string]$Endpoint) {
+    $s = $Endpoint.Trim()
+    return ([string]::IsNullOrEmpty($s) -or $s -eq '5.253.17.21' -or $s -eq '5.253.17.21:44200')
+}
+
+function Test-AshEndpoint([string]$Endpoint) {
+    $s = $Endpoint.Trim()
+    if ([string]::IsNullOrEmpty($s) -or $s -match '\s') { return $false }
+    if ($s.StartsWith('[')) {
+        if ($s -notmatch '^\[([^\]]+)\](?::(\d+))?$') { return $false }
+        $hostIp = $Matches[1]
+        if ($hostIp -match '%' ) { return $false }
+        $parsedIp = [System.Net.IPAddress]::None
+        if (-not [System.Net.IPAddress]::TryParse($hostIp, [ref]$parsedIp) -or $parsedIp.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetworkV6) {
+            return $false
+        }
+        if ($Matches[2]) {
+            $port = [int]$Matches[2]
+            if ($port -lt 1 -or $port -gt 65535) { return $false }
+        }
+        return $true
+    }
+    if ($s -match '^[A-Za-z0-9._-]+(?::(\d+))?$') {
+        if ($Matches[1]) {
+            $port = [int]$Matches[1]
+            if ($port -lt 1 -or $port -gt 65535) { return $false }
+        }
+        return $true
+    }
+    return $false
+}
+
+function Test-AshServerKey([string]$Key) {
+    $k = $Key.Trim()
+    if ([string]::IsNullOrEmpty($k)) { return $false }
+    if ($k -match '^[0-9A-Fa-f]{64}$') { return $true }
+    if ($k.Length -ne 43 -and $k.Length -ne 44) { return $false }
+    if ($k.Length -eq 43 -and $k.Contains('=')) { return $false }
+    if ($k.Length -eq 44 -and (-not $k.EndsWith('=') -or $k.Substring(0, 43).Contains('='))) { return $false }
+    $hasStd = $k.Contains('+') -or $k.Contains('/')
+    $hasUrl = $k.Contains('-') -or $k.Contains('_')
+    if ($hasStd -and $hasUrl) { return $false }
+    $b64 = $k.Replace('-', '+').Replace('_', '/')
+    if ($b64.Length -eq 43) { $b64 += '=' }
+    try {
+        $bytes = [Convert]::FromBase64String($b64)
+        return $bytes.Length -eq 32
+    } catch {
+        return $false
+    }
+}
+
+function Test-AshAccountServer([string]$Value) {
+    $s = $Value.Trim()
+    if ([string]::IsNullOrEmpty($s)) { return $true }
+    if ($s -match '\s') { return $false }
+    if ($s -match '://') {
+        $uri = $null
+        if (-not [Uri]::TryCreate($s, [UriKind]::Absolute, [ref]$uri)) { return $false }
+        if ($uri.Scheme -notin @('http', 'https')) { return $false }
+        return (-not [string]::IsNullOrEmpty($uri.Host)) -and ([string]::IsNullOrEmpty($uri.UserInfo)) -and ([string]::IsNullOrEmpty($uri.Fragment))
+    }
+    if ($s -match '[/?#@]') { return $false }
+    return Test-AshEndpoint $s
+}
+
+function Resolve-AshConfigObject($Map, [bool]$AllowExtraKeys) {
+    $hasRv = $false; $hasRelay = $false; $hasKey = $false; $hasApi = $false
+    $rv = ''; $relay = ''; $skey = ''; $api = ''
+    foreach ($entry in $Map.GetEnumerator()) {
+        $k = [string]$entry.Key
+        $v = $entry.Value
+        if ($null -eq $v -or ($v -isnot [string])) {
+            throw "-Config: key '$k' must have a string value."
+        }
+        switch ($k) {
+            { $_ -in @('rv', 'host', 'rendezvous', 'network/rendezvous') } {
+                if ($hasRv -and $rv -ne $v.Trim()) { throw '-Config: conflicting rendezvous/host values.' }
+                $hasRv = $true; $rv = $v.Trim()
+            }
+            { $_ -in @('relay', 'network/relay', 'network/relayServer') } {
+                $hasRelay = $true; $relay = $v.Trim()
+            }
+            { $_ -in @('key', 'network/serverKey') } {
+                $hasKey = $true; $skey = $v.Trim()
+            }
+            { $_ -in @('api', 'network/accountServer') } {
+                $hasApi = $true; $api = $v.Trim()
+            }
+            default {
+                if (-not $AllowExtraKeys) { throw "-Config: unknown key '$k'." }
+            }
+        }
+    }
+    if (-not ($hasRv -or $hasRelay -or $hasKey -or $hasApi)) {
+        throw '-Config: no server configuration fields found.'
+    }
+    if ($hasRv -and $rv -and -not (Test-AshEndpoint $rv)) { throw "-Config: invalid rendezvous endpoint '$rv'." }
+    if ($hasRelay -and $relay -and -not (Test-AshEndpoint $relay)) { throw "-Config: invalid relay endpoint '$relay'." }
+    if ($hasKey -and $skey -and -not (Test-AshServerKey $skey)) { throw '-Config: invalid serverKey format.' }
+    if ($hasApi -and $api -and -not (Test-AshAccountServer $api)) { throw "-Config: invalid accountServer '$api'." }
+    if ($hasRv -and (Test-AshBuiltInServer $rv)) {
+        $hasKey = $true
+        $skey = ''
+    }
+    $canon = [ordered]@{}
+    if ($hasRv) { $canon['rv'] = $rv }
+    if ($hasRelay) { $canon['relay'] = $relay }
+    if ($hasKey) { $canon['key'] = $skey }
+    if ($hasApi) { $canon['api'] = $api }
+    $jsonBytes = [System.Text.Encoding]::UTF8.GetBytes(($canon | ConvertTo-Json -Compress))
+    $b64url = [Convert]::ToBase64String($jsonBytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+    return [PSCustomObject]@{
+        HasRendezvous    = $hasRv
+        HasRelay         = $hasRelay
+        HasServerKey     = $hasKey
+        HasAccountServer = $hasApi
+        Rendezvous       = $rv
+        Relay            = $relay
+        ServerKey        = $skey
+        AccountServer    = $api
+        CanonicalAshcfg  = "ashcfg1_$b64url"
+    }
+}
+
+function Resolve-AshConfigText([string]$Text) {
+    $t = $Text.Trim()
+    if ([string]::IsNullOrEmpty($t)) { throw '-Config: empty configuration payload.' }
+    if ($t.StartsWith('ashcfg1_', [StringComparison]::Ordinal)) {
+        $payload = $t.Substring(8)
+        if ([string]::IsNullOrEmpty($payload)) { throw '-Config: empty ashcfg1_ payload.' }
+        $hasStd = $payload.Contains('+') -or $payload.Contains('/')
+        $hasUrl = $payload.Contains('-') -or $payload.Contains('_')
+        if ($hasStd -and $hasUrl) { throw '-Config: invalid mixed Base64 alphabet.' }
+        $b64 = $payload.Replace('-', '+').Replace('_', '/')
+        $mod = $b64.Length % 4
+        if ($mod -eq 2) { $b64 += '==' }
+        elseif ($mod -eq 3) { $b64 += '=' }
+        elseif ($mod -eq 1) { throw '-Config: invalid Base64 length.' }
+        $rawJson = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64))
+        $t = $rawJson.Trim()
+        if (-not $t.StartsWith('{')) { throw '-Config: ashcfg1_ payload must decode to a JSON object.' }
+    }
+    if ($t.StartsWith('{')) {
+        $obj = $t | ConvertFrom-Json -ErrorAction Stop
+        if ($obj -isnot [PSCustomObject]) { throw '-Config: JSON must be an object.' }
+        $map = [ordered]@{}
+        foreach ($prop in $obj.PSObject.Properties) { $map[$prop.Name] = $prop.Value }
+        return Resolve-AshConfigObject $map $false
+    }
+    if ($t -match '(?:host|rv)=') {
+        $parts = @($t -split '[,;]' | Where-Object { $_.Trim() })
+        $map = [ordered]@{}
+        foreach ($part in $parts) {
+            $eq = $part.IndexOf('=')
+            if ($eq -le 0) { throw "-Config: malformed pair '$part'." }
+            $k = $part.Substring(0, $eq).Trim()
+            $v = $part.Substring($eq + 1).Trim()
+            if ($k -notin @('rv', 'host', 'relay', 'key', 'api')) { throw "-Config: unknown key '$k'." }
+            $map[$k] = $v
+        }
+        if (-not ($map.Contains('rv') -or $map.Contains('host'))) {
+            throw '-Config: key-value configuration requires host= or rv=.'
+        }
+        return Resolve-AshConfigObject $map $false
+    }
+    throw '-Config: unrecognized configuration string format.'
+}
+
+function Resolve-AshServerConfig([string]$Spec) {
+    $trimmed = $Spec.Trim()
+    if ([string]::IsNullOrEmpty($trimmed)) { throw '-Config cannot be empty.' }
+    if (Test-Path -LiteralPath $trimmed -PathType Leaf) {
+        $info = Get-Item -LiteralPath $trimmed
+        if ($info.Length -le 0 -or $info.Length -gt 65536) {
+            throw "-Config file '$trimmed' must be between 1 byte and 64 KiB."
+        }
+        $content = [System.IO.File]::ReadAllText($trimmed, [System.Text.Encoding]::UTF8)
+        try {
+            return Resolve-AshConfigText $content
+        } catch {
+            # Fall back to INI parser for desktop.ini / .ini preset files
+            $section = ''
+            $iniMap = [ordered]@{}
+            foreach ($lineRaw in ($content -split "\r?\n")) {
+                $line = $lineRaw.Trim()
+                if (-not $line -or $line.StartsWith('#') -or $line.StartsWith(';')) { continue }
+                if ($line -match '^\[([^\]]+)\]$') { $section = $Matches[1].Trim().ToLowerInvariant(); continue }
+                $eq = $line.IndexOf('=')
+                if ($eq -le 0) { continue }
+                $k = $line.Substring(0, $eq).Trim()
+                $v = $line.Substring($eq + 1).Trim().Trim('"')
+                $fullKey = if ($section) { "$section/$k" } else { $k }
+                $iniMap[$fullKey] = $v
+            }
+            if ($iniMap.Count -gt 0) {
+                return Resolve-AshConfigObject $iniMap $true
+            }
+            throw
+        }
+    }
+    return Resolve-AshConfigText $trimmed
+}
+
+function Merge-ServiceHostConfigArgs([string]$HostArgs, $ParsedConfig) {
+    $extra = @()
+    if ($ParsedConfig.HasRendezvous -and $ParsedConfig.Rendezvous -and ($HostArgs -notmatch '(?:^|\s)--rendezvous(?:\s|=|$)')) {
+        $extra += @('--rendezvous', $ParsedConfig.Rendezvous)
+    }
+    if ($ParsedConfig.HasRelay -and $ParsedConfig.Relay -and ($HostArgs -notmatch '(?:^|\s)--relay(?:\s|=|$)')) {
+        $extra += @('--relay', $ParsedConfig.Relay)
+    }
+    if ($ParsedConfig.HasServerKey -and $ParsedConfig.ServerKey -and ($HostArgs -notmatch '(?:^|\s)--server-key(?:\s|=|$)')) {
+        $extra += @('--server-key', $ParsedConfig.ServerKey)
+    }
+    if ($extra.Count -eq 0) { return $HostArgs }
+    $suffix = $extra -join ' '
+    if ([string]::IsNullOrWhiteSpace($HostArgs)) { return $suffix }
+    return "$HostArgs $suffix"
+}
+
+function Write-AshPresetConfig([string]$CanonicalAshcfg) {
+    $presetDir = Join-Path $env:ProgramData 'AshDesk'
+    $presetFile = Join-Path $presetDir 'preset.ashcfg'
+    if ($PSCmdlet.ShouldProcess($presetFile, "Write preset server configuration ($CanonicalAshcfg)")) {
+        New-Item -ItemType Directory -Force $presetDir | Out-Null
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($presetFile, "$CanonicalAshcfg`n", $utf8NoBom)
+    }
 }
 
 function Register-AshUpdateTask {

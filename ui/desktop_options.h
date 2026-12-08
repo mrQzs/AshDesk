@@ -105,6 +105,22 @@ struct DesktopOptions {
     int totp = 0;
     // 信令服务器（主机:端口）：号码连接和网络诊断都用它，空 = 内置的那一台（signalServer）
     QString rendezvous;
+    // 中继服务器（主机:端口）：空 = 跟随信令服务器
+    QString relayServer;
+    // 自建服务器公钥（43/44 字符 Base64/Base64URL 或 64 位 HEX）；连接内置服务器时忽略并由核心使用内置公钥
+    QString serverKey;
+    // 账号服务器地址（供配置分发与后续账号同步读取，空 = 默认）
+    QString accountServer;
+    // AshDesk 联网代理（0 不使用、1 SOCKS5、2 HTTP、3 HTTPS；真凭据仅存于数据目录 proxy.dpapi）
+    int proxyType = 0;
+    QString proxyAddress;
+    QString proxyUsername;
+    bool proxyPasswordSaved = false;
+    // 传输选项（A2-01）：默认均为现有行为（false/false/false/true），不加额外命令行参数
+    bool useWebSocket = false;
+    bool disableUdp = false;
+    bool allowInsecureTls = false;
+    bool lanDiscovery = true;
     // 号码连接（号码连接设计 N3）：启动主机时向信令服务器登记本机号码，并开连接密码
     bool numberHost = true;
     // 有人来连时：0 凭据（连接密码、固定密码、已配对的设备、共享密钥）对了就直接连，不在本机问（默认，用户 11-26 定的）；
@@ -153,9 +169,19 @@ QString normalizePeerKey(const QString &target);
 
 // 主机带着哪种配对窗口启动：Device 配对新设备，Temporary 临时口令（配上的设备只管一次会话）
 enum class Pairing { None, Device, Temporary };
+// 主页单次连接的线路选择（A2-01 Step 4，不落盘）
+enum class RouteMode { Auto = 0, DirectOnly = 1, RelayOnly = 2 };
 
 // 认 主机[:端口]。认不出时 error 说是端口不在 1～65535，还是写法不对
 bool parseEndpoint(const QString &text, int defaultPort, Endpoint &endpoint, QString &error);
+// AshDesk 联网代理地址校验（必填 1..65535 端口，支持 主机:端口 与 [IPv6]:端口，禁止协议头/空白/路径/查询串）
+QString proxySchemeName(int proxyType);
+bool validProxyAddress(const QString &text, QString *normalized = nullptr, QString *error = nullptr);
+std::optional<int> stripProxySchemePrefix(QString &addressText);
+bool isProxyActive(const DesktopOptions &options);
+bool isLoopbackHost(const QString &host);
+void appendProxyArguments(QStringList &arguments, const DesktopOptions &options, const QString &proxyStorePath = {});
+void appendTransportArguments(QStringList &arguments, const DesktopOptions &options);
 // totp：主机要二次验证时用户输入的验证码，空 = 不带；myNumber：本机 9 位设备代码（可选，供对方访问白名单校验）。
 // options.language 定下的界面语言不是中文时带 --lang en（判定同 useLanguage）
 QStringList clientArguments(const Endpoint &endpoint, const DesktopOptions &options, const QString &totp = {},
@@ -232,6 +258,10 @@ std::optional<QStringList> serviceHostArguments(const DesktopOptions &options, c
 // ---------------- 号码连接（号码连接设计 N3） ----------------
 // 设置里填的信令服务器；没填就是内置的那一台
 QString signalServer(const DesktopOptions &options);
+// 界面按什么算内置服务器（空串、5.253.17.21 或 5.253.17.21:44200），与引擎保持一致
+bool isBuiltInServer(QStringView rendezvous);
+// 自定义服务器模式下返回去掉首尾空白的服务器密钥；内置服务器模式下返回空串（由核心自动使用内置公钥）
+QString effectiveServerKey(const DesktopOptions &options);
 // 认用户输入的号码：数字之间可以有空格和连字符，全角数字当半角。返回 1 = 是号码（number 收到 9 位半角数字）；
 // 0 = 含别的字符，按地址处理；-1 = 只有数字和分隔符，但不是 9 位或以 0 开头
 int parseNumber(const QString &text, QString &number);
@@ -248,9 +278,59 @@ bool validFixedPassword(const QString &text);
 QString parsePassword(const QString &text);
 // 按号码连的对象：号码，和（已经知道的话）对方的连接密码。密码是 parsePassword 规整过的
 struct NumberTarget {
-    QString number;
-    QString password;
+    QString number = {};
+    QString password = {};
+    QString server = {};
+    QString relay = {};
+    QString serverKey = {};
+    bool publicServer = false;
 };
+
+struct ServerConfigPatch {
+    std::optional<QString> rendezvous;
+    std::optional<QString> relayServer;
+    std::optional<QString> serverKey;
+    std::optional<QString> accountServer;
+
+    bool empty() const {
+        return !rendezvous.has_value() && !relayServer.has_value() && !serverKey.has_value() &&
+               !accountServer.has_value();
+    }
+    bool operator==(const ServerConfigPatch &other) const {
+        return rendezvous == other.rendezvous && relayServer == other.relayServer &&
+               serverKey == other.serverKey && accountServer == other.accountServer;
+    }
+    bool operator!=(const ServerConfigPatch &other) const { return !(*this == other); }
+};
+
+struct ConfigChangeItem {
+    QString label;
+    QString oldDisplay;
+    QString newDisplay;
+    bool operator==(const ConfigChangeItem &other) const {
+        return label == other.label && oldDisplay == other.oldDisplay && newDisplay == other.newDisplay;
+    }
+    bool operator!=(const ConfigChangeItem &other) const { return !(*this == other); }
+};
+
+bool validServerKey(const QString &key);
+QString abbreviateServerKey(const QString &key);
+QString encodeConfigString(const DesktopOptions &options);
+QString encodeConfigPatch(const ServerConfigPatch &patch);
+bool parseConfigString(const QString &text, ServerConfigPatch &patch);
+bool parseConfigFile(const QString &filePath, ServerConfigPatch &patch);
+bool extractConfigFromName(const QString &fileOrDirName, ServerConfigPatch &patch);
+QString configPatchDigest(const ServerConfigPatch &patch);
+QList<ConfigChangeItem> computeConfigChanges(const DesktopOptions &current, const ServerConfigPatch &patch);
+void applyConfigPatch(DesktopOptions &options, const ServerConfigPatch &patch);
+bool discoverLaunchConfigPatch(const QString &applicationFilePath, const QString &presetFilePath,
+                               ServerConfigPatch &patch, bool &fromServicePreset);
+bool serviceMatchesServerOptions(const QString &serviceCmdLine, const DesktopOptions &options);
+
+bool parseCrossServerTarget(const QString &text, NumberTarget &target, QString &error);
+bool crossServerNeedsKeyWarning(const NumberTarget &target, const DesktopOptions &options);
+QString canonicalCrossServerTarget(const NumberTarget &target);
+QString formatConnectTargetDisplay(const QString &rawTarget);
 // 号码和连接密码写在一起（对方点一下本机号码复制出来的就是这样）：一共 15 / 17 / 19 位数字，前 9 位是号码、后 6 / 8 / 10 位是密码。
 // 数字之间可以夹着空格、标点和文字，全角数字当半角；带着地址里才有的 . : @ / 就不是。是的话返回 true
 bool parseNumberTarget(const QString &text, NumberTarget &target);
@@ -261,7 +341,7 @@ QString validateConnectInput(const QString &text, int defaultPort);
 // 有密码时再带 --password -：密码本身不进命令行，核心起来以后从 stdin 读一行（界面写给它）。
 // 没密码时不带 --password：对方信任过这台设备才连得上，否则核心报 error=30 马上退出。totp 同 clientArguments
 QStringList numberArguments(const NumberTarget &target, const DesktopOptions &options, const QString &totp = {},
-                            const QString &myNumber = {});
+                            const QString &myNumber = {}, RouteMode route = RouteMode::Auto);
 // 按地址连、按号码认（docs/CrossDesk借鉴设计.md CD10）：没存过共享密钥、也没选密钥文件时按地址连走这条。
 // --host 地址 --port 端口 --by-number：核心从对方的局域网发现应答里拿号码，对方信任过这台设备就直接连，没有就报要密码（error=30）；
 // 有密码时再带 --password -（同 numberArguments）。totp / myNumber 同 clientArguments
@@ -274,7 +354,7 @@ QString asciiDigits(const QString &text);
 // 问到密码或动态码就能再连：「输入密码」浮层上说的原因
 enum class PasswordReason { Needed, Wrong, Replaced, Spent, Untrusted, Format, KindOff, CodeNeeded, CodeWrong };
 // 再问密码也没用：「连接失败」浮层上说的原因
-enum class FailureReason { OnlyTrusted, NotAllowed, PeerOff, RateLimited, Rejected, Offline, AddressSilent, SignalSilent, PeerSilent, Handshake, Display };
+enum class FailureReason { OnlyTrusted, NotAllowed, PeerOff, RateLimited, Rejected, Offline, AddressSilent, SignalSilent, PeerSilent, Handshake, KeyWrong, ProxyDown, ProxyAuth, TlsUntrusted, Display };
 // 客户端核心退出以后接着做什么：问密码、说明为什么连不上，或者什么都不做（std::monostate，好好退出的）
 using ClientFailure = std::variant<std::monostate, PasswordReason, FailureReason>;
 // exitCode：核心的退出码（3 = 被拒，要人改了再连；没起来是 -1）；errorCode：它最后报的 @ui error=，没报过是 0；
