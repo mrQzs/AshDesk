@@ -33,6 +33,7 @@ bool isValidUrlValue(const QString &urlText) {
            (url.host() == QLatin1String("127.0.0.1") || url.host() == QLatin1String("localhost"));
 }
 
+#ifdef Q_OS_WIN
 bool isWritableDirectory(const QString &dirPath) {
     if (dirPath.isEmpty()) return false;
     const QFileInfo info(dirPath);
@@ -44,6 +45,7 @@ bool isWritableDirectory(const QString &dirPath) {
     probe.remove();
     return true;
 }
+#endif
 
 } // namespace
 
