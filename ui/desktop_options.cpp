@@ -1,4 +1,5 @@
 #include "desktop_options.h"
+#include "device_book.h"
 
 #include <QCoreApplication>
 #include <QDate>
@@ -95,6 +96,7 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     options.socks5 = std::clamp(settings.value("network/socks5", 0).toInt(), 0, 65535);
     options.whitelistOn = settings.value("security/whitelistOn", false).toBool();
     options.whitelist = settings.value("security/whitelist").toStringList();
+    options.wakeOnLan = settings.value("network/wakeOnLan", true).toBool();
     auto loadShortcutGroup = [&](const char *group, ShortcutPlatform platform) {
         QMap<QString, QString> raw;
         auto &mutableSettings = const_cast<QSettings &>(settings);
@@ -120,6 +122,7 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     }
     options.autoCheckUpdate = settings.value("update/autoCheck", false).toBool();
     options.autoUpdateAfterSession = settings.value("update/autoAfterSession", true).toBool();
+    options.deviceView = std::clamp(settings.value("ui/deviceView", 0).toInt(), 0, 1);
     return options;
 }
 
@@ -163,6 +166,7 @@ void DesktopOptions::save(QSettings &settings) const {
     settings.setValue("network/socks5", socks5);
     settings.setValue("security/whitelistOn", whitelistOn);
     settings.setValue("security/whitelist", whitelist);
+    settings.setValue("network/wakeOnLan", wakeOnLan);
     auto saveShortcutGroup = [&](const char *group, const QMap<QString, QString> &map) {
         settings.beginGroup(QLatin1String(group));
         settings.remove(QString());
@@ -182,6 +186,7 @@ void DesktopOptions::save(QSettings &settings) const {
     settings.endGroup();
     settings.setValue("update/autoCheck", autoCheckUpdate);
     settings.setValue("update/autoAfterSession", autoUpdateAfterSession);
+    settings.setValue("ui/deviceView", deviceView);
     settings.sync();
 }
 
@@ -440,10 +445,11 @@ constexpr std::pair<int, PasswordReason> kPasswordReasons[] = {
     {29, PasswordReason::Untrusted}, {31, PasswordReason::Format}, {32, PasswordReason::KindOff}};
 // 问了也没用的几种；不在表里的（解码、显示出错，核心异常退出、没起来）都算本机没法显示画面
 constexpr std::pair<int, FailureReason> kFailureReasons[] = {
-    {21, FailureReason::OnlyTrusted},   {34, FailureReason::NotAllowed},     {23, FailureReason::RateLimited},
-    {4, FailureReason::Rejected},       {26, FailureReason::Offline},        {33, FailureReason::AddressSilent},
-    {27, FailureReason::SignalSilent},  {24, FailureReason::PeerSilent},     {3, FailureReason::PeerSilent},
-    {1, FailureReason::Handshake},      {10, FailureReason::Handshake},      {28, FailureReason::Handshake}};
+    {21, FailureReason::OnlyTrusted},   {34, FailureReason::NotAllowed},     {35, FailureReason::PeerOff},
+    {23, FailureReason::RateLimited},   {4, FailureReason::Rejected},        {26, FailureReason::Offline},
+    {33, FailureReason::AddressSilent}, {27, FailureReason::SignalSilent},   {24, FailureReason::PeerSilent},
+    {3, FailureReason::PeerSilent},     {1, FailureReason::Handshake},       {10, FailureReason::Handshake},
+    {28, FailureReason::Handshake}};
 constexpr int kSecondsPerMinute = 60;
 
 } // namespace
@@ -490,6 +496,30 @@ int retryWaitSeconds(const QString &wait, const QString &text) {
 QStringList identityArguments(bool out, const QString &file, const QString &dataDirectory) {
     return {out ? "--identity-export" : "--identity-import", QDir::toNativeSeparators(file), "--identity-dir",
             QDir::toNativeSeparators(dataDirectory), "--ui-control"};
+}
+
+bool isValidMacAddress(const QString &mac) {
+    static const QRegularExpression re(QStringLiteral("^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$"));
+    const QString s = mac.trimmed();
+    if (!re.match(s).hasMatch()) return false;
+    const QString hex = QString(s).remove(u':').remove(u'-').toLower();
+    return hex != QLatin1String("000000000000") && hex != QLatin1String("ffffffffffff");
+}
+
+QStringList wakeArguments(const QString &target, const QString &mac, const QString &subnetCidr,
+                          const QString &rendezvous, const QString &dataDirectory) {
+    QStringList args{QStringLiteral("--wake"), target.trimmed(), QStringLiteral("--wol-mac"), mac.trimmed()};
+    if (!subnetCidr.trimmed().isEmpty()) {
+        args << QStringLiteral("--wol-sub") << subnetCidr.trimmed();
+    }
+    if (!rendezvous.trimmed().isEmpty()) {
+        args << QStringLiteral("--rendezvous") << rendezvous.trimmed();
+    }
+    if (!dataDirectory.trimmed().isEmpty()) {
+        args << QStringLiteral("--known-dir") << QDir::toNativeSeparators(dataDirectory);
+    }
+    args << QStringLiteral("--ui-control");
+    return args;
 }
 
 namespace {
@@ -791,6 +821,7 @@ QStringList hostArguments(const DesktopOptions &options, Pairing pairing, const 
     }
     if (!options.allowCurtain) arguments << "--no-curtain";
     if (options.lockAfterSession) arguments << "--lock-on-end";
+    if (!options.wakeOnLan) arguments << "--no-wol";
     const QString hostHotkeys = serializeHotkeysArg(options.shortcutsWin, ShortcutPlatform::Windows, true);
     if (!hostHotkeys.isEmpty()) arguments << "--hotkeys" << hostHotkeys;
     return arguments;
@@ -830,8 +861,18 @@ static bool upgradeSettings(const QString &fileName) {
         settings.remove("connections/recent");
         saveRecent(settings, recent);
     }
+    if (version < 3) {
+        DeviceBook book;
+        book.load(settings);
+        const int defaultPort = std::clamp(settings.value("network/port", 44100).toInt(), 1, 65535);
+        book.migrateFromLegacy(settings, defaultPort);
+        if (!book.save(settings)) return false;
+        settings.remove("recent");
+        settings.remove("devices");
+    }
     settings.setValue("meta/version", kSettingsVersion);
-    return true;
+    settings.sync();
+    return settings.status() == QSettings::NoError;
 }
 
 QList<RecentConnection> loadRecent(QSettings &settings) {
@@ -841,7 +882,8 @@ QList<RecentConnection> loadRecent(QSettings &settings) {
         settings.setArrayIndex(i);
         const QString address = settings.value("address").toString();
         if (!address.isEmpty())
-            recent.append({address, settings.value("alias").toString(), settings.value("group").toString()});
+            recent.append({address, settings.value("alias").toString(), settings.value("group").toString(),
+                           settings.value("lastSeen").toLongLong()});
     }
     settings.endArray();
     return recent;
@@ -855,6 +897,8 @@ void saveRecent(QSettings &settings, const QList<RecentConnection> &recent) {
         settings.setValue("address", recent[i].address);
         settings.setValue("alias", recent[i].alias);
         settings.setValue("group", recent[i].group);
+        if (recent[i].lastSeen > 0) settings.setValue("lastSeen", recent[i].lastSeen);
+        else settings.remove("lastSeen");
     }
     settings.endArray();
     settings.sync();
@@ -1441,6 +1485,33 @@ void DesktopOptions::setSwapCtrlCmdForPeer(const QString &peerKey, bool on) {
         const QString oldest = !swapCtrlCmdOrder.isEmpty() ? swapCtrlCmdOrder.takeFirst() : swapCtrlCmdByPeer.firstKey();
         swapCtrlCmdByPeer.remove(oldest);
     }
+}
+
+QString formatOfflineStatus(qint64 lastSeenSecs, qint64 nowSecs) {
+    if (lastSeenSecs <= 0) {
+        return QCoreApplication::translate("ashdesk", "离线");
+    }
+    const qint64 diff = std::max<qint64>(0, nowSecs - lastSeenSecs);
+    if (diff < 60) {
+        return QCoreApplication::translate("ashdesk", "离线 · 刚刚");
+    }
+    if (diff < 3600) {
+        return QCoreApplication::translate("ashdesk", "离线 · %1 分钟前").arg(diff / 60);
+    }
+    const QDateTime lastDt = QDateTime::fromSecsSinceEpoch(lastSeenSecs).toLocalTime();
+    const QDateTime nowDt = QDateTime::fromSecsSinceEpoch(std::max(lastSeenSecs, nowSecs)).toLocalTime();
+    const qint64 days = lastDt.date().daysTo(nowDt.date());
+    if (days == 1) {
+        return QCoreApplication::translate("ashdesk", "离线 · 昨天");
+    }
+    if (diff < 86400) {
+        return QCoreApplication::translate("ashdesk", "离线 · %1 小时前").arg(diff / 3600);
+    }
+    if (days <= 29) {
+        return QCoreApplication::translate("ashdesk", "离线 · %1 天前").arg(std::max<qint64>(2, days));
+    }
+    return QCoreApplication::translate("ashdesk", "离线 · %1")
+        .arg(lastDt.date().toString(QStringLiteral("yyyy-MM-dd")));
 }
 
 } // namespace ashdesk

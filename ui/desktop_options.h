@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDate>
+#include <QDateTime>
 #include <QList>
 #include <QMap>
 #include <QSet>
@@ -117,6 +118,8 @@ struct DesktopOptions {
     // 访问白名单（「只允许这些来源连接」）：默认关，关掉时保留已保存的规则列表
     bool whitelistOn = false;
     QStringList whitelist;
+    // 允许网络唤醒本机（--no-wol 反向控制，默认开启；同局域网在线节点可代发）
+    bool wakeOnLan = true;
     // 自定义快捷键：Windows 与 macOS 分组独立存盘，仅存非默认项（"-" 表示已清空）
     QMap<QString, QString> shortcutsWin;
     QMap<QString, QString> shortcutsMac;
@@ -126,6 +129,8 @@ struct DesktopOptions {
     // 自动更新（H6-01：默认关闭自动检查，默认开启会话结束后自动更新）
     bool autoCheckUpdate = false;
     bool autoUpdateAfterSession = true;
+    // 设备列表视图模式（ui/deviceView：0 = 列表，1 = 卡片）
+    int deviceView = 0;
 
     const QMap<QString, QString> &shortcuts(ShortcutPlatform platform = currentShortcutPlatform()) const {
         return platform == ShortcutPlatform::Mac ? shortcutsMac : shortcutsWin;
@@ -269,7 +274,7 @@ QString asciiDigits(const QString &text);
 // 问到密码或动态码就能再连：「输入密码」浮层上说的原因
 enum class PasswordReason { Needed, Wrong, Replaced, Spent, Untrusted, Format, KindOff, CodeNeeded, CodeWrong };
 // 再问密码也没用：「连接失败」浮层上说的原因
-enum class FailureReason { OnlyTrusted, NotAllowed, RateLimited, Rejected, Offline, AddressSilent, SignalSilent, PeerSilent, Handshake, Display };
+enum class FailureReason { OnlyTrusted, NotAllowed, PeerOff, RateLimited, Rejected, Offline, AddressSilent, SignalSilent, PeerSilent, Handshake, Display };
 // 客户端核心退出以后接着做什么：问密码、说明为什么连不上，或者什么都不做（std::monostate，好好退出的）
 using ClientFailure = std::variant<std::monostate, PasswordReason, FailureReason>;
 // exitCode：核心的退出码（3 = 被拒，要人改了再连；没起来是 -1）；errorCode：它最后报的 @ui error=，没报过是 0；
@@ -281,10 +286,15 @@ int retryWaitSeconds(const QString &wait, const QString &text);
 // 身份的加密导出、导入（docs/CrossDesk借鉴设计.md CD13），交给客户端核心：--identity-export / --identity-import 文件
 // --identity-dir 数据目录 --ui-control；口令不进命令行，核心起来以后从 stdin 读一行
 QStringList identityArguments(bool out, const QString &file, const QString &dataDirectory);
+// 唤醒离线设备（--wake <目标> --wol-mac <MAC> [--wol-sub <IPv4/prefix>] [--rendezvous <srv>] [--known-dir <dir>] --ui-control）
+QStringList wakeArguments(const QString &target, const QString &mac, const QString &subnetCidr,
+                          const QString &rendezvous, const QString &dataDirectory);
+bool isValidMacAddress(const QString &mac);
 
 // 界面配置的格式版本：存储结构变化时加一，并在 prepareSettings 里迁移旧版本
 // 版本 2：最近连接从一串地址改为带别名、分组的数组
-constexpr int kSettingsVersion = 2;
+// 版本 3：统一设备通讯录 deviceBook 与有序分组 deviceGroups（合并 v2 recent 与 devices）
+constexpr int kSettingsVersion = 3;
 
 // 打开界面配置之前调用：读不懂（格式错误、版本比本程序新或不是数字）的文件改名为 <文件>.bad-<时间> 留档，
 // 随后从默认值开始；能读的旧版本迁移后写上当前版本号。返回需要告诉用户的话，正常时为空
@@ -294,7 +304,11 @@ struct RecentConnection {
     QString address;
     QString alias;
     QString group;
+    qint64 lastSeen = 0;
 };
+
+// 按上次已知在线时间生成状态文案；lastSeenSecs <= 0 时退回 "离线"，nowSecs < lastSeenSecs（时钟回拨）按 "离线 · 刚刚"
+QString formatOfflineStatus(qint64 lastSeenSecs, qint64 nowSecs = QDateTime::currentSecsSinceEpoch());
 
 // 最近连接兼作地址簿：未命名、未分组的记录最多留 kRecentLimit 条，起过别名或分过组的不会被新连接挤掉
 constexpr qsizetype kRecentLimit = 12;

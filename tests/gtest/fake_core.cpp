@@ -233,6 +233,17 @@ int serve(Passwords passwords = {false, true, false}, bool isHost = true) {
             line("@ui lock_on_end on=1");
         } else if (command == "lock-on-end off") {
             line("@ui lock_on_end on=0");
+        } else if (command == "wol allow") {
+            line("@ui wol-host on=1 pm_ok=" + std::string(std::ifstream("wol-pm-off.txt").good() ? "0" : "1"));
+        } else if (command == "wol off") {
+            line("@ui wol-host on=0 pm_ok=" + std::string(std::ifstream("wol-pm-off.txt").good() ? "0" : "1"));
+        } else if (isHost && !std::ifstream("no-accept-cap.txt").good() &&
+                   (command == "accept on" || command == "accept off")) {
+            if (std::ifstream("accept-store.txt").good()) {
+                line("@ui accept on=0 error=store");
+            } else {
+                line(command == "accept on" ? "@ui accept on=1" : "@ui accept on=0");
+            }
         } else if (command == "whitelist query") {
             if (printLines("whitelist-query.txt", "@ui ") == 0) {
                 for (const std::string &rule : wlCur) {
@@ -461,9 +472,24 @@ int run(int argc, char **argv) {
     if (has(argc, argv, "--probe")) {
         return probe(argc, argv);
     }
+    if (has(argc, argv, "--wake")) {
+        if (printLines("wake.txt", "@ui ") == 0) {
+            line("@ui wol ok=1 local=1 relay=0 status=dispatched");
+        }
+        return 0;
+    }
     if (has(argc, argv, "--lan-scan")) {
         printLines("lan.txt", "@ui ");
         return 0;
+    }
+    if (has(argc, argv, "--lan-list")) {
+        std::error_code ignored;
+        const char *source = std::filesystem::exists("lan-list.txt", ignored) ? "lan-list.txt" : "lan.txt";
+        if (has(argc, argv, "--ui-control")) {
+            printLines(source, "@ui ");
+            return 0;
+        }
+        return print(source);
     }
     if (has(argc, argv, "--host") && has(argc, argv, "--pair")) {
         std::string pairCode = valueOf(argc, argv, "--pair");
@@ -546,6 +572,9 @@ int run(int argc, char **argv) {
         return 1;
     }
     line("@ui phase=listening");
+    if (!std::ifstream("no-accept-cap.txt").good()) {
+        line(std::ifstream("accept-off.txt").good() ? "@ui accept on=0" : "@ui accept on=1");
+    }
     if (has(argc, argv, "--number")) {
         line("@ui number id=123456789");
     }

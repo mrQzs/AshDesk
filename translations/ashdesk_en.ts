@@ -228,6 +228,14 @@
         <translation>Only allowed devices or networks can connect. Send them this device code so they can add it.</translation>
     </message>
     <message>
+        <source>对方关闭了远程控制</source>
+        <translation>They turned off remote control</translation>
+    </message>
+    <message>
+        <source>对方的 AshDesk 开着，但现在不接受来访。</source>
+        <translation>Their AshDesk is open, but isn&apos;t accepting connections right now.</translation>
+    </message>
+    <message>
         <source>要等一会儿再试</source>
         <translation>Try again later</translation>
     </message>
@@ -683,6 +691,360 @@
         <source>说明</source>
         <translation>Note</translation>
     </message>
+    <message>
+        <source>「未分组」不能用作分组名</source>
+        <translation>"Ungrouped" cannot be used as a group name</translation>
+    </message>
+    <message>
+        <source>主机正在启动，稍后再试</source>
+        <translation>Host is starting, please try again shortly</translation>
+    </message>
+    <message>
+        <source>保存失败，请检查配置目录权限</source>
+        <translation>Save failed. Check permissions on the settings directory</translation>
+    </message>
+    <message>
+        <source>全部分组</source>
+        <translation>All groups</translation>
+    </message>
+    <message>
+        <source>分组名称最多 %1 个字</source>
+        <translation>Group name can be at most %1 characters</translation>
+    </message>
+    <message>
+        <source>分组数量已达上限</source>
+        <translation>Maximum number of groups reached</translation>
+    </message>
+    <message>
+        <source>已撤销配对，但设备表没能保存，主机重启后这台设备会回来</source>
+        <translation>Pairing revoked, but the device store could not be saved; this device will return after the host restarts</translation>
+    </message>
+    <message>
+        <source>已经有叫「%1」的分组了</source>
+        <translation>A group named "%1" already exists</translation>
+    </message>
+    <message>
+        <source>已配对设备</source>
+        <translation>Paired device</translation>
+    </message>
+    <message>
+        <source>撤销配对失败</source>
+        <translation>Failed to revoke pairing</translation>
+    </message>
+    <message>
+        <source>撤销配对超时，请稍后再试</source>
+        <translation>Revoke request timed out; please try again</translation>
+    </message>
+    <message>
+        <source>无法启动主机工具</source>
+        <translation>Unable to start host tool</translation>
+    </message>
+    <message>
+        <source>未分组</source>
+        <translation>Ungrouped</translation>
+    </message>
+    <message>
+        <source>正在处理中，请稍候</source>
+        <translation>Operation in progress, please wait</translation>
+    </message>
+    <message>
+        <source>设备配对标识无效</source>
+        <translation>Invalid device pairing ID</translation>
+    </message>
+    <message>
+        <source>%1 的更多操作</source>
+        <translation>More actions for %1</translation>
+    </message>
+    <message>
+        <source>加入列表</source>
+        <translation>Add to list</translation>
+    </message>
+    <message>
+        <source>取消收藏 %1</source>
+        <translation>Unfavorite %1</translation>
+    </message>
+    <message>
+        <source>唤醒</source>
+        <translation>Wake</translation>
+    </message>
+    <message>
+        <source>唤醒 %1</source>
+        <translation>Wake %1</translation>
+    </message>
+    <message>
+        <source>唤醒中</source>
+        <translation>Waking…</translation>
+    </message>
+    <message>
+        <source>正在发送唤醒</source>
+        <translation>Sending wake signal</translation>
+    </message>
+    <message>
+        <source>等待上线</source>
+        <translation>Waiting to come online</translation>
+    </message>
+    <message>
+        <source>已等 %1</source>
+        <translation>Waited %1</translation>
+    </message>
+    <message>
+        <source>正在唤醒 %1</source>
+        <translation>Waking %1</translation>
+    </message>
+    <message>
+        <source>没能唤醒</source>
+        <translation>Couldn&apos;t wake</translation>
+    </message>
+    <message>
+        <source>看原因</source>
+        <translation>See why</translation>
+    </message>
+    <message>
+        <source>重试</source>
+        <translation>Retry</translation>
+    </message>
+    <message>
+        <source>重新唤醒 %1</source>
+        <translation>Wake %1 again</translation>
+    </message>
+    <message>
+        <source>没能唤醒「%1」</source>
+        <translation>Couldn&apos;t wake “%1”</translation>
+    </message>
+    <message>
+        <source>等了 %1 分钟，对方没有上线。可能是：</source>
+        <translation>Waited %1 minutes, but it didn&apos;t come online. Possible reasons:</translation>
+    </message>
+    <message>
+        <source>同一局域网里没有开着的 AshDesk 设备可以代发</source>
+        <translation>No AshDesk device on the same network is on to send the wake signal</translation>
+    </message>
+    <message>
+        <source>对方没开「允许网络唤醒本机」</source>
+        <translation>“Allow waking this computer over the network” is off on their side</translation>
+    </message>
+    <message>
+        <source>没有记录对方的网卡地址</source>
+        <translation>Their network card address wasn&apos;t recorded</translation>
+    </message>
+    <message>
+        <source>关闭</source>
+        <translation>Close</translation>
+    </message>
+    <message>
+        <source>再试一次</source>
+        <translation>Try again</translation>
+    </message>
+    <message>
+        <source>在线</source>
+        <translation>Online</translation>
+    </message>
+    <message>
+        <source>已关闭远程控制</source>
+        <translation>Remote control disabled</translation>
+    </message>
+    <message>
+        <source>把 %1 加入列表</source>
+        <translation>Add %1 to the list</translation>
+    </message>
+    <message>
+        <source>正在被控</source>
+        <translation>In session</translation>
+    </message>
+    <message>
+        <source>有人正在控制这台设备</source>
+        <translation>Someone is currently controlling this device</translation>
+    </message>
+    <message>
+        <source>收藏 %1</source>
+        <translation>Favorite %1</translation>
+    </message>
+    <message>
+        <source>状态未知</source>
+        <translation>Status unknown</translation>
+    </message>
+    <message>
+        <source>没连上信令服务器，暂时不知道对方在不在线</source>
+        <translation>Not connected to the signaling server; status is temporarily unknown</translation>
+    </message>
+    <message>
+        <source>未配对</source>
+        <translation>Not paired</translation>
+    </message>
+    <message>
+        <source>查询中</source>
+        <translation>Checking</translation>
+    </message>
+    <message>
+        <source>正在查询在线状态</source>
+        <translation>Checking online status</translation>
+    </message>
+    <message>
+        <source>正在加载</source>
+        <translation>Loading</translation>
+    </message>
+    <message>
+        <source>正在连接 %1</source>
+        <translation>Connecting to %1</translation>
+    </message>
+    <message>
+        <source>离线</source>
+        <translation>Offline</translation>
+    </message>
+    <message>
+        <source>离线 · 刚刚</source>
+        <translation>Offline · Just now</translation>
+    </message>
+    <message>
+        <source>离线 · %1 分钟前</source>
+        <translation>Offline · %1m ago</translation>
+    </message>
+    <message>
+        <source>离线 · 昨天</source>
+        <translation>Offline · Yesterday</translation>
+    </message>
+    <message>
+        <source>离线 · %1 小时前</source>
+        <translation>Offline · %1h ago</translation>
+    </message>
+    <message>
+        <source>离线 · %1 天前</source>
+        <translation>Offline · %1d ago</translation>
+    </message>
+    <message>
+        <source>离线 · %1</source>
+        <translation>Offline · %1</translation>
+    </message>
+    <message>
+        <source>连接</source>
+        <translation>Connect</translation>
+    </message>
+    <message>
+        <source>连接 %1</source>
+        <translation>Connect to %1</translation>
+    </message>
+    <message>
+        <source>连接中</source>
+        <translation>Connecting…</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n 台</source>
+        <translation>
+            <numerusform>%n device</numerusform>
+            <numerusform>%n devices</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>保存</source>
+        <translation>Save</translation>
+    </message>
+    <message>
+        <source>分组名称</source>
+        <translation>Group name</translation>
+    </message>
+    <message>
+        <source>删除</source>
+        <translation>Delete</translation>
+    </message>
+    <message>
+        <source>删除分组 %1</source>
+        <translation>Delete group %1</translation>
+    </message>
+    <message>
+        <source>删除分组「%1」？</source>
+        <translation>Delete group "%1"?</translation>
+    </message>
+    <message>
+        <source>完成</source>
+        <translation>Done</translation>
+    </message>
+    <message>
+        <source>改名 %1</source>
+        <translation>Rename %1</translation>
+    </message>
+    <message>
+        <source>新建分组</source>
+        <translation>New group</translation>
+    </message>
+    <message>
+        <source>管理分组</source>
+        <translation>Manage groups</translation>
+    </message>
+    <message>
+        <source>管理分组…</source>
+        <translation>Manage groups…</translation>
+    </message>
+    <message>
+        <source>还没有分组</source>
+        <translation>No groups yet</translation>
+    </message>
+    <message>
+        <source>这个分组里没有设备。</source>
+        <translation>There are no devices in this group.</translation>
+    </message>
+    <message>
+        <source>%1 的权限：%2</source>
+        <translation>Permissions for %1: %2</translation>
+    </message>
+    <message numerus="yes">
+        <source>里面的 %n 台设备会回到「未分组」。</source>
+        <translation>
+            <numerusform>The %n device inside will become Ungrouped.</numerusform>
+            <numerusform>The %n devices inside will become Ungrouped.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>设备代码是 9 位数字；地址写成 主机 或 主机:端口；IPv6 要带端口时加方括号，如 [2001:db8::1]:44100</source>
+        <translation>A device code has 9 digits. Write an address as host or host:port. Put IPv6 in brackets when you add a port, e.g. [2001:db8::1]:44100</translation>
+    </message>
+    <message>
+        <source>这台设备已经在列表里</source>
+        <translation>This device is already in the list</translation>
+    </message>
+    <message>
+        <source>从列表移除</source>
+        <translation>Remove from list</translation>
+    </message>
+    <message>
+        <source>信任期限…</source>
+        <translation>Trust period…</translation>
+    </message>
+    <message>
+        <source>分组</source>
+        <translation>Group</translation>
+    </message>
+    <message>
+        <source>可选，默认用设备代码</source>
+        <translation>Optional, defaults to device code</translation>
+    </message>
+    <message>
+        <source>名称</source>
+        <translation>Name</translation>
+    </message>
+    <message>
+        <source>如 482 113 905 或 192.168.1.23</source>
+        <translation>e.g. 482 113 905 or 192.168.1.23</translation>
+    </message>
+    <message>
+        <source>撤销配对</source>
+        <translation>Revoke pairing</translation>
+    </message>
+    <message>
+        <source>权限…</source>
+        <translation>Permissions…</translation>
+    </message>
+    <message>
+        <source>添加</source>
+        <translation>Add</translation>
+    </message>
+    <message>
+        <source>添加设备</source>
+        <translation>Add device</translation>
+    </message>
+    <message>
+        <source>重命名与分组</source>
+        <translation>Rename &amp; group</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::CodeInput</name>
@@ -795,16 +1157,48 @@
         <translation>Local network addresses</translation>
     </message>
     <message>
-        <source>本机设备代码，点一下复制</source>
-        <translation>This computer&apos;s device code. Click to copy</translation>
+        <source>允许远程控制</source>
+        <translation>Allow remote control</translation>
+    </message>
+    <message>
+        <source>允许远程控制本机</source>
+        <translation>Allow remote control of this computer</translation>
+    </message>
+    <message>
+        <source>这台电脑只作控制端，不接受来访</source>
+        <translation>This computer is controller-only and doesn&apos;t accept incoming connections.</translation>
+    </message>
+    <message>
+        <source>主机的版本太旧，不支持这个开关，请更新后再用</source>
+        <translation>The host version is too old to support this switch. Update first.</translation>
+    </message>
+    <message>
+        <source>设备代码</source>
+        <translation>Device code</translation>
+    </message>
+    <message>
+        <source>本机设备代码</source>
+        <translation>This computer&apos;s device code</translation>
     </message>
     <message>
         <source>复制设备代码</source>
         <translation>Copy device code</translation>
     </message>
     <message>
-        <source>显示临时密码</source>
-        <translation>Show the one-time password</translation>
+        <source>没有密码 · 只有已信任的设备能连</source>
+        <translation>No password · Only trusted devices can connect</translation>
+    </message>
+    <message>
+        <source>设置密码</source>
+        <translation>Set a password</translation>
+    </message>
+    <message>
+        <source>已关闭临时密码 · 使用固定密码连接</source>
+        <translation>One-time password off · Connect with fixed password</translation>
+    </message>
+    <message>
+        <source>密码设置</source>
+        <translation>Password settings</translation>
     </message>
     <message>
         <source>设备代码已复制</source>
@@ -847,12 +1241,20 @@
         <translation>Allow connecting by device code</translation>
     </message>
     <message>
-        <source>启动主机</source>
-        <translation>Start host</translation>
+        <source>重新启动</source>
+        <translation>Restart</translation>
     </message>
     <message>
-        <source>停止</source>
-        <translation>Stop</translation>
+        <source>装成系统服务</source>
+        <translation>Install as system service</translation>
+    </message>
+    <message>
+        <source>远程控制开关没能保存，原因见被控端的日志</source>
+        <translation>Could not save the remote control toggle; see the host log for details</translation>
+    </message>
+    <message>
+        <source>已关闭远程控制，但设置没能保存，主机重启后会恢复</source>
+        <translation>Remote control is off, but the setting couldn&apos;t be saved and will reset when the host restarts</translation>
     </message>
     <message>
         <source>配对新设备</source>
@@ -1203,16 +1605,52 @@
         <translation>AshDesk tray menu</translation>
     </message>
     <message>
-        <source>显示窗口</source>
-        <translation>Show window</translation>
+        <source>显示主窗口</source>
+        <translation>Show main window</translation>
+    </message>
+    <message>
+        <source>查看会话</source>
+        <translation>View session</translation>
+    </message>
+    <message>
+        <source>信任这台设备…</source>
+        <translation>Trust this device…</translation>
+    </message>
+    <message>
+        <source>收回权限…</source>
+        <translation>Revoke permissions…</translation>
+    </message>
+    <message>
+        <source>%1 正在控制 · %2</source>
+        <translation>%1 controlling · %2</translation>
+    </message>
+    <message>
+        <source>主机运行中 · %1</source>
+        <translation>Host running · %1</translation>
+    </message>
+    <message>
+        <source>AshDesk · 1 个会话 · %1 正在控制</source>
+        <translation>AshDesk · 1 session · %1 controlling</translation>
+    </message>
+    <message>
+        <source>AshDesk · 主机没在运行，别人连不进来</source>
+        <translation>AshDesk · The host isn&apos;t running. Nobody can connect.</translation>
+    </message>
+    <message>
+        <source>AshDesk · 已关闭远程控制，别人连不进来</source>
+        <translation>AshDesk · Remote control is off. Nobody can connect.</translation>
+    </message>
+    <message>
+        <source>AshDesk · 主机运行中 · %1</source>
+        <translation>AshDesk · Host running · %1</translation>
+    </message>
+    <message>
+        <source>AshDesk · 主机运行中</source>
+        <translation>AshDesk · Host running</translation>
     </message>
     <message>
         <source>断开当前会话</source>
         <translation>Disconnect current session</translation>
-    </message>
-    <message>
-        <source>收回权限</source>
-        <translation>Revoke permissions</translation>
     </message>
     <message>
         <source>退出</source>
@@ -1857,8 +2295,12 @@
         <translation>Import</translation>
     </message>
     <message>
-        <source>先停掉主机再导入身份</source>
-        <translation>Stop the host before importing an identity</translation>
+        <source>系统服务正在运行主机，请先卸载系统服务再导入身份</source>
+        <translation>The system service is running the host. Uninstall the system service before importing an identity.</translation>
+    </message>
+    <message>
+        <source>导入身份会结束当前会话并重启主机，继续？</source>
+        <translation>Importing an identity will end the current session and restart the host. Continue?</translation>
     </message>
     <message>
         <source>AshDesk 身份 (*.ashid)</source>
@@ -1931,10 +2373,6 @@
     <message>
         <source>两次输入不一致</source>
         <translation>The two entries don&apos;t match</translation>
-    </message>
-    <message>
-        <source>先停用系统服务再导入身份</source>
-        <translation>Stop the system service before importing an identity</translation>
     </message>
     <message>
         <source>AshDesk 身份 (*.ashid *.adid)</source>
@@ -2053,16 +2491,28 @@
         <translation>Being controlled · %1 · %2</translation>
     </message>
     <message>
-        <source>等待连接</source>
-        <translation>Waiting for a connection</translation>
+        <source>主机运行中</source>
+        <translation>Host running</translation>
     </message>
     <message>
         <source>正在连接</source>
         <translation>Connecting</translation>
     </message>
     <message>
-        <source>系统服务正在拉起主机</source>
-        <translation>The system service is starting the host</translation>
+        <source>主机没在运行，别人连不进来</source>
+        <translation>The host isn&apos;t running. Nobody can connect.</translation>
+    </message>
+    <message>
+        <source>已关闭远程控制，别人连不进来</source>
+        <translation>Remote control is off. Nobody can connect.</translation>
+    </message>
+    <message>
+        <source>系统服务 · 锁屏和重启后也能连</source>
+        <translation>System service · Reachable when locked or after restart</translation>
+    </message>
+    <message>
+        <source>随程序运行 · 锁屏和重启后连不上</source>
+        <translation>Runs with the app · Not reachable when locked or after restart</translation>
     </message>
     <message>
         <source>主机由系统服务运行</source>
@@ -2661,10 +3111,6 @@
         <translation>Updates never install during a session</translation>
     </message>
     <message>
-        <source>正在检查…</source>
-        <translation>Checking…</translation>
-    </message>
-    <message>
         <source>打开下载页</source>
         <translation>Open download page</translation>
     </message>
@@ -2727,6 +3173,234 @@
     <message>
         <source>已更新到 %1</source>
         <translation>Updated to %1</translation>
+    </message>
+    <message>
+        <source>从列表移除</source>
+        <translation>Remove from list</translation>
+    </message>
+    <message>
+        <source>全部分组</source>
+        <translation>All groups</translation>
+    </message>
+    <message>
+        <source>列表</source>
+        <translation>List</translation>
+    </message>
+    <message>
+        <source>列表视图</source>
+        <translation>List view</translation>
+    </message>
+    <message>
+        <source>卡片</source>
+        <translation>Cards</translation>
+    </message>
+    <message>
+        <source>卡片视图</source>
+        <translation>Card view</translation>
+    </message>
+    <message>
+        <source>取消收藏</source>
+        <translation>Remove favorite</translation>
+    </message>
+    <message>
+        <source>尚无已配对设备，点右上角「配对」添加信任设备</source>
+        <translation>No paired devices yet. Click "Pair" above to trust a device</translation>
+    </message>
+    <message>
+        <source>尚无设备，点「添加设备」或「配对」开始</source>
+        <translation>No devices yet. Click "Add device" or "Pair" to get started</translation>
+    </message>
+    <message>
+        <source>局域网</source>
+        <translation>LAN</translation>
+    </message>
+    <message>
+        <source>局域网里没有发现设备</source>
+        <translation>No devices found on LAN</translation>
+    </message>
+    <message>
+        <source>正在扫描局域网设备…</source>
+        <translation>Scanning LAN devices…</translation>
+    </message>
+    <message>
+        <source>在线 · 局域网</source>
+        <translation>Online · LAN</translation>
+    </message>
+    <message>
+        <source>正在被控 · 局域网</source>
+        <translation>In use · LAN</translation>
+    </message>
+    <message>
+        <source>已关闭远程控制</source>
+        <translation>Remote control disabled</translation>
+    </message>
+    <message>
+        <source>「%1」已加入列表</source>
+        <translation>“%1” was added to the list</translation>
+    </message>
+    <message>
+        <source>知道了</source>
+        <translation>Got it</translation>
+    </message>
+    <message>
+        <source>已解除配对 %1</source>
+        <translation>Unpaired %1</translation>
+    </message>
+    <message>
+        <source>已配对</source>
+        <translation>Paired</translation>
+    </message>
+    <message>
+        <source>搜索设备列表</source>
+        <translation>Search devices</translation>
+    </message>
+    <message>
+        <source>搜索设备名、设备码、分组或地址…</source>
+        <translation>Search name, device ID, group, or address…</translation>
+    </message>
+    <message>
+        <source>搜索设备名或设备码…</source>
+        <translation>Search name or device ID…</translation>
+    </message>
+    <message>
+        <source>搜索首页设备</source>
+        <translation>Search home devices</translation>
+    </message>
+    <message>
+        <source>收藏</source>
+        <translation>Favorites</translation>
+    </message>
+    <message>
+        <source>最近连接</source>
+        <translation>Recent</translation>
+    </message>
+    <message>
+        <source>未分组</source>
+        <translation>Ungrouped</translation>
+    </message>
+    <message>
+        <source>查看全部 →</source>
+        <translation>View all →</translation>
+    </message>
+    <message>
+        <source>没有匹配的设备</source>
+        <translation>No matching devices</translation>
+    </message>
+    <message>
+        <source>这个分组里没有设备</source>
+        <translation>There are no devices in this group</translation>
+    </message>
+    <message>
+        <source>移除</source>
+        <translation>Remove</translation>
+    </message>
+    <message>
+        <source>视图模式</source>
+        <translation>View mode</translation>
+    </message>
+    <message>
+        <source>解除与 %1 的配对？它之后无法再连接本机。</source>
+        <translation>Unpair %1? It will no longer be able to connect to this computer.</translation>
+    </message>
+    <message>
+        <source>解除配对</source>
+        <translation>Unpair</translation>
+    </message>
+    <message>
+        <source>解除配对…</source>
+        <translation>Unpair…</translation>
+    </message>
+    <message>
+        <source>解除配对失败</source>
+        <translation>Failed to unpair</translation>
+    </message>
+    <message>
+        <source>设备分类</source>
+        <translation>Device filter</translation>
+    </message>
+    <message>
+        <source>设备已添加到列表</source>
+        <translation>Device added to list</translation>
+    </message>
+    <message>
+        <source>请输入 9 位设备码或主机地址</source>
+        <translation>Enter a 9-digit device code or host address</translation>
+    </message>
+    <message>
+        <source>还没有收藏的设备，在设备列表点击星标即可收藏</source>
+        <translation>No favorite devices yet. Click the star icon in Devices to bookmark one</translation>
+    </message>
+    <message>
+        <source>还没有收藏的设备，点击星标或从「添加设备」添加</source>
+        <translation>No favorite devices yet. Click a star icon or use "Add device"</translation>
+    </message>
+    <message>
+        <source>还没有最近连接的设备，在上方输入设备码即可连接</source>
+        <translation>No recent connections yet. Enter a device code or address above to connect</translation>
+    </message>
+    <message>
+        <source>重命名 / 分组</source>
+        <translation>Rename / Group</translation>
+    </message>
+    <message>
+        <source>重命名 / 分组…</source>
+        <translation>Rename / Group…</translation>
+    </message>
+    <message>
+        <source>首页设备分类</source>
+        <translation>Home device filter</translation>
+    </message>
+    <message>
+        <source>之后仍可用设备代码重新连接。</source>
+        <translation>You can still reconnect later using its device code.</translation>
+    </message>
+    <message>
+        <source>从列表移除「%1」？</source>
+        <translation>Remove “%1” from the list?</translation>
+    </message>
+    <message>
+        <source>同时会撤销配对，对方再连接这台电脑需要输入密码。</source>
+        <translation>This also revokes the pairing, so they'll need a password to connect to this computer.</translation>
+    </message>
+    <message>
+        <source>已撤销与「%1」的配对</source>
+        <translation>Revoked pairing with “%1”</translation>
+    </message>
+    <message>
+        <source>已移除「%1」</source>
+        <translation>Removed “%1”</translation>
+    </message>
+    <message>
+        <source>撤销与「%1」的配对？</source>
+        <translation>Revoke pairing with “%1”?</translation>
+    </message>
+    <message>
+        <source>撤销后，对方再连接这台电脑需要输入密码，已设置的权限会清除。</source>
+        <translation>After revoking, they'll need a password to connect to this computer, and their permissions will be cleared.</translation>
+    </message>
+    <message>
+        <source>撤销配对</source>
+        <translation>Revoke pairing</translation>
+    </message>
+    <message>
+        <source>撤销配对失败</source>
+        <translation>Failed to revoke pairing</translation>
+    </message>
+    <message>
+        <source>允许网络唤醒本机</source>
+        <translation>Allow waking this computer over the network</translation>
+    </message>
+    <message>
+        <source>同一局域网里有一台开着的设备时，可以把这台电脑叫醒；本机开着时也会替同一局域网里的其他设备发送唤醒信号</source>
+        <translation>Another device on the same network can wake this computer; while on, this computer also sends wake signals for other devices on the same network</translation>
+    </message>
+    <message>
+        <source>当前网卡尚未在系统电源管理中开启魔术包唤醒</source>
+        <translation>Wake on Magic Packet is currently off for this network adapter in system power settings</translation>
+    </message>
+    <message>
+        <source>没能唤醒「%1」</source>
+        <translation>Couldn&apos;t wake “%1”</translation>
     </message>
 </context>
 <context>

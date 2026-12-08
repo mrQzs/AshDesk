@@ -4,9 +4,17 @@
 #include "controls.h"
 #include "core_process.h"
 #include "desktop_options.h"
+#include "device_book.h"
+#include "device_collection_view.h"
+#include "device_dialogs.h"
 #include "driver_install.h"
+#include "lan_discovery_controller.h"
+#include "manage_groups_dialog.h"
+#include "probe_controller.h"
 #include "update_controller.h"
+#include "wake_controller.h"
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QHash>
 #include <QIcon>
 #include <QMainWindow>
@@ -26,7 +34,6 @@ class QComboBox;
 class QFrame;
 class QLabel;
 class QLineEdit;
-class QListWidget;
 class QMenu;
 class QProcess;
 class QProgressBar;
@@ -36,7 +43,6 @@ class QSlider;
 class QSpinBox;
 class QStackedWidget;
 class QSystemTrayIcon;
-class QTableWidget;
 class QVBoxLayout;
 
 namespace ashdesk {
@@ -69,11 +75,16 @@ public:
     // goOnline 之后调：从安装包或绿色包第一次打开、系统服务还没装时问一次要不要装（关掉远程桌面以后、锁屏、登录界面、
     // 重启后没人登录都能连，靠的是它）。只问一次，以后在高级设置 → 安全 → 系统服务里装卸
     void offerService();
+    void setRemoteControlAllowed(bool allowed);
+public slots:
+    void restoreFromTray();
 
 protected:
     void closeEvent(QCloseEvent *event) override;
     void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
+    bool event(QEvent *event) override;
     void changeEvent(QEvent *event) override;
     // 浮层开着时按 Esc：连接中的等于点「取消」，输入密码、连接失败的等于点「取消」「关闭」
     void keyPressEvent(QKeyEvent *event) override;
@@ -111,6 +122,8 @@ private:
     void checkPostUpdateStatus();
     void showPostUpdateToast(const QString &version);
     void hidePostUpdateToast();
+    void showLanToast(const QString &text);
+    void hideLanToast();
     void repositionFloatingUpdateWidgets();
     void openExternalUrl(const QUrl &url);
     void buildShortcutsSection(QVBoxLayout *shortcuts);
@@ -141,7 +154,10 @@ private:
     bool isHistorySectionVisible() const;
     void applyQueriedWhitelist(bool on, const QStringList &rules);
     void buildTray();
-    void restoreFromTray();
+    void updateTray();
+    void updateTraySessionDuration();
+    void copyDeviceCode();
+    void copyCodeAndPassword();
     void bindSettings();
     void saveOptions();
     // 被控端设置（主机的启动参数）变了就让它生效：界面自己起的主机重启（会话里先问），接着的是系统服务的主机时
@@ -254,6 +270,13 @@ private:
     // V6-03 M1: 会话结束后锁定开关切换走实时管道下发并原地同步 appliedHostArgs_，不触发 syncHostSettings() 重启
     void toggleLockAfterSession(bool on);
     void lockOnEndReported(const CoreMessage &reply);
+    void toggleAllowWakeOnLan(bool on);
+    void wolHostReported(const CoreMessage &reply);
+    void startWakeForKey(const QString &key);
+    void openWakeFailedDialog(const QString &key);
+    void acceptReported(const CoreMessage &reply);
+    void updateAllowRemoteControl();
+    void resetAcceptCapability();
     // 临时密码关着、也没设固定密码时的一句提醒（别人只能用信任过的设备连进来）；不是这样时为空
     QString passwordsOffNotice() const;
     void showPairing(const CoreMessage &pairing);
@@ -290,20 +313,35 @@ private:
     void updateTotpButton();
     QString totpStorePath() const;
     bool isConnectionSheetVisible() const;
-    // “最近”列表每个地址的在线状态，存在条目的 kRecentStatusRole 里；换主题重画图标时照它来
-    enum class RecentStatus { Unknown, Online, Busy, Offline };
-    void probeRecent();
-    void probeNextBatch();
-    void showRecentStatus(const CoreMessage &probe);
-    const QIcon &recentIcon(RecentStatus status) const;
+    QStringList collectViewportProbeTargets() const;
+    void syncProbeTargets(bool forceProbeNew = false);
+    void updatePresencePolling();
+    void onProbeTargetsUpdated(const QStringList &addrs);
+    void persistLastSeenIfNeeded(bool forceImmediate);
+    static DeviceCollectionView::OnlineState toViewOnlineState(ProbeController::PresenceState state);
     // 已配对设备：主机在跑（自己起的或接着系统服务的）时设备表在它手里，列表、吊销、改权限都经控制管道问它
     // （devices / revoke / device-perm）；没在跑时另起一个查完 / 改完就退出的主机核心
     void refreshPaired();
     void showPaired(const QList<CoreMessage> &devices);
     void refreshPairedTrustStates();
-    QWidget *pairedRow(const CoreMessage &device);
     void openTrustPeriodDialog(const QString &id, const QString &name, qint64 expiresUnix, bool skipTotp);
     void saveFavoriteDevice(const QString &name, const QString &rawAddress);
+    void refreshDeviceViews();
+    void updateLanDiscoveryState();
+    const LanDevice *findLanDeviceByKey(const QString &key) const;
+    QList<DeviceCollectionView::DeviceItem> buildLanCollectionItems(const QString &searchQuery) const;
+    QList<DeviceCollectionView::DeviceItem> buildCollectionItems(const QList<DeviceRecord> &records, bool showTrustLine) const;
+    QString currentHomeEmptyMessage() const;
+    QString currentDevicesEmptyMessage() const;
+    void setDeviceViewMode(int viewMode);
+    void updateGroupFilterButton();
+    void openManageGroupsDialog();
+    void openRowMoreMenu(const QString &key, const QPoint &globalPos, QWidget *anchorButton);
+    void promptRenameAndGroup(const QString &key);
+    void promptUnpairDevice(const QString &key);
+    void promptRemoveDevice(const QString &key);
+    void connectToRecordKey(const QString &key, bool fromHome);
+    QString canonicalTargetKey(const QString &raw) const;
     void commitBitrateIfChanged();
     void updateQualityServiceNote();
     void refreshAudioOutputs();
@@ -321,8 +359,6 @@ private:
     void applyResponsiveLayout();
     void setNarrowMode(bool narrow);
     void clampModalSheets();
-    void updateRecentHeight();
-    void updatePairedNarrowLayout();
     void openDevicePermissionsDialog(const QString &id, const QString &name, const QString &permsSpec);
     void openSessionPermissionsDialog();
     void refreshSessionPermDialog();
@@ -341,12 +377,8 @@ private:
     };
     NetdiagInputs currentNetdiagInputs() const;
     QString exportDiagnosticsTo(const QString &target);
-    void refreshDevices();
     void addDevice();
-    void removeDevice();
     QPushButton *iconButton(const QString &text, const QString &name, const char *role, const QString &symbol);
-    void refreshRecent();
-    void editRecent(bool regroup);
     void exportDiagnostics();
     void setupTotp();
     void showTotp(const QString &uri, const QString &pendingPath);
@@ -383,8 +415,19 @@ private:
     QString hostNumber_, hostPassword_;
     // 主机报的号码在信令服务器上登记上了没有（@ui number 的 online=）；刚起来、换了号码还没报 online= 时为空
     std::optional<bool> hostOnline_;
-    // 允许远程控制（设计稿的 D-3，批次 9 才有这个开关，现在一直开着）：关了主机照样在跑，只是不接受来访，侧栏显示“已关闭”
+    // 允许远程控制（D-3）：只认主机报回来的 @ui accept on=0|1，严禁乐观假关
     bool hostAccepting_ = true;
+    bool hostAcceptSupported_ = false;
+    bool hostAcceptCapabilityTimedOut_ = false;
+    bool acceptAckInFlight_ = false;
+    bool lastAcceptCommandOn_ = true;
+    std::optional<bool> offlinePendingAccept_;
+    QTimer acceptProbeTimer_;
+    QTimer acceptAckTimer_;
+    bool importAfterHostStop_ = false;
+    bool restartHostAfterImport_ = false;
+    QString pendingImportFile_, pendingImportPassphrase_;
+    QColor homeTextColor_{17, 24, 39}, homeMutedColor_{107, 114, 128};
     // 主机报的固定密码设没设（@ui fixed）；没报过（主机没在跑、没开连接密码）时为空
     std::optional<bool> hostFixed_;
     // 界面刚发了设置 / 清除固定密码，下一条 @ui fixed 是它的结果
@@ -399,11 +442,25 @@ private:
     QString hostTrustDevice_;
     // 在跑的主机正在答复 devices：攒到 @ui devices 那一行再一起画
     QList<CoreMessage> pairedListing_;
+    QList<CoreMessage> latestEnginePaired_;
     int permanentPairedCount_ = 0;
     QTimer pairedTrustTimer_;
-    // 发给在跑的主机的 revoke / device-perm 成了、没成各说什么
+    // 发给在跑的主机的 device-perm / device-trust 成了、没成各说什么（吊销走 revokeGuard_）
     QString pairedSucceeded_;
     QString pairedFailed_;
+    DeviceBook deviceBook_;
+    PairedRevokeGuard *revokeGuard_ = nullptr;
+    QSet<QString> revokingKeys_;
+    ProbeController probeController_;
+    WakeController wakeController_;
+    bool hostWolPmOk_ = true;
+    QString connectingRecordKey_;
+    bool windowFocused_ = true;
+    bool pairedLoading_ = false;
+    QElapsedTimer restoreGuardTimer_;
+    QTimer restoreGuardPollTimer_;
+    qint64 lastLastSeenSaveMs_ = 0;
+    bool lastSeenSaveDirty_ = false;
     bool whitelistQueryPending_ = false;
     QStringList whitelistQueried_;
     bool hostWhitelistSynced_ = false;
@@ -475,20 +532,31 @@ private:
     bool exiting_ = false;
     bool trayControlled_ = false;
     QSystemTrayIcon *tray_ = nullptr;
+    QAction *trayHeader_ = nullptr;
+    IconView *trayHeaderBrand_ = nullptr;
+    HostStatusDot *trayHeaderDot_ = nullptr;
+    QLabel *trayHostStateLabel_ = nullptr;
+    QAction *trayCopy_ = nullptr;
+    QAction *traySessionSep_ = nullptr;
+    QAction *traySessionHeader_ = nullptr;
+    HostStatusDot *traySessionDot_ = nullptr;
+    QLabel *traySessionLabel_ = nullptr;
+    QAction *trayViewSession_ = nullptr;
     QAction *trayDisconnect_ = nullptr;
     QAction *trayTrust_ = nullptr;
     QMenu *trayPermissions_ = nullptr;
+    QAction *trayAllowRemote_ = nullptr;
     QAction *trayUpdate_ = nullptr;
+    QTimer trayDurationTimer_;
+    QElapsedTimer hostSessionClock_;
+    QElapsedTimer lastTrayClick_;
+    QString lastTrayTooltip_;
     int appearance_ = -1;
     GlassSurface *surface_ = nullptr;
     GlassPanel *status_ = nullptr;
     IconView *logo_ = nullptr;
     IconView *addressErrorIcon_ = nullptr;
     QObject *pressWatcher_ = nullptr;
-    QIcon recentIcon_, recentOnlineIcon_, recentBusyIcon_;
-    bool probing_ = false;
-    bool probeAgain_ = false;              // 这一轮还没问完列表就变了：问完按新列表再问一轮
-    QStringList probeRound_, probeQueue_;  // 这一轮要问的全部地址、其中还没问的
     QList<QPair<QPointer<QAbstractButton>, QString>> icons_;
     QList<NavButton *> navigation_;
     RailStatus *railStatus_ = nullptr;
@@ -620,6 +688,9 @@ private:
     QCheckBox *hostControl_ = nullptr;
     PermissionPresetPicker *defaultPermsPicker_ = nullptr;
     QCheckBox *lockAfterSession_ = nullptr;
+    QCheckBox *allowWakeOnLan_ = nullptr;
+    QFrame *wolPowerNote_ = nullptr;
+    IconView *wolPowerNoteIcon_ = nullptr;
     QCheckBox *numberHost_ = nullptr;
     QCheckBox *virtualDisplay_ = nullptr;
     QCheckBox *tempPassword_ = nullptr;
@@ -733,6 +804,18 @@ private:
     QLabel *resetShortcutsBody_ = nullptr;
     QPushButton *cancelResetShortcuts_ = nullptr;
     QPushButton *confirmResetShortcuts_ = nullptr;
+    GlassPanel *manageGroupsSheet_ = nullptr;
+    ManageGroupsDialog *manageGroupsDialog_ = nullptr;
+    GlassPanel *addDeviceSheet_ = nullptr;
+    AddDeviceSheet *addDeviceDialog_ = nullptr;
+    GlassPanel *renameDeviceSheet_ = nullptr;
+    RenameDeviceSheet *renameDeviceDialog_ = nullptr;
+    GlassPanel *dangerConfirmSheet_ = nullptr;
+    ConfirmDangerSheet *dangerConfirmDialog_ = nullptr;
+    GlassPanel *wakeFailedSheet_ = nullptr;
+    WakeFailedDialog *wakeFailedDialog_ = nullptr;
+    std::function<void()> pendingDangerAction_;
+    DeviceRowMenu *deviceRowMenu_ = nullptr;
     GlassPanel *clearHistorySheet_ = nullptr;
     QPushButton *cancelClearHistory_ = nullptr;
     QPushButton *confirmClearHistory_ = nullptr;
@@ -779,6 +862,12 @@ private:
     QPushButton *updateToastClose_ = nullptr;
     QTimer updateToastTimer_;
     int updateToastRemainingMs_ = 8000;
+    GlassPanel *lanToast_ = nullptr;
+    IconView *lanToastIcon_ = nullptr;
+    QLabel *lanToastText_ = nullptr;
+    QPushButton *lanToastDismiss_ = nullptr;
+    QTimer lanToastTimer_;
+    int lanToastRemainingMs_ = 4000;
     GlassPanel *updateConflictSheet_ = nullptr;
     IconView *updateConflictIcon_ = nullptr;
     QLabel *updateConflictTitle_ = nullptr;
@@ -798,15 +887,29 @@ private:
     QIcon warnIcon_, errorIcon_, infoIcon_, alertIcon_;
     // 遮罩打开前焦点在哪，关上时还回去
     QPointer<QWidget> focusBeforeModal_;
+    QCheckBox *allowRemote_ = nullptr;
     QLabel *localName_ = nullptr;
     QLabel *localAddress_ = nullptr;
+    QLabel *localCode_ = nullptr;
     QLabel *localPassword_ = nullptr;
     QWidget *localNumber_ = nullptr;
+    QWidget *passwordRow_ = nullptr;
+    QWidget *noPasswordRow_ = nullptr;
+    QLabel *noPasswordText_ = nullptr;
+    QPushButton *noPasswordBtn_ = nullptr;
     QPushButton *copyNumber_ = nullptr;
+    CopyTipBadge *copyCodeTip_ = nullptr;
     QPushButton *showPassword_ = nullptr;
+    QPushButton *copyBoth_ = nullptr;
     QPushButton *newPassword_ = nullptr;
+    CopyTipBadge *copyBothTip_ = nullptr;
+    HostStatusDot *hostStatusDot_ = nullptr;
     QLabel *clientStatus_ = nullptr;
     QLabel *hostStatus_ = nullptr;
+    QLabel *hostModeChip_ = nullptr;
+    enum class HostCardLinkTarget { Permissions, Security };
+    HostCardLinkTarget hostCardLinkTarget_ = HostCardLinkTarget::Permissions;
+    QPushButton *hostCardLink_ = nullptr;
     QLabel *hostDetail_ = nullptr;
     QLabel *fixedState_ = nullptr;
     QLabel *netdiagNote_ = nullptr;
@@ -814,23 +917,32 @@ private:
     QLabel *netdiagVerdict_ = nullptr;
     QHash<QString, DiagStatusIcon *> netdiagIcons_;
     QHash<QString, QLabel *> netdiagValues_;
-    QWidget *pairedSection_ = nullptr;
     QWidget *netdiagResults_ = nullptr;
-    QVBoxLayout *paired_ = nullptr;
     QPushButton *connect_ = nullptr;
     QPushButton *startHost_ = nullptr;
-    QPushButton *stopHost_ = nullptr;
     QPushButton *openPairing_ = nullptr;
+    QPushButton *addDeviceBtn_ = nullptr;
     QPushButton *trustDevice_ = nullptr;
     QPushButton *sessionPermsBtn_ = nullptr;
     QPushButton *setFixed_ = nullptr;
     QPushButton *clearFixed_ = nullptr;
-    QPushButton *connectDevice_ = nullptr;
-    QPushButton *removeDevice_ = nullptr;
     QPushButton *totpSetup_ = nullptr;
     QPushButton *netdiag_ = nullptr;
-    QListWidget *recent_ = nullptr;
-    QTableWidget *devices_ = nullptr;
+    int homeTab_ = 0; // 0 = Recent, 1 = Favorites
+    QButtonGroup *homeTabGroup_ = nullptr;
+    QLineEdit *homeSearch_ = nullptr;
+    QButtonGroup *homeViewGroup_ = nullptr;
+    QPushButton *allDevicesLink_ = nullptr;
+    DeviceCollectionView *homeDevicesView_ = nullptr;
+    int devTab_ = 0; // 0 = All, 1 = Favorites, 2 = Paired, 3 = Lan
+    QButtonGroup *devTabGroup_ = nullptr;
+    QPushButton *groupFilterBtn_ = nullptr;
+    GroupFilterMenu *groupFilterMenu_ = nullptr;
+    GroupFilterState groupFilter_;
+    QLineEdit *devSearch_ = nullptr;
+    QButtonGroup *devViewGroup_ = nullptr;
+    DeviceCollectionView *devicesView_ = nullptr;
+    LanDiscoveryController lanDiscovery_;
 };
 
 } // namespace ashdesk

@@ -2,6 +2,7 @@
 
 #include "desktop_options.h"
 #include <QCheckBox>
+#include <QFrame>
 #include <QIcon>
 #include <QLayout>
 #include <QPushButton>
@@ -11,6 +12,7 @@
 
 class QButtonGroup;
 class QFrame;
+class QGridLayout;
 class QLabel;
 class QLineEdit;
 class QVariantAnimation;
@@ -279,6 +281,7 @@ public:
     // 每次打开弹窗或初始化状态时调用：按当前 mask 重置 lastCustomMask_（非全开/全关取 mask，否则取 fallbackCustomMask_），
     // 不跨弹窗残留记忆；不发出 permissionsChanged。
     void setPermissions(uint8_t mask);
+    void setColumns(int columns);
 
 signals:
     void permissionsChanged(uint8_t mask);
@@ -287,9 +290,11 @@ private:
     void syncUi();
     void applyMask(uint8_t mask, bool updateCustomMemory);
 
+    int columns_ = 1;
     uint8_t fallbackCustomMask_;
     uint8_t lastCustomMask_;
     uint8_t mask_ = 0;
+    QGridLayout *grid_ = nullptr;
     QPushButton *presetFull_ = nullptr;
     QPushButton *presetView_ = nullptr;
     QPushButton *presetCustom_ = nullptr;
@@ -362,5 +367,39 @@ struct TwoLineSettingRow {
 
 TwoLineSettingRow makeTwoLineSettingRow(const QString &titleText, const QString &subtitleText, QWidget *control,
                                         const QString &subtitleObjectName = {});
+
+// 本设备卡片底栏 8×8 状态圆点（绿 / 红 / 次要色空心环，设计稿 .host-st .dot）
+class HostStatusDot final : public QWidget {
+    Q_OBJECT
+public:
+    enum class State { Ok, Warn, Err, Off };
+    explicit HostStatusDot(QWidget *parent = nullptr);
+    void setState(State state);
+    State state() const { return state_; }
+    void setMutedColor(const QColor &muted);
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+
+private:
+    State state_ = State::Off;
+    QColor muted_{107, 114, 128};
+};
+
+// 复制后紧贴按钮右侧的轻量行内对勾气泡（默认 2000 ms 自动消失，触发读屏播报）
+class CopyTipBadge final : public QFrame {
+    Q_OBJECT
+public:
+    explicit CopyTipBadge(const QString &objectName, QWidget *parent = nullptr);
+    void showMessage(const QString &text, int durationMs = 2000);
+    void hideTip();
+    void setCheckColor(const QColor &color);
+    QString text() const;
+
+private:
+    IconView *icon_ = nullptr;
+    QLabel *label_ = nullptr;
+    QTimer timer_;
+};
 
 } // namespace ashdesk

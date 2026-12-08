@@ -1,6 +1,7 @@
 #include "controls.h"
 
 #include "desktop_options.h"
+#include <QAccessible>
 #include <QApplication>
 #include <QButtonGroup>
 #include <QFrame>
@@ -61,6 +62,7 @@ constexpr Symbol kSymbols[] = {
     {"pulse", R"(<path d="M3 12h4l3-7 4 14 3-7h4"/>)"},
     {"copy", R"(<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>)"},
     {"eye", R"(<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/>)"},
+    {"eye-off", R"(<path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6 0 9.5 7 9.5 7a16.8 16.8 0 0 1-3.16 4.19"/><path d="M6.61 6.61A16.5 16.5 0 0 0 2.5 12s3.5 7 9.5 7a10.2 10.2 0 0 0 5.39-1.61"/><path d="M2 2l20 20"/>)"},
     {"refresh", R"(<path d="M20 11a8 8 0 0 0-14.6-3.5M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.6 3.5M20 20v-4h-4"/>)"},
     // 以下照 design/liquid-glass 的主导航（Main.dc.html）和设置子导航（Settings.dc.html、AdvancedSettings.dc.html）
     {"home", R"(<path d="M3.5 10.5 12 3.5l8.5 7V19a1.5 1.5 0 0 1-1.5 1.5h-4v-6h-6v6H5A1.5 1.5 0 0 1 3.5 19Z"/>)"},
@@ -88,6 +90,7 @@ constexpr Symbol kSymbols[] = {
     {"reset", R"(<path d="M4 12a8 8 0 1 0 2.34-5.66L4 8.5"/><path d="M4 3.5v5h5"/>)"},
     {"check", R"(<path d="M5 12.5 9.5 17 19 7.5"/>)"},
     {"close", R"(<path d="M6 6l12 12M18 6 6 18"/>)"},
+    {"zap", R"(<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>)"},
 };
 
 // NavButton 的两种样子（glass.css 的 .rail-btn、.subnav > button）。字号设计稿是 11.5 px，取整到 12
@@ -947,10 +950,11 @@ QIcon brandIcon(bool dark) {
 
 PermissionPresetPicker::PermissionPresetPicker(int columns, uint8_t fallbackCustomMask, QWidget *parent)
     : QWidget(parent),
+      columns_(std::max(1, columns)),
       fallbackCustomMask_((fallbackCustomMask != kPermViewOnly && fallbackCustomMask != kPermAll) ? fallbackCustomMask
                                                                                                 : kPermDefaultNewDevice),
       lastCustomMask_(fallbackCustomMask_) {
-    const int cols = std::max(1, columns);
+    const int cols = columns_;
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(12);
@@ -983,10 +987,10 @@ PermissionPresetPicker::PermissionPresetPicker(int columns, uint8_t fallbackCust
     connect(presetView_, &QPushButton::clicked, this, [this] { applyMask(kPermViewOnly, false); });
     connect(presetCustom_, &QPushButton::clicked, this, [this] { applyMask(lastCustomMask_, false); });
 
-    auto *grid = new QGridLayout;
-    grid->setContentsMargins(0, 0, 0, 0);
-    grid->setHorizontalSpacing(12);
-    grid->setVerticalSpacing(8);
+    grid_ = new QGridLayout;
+    grid_->setContentsMargins(0, 0, 0, 0);
+    grid_->setHorizontalSpacing(12);
+    grid_->setVerticalSpacing(8);
     const auto &items = permissionItems();
     for (int i = 0; i < kPermissionCount; ++i) {
         const PermissionItem &item = items[size_t(i)];
@@ -994,7 +998,7 @@ PermissionPresetPicker::PermissionPresetPicker(int columns, uint8_t fallbackCust
         box->setObjectName(QStringLiteral("permCheck-") + QLatin1String(item.key));
         box->setProperty("permission", QLatin1String(item.key));
         box->setMinimumHeight(32);
-        grid->addWidget(box, i / cols, i % cols);
+        grid_->addWidget(box, i / cols, i % cols);
         checks_[size_t(i)] = box;
         connect(box, &QCheckBox::toggled, this, [this] {
             uint8_t next = kPermViewOnly;
@@ -1005,8 +1009,22 @@ PermissionPresetPicker::PermissionPresetPicker(int columns, uint8_t fallbackCust
             applyMask(next, true);
         });
     }
-    root->addLayout(grid);
+    root->addLayout(grid_);
     setPermissions(kPermViewOnly);
+}
+
+void PermissionPresetPicker::setColumns(int columns) {
+    const int cols = std::max(1, columns);
+    if (columns_ == cols || !grid_) return;
+    columns_ = cols;
+    for (int i = 0; i < kPermissionCount; ++i) {
+        if (checks_[size_t(i)]) {
+            grid_->removeWidget(checks_[size_t(i)]);
+            grid_->addWidget(checks_[size_t(i)], i / cols, i % cols);
+        }
+    }
+    grid_->invalidate();
+    updateGeometry();
 }
 
 void PermissionPresetPicker::setPermissions(uint8_t mask) {
@@ -1469,6 +1487,85 @@ TwoLineSettingRow makeTwoLineSettingRow(const QString &titleText, const QString 
     line->addLayout(left, 1);
     line->addWidget(control, 0, Qt::AlignVCenter);
     return result;
+}
+
+HostStatusDot::HostStatusDot(QWidget *parent) : QWidget(parent) {
+    setFixedSize(8, 8);
+}
+
+void HostStatusDot::setState(State state) {
+    if (state_ == state) return;
+    state_ = state;
+    update();
+}
+
+void HostStatusDot::setMutedColor(const QColor &muted) {
+    if (muted_ == muted) return;
+    muted_ = muted;
+    update();
+}
+
+void HostStatusDot::paintEvent(QPaintEvent *) {
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    if (state_ == State::Off) {
+        p.setPen(QPen(muted_, 1.5));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(QRectF(0.75, 0.75, 6.5, 6.5));
+        return;
+    }
+    p.setPen(Qt::NoPen);
+    const QColor fill = state_ == State::Ok   ? QColor(0x1F, 0xB2, 0x6B)
+                        : state_ == State::Warn ? QColor(0xF5, 0xA5, 0x24)
+                                                : QColor(0xD9, 0x30, 0x36);
+    p.setBrush(fill);
+    p.drawEllipse(QRectF(0.0, 0.0, 8.0, 8.0));
+}
+
+CopyTipBadge::CopyTipBadge(const QString &objectName, QWidget *parent) : QFrame(parent) {
+    setObjectName(objectName);
+    setProperty("role", QStringLiteral("copyTip"));
+    setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+
+    auto *hl = new QHBoxLayout(this);
+    hl->setContentsMargins(8, 3, 8, 3);
+    hl->setSpacing(5);
+
+    icon_ = new IconView(14, this);
+    icon_->setIcon(lineIcon(QStringLiteral("check"), QColor(0x13, 0x7A, 0x48)));
+    label_ = new QLabel(this);
+    label_->setObjectName(objectName + QStringLiteral("Text"));
+    label_->setTextFormat(Qt::PlainText);
+    label_->setProperty("role", QStringLiteral("copyTipText"));
+    hl->addWidget(icon_, 0, Qt::AlignVCenter);
+    hl->addWidget(label_, 0, Qt::AlignVCenter);
+
+    timer_.setSingleShot(true);
+    connect(&timer_, &QTimer::timeout, this, &CopyTipBadge::hide);
+    hide();
+}
+
+void CopyTipBadge::showMessage(const QString &text, int durationMs) {
+    label_->setText(text);
+    setAccessibleName(text);
+    show();
+    raise();
+    timer_.start(std::max(1, durationMs));
+    QAccessibleEvent alertEvent(this, QAccessible::Alert);
+    QAccessible::updateAccessibility(&alertEvent);
+}
+
+void CopyTipBadge::hideTip() {
+    timer_.stop();
+    hide();
+}
+
+void CopyTipBadge::setCheckColor(const QColor &color) {
+    if (icon_) icon_->setIcon(lineIcon(QStringLiteral("check"), color));
+}
+
+QString CopyTipBadge::text() const {
+    return label_ ? label_->text() : QString();
 }
 
 } // namespace ashdesk
