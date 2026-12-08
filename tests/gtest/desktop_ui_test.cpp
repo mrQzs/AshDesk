@@ -187,9 +187,14 @@ QStringList screenTexts(const QWidget &root) {
     for (const auto *line : root.findChildren<QLineEdit *>()) texts << line->placeholderText();
     for (const auto *combo : root.findChildren<QComboBox *>()) {
         for (int i = 0; i < combo->count(); ++i) {
-            // 系统播放设备列表来自本机声卡驱动（如中文设备名），只检查“跟随系统”这一项的翻译
-            if (combo->objectName() == QLatin1String("audioOutput") && !combo->itemData(i).toString().isEmpty()) continue;
-            texts << combo->itemText(i);
+            QString text = combo->itemText(i);
+            // 系统播放设备列表来自本机声卡驱动（如中文设备名）：剥去原始设备名后，仍检查“（未连接）”或“跟随系统”等界面文案是否漏译
+            if (combo->objectName() == QLatin1String("audioOutput") && !combo->itemData(i).toString().isEmpty()) {
+                const QString rawName = combo->itemData(i, Qt::UserRole + 1).toString();
+                if (text == rawName) continue;
+                if (!rawName.isEmpty()) text.replace(rawName, QString());
+            }
+            texts << text;
         }
     }
     for (const auto *list : root.findChildren<QListWidget *>())
