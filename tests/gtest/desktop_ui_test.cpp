@@ -582,7 +582,7 @@ TEST(DesktopArguments, GrabKeysPersistenceAndUiControlSync) {
     ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
     control<QLineEdit>(window, "address")->setText(QStringLiteral("192.0.2.1:44201"));
     control<QPushButton>(window, "connect")->click();
-    ASSERT_TRUE(waitUntil([&] { return client->busy(); }));
+    ASSERT_TRUE(waitUntil([&] { return client->busy() && cores.calls().size() >= 2; }));
     const qsizetype callsBeforePref = cores.calls().size();
 
     // @ui pref grab_keys=... 仅写入配置，绝不触发 syncHostSettings() 重启主机
