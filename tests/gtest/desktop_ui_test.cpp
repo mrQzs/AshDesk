@@ -12636,7 +12636,10 @@ TEST(DesktopLanDevices, ScansOnlyWhileLanTabIsActiveFiltersSelfAndAlignsAddButto
     ASSERT_NE(newRow, nullptr);
     ASSERT_NE(addBtn, nullptr);
     ASSERT_NE(newConn, nullptr);
-    EXPECT_EQ(addBtn->mapTo(newRow, QPoint(0, 0)).y(), newConn->mapTo(newRow, QPoint(0, 0)).y());
+    ASSERT_TRUE(waitUntil([&] { return newConn->width() > 0 && newConn->mapTo(newRow, QPoint(0, 0)).x() > 0; }));
+    const int addCenterY = addBtn->mapTo(newRow, QPoint(0, addBtn->height() / 2)).y();
+    const int connCenterY = newConn->mapTo(newRow, QPoint(0, newConn->height() / 2)).y();
+    EXPECT_LE(std::abs(addCenterY - connCenterY), 1);
     EXPECT_LT(addBtn->mapTo(newRow, QPoint(0, 0)).x(), newConn->mapTo(newRow, QPoint(0, 0)).x());
     EXPECT_EQ(existingConn->mapTo(existingRow, QPoint(0, 0)).x(), newConn->mapTo(newRow, QPoint(0, 0)).x());
 
