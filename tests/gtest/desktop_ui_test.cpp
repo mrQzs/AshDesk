@@ -12781,7 +12781,7 @@ TEST(DesktopLanDevices, ScansOnlyWhileLanTabIsActiveFiltersSelfAndAlignsAddButto
     control<QPushButton>(window, "devTabAll")->click();
     EXPECT_TRUE(groupBtn->isVisible());
     EXPECT_FALSE(ashdesk::MainWindowTestAccess::lanDiscovery(window).isActive());
-    const int lanCallsAfterSwitch =
+    const qsizetype lanCallsAfterSwitch =
         cores.calls().filter(QRegularExpression(QStringLiteral("^--lan-list"))).size();
     QTest::qWait(5200);
     EXPECT_EQ(cores.calls().filter(QRegularExpression(QStringLiteral("^--lan-list"))).size(),
