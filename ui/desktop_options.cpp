@@ -43,7 +43,8 @@ uint8_t loadDefaultDevicePerms(const QSettings &settings) {
 } // namespace
 
 QString Endpoint::address() const {
-    return (host.contains(':') ? '[' + host + ']' : host) + ':' + QString::number(port);
+    const bool bracketed = host.startsWith(QLatin1Char('[')) && host.endsWith(QLatin1Char(']'));
+    return (!bracketed && host.contains(':') ? '[' + host + ']' : host) + ':' + QString::number(port);
 }
 
 DesktopOptions DesktopOptions::load(const QSettings &settings) {
