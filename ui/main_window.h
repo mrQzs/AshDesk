@@ -740,6 +740,7 @@ private:
     bool outgoingRecorded_ = false;
     quint64 outgoingActiveSeq_ = 0;
     quint64 nextOutgoingSeq_ = 1;
+    quint64 pairedGeneration_ = 0;
     qint64 outgoingStartUtc_ = 0;
     int historyFilter_ = 0;
     int visibleHistoryCount_ = kHistoryPageSize;

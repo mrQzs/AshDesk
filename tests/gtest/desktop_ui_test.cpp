@@ -10915,6 +10915,7 @@ TEST(DesktopUpdate, SignatureMismatchDeletesPackageAndShowsAlertModal) {
     const FakeCores cores;
     cores.write("update-check.txt", "available 1.5.0 0.1.0\n");
     cores.write("update-stage-exit.txt", "3");
+    ASSERT_TRUE(QDir(cores.directory.path()).mkpath("data/updates"));
     cores.write("data/updates/package.zip", "tampered");
 
     QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);

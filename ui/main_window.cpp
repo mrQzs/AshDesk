@@ -6400,6 +6400,7 @@ const QIcon &MainWindow::recentIcon(RecentStatus status) const {
 }
 
 void MainWindow::refreshPaired() {
+    const quint64 generation = ++pairedGeneration_;
     if (host_.busy()) {
         // 设备表在跑着的主机手里：问它，答复（@ui device … / @ui devices）在 hostMessage 里攒齐了再画
         host_.send(QStringLiteral("devices"));
@@ -6411,7 +6412,8 @@ void MainWindow::refreshPaired() {
         [devices](const CoreMessage &device) {
             if (device.topic == "device") devices->append(device);
         },
-        [this, devices](int code) {
+        [this, generation, devices](int code) {
+            if (generation != pairedGeneration_) return;
             paired_->parentWidget()->setEnabled(true);
             if (code == 0) showPaired(*devices);
             else message(tr("读取已配对设备失败"));
@@ -6728,6 +6730,7 @@ QWidget *MainWindow::pairedRow(const CoreMessage &device) {
 // 吊销 / 改权限：说一句结果，再按设备表的实际内容重画这一栏；重画完（refreshPaired）之前这一栏不可点。
 // 主机在跑就把命令发给它（答复到了走 pairedChanged），没在跑另起一个带 --revoke / --device-perm 的主机核心
 void MainWindow::changePaired(const QStringList &command, const QString &succeeded, const QString &failed) {
+    ++pairedGeneration_;
     paired_->parentWidget()->setEnabled(false);
     if (host_.busy()) {
         pairedSucceeded_ = succeeded;
@@ -7040,6 +7043,8 @@ void MainWindow::syncUpdateUi() {
     const bool hasUpdater = updateController_.hasUpdater();
     if (autoCheckUpdateRow_) autoCheckUpdateRow_->setVisible(hasUpdater);
     if (autoAfterSessionRow_) autoAfterSessionRow_->setVisible(hasUpdater);
+    if (autoCheckUpdateToggle_) autoCheckUpdateToggle_->setVisible(hasUpdater);
+    if (autoAfterSessionToggle_) autoAfterSessionToggle_->setVisible(hasUpdater);
 
     const UpdateController::State st = updateController_.state();
     if (checkUpdateBtn_) {
