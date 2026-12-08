@@ -664,7 +664,8 @@ QPushButton[role=keyIcon][focusVisible=true] { border: 2px solid @ring; min-widt
 QPushButton[role=rowDelete] { background: transparent; border: 0; border-radius: 8px; padding: 0; min-width: 32px; max-width: 32px; min-height: 32px; max-height: 32px; }
 QPushButton[role=rowDelete]:hover { background: @hover; }
 QPushButton[role=rowDelete][focusVisible=true] { border: 2px solid @ring; min-width: 28px; max-width: 28px; min-height: 28px; max-height: 28px; }
-QFrame#importFileBadge { background: @hover; border-radius: 10px; }
+)qss"
+R"qss(QFrame#importFileBadge { background: @hover; border-radius: 10px; }
 QLabel#importFileLabel { font-weight: 600; font-size: 13px; }
 QFrame#netdiagResults { background: @hover; border: 1px solid @line; border-radius: 12px; }
 QFrame#diagRow { border: 0; border-bottom: 1px solid @line; }
