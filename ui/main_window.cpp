@@ -712,8 +712,8 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     : QMainWindow(parent), settings_(settings), options_(DesktopOptions::load(settings)),
       coreDirectory_(coreDirectory.isEmpty() ? defaultCoreDirectory() : coreDirectory),
       dataDirectory_(dataDirectory.isEmpty() ? defaultDataDirectory() : dataDirectory),
-      lastSyncedBitrate_(options_.bitrate),
-      sessionViewOnly_(options_.viewOnly), client_(this), host_(this) {
+      sessionViewOnly_(options_.viewOnly), client_(this), host_(this),
+      lastSyncedBitrate_(options_.bitrate) {
     setWindowTitle(tr("AshDesk · 极帧"));
     setObjectName("desktopWindow");
     client_.setObjectName("clientCore");
