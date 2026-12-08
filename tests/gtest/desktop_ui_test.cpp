@@ -819,6 +819,7 @@ TEST(DesktopArguments, LocalImeDefaultAndModeLinkage) {
         bad.sync();
     }
 
+    cores.storeKey();
     QSettings settings(ini, QSettings::IniFormat);
     ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
     window.show();
