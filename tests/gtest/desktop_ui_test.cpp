@@ -9135,6 +9135,11 @@ TEST(DesktopTrustedDevices, SixtyFourPermanentDevicesShowTrustedFullDialogAndNav
     EXPECT_EQ(cores.calls().size(), callsBefore);
     control<QPushButton>(*pairDlg, "cancelTrustedFull")->click();
     EXPECT_TRUE(pairDlg->isHidden());
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    if (host->busy()) {
+        host->stop();
+        ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    }
     window.close();
 }
 
@@ -10781,6 +10786,11 @@ TEST(DesktopPairingModal, EnterTabOtpNavigationPasteTwoStepTotpAndErrorRecovery)
     ASSERT_EQ(devicesTable->rowCount(), 1);
     EXPECT_EQ(devicesTable->item(0, 0)->text(), QStringLiteral("STUDIO-PC"));
     EXPECT_EQ(devicesTable->item(0, 1)->text(), QStringLiteral("192.168.1.23:44100"));
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    if (host->busy()) {
+        host->stop();
+        ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    }
     window.close();
 }
 
