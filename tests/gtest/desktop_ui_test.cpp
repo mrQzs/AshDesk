@@ -10395,6 +10395,9 @@ TEST(DesktopNarrowLayout, AllPagesAndTwelveSettingsSubsectionsHaveZeroHorizontal
             QCoreApplication::processEvents();
             auto *scroll = qobject_cast<QScrollArea *>(pages->currentWidget());
             ASSERT_NE(scroll, nullptr);
+            for (int tick = 0; tick < 10 && scroll->horizontalScrollBar()->maximum() > 0; ++tick) {
+                QTest::qWait(15);
+            }
             EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0) << "lang=" << lang << " page=" << p;
         }
 
@@ -14387,14 +14390,21 @@ TEST(DesktopProxy, ArgumentsAndServiceBoundary) {
     settings.setValue(QStringLiteral("network/proxyAddress"), QStringLiteral("127.0.0.1:1080"));
     settings.setValue(QStringLiteral("network/proxyUsername"), QStringLiteral("alice"));
     settings.setValue(QStringLiteral("network/proxyPasswordSaved"), true);
+    ASSERT_TRUE(QDir(cores.directory.filePath(QStringLiteral("data"))).mkpath(QStringLiteral(".")));
+    {
+        QFile dpapi(cores.directory.filePath(QStringLiteral("data/proxy.dpapi")));
+        ASSERT_TRUE(dpapi.open(QIODevice::WriteOnly));
+        dpapi.write("ADPX1:secret");
+    }
 
     ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
     window.show();
     control<QPushButton>(window, "nav3")->click();
     control<QPushButton>(window, "advNav6")->click();
-    control<QPushButton>(window, "netdiag")->click();
+    control<QPushButton>(window, "startNetdiag")->click();
     ASSERT_TRUE(waitUntil([&] {
-        return std::any_of(cores.calls().cbegin(), cores.calls().cend(), [](const QString &call) {
+        const QStringList calls = cores.calls();
+        return std::any_of(calls.cbegin(), calls.cend(), [](const QString &call) {
             return call.contains(QStringLiteral("--netdiag")) &&
                    call.contains(QStringLiteral("--proxy socks5://127.0.0.1:1080")) &&
                    call.contains(QStringLiteral("--proxy-user alice")) &&
@@ -14405,7 +14415,8 @@ TEST(DesktopProxy, ArgumentsAndServiceBoundary) {
     ashdesk::MainWindowTestAccess::probeController(window).probeNow(
         {QStringLiteral("482113905@5.253.17.21:44200")}, ashdesk::ProbeController::ProbeReason::ManualRefresh);
     ASSERT_TRUE(waitUntil([&] {
-        return std::any_of(cores.probes().cbegin(), cores.probes().cend(), [](const QString &call) {
+        const QStringList probes = cores.probes();
+        return std::any_of(probes.cbegin(), probes.cend(), [](const QString &call) {
             return call.contains(QStringLiteral("--proxy socks5://127.0.0.1:1080")) &&
                    call.contains(QStringLiteral("--proxy-pass-stored"));
         });

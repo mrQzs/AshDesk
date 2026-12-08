@@ -618,6 +618,7 @@ private:
     IconView *serverKeyErrorIcon_ = nullptr;
     bool serverKeyWrong_ = false;
     QButtonGroup *proxyTypeGroup_ = nullptr;
+    QBoxLayout *proxyTypeRow_ = nullptr;
     QLineEdit *proxyAddressEdit_ = nullptr;
     QFrame *proxyDownNote_ = nullptr;
     IconView *proxyDownIcon_ = nullptr;

@@ -2083,7 +2083,19 @@ QWidget *MainWindow::buildAdvancedSettings() {
         proxyTypeGroup_ = typeSeg.group;
         auto *typeSub = label(tr("AshDesk 连服务器和对方时走的代理，和端口转发里的 SOCKS5 端口无关"));
         typeSub->setProperty("role", "subtitle");
-        settingsSubRow(proxyGroup, tr("代理类型"), typeSub, typeSeg.frame);
+        typeSeg.frame->setAccessibleName(tr("代理类型"));
+        proxyTypeRow_ = new QBoxLayout(QBoxLayout::LeftToRight);
+        proxyTypeRow_->setSpacing(16);
+        auto *typeLeft = new QVBoxLayout;
+        typeLeft->setContentsMargins(0, 4, 0, 4);
+        typeLeft->setSpacing(2);
+        auto *typeName = label(tr("代理类型"));
+        typeName->setBuddy(typeSeg.frame);
+        typeLeft->addWidget(typeName);
+        typeLeft->addWidget(typeSub);
+        proxyTypeRow_->addLayout(typeLeft, 1);
+        proxyTypeRow_->addWidget(typeSeg.frame, 0, Qt::AlignVCenter);
+        proxyGroup->addLayout(proxyTypeRow_);
 
         proxyAddressEdit_ = textField("proxyAddress", options_.proxyAddress, tr("主机:端口，如 127.0.0.1:1080"));
         proxyAddressEdit_->setAccessibleName(tr("代理地址"));
@@ -2110,9 +2122,11 @@ QWidget *MainWindow::buildAdvancedSettings() {
         authLayout->setSpacing(8);
         proxyUserEdit_ = textField("proxyUsername", options_.proxyUsername, tr("用户名（可选）"));
         proxyUserEdit_->setAccessibleName(tr("代理用户名"));
+        proxyUserEdit_->setMinimumWidth(96);
         proxyUserEdit_->setMaxLength(255);
         proxyPassEdit_ = textField("proxyPassword", {}, tr("密码"));
         proxyPassEdit_->setAccessibleName(tr("代理密码"));
+        proxyPassEdit_->setMinimumWidth(96);
         proxyPassEdit_->setEchoMode(QLineEdit::Password);
         proxyPassEdit_->setMaxLength(255);
         proxyPassClear_ = button(tr("清除密码"), "proxyPasswordClear");
@@ -4017,6 +4031,17 @@ void MainWindow::showPage(int index) {
         connectViewOnly_->setChecked(options_.viewOnly);
     }
     pages_->setCurrentIndex(index);
+    if (auto *scroll = qobject_cast<QScrollArea *>(pages_->currentWidget())) {
+        QCoreApplication::sendPostedEvents(scroll, QEvent::LayoutRequest);
+        if (QWidget *content = scroll->widget()) {
+            if (QLayout *l = content->layout()) l->activate();
+            const int vpW = scroll->viewport()->width();
+            if (vpW > 0 && content->width() > vpW && content->minimumSizeHint().width() <= vpW) {
+                content->resize(vpW, content->height());
+                if (QLayout *l = content->layout()) l->activate();
+            }
+        }
+    }
     navigation_[index]->setChecked(true);
     if (index == kHomePage) {
         refreshDeviceViews();
@@ -4086,6 +4111,12 @@ void MainWindow::applyResponsiveLayout() {
     compactSettings_ = width() < kSettingsNarrowWidth;
     if (historyTop_) {
         historyTop_->setDirection(compactSettings_ ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    }
+    if (proxyTypeRow_) {
+        proxyTypeRow_->setDirection(compactSettings_ ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+        if (QWidget *typeWidget = proxyTypeRow_->itemAt(1) ? proxyTypeRow_->itemAt(1)->widget() : nullptr) {
+            proxyTypeRow_->setAlignment(typeWidget, compactSettings_ ? Qt::AlignLeft : Qt::AlignVCenter);
+        }
     }
     if (defaultPermsPicker_) {
         defaultPermsPicker_->setColumns(compactSettings_ ? 2 : 4);
