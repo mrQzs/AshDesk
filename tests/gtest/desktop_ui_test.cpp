@@ -14794,7 +14794,7 @@ TEST(DesktopTransport, HomeRouteThreeWayAndForcedRelayLock) {
     auto *pwdSheet = control<QWidget>(window, "passwordDialog");
     ASSERT_TRUE(waitUntil([&] { return pwdSheet->isVisible(); }));
     const qsizetype connsAfterPrecheck = cores.connections().size();
-    control<QLineEdit>(*pwdSheet, "connectPassword")->setText(QStringLiteral("Secret99"));
+    control<QLineEdit>(*pwdSheet, "passwordEdit")->setText(QStringLiteral("Secret99"));
     control<QPushButton>(*pwdSheet, "submitPassword")->click();
     ASSERT_TRUE(waitUntil([&] { return cores.connections().size() > connsAfterPrecheck; }));
     EXPECT_TRUE(cores.connections().last().contains(QStringLiteral("--direct-only")));
@@ -14818,12 +14818,12 @@ TEST(DesktopTransport, HomeRouteThreeWayAndForcedRelayLock) {
     control<QLineEdit>(window, "address")->setText(QStringLiteral("192.168.1.23"));
     control<QPushButton>(window, "connect")->click();
     EXPECT_EQ(cores.connections().size(), beforeRelayIp);
-    EXPECT_FALSE(control<QLabel>(window, "addressError")->isHidden());
+    EXPECT_TRUE(control<QLabel>(window, "addressError")->isVisible());
     EXPECT_EQ(control<QLabel>(window, "addressError")->text(),
               QStringLiteral("「仅中转」模式不支持按 IP 地址直连，请改用 9 位设备代码或切回「自动」"));
 
     routeAuto->click();
-    EXPECT_TRUE(control<QLabel>(window, "addressError")->isHidden());
+    EXPECT_FALSE(control<QLabel>(window, "addressError")->isVisible());
 
     // 4. WebSocket / Disable UDP locks route to RelayOnly, unlocking returns to Auto
     control<QPushButton>(window, "nav3")->click();
