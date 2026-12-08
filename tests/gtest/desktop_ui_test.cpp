@@ -528,6 +528,83 @@ TEST(DesktopArguments, SettingsReachTheCoreWithoutPlaintextSecretsOrShellExpansi
     EXPECT_EQ(englishClient[englishClient.indexOf("--lang") + 1], "en");
 }
 
+TEST(DesktopArguments, GrabKeysPersistenceAndUiControlSync) {
+    const FakeCores cores;
+    const QString ini = cores.directory.filePath("desktop.ini");
+    const ashdesk::Endpoint endpoint{"192.0.2.1", 44201};
+    const ashdesk::NumberTarget target{"123456789", "12345678"};
+
+    ashdesk::DesktopOptions options;
+    EXPECT_EQ(options.grabKeys, 0);
+    EXPECT_FALSE(ashdesk::hostArguments(options).contains("--grab-keys"));
+#ifdef Q_OS_MACOS
+    EXPECT_EQ(ashdesk::clientArguments(endpoint, options)[ashdesk::clientArguments(endpoint, options).indexOf("--grab-keys") + 1],
+              QStringLiteral("fullscreen"));
+#else
+    EXPECT_FALSE(ashdesk::clientArguments(endpoint, options).contains("--grab-keys"));
+#endif
+
+    for (const auto &[val, flag] : {std::pair{1, "always"}, std::pair{2, "off"}}) {
+        options.grabKeys = val;
+        EXPECT_FALSE(ashdesk::hostArguments(options).contains("--grab-keys"));
+        for (const QStringList &args : {ashdesk::clientArguments(endpoint, options), ashdesk::numberArguments(target, options),
+                                        ashdesk::directArguments(endpoint, true, options)}) {
+#ifdef Q_OS_MACOS
+            if (val == 2) {
+                EXPECT_FALSE(args.contains("--grab-keys"));
+                continue;
+            }
+#endif
+            const qsizetype idx = args.indexOf("--grab-keys");
+            ASSERT_GE(idx, 0);
+            EXPECT_EQ(args.value(idx + 1), QLatin1String(flag));
+        }
+    }
+
+    // 越界钳位与配置往返
+    {
+        QSettings bad(ini, QSettings::IniFormat);
+        bad.setValue("input/grabKeys", 99);
+        bad.sync();
+        EXPECT_EQ(ashdesk::DesktopOptions::load(bad).grabKeys, 2);
+        bad.setValue("input/grabKeys", -5);
+        bad.sync();
+        EXPECT_EQ(ashdesk::DesktopOptions::load(bad).grabKeys, 0);
+    }
+
+    cores.storeKey();
+    QSettings settings(ini, QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("192.0.2.1:44201"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return client->busy() && cores.calls().size() >= 2; }));
+    const qsizetype callsBeforePref = cores.calls().size();
+
+    // @ui pref grab_keys=... 仅写入配置，绝不触发 syncHostSettings() 重启主机
+    client->consume("@ui pref grab_keys=always\n");
+    EXPECT_EQ(settings.value("input/grabKeys").toInt(), 1);
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).grabKeys, 1);
+    EXPECT_TRUE(host->busy());
+    EXPECT_EQ(cores.calls().size(), callsBeforePref);
+
+    client->consume("@ui pref grab_keys=off\n");
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).grabKeys, 2);
+
+    client->consume("@ui pref grab_keys=fullscreen\n");
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).grabKeys, 0);
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
 // 全彩 4:4:4：控制别人时的设置，默认关。开着时三种连法（按地址、按号码、按地址连按号码认）的客户端都带 --yuv444，
 // 主机不带；存了再读回来还是开着
 TEST(DesktopArguments, FullColorOptionReachesClientCommandLinesOnly) {

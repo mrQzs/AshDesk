@@ -75,6 +75,8 @@ struct DesktopOptions {
     uint8_t defaultDevicePerms = kPermDefaultNewDevice;
     // 允许对方开隐私幕布：默认关（关掉时给主机传 --no-curtain 全局屏蔽）
     bool allowCurtain = false;
+    // 控制别人时系统快捷键去向（input/grabKeys）：0 = 仅全屏时给对方，1 = 对方，2 = 本机
+    int grabKeys = 0;
     bool viewOnly = false;
     bool metered = false;
     // 混合模式（引擎 docs/混合模式-视频与无损文字tile.md）：画面照旧视频编码，像文字的 tile 再用无损编码随帧发一份。

@@ -4369,6 +4369,16 @@ void MainWindow::clientMessage(const CoreMessage &message) {
         raise();
         activateWindow();
         return;
+    } else if (message.topic == "pref") {
+        // 仅保存客户端输入偏好到配置，不调用 syncHostSettings()，避免误重启或误提示重装系统服务
+        if (message.values.contains("grab_keys")) {
+            const QString mode = message.value("grab_keys");
+            if (mode == QLatin1String("always")) options_.grabKeys = 1;
+            else if (mode == QLatin1String("off")) options_.grabKeys = 2;
+            else if (mode == QLatin1String("fullscreen")) options_.grabKeys = 0;
+            options_.save(settings_);
+        }
+        return;
     }
     showStatus();
 }
