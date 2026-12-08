@@ -72,7 +72,7 @@ void WakeController::startWake(const QString &recordKey, const QString &probeTar
 }
 
 void WakeController::clearSession(const QString &recordKey) {
-    if (sessions_.remove(recordKey) > 0) {
+    if (sessions_.remove(recordKey)) {
         updateTimerState();
         emit stateChanged(recordKey);
     }

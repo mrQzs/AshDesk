@@ -13617,8 +13617,9 @@ TEST(DesktopWakeOnLan, WakeButtonAppearsOnlyWhenOfflineWithMacAndPeerAllowed) {
 }
 
 TEST(DesktopWakeOnLan, WakeLifecycleUsesSerialProbeNowEvenWhenBlurredAndTransitionsToOnlineOrTimeoutDialog) {
+    const QString probeTarget = QStringLiteral("482113905@") + ashdesk::signalServer(ashdesk::DesktopOptions{});
     const FakeCores cores;
-    cores.write("probe.txt", "@ui probe addr=482113905@ashdesk.net:44100 online=0\n");
+    cores.write("probe.txt", QStringLiteral("@ui probe addr=%1 online=0\n").arg(probeTarget).toUtf8());
     cores.write("wake.txt", "@ui wol ok=1 local=0 relay=0 status=no-neighbor\n");
 
     const QString iniPath = cores.directory.filePath(QStringLiteral("desktop.ini"));
@@ -13675,7 +13676,7 @@ TEST(DesktopWakeOnLan, WakeLifecycleUsesSerialProbeNowEvenWhenBlurredAndTransiti
     ASSERT_TRUE(waitUntil([&] { return cores.probes().size() > probesBeforeWake; }));
 
     // 3. Branch A: peer comes online -> returns immediately to "在线" + "连接"
-    cores.write("probe.txt", "@ui probe addr=482113905@ashdesk.net:44100 online=1 busy=0\n");
+    cores.write("probe.txt", QStringLiteral("@ui probe addr=%1 online=1 busy=0\n").arg(probeTarget).toUtf8());
     wakeCtrl.advanceTimeForTest(3000);
     ASSERT_TRUE(waitUntil([&] {
         auto *lbl = all->findChild<QLabel *>(QStringLiteral("deviceStatus-482113905"));
@@ -13685,9 +13686,9 @@ TEST(DesktopWakeOnLan, WakeLifecycleUsesSerialProbeNowEvenWhenBlurredAndTransiti
     }));
 
     // 4. Branch B: peer goes offline again, wake times out at 120s -> "没能唤醒" + "看原因" + "重试"
-    cores.write("probe.txt", "@ui probe addr=482113905@ashdesk.net:44100 online=0\n");
+    cores.write("probe.txt", QStringLiteral("@ui probe addr=%1 online=0\n").arg(probeTarget).toUtf8());
     ashdesk::MainWindowTestAccess::probeController(window).probeNow(
-        {QStringLiteral("482113905@ashdesk.net:44100")}, ashdesk::ProbeController::ProbeReason::ManualRefresh);
+        {probeTarget}, ashdesk::ProbeController::ProbeReason::ManualRefresh);
     ASSERT_TRUE(waitUntil([&] {
         QPushButton *btn = all->connectButton(QStringLiteral("482113905"));
         return btn && btn->text() == QStringLiteral("唤醒");
