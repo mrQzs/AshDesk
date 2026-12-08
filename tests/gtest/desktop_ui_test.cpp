@@ -544,7 +544,7 @@ TEST(DesktopArguments, GrabKeysPersistenceAndUiControlSync) {
     EXPECT_FALSE(ashdesk::clientArguments(endpoint, options).contains("--grab-keys"));
 #endif
 
-    for (const auto [val, flag] : {std::pair{1, "always"}, std::pair{2, "off"}}) {
+    for (const auto &[val, flag] : {std::pair{1, "always"}, std::pair{2, "off"}}) {
         options.grabKeys = val;
         EXPECT_FALSE(ashdesk::hostArguments(options).contains("--grab-keys"));
         for (const QStringList &args : {ashdesk::clientArguments(endpoint, options), ashdesk::numberArguments(target, options),
