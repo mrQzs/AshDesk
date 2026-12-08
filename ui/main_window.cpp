@@ -1,11 +1,13 @@
 #include "main_window.h"
 
 #include "ashdesk_version.h"
+#include "audio_devices.h"
 #include "controls.h"
 #include "diagnostics.h"
 #include "driver_install.h"
 #include "firewall.h"
 #include "liquid_glass.h"
+#include "pairing_dialog.h"
 #include "security_dialogs.h"
 
 #include <QApplication>
@@ -17,6 +19,7 @@
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -40,13 +43,16 @@
 #include <QNetworkInterface>
 #include <QPainter>
 #include <QProcess>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QRegularExpressionValidator>
 #include <QResizeEvent>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QShowEvent>
 #include <QSignalBlocker>
+#include <QSlider>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QStandardPaths>
@@ -59,6 +65,7 @@
 #include <QUrl>
 #include <QUrlQuery>
 #include <QVBoxLayout>
+#include <QVersionNumber>
 #if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
 #include <QAccessibilityHints>
 #endif
@@ -205,7 +212,9 @@ QSpinBox *spinBox(const QString &name, int min, int max, int value, const QStrin
     control->setRange(min, max);
     control->setValue(value);
     control->setSuffix(suffix);
-    control->setMinimumWidth(200);
+    control->setMinimumWidth(140);
+    control->setMaximumWidth(280);
+    control->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     return control;
 }
 
@@ -214,7 +223,10 @@ QComboBox *choiceBox(const QString &name, const QStringList &items, int index) {
     control->setObjectName(name);
     control->addItems(items);
     control->setCurrentIndex(index);
-    control->setMinimumWidth(200);
+    control->setMinimumWidth(140);
+    control->setMaximumWidth(280);
+    control->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    control->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     return control;
 }
 
@@ -222,7 +234,9 @@ QLineEdit *textField(const QString &name, const QString &text, const QString &pl
     auto *control = new QLineEdit(text);
     control->setObjectName(name);
     control->setPlaceholderText(placeholder);
-    control->setMinimumWidth(200);
+    control->setMinimumWidth(140);
+    control->setMaximumWidth(280);
+    control->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     return control;
 }
 
@@ -385,17 +399,90 @@ constexpr int kRateLimited = 23;              // 客户端核心报的原因：�
 constexpr int kSessionEnded = 14;             // 连上过、会话结束了（对方断开、另一台设备接管、坏数据太多）：不是“连接失败”
 constexpr int kPasswordSpent = 25;            // 一次性的临时密码连上以后断了线、已经失效：连上过也还要再问密码
 
-// 遮罩正中的一张浮层（glass.css 的 .dlg）：440 宽，四边留白同设计稿，各块之间隔 16。先藏着，showSheet 时才露出来
-GlassPanel *addSheet(QWidget *overlay, const QString &name) {
+class AudioOutputCombo final : public QComboBox {
+public:
+    explicit AudioOutputCombo(std::function<void()> onPopup, QWidget *parent = nullptr)
+        : QComboBox(parent), onPopup_(std::move(onPopup)) {}
+
+    void showPopup() override {
+        if (onPopup_) onPopup_();
+        QComboBox::showPopup();
+    }
+
+private:
+    std::function<void()> onPopup_;
+};
+
+// 遮罩正中的一张浮层（glass.css 的 .dlg）：440 宽，四边留白同设计稿，各块之间隔 16。
+// 内部包一层透明纵向 QScrollArea，窄/矮窗口下限宽限高并支持内部滚动
+class SheetScrollArea final : public QScrollArea {
+public:
+    using QScrollArea::QScrollArea;
+    QSize sizeHint() const override {
+        const QWidget *body = widget();
+        if (!body) return QScrollArea::sizeHint();
+        const int fw = frameWidth() * 2;
+        const int propW = property("bodyWidth").toInt();
+        const int w = viewport() && viewport()->width() > 0 ? viewport()->width()
+                      : (propW > 0                          ? propW
+                                                            : body->sizeHint().width());
+        const int h = body->hasHeightForWidth() ? body->heightForWidth(w) : body->sizeHint().height();
+        return QSize(body->sizeHint().width() + fw, h + fw);
+    }
+    bool hasHeightForWidth() const override {
+        const QWidget *body = widget();
+        return body && body->hasHeightForWidth();
+    }
+    int heightForWidth(int width) const override {
+        const QWidget *body = widget();
+        if (!body) return QScrollArea::heightForWidth(width);
+        const int fw = frameWidth() * 2;
+        const int w = qMax(1, width - fw);
+        return (body->hasHeightForWidth() ? body->heightForWidth(w) : body->sizeHint().height()) + fw;
+    }
+};
+
+QVBoxLayout *sheetLayout(QWidget *sheet) {
+    if (auto *scroll = sheet->findChild<QScrollArea *>("sheetScroll", Qt::FindDirectChildrenOnly)) {
+        if (QWidget *body = scroll->widget()) {
+            return qobject_cast<QVBoxLayout *>(body->layout());
+        }
+    }
+    return qobject_cast<QVBoxLayout *>(sheet->layout());
+}
+
+GlassPanel *addSheet(QWidget *overlay, const QString &name, int preferredWidth = kDialogWidth) {
     auto *sheet = new GlassPanel(GlassRole::Popup, 22);
     sheet->setObjectName(name);
     const QMargins shadow = sheet->contentsMargins();
-    sheet->setFixedWidth(kDialogWidth + shadow.left() + shadow.right());
+    const int sheetPrefW = preferredWidth + shadow.left() + shadow.right();
+    sheet->setProperty("preferredWidth", sheetPrefW);
+    sheet->setFixedWidth(sheetPrefW);
     sheet->hide();
     static_cast<QVBoxLayout *>(overlay->layout())->addWidget(sheet, 0, Qt::AlignCenter);
-    auto *layout = new QVBoxLayout(sheet);
+
+    auto *outer = new QVBoxLayout(sheet);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+
+    auto *scroll = new SheetScrollArea(sheet);
+    scroll->setObjectName("sheetScroll");
+    scroll->setWidgetResizable(true);
+    scroll->setSizeAdjustPolicy(QAbstractScrollArea::AdjustToContents);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    scroll->setProperty("bodyWidth", preferredWidth);
+    scroll->setFocusPolicy(Qt::NoFocus);
+    seeThrough(scroll);
+
+    auto *body = new QWidget;
+    body->setObjectName("sheetBody");
+    body->setAutoFillBackground(false);
+    auto *layout = new QVBoxLayout(body);
     layout->setContentsMargins(22, 20, 22, 20);
     layout->setSpacing(16);
+    scroll->setWidget(body);
+    outer->addWidget(scroll);
     return sheet;
 }
 
@@ -421,7 +508,7 @@ SheetHead addSheetHead(QWidget *sheet) {
     names->addWidget(head.title);
     names->addWidget(head.detail);
     row->addLayout(names, 1);
-    static_cast<QVBoxLayout *>(sheet->layout())->addLayout(row);
+    sheetLayout(sheet)->addLayout(row);
     return head;
 }
 
@@ -463,8 +550,9 @@ constexpr char kStyleSheet[] = R"qss(
 QMainWindow, QDialog, QMessageBox { background: @window; }
 QWidget { color: @text; font-size: 14px; }
 QScrollArea#pageScroll, QScrollArea#pageScroll > QWidget, QScrollArea#pageScroll > QWidget > QWidget { background: transparent; border: 0; }
+QScrollArea#sheetScroll, QScrollArea#sheetScroll > QWidget, QScrollArea#sheetScroll > QWidget > QWidget { background: transparent; border: 0; }
 QLabel { background: transparent; }
-QLabel#muted, QLabel#hostDetail, QLabel#pairingTime, QLabel#fixedState, QLabel#emptyState, QLabel[role=subtitle] { color: @muted; }
+QLabel#muted, QLabel#hostDetail, QLabel#fixedState, QLabel#emptyState, QLabel[role=subtitle] { color: @muted; }
 QLabel[role=subtitle] { font-size: 12px; }
 QLabel#pageTitle { font-size: 22px; font-weight: 600; padding: 0 0 8px 10px; }
 QLabel#sectionTitle { font-size: 15px; font-weight: 600; padding: 0 0 2px 10px; }
@@ -472,12 +560,11 @@ QLabel#cardTitle { font-size: 15px; font-weight: 600; }
 QLabel#groupTitle { font-size: 12px; font-weight: 600; color: @muted; padding-top: 8px; }
 QLabel#emptyState { padding: 48px 0; }
 QLabel#hostName { font-size: 18px; font-weight: 600; }
-QLabel#tag, QLabel#pairingTitle { font-size: 12px; color: @muted; background: @hover; border-radius: 6px; padding: 2px 8px; }
+QLabel#tag { font-size: 12px; color: @muted; background: @hover; border-radius: 6px; padding: 2px 8px; }
 QLabel#hostStatus, QLabel#pairedName, QLabel#netdiagVerdict { font-weight: 600; }
 QLabel[role=trustState] { font-size: 12px; color: @muted; }
 QLabel[role=trustState][level=warn] { color: @warnText; font-weight: 500; }
 QLabel[role=trustState][level=err] { color: @dangerText; font-weight: 500; }
-QLabel#pairingCode { font-size: 30px; font-weight: 600; }
 QFrame#pairedRow { border: 0; border-bottom: 1px solid @line; }
 QFrame[role=content] { background: @content; border: 1px solid @line; border-radius: 16px; }
 QPushButton { background: @button; border: 1px solid @strong; border-radius: 10px; padding: 0 14px; min-height: 32px; font-weight: 600; }
@@ -519,12 +606,19 @@ QPushButton#addressHistory:hover, QPushButton#addressHistory:checked { backgroun
 QPushButton#addressHistory[focusVisible=true] { border: 2px solid @ring; min-width: 28px; max-width: 28px; min-height: 28px; max-height: 28px; }
 QLabel#addressError { color: @dangerText; font-size: 12px; font-weight: 500; }
 QLabel#optionLabel { color: @muted; font-size: 13px; }
-QFrame#route, QFrame#authentication, QFrame[role=segmented] { background: @hover; border-radius: 12px; }
-QFrame#route QPushButton, QFrame#authentication QPushButton, QFrame[role=segmented] QPushButton { background: transparent; border: 0; border-radius: 9px; padding: 0 12px; min-height: 30px; max-height: 30px; color: @muted; }
-QFrame#route QPushButton:hover, QFrame#authentication QPushButton:hover, QFrame[role=segmented] QPushButton:hover { color: @text; }
-QFrame#route QPushButton:checked, QFrame#authentication QPushButton:checked, QFrame[role=segmented] QPushButton:checked { background: @segment; color: @text; }
-QFrame#route QPushButton:disabled, QFrame#authentication QPushButton:disabled, QFrame[role=segmented] QPushButton:disabled { color: @faint; }
-QFrame#route QPushButton[focusVisible=true], QFrame#authentication QPushButton[focusVisible=true], QFrame[role=segmented] QPushButton[focusVisible=true] { border: 2px solid @ring; padding: 0 10px; min-height: 26px; max-height: 26px; }
+QFrame#route, QFrame#authentication, QFrame[role=segmented], QFrame[role=segmentedFlat] { background: @hover; border-radius: 12px; }
+QFrame[role=segmentedFlat] { border-radius: 10px; }
+QFrame#route QPushButton, QFrame#authentication QPushButton, QFrame[role=segmented] QPushButton, QFrame[role=segmentedFlat] QPushButton { background: transparent; border: 0; border-radius: 9px; padding: 0 12px; min-height: 30px; max-height: 30px; color: @muted; }
+QFrame[role=segmentedFlat] QPushButton { border-radius: 7px; padding: 0 11px; min-height: 28px; max-height: 28px; }
+QFrame#route QPushButton:hover, QFrame#authentication QPushButton:hover, QFrame[role=segmented] QPushButton:hover, QFrame[role=segmentedFlat] QPushButton:hover { color: @text; }
+QFrame#route QPushButton:checked, QFrame#authentication QPushButton:checked, QFrame[role=segmented] QPushButton:checked, QFrame[role=segmentedFlat] QPushButton:checked { background: @segment; color: @text; }
+QFrame#route QPushButton:disabled, QFrame#authentication QPushButton:disabled, QFrame[role=segmented] QPushButton:disabled, QFrame[role=segmentedFlat] QPushButton:disabled { color: @faint; }
+QFrame#route QPushButton[focusVisible=true], QFrame#authentication QPushButton[focusVisible=true], QFrame[role=segmented] QPushButton[focusVisible=true], QFrame[role=segmentedFlat] QPushButton[focusVisible=true] { border: 2px solid @ring; padding: 0 10px; min-height: 26px; max-height: 26px; }
+QFrame[role=segmentedFlat] QPushButton[focusVisible=true] { padding: 0 9px; min-height: 24px; max-height: 24px; }
+QSlider#bitrate::groove:horizontal { height: 4px; border-radius: 2px; background: @strong; }
+QSlider#bitrate::sub-page:horizontal { height: 4px; border-radius: 2px; background: @accent; }
+QSlider#bitrate::handle:horizontal { width: 16px; height: 16px; margin: -6px 0; border-radius: 8px; background: @segment; border: 2px solid @accent; }
+QLabel#bitrateValue { font-weight: 600; }
 QWidget#defaultPermsPicker QCheckBox { font-size: 13px; }
 QPushButton[role=permSummary] { border-radius: 8px; padding: 0 10px; min-height: 28px; font-size: 13px; font-weight: 500; }
 QPushButton[role=rowMore] { background: transparent; border: 0; border-radius: 8px; padding: 0; min-width: 32px; max-width: 32px; min-height: 28px; max-height: 28px; }
@@ -536,6 +630,11 @@ QPushButton#historyItem { background: transparent; border: 0; border-radius: 9px
 QPushButton#historyItem:hover { background: @hover; }
 QLabel#historyName { font-weight: 600; }
 QLabel#historyDetail { color: @muted; font-size: 12px; }
+QScrollArea#historyScroll, QScrollArea#historyScroll > QWidget, QScrollArea#historyScroll > QWidget > QWidget { background: transparent; border: 0; }
+QFrame#historyHeader, QFrame#historyRow { border: 0; border-bottom: 1px solid @line; }
+QLabel#historyHeadCell { color: @muted; font-size: 12px; font-weight: 600; }
+QLabel#historyResult[tone=warn] { color: @warnText; font-weight: 600; }
+QLabel#historyChip { background: @warnSoft; color: @warnText; border-radius: 7px; padding: 2px 8px; font-size: 12px; font-weight: 600; }
 QWidget#modalOverlay { background: @scrim; }
 QWidget#dialogIcon { background: @accentSoft; border-radius: 12px; }
 QLabel#dialogTitle { font-size: 16px; font-weight: 600; }
@@ -551,6 +650,28 @@ QFrame#whitelistEmptyBanner { background: @warnNote; border: 1px solid @warnLine
 QLabel#whitelistEmptyNote { color: @warnText; font-size: 13px; font-weight: 500; }
 QLabel#sheetTitle { font-size: 16px; font-weight: 600; }
 QLabel#sheetBody { color: @muted; font-size: 13px; }
+QFrame#showPairBanner[tone=warn], QFrame#enterPairBanner[tone=warn] { background: @warnNote; border: 1px solid @warnLine; border-radius: 10px; }
+QFrame#showPairBanner[tone=err], QFrame#enterPairBanner[tone=err] { background: @dangerSoft; border: 1px solid @dangerLine; border-radius: 10px; }
+QLabel#showPairBannerText[tone=warn], QLabel#enterPairBannerText[tone=warn] { color: @warnText; font-size: 13px; font-weight: 500; }
+QLabel#showPairBannerText[tone=err], QLabel#enterPairBannerText[tone=err] { color: @dangerText; font-size: 13px; font-weight: 500; }
+QLabel#showPairCode { font-size: 32px; font-weight: 700; letter-spacing: 3px; }
+QPushButton#closePairing { background: transparent; border: 0; border-radius: 8px; padding: 0; min-width: 28px; max-width: 28px; min-height: 28px; max-height: 28px; }
+QPushButton#closePairing:hover { background: @hover; }
+QPushButton[role=lanChip] { background: @hover; border: 1px solid @strong; border-radius: 14px; padding: 2px 10px; min-height: 26px; font-size: 12px; font-weight: 500; }
+QPushButton[role=lanChip]:hover { background: @accentSoft; border-color: @infoLine; color: @accentText; }
+QFrame#pairSuccessPermRow { background: @hover; border: 1px solid @line; border-radius: 10px; }
+QPushButton#updatePill { background: @accentSoft; color: @accentText; border: 1px solid @infoLine; border-radius: 15px; padding: 0 14px; min-height: 30px; max-height: 30px; font-size: 12px; font-weight: 600; }
+QPushButton#updatePill[tone=wait] { background: @warnNote; color: @warnText; border-color: @warnLine; }
+QPushButton#updatePill[tone=err] { background: @dangerSoft; color: @dangerText; border-color: @dangerLine; }
+QProgressBar#updatePillProgress { background: transparent; border: 0; border-radius: 2px; max-height: 3px; min-height: 3px; }
+QProgressBar#updatePillProgress::chunk { background: @accent; border-radius: 2px; }
+QLabel#updateToastText { font-size: 13px; font-weight: 600; }
+QPushButton#updateToastClose { background: transparent; border: 0; border-radius: 8px; padding: 0; min-width: 26px; max-width: 26px; min-height: 26px; max-height: 26px; }
+QPushButton#updateToastClose:hover { background: @hover; }
+QLabel#aboutCheckNote[tone=err] { color: @dangerText; }
+QLabel#aboutCheckNote[tone=warn] { color: @warnText; }
+QLabel#aboutCheckNote[tone=ok] { color: @goodText; }
+QLabel#aboutCheckNote[tone=info] { color: @accentText; }
 QLabel#totpSecret { font-size: 14px; font-weight: 600; }
 QLabel[role=fieldError] { color: @dangerText; font-size: 12px; font-weight: 500; }
 QLabel[role=subGroup] { color: @muted; font-size: 12px; font-weight: 500; padding-top: 8px; }
@@ -565,7 +686,8 @@ QPushButton[role=keyIcon][focusVisible=true] { border: 2px solid @ring; min-widt
 QPushButton[role=rowDelete] { background: transparent; border: 0; border-radius: 8px; padding: 0; min-width: 32px; max-width: 32px; min-height: 32px; max-height: 32px; }
 QPushButton[role=rowDelete]:hover { background: @hover; }
 QPushButton[role=rowDelete][focusVisible=true] { border: 2px solid @ring; min-width: 28px; max-width: 28px; min-height: 28px; max-height: 28px; }
-QFrame#importFileBadge { background: @hover; border-radius: 10px; }
+)qss"
+R"qss(QFrame#importFileBadge { background: @hover; border-radius: 10px; }
 QLabel#importFileLabel { font-weight: 600; font-size: 13px; }
 QFrame#netdiagResults { background: @hover; border: 1px solid @line; border-radius: 12px; }
 QFrame#diagRow { border: 0; border-bottom: 1px solid @line; }
@@ -584,10 +706,10 @@ QLabel#serviceChip { background: @hover; color: @muted; border-radius: 9px; padd
 QLabel#serviceChip[tone=ok] { background: @goodSoft; color: @goodText; }
 QLabel#serviceChip[tone=warn] { background: @warnSoft; color: @warnText; }
 QFrame#serviceNote { border-radius: 10px; border: 1px solid @line; background: @warnNote; }
-QFrame#serviceNote[tone=info], QFrame#serviceInstallInfo { background: @accentSoft; border-radius: 10px; border: 1px solid @infoLine; }
+QFrame#serviceNote[tone=info], QFrame#serviceInstallInfo, QFrame#qualityServiceNote { background: @accentSoft; border-radius: 10px; border: 1px solid @infoLine; }
 QFrame#serviceNote[tone=err] { background: @dangerSoft; border-color: @dangerLine; }
 QLabel#serviceNoteText { font-size: 13px; font-weight: 500; color: @warnText; }
-QLabel#serviceNoteText[tone=info], QLabel#serviceInstallInfoText { font-size: 13px; font-weight: 500; color: @accentText; }
+QLabel#serviceNoteText[tone=info], QLabel#serviceInstallInfoText, QLabel#qualityServiceNoteText { font-size: 13px; font-weight: 500; color: @accentText; }
 QLabel#serviceNoteText[tone=err] { color: @dangerText; }
 QLabel#fieldLabel { color: @muted; font-size: 13px; }
 QLabel#codeLabel, QLabel#codeHint { color: @muted; font-size: 12px; }
@@ -643,7 +765,8 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     : QMainWindow(parent), settings_(settings), options_(DesktopOptions::load(settings)),
       coreDirectory_(coreDirectory.isEmpty() ? defaultCoreDirectory() : coreDirectory),
       dataDirectory_(dataDirectory.isEmpty() ? defaultDataDirectory() : dataDirectory),
-      sessionViewOnly_(options_.viewOnly), client_(this), host_(this) {
+      sessionViewOnly_(options_.viewOnly), client_(this), host_(this),
+      lastSyncedBitrate_(options_.bitrate) {
     setWindowTitle(tr("AshDesk · 极帧"));
     setObjectName("desktopWindow");
     client_.setObjectName("clientCore");
@@ -740,8 +863,6 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     connect(&host_, &CoreProcess::message, this, &MainWindow::hostMessage);
     connect(&client_, &CoreProcess::finished, this, &MainWindow::clientFinished);
     connect(&host_, &CoreProcess::finished, this, &MainWindow::hostFinished);
-    pairingTimer_.setInterval(1000);
-    connect(&pairingTimer_, &QTimer::timeout, this, &MainWindow::showPairingTime);
     constexpr int kTrustRefreshMs = 3600 * 1000;
     pairedTrustTimer_.setInterval(kTrustRefreshMs);
     connect(&pairedTrustTimer_, &QTimer::timeout, this, &MainWindow::refreshPairedTrustStates);
@@ -787,7 +908,64 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     bindSettings();
     buildTray();
     refreshDevices();
+    outgoingHistory_ = loadHistoryTsv(outgoingHistoryPath(), HistoryDirection::Out, QDateTime::currentSecsSinceEpoch(), true);
+    for (const ConnectionRecord &rec : std::as_const(outgoingHistory_)) {
+        nextOutgoingSeq_ = std::max(nextOutgoingSeq_, rec.seq + 1);
+    }
+    incomingHistory_ = loadHistoryTsv(incomingHistoryPath(), HistoryDirection::In);
+    rebuildHistoryView(true);
+
+    updatePill_ = new QPushButton(surface_);
+    updatePill_->setObjectName("updatePill");
+    updatePill_->setCursor(Qt::PointingHandCursor);
+    updatePill_->hide();
+    updatePillBar_ = new QProgressBar(updatePill_);
+    updatePillBar_->setObjectName("updatePillProgress");
+    updatePillBar_->setRange(0, 100);
+    updatePillBar_->setTextVisible(false);
+    updatePillBar_->setAttribute(Qt::WA_TransparentForMouseEvents);
+    updatePillBar_->hide();
+    connect(updatePill_, &QPushButton::clicked, this, &MainWindow::onUpdateActionTriggered);
+
+    updateToast_ = new GlassPanel(GlassRole::Popup, 16, surface_);
+    updateToast_->setObjectName("updateToast");
+    updateToast_->installEventFilter(this);
+    updateToast_->hide();
+    {
+        auto *toastLayout = new QHBoxLayout(updateToast_);
+        toastLayout->setContentsMargins(14, 10, 10, 10);
+        toastLayout->setSpacing(10);
+        updateToastIcon_ = new IconView(18);
+        updateToastText_ = label({}, "updateToastText");
+        updateToastNotes_ = button(tr("看看改了什么"), "updateToastNotes");
+        updateToastClose_ = button({}, "updateToastClose");
+        updateToastClose_->setAccessibleName(tr("关闭"));
+        updateToastClose_->setToolTip(tr("关闭"));
+        toastLayout->addWidget(updateToastIcon_, 0, Qt::AlignVCenter);
+        toastLayout->addWidget(updateToastText_, 1);
+        toastLayout->addWidget(updateToastNotes_);
+        toastLayout->addWidget(updateToastClose_);
+        connect(updateToastNotes_, &QPushButton::clicked, this, [this] {
+            const QString url = releaseNotesTagUrl(QStringLiteral(ASHDESK_VERSION_STRING));
+            if (!url.isEmpty()) openExternalUrl(QUrl(url));
+        });
+        connect(updateToastClose_, &QPushButton::clicked, this, &MainWindow::hidePostUpdateToast);
+    }
+    updateToastTimer_.setSingleShot(true);
+    updateToastTimer_.setInterval(8000);
+    connect(&updateToastTimer_, &QTimer::timeout, this, &MainWindow::hidePostUpdateToast);
+
+    updateController_.configure(updaterProgram(), QDir(dataDirectory_).filePath(QStringLiteral("updates")),
+                                effectiveInstallDirectory(), serviceName_);
+    connect(&updateController_, &UpdateController::stateChanged, this, &MainWindow::syncUpdateUi);
+    connect(&updateController_, &UpdateController::checkNoteChanged, this, &MainWindow::syncUpdateUi);
+    connect(&updateController_, &UpdateController::verifyFailed, this, &MainWindow::showUpdateVerifyAlert);
+    connect(&updateController_, &UpdateController::stagedReady, this, &MainWindow::onUpdateStagedReady);
+    updateController_.setInitialPreferences(options_.autoCheckUpdate, options_.autoUpdateAfterSession);
+
     applyTheme();
+    syncUpdateUi();
+    checkPostUpdateStatus();
     refreshRecent();
     updateProcesses();
     showPage(kHomePage);
@@ -881,31 +1059,11 @@ QWidget *MainWindow::buildHome() {
     });
     connect(showPassword_, &QPushButton::toggled, this, [this] { showLocal(); });
     connect(newPassword_, &QPushButton::clicked, this, [this] { host_.send(QStringLiteral("password new")); });
-    pairing_ = new QWidget;
-    pairing_->setObjectName("pairing");
-    auto *pairingLayout = new QHBoxLayout(pairing_);
-    pairingLayout->setContentsMargins(0, 2, 0, 2);
-    pairingLayout->setSpacing(12);
-    pairingTitle_ = label({}, "pairingTitle");
-    pairingCode_ = label({}, "pairingCode");
-    pairingCode_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    pairingTime_ = label({}, "pairingTime");
-    pairingTime_->setToolTip(tr("剩余时间"));
-    for (QLabel *part : {pairingTitle_, pairingCode_, pairingTime_}) {
-        part->setWordWrap(false);
-        pairingLayout->addWidget(part);
-    }
-    pairingLayout->addStretch();
-    pairing_->hide();
-    card->addWidget(pairing_);
     // 一行放不下（卡片窄、英文长）就折行
     auto *actions = new FlowLayout(8);
     startHost_ = button(tr("启动主机"), "startHost", "primary");
     stopHost_ = iconButton(tr("停止"), "stopHost", "danger", "power");
-    pairDevice_ = button(tr("配对新设备"), "pairDevice");
-    pairTemporary_ = button(tr("临时口令"), "pairTemporary");
-    pairTemporary_->setToolTip(tr("配上的设备只能连接一次"));
-    for (QPushButton *action : {startHost_, stopHost_, pairDevice_, pairTemporary_}) {
+    for (QPushButton *action : {startHost_, stopHost_}) {
         actions->addWidget(action);
     }
     card->addLayout(actions);
@@ -930,8 +1088,6 @@ QWidget *MainWindow::buildHome() {
     trustDevice_->hide();
     sessionPermsBtn_->hide();
     connect(startHost_, &QPushButton::clicked, this, [this] { startHost(Pairing::None); });
-    connect(pairDevice_, &QPushButton::clicked, this, [this] { startHost(Pairing::Device); });
-    connect(pairTemporary_, &QPushButton::clicked, this, [this] { startHost(Pairing::Temporary); });
     connect(stopHost_, &QPushButton::clicked, &host_, &CoreProcess::stop);
     connect(trustDevice_, &QPushButton::clicked, this, &MainWindow::trustPeer);
     connect(sessionPermsBtn_, &QPushButton::clicked, this, &MainWindow::openSessionPermissionsDialog);
@@ -1057,6 +1213,7 @@ QWidget *MainWindow::buildHome() {
     recent_->setObjectName("recent");
     recent_->setAccessibleName(tr("最近发起的连接"));
     recent_->setMinimumHeight(120);
+    recent_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     recent_->setIconSize(QSize(20, 20));
     seeThrough(recent_);
     recentBox->addWidget(recent_);
@@ -1092,10 +1249,14 @@ QWidget *MainWindow::buildDevices() {
     auto *layout = pageLayout(page, {});
     auto *header = new QHBoxLayout;
     header->setContentsMargins(0, 0, 10, 0);
+    header->setSpacing(8);
     header->addWidget(label(tr("设备列表"), "pageTitle"), 1);
-    auto *add = iconButton(tr("添加设备"), "addDevice", "primary", "plus");
+    auto *add = iconButton(tr("添加设备"), "addDevice", "", "plus");
+    openPairing_ = iconButton(tr("配对"), "openPairing", "primary", "link");
     header->addWidget(add, 0, Qt::AlignTop);
+    header->addWidget(openPairing_, 0, Qt::AlignTop);
     layout->addLayout(header);
+    connect(openPairing_, &QPushButton::clicked, this, &MainWindow::openPairingDialog);
     auto *list = panel<QVBoxLayout>(layout, 18, {10, 8, 10, 12}, 1);
     list->setSpacing(8);
     devices_ = new QTableWidget(0, 2);
@@ -1158,16 +1319,32 @@ QList<QVBoxLayout *> MainWindow::buildSettingsPage(QWidget *page, const QString 
     auto *subnav = new GlassPanel(GlassRole::Action, 18);
     subnav->setObjectName(prefix + "Subnav");
     subnav->setAccessibleName(navigationName);
+    {
+        QSizePolicy sp = subnav->sizePolicy();
+        sp.setHeightForWidth(true);
+        subnav->setSizePolicy(sp);
+    }
     subnav->setFixedWidth(kSubnavWidth + subnav->contentsMargins().left() + subnav->contentsMargins().right());
-    auto *buttons = new QVBoxLayout(subnav);
-    buttons->setContentsMargins(6, 6, 6, 6);
-    buttons->setSpacing(2);
+    auto *subnavOuter = new QVBoxLayout(subnav);
+    subnavOuter->setContentsMargins(4, 4, 4, 4);
+    subnavOuter->setSpacing(0);
+    auto *subnavBody = new QWidget;
+    subnavBody->setObjectName(prefix + "SubnavBody");
+    {
+        QSizePolicy bsp = subnavBody->sizePolicy();
+        bsp.setHeightForWidth(true);
+        subnavBody->setSizePolicy(bsp);
+    }
+    auto *flow = new FlowLayout(4);
+    flow->setSingleColumn(true);
+    subnavBody->setLayout(flow);
+    subnavOuter->addWidget(subnavBody);
     wrap->addWidget(subnav, 0, Qt::AlignTop);
-    settingsWraps_.append({wrap, subnav});
     auto *column = new QVBoxLayout;
     column->setSpacing(8);
     wrap->addLayout(column, 1);
     auto *content = new QFrame;
+    content->setObjectName(prefix + "Content");
     content->setProperty("role", "content");
     auto *contentLayout = new QVBoxLayout(content);
     contentLayout->setContentsMargins(20, 12, 20, 14);
@@ -1179,11 +1356,13 @@ QList<QVBoxLayout *> MainWindow::buildSettingsPage(QWidget *page, const QString 
     column->addStretch();
     auto *group = new QButtonGroup(this);
     QList<QVBoxLayout *> rows;
+    QList<NavButton *> navButtons;
     for (int i = 0; i < sections.size(); ++i) {
         auto *item = new NavButton(sections[i].first, sections[i].second, NavButton::Shape::Section);
         item->setObjectName(QStringLiteral("%1Nav%2").arg(prefix).arg(i));
         group->addButton(item, i);
-        buttons->addWidget(item);
+        flow->addWidget(item);
+        navButtons.append(item);
         auto *section = new QWidget;
         section->setAccessibleName(sections[i].first);
         auto *sectionLayout = new QVBoxLayout(section);
@@ -1192,11 +1371,14 @@ QList<QVBoxLayout *> MainWindow::buildSettingsPage(QWidget *page, const QString 
         stack->addWidget(section);
         rows << sectionLayout;
     }
+    settingsWraps_.append({wrap, subnav, subnavBody, flow, navButtons});
     // 内容面板的高度跟着打开的这一栏走：没打开的栏不算进 QStackedWidget 的高度
     const auto fitSection = [stack](int current) {
         for (int i = 0; i < stack->count(); ++i) {
-            stack->widget(i)->setSizePolicy(QSizePolicy::Preferred, i == current ? QSizePolicy::Preferred : QSizePolicy::Ignored);
+            const QSizePolicy::Policy policy = (i == current) ? QSizePolicy::Preferred : QSizePolicy::Ignored;
+            stack->widget(i)->setSizePolicy(policy, policy);
         }
+        stack->updateGeometry();
     };
     fitSection(0);
     group->button(0)->setChecked(true);
@@ -1211,28 +1393,133 @@ QWidget *MainWindow::buildBasicSettings() {
         page, tr("基础设置"), tr("基础设置分类"), "basic",
         {{tr("画质"), "gauge"}, {tr("音频"), "volume"}, {tr("外观"), "palette"}, {tr("快捷键"), "keyboard"}, {tr("关于"), "info"}});
     QVBoxLayout *quality = sections[int(BasicSection::Quality)];
-    fps_ = spinBox("fps", 30, 144, options_.fps, " fps");
-    bitrate_ = spinBox("bitrate", 5, 100, options_.bitrate, " Mb/s");
-    settingsRow(quality, tr("主机帧率"), fps_);
-    settingsRow(quality, tr("主机码率上限"), bitrate_);
+    quality->setSpacing(12);
+    QVBoxLayout *hostGroup = settingsGroup(quality, "qualityHostGroup", tr("被控时（别人连我）"), &qualityHostGroup_);
+    qualityHostGroup_->setVisible(QFileInfo(coreProgram(true)).isExecutable());
+
+    const bool presetFps = (options_.fps == 60 || options_.fps == 120 || options_.fps == 144);
+    const int initialFpsId = presetFps ? options_.fps : 0;
+    const SegmentedControl fpsSeg = makeSegmentedControl(
+        QStringLiteral("fps"), tr("帧率上限"),
+        {{60, QStringLiteral("60"), QStringLiteral("fps60"), {}},
+         {120, QStringLiteral("120"), QStringLiteral("fps120"), {}},
+         {144, QStringLiteral("144"), QStringLiteral("fps144"), {}},
+         {0, tr("自定义"), QStringLiteral("fpsCustom"), {}}},
+        initialFpsId, true);
+    fpsGroup_ = fpsSeg.group;
+
+    fpsCustomInput_ = new QLineEdit(QString::number(options_.fps));
+    fpsCustomInput_->setObjectName("fpsCustomInput");
+    fpsCustomInput_->setFixedWidth(72);
+    fpsCustomInput_->setAlignment(Qt::AlignCenter);
+    fpsCustomInput_->setAccessibleName(tr("自定义帧率，30 到 144"));
+    fpsCustomInput_->setValidator(new QRegularExpressionValidator(QRegularExpression(QStringLiteral("^[0-9]{0,3}$")), fpsCustomInput_));
+    fpsCustomInput_->setVisible(!presetFps);
+
+    auto *fpsControl = new QWidget;
+    auto *fpsControlLayout = new QHBoxLayout(fpsControl);
+    fpsControlLayout->setContentsMargins(0, 0, 0, 0);
+    fpsControlLayout->setSpacing(8);
+    fpsControlLayout->addWidget(fpsSeg.frame);
+    fpsControlLayout->addWidget(fpsCustomInput_);
+    settingsRow(hostGroup, tr("帧率上限"), fpsControl);
+
+    fpsError_ = label(tr("帧率要在 30～144 之间"), "fpsError");
+    fpsError_->setProperty("role", "fieldError");
+    fpsError_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    fpsError_->hide();
+    hostGroup->addWidget(fpsError_);
+
+    bitrateSlider_ = new QSlider(Qt::Horizontal);
+    bitrateSlider_->setObjectName("bitrate");
+    bitrateSlider_->setRange(5, 100);
+    bitrateSlider_->setSingleStep(1);
+    bitrateSlider_->setPageStep(5);
+    bitrateSlider_->setValue(options_.bitrate);
+    bitrateSlider_->setMinimumWidth(140);
+    bitrateSlider_->setMaximumWidth(240);
+    bitrateSlider_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    bitrateSlider_->setAccessibleName(tr("码率上限"));
+    bitrateValue_ = label(tr("%1 Mb/s").arg(options_.bitrate), "bitrateValue");
+    bitrateValue_->setMinimumWidth(64);
+    bitrateValue_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    auto *bitrateControl = new QWidget;
+    auto *bitrateControlLayout = new QHBoxLayout(bitrateControl);
+    bitrateControlLayout->setContentsMargins(0, 0, 0, 0);
+    bitrateControlLayout->setSpacing(12);
+    bitrateControlLayout->addWidget(bitrateSlider_, 1);
+    bitrateControlLayout->addWidget(bitrateValue_);
+    settingsRow(hostGroup, tr("码率上限"), bitrateControl);
+
+    textTiles_ = toggleSwitch("textTiles", {}, options_.textTiles);
+    hostGroup->addWidget(
+        makeTwoLineSettingRow(tr("文字无损清晰"), tr("文字单独走无损编码，代码、表格、网页上的字不发虚"), textTiles_).row);
+
     virtualDisplay_ = toggleSwitch("virtualDisplay", tr("主机使用虚拟屏"), options_.virtualDisplay);
     virtualDisplayNote_ = label({}, "muted");
     virtualDisplayNote_->setObjectName("virtualDisplayNote");
     refreshVirtualDisplayNote();
     virtualDisplay_->setAccessibleDescription(virtualDisplayNote_->text());
-    metered_ = toggleSwitch("metered", tr("客户端省流"), options_.metered);
-    textTiles_ = toggleSwitch("textTiles", tr("文字无损清晰"), options_.textTiles);
-    textTiles_->setToolTip(tr("画面照旧用视频编码，看着像文字的小块再用无损编码随帧发一份，文字边缘不发虚"));
-    quality->addWidget(virtualDisplay_);
-    quality->addWidget(virtualDisplayNote_);
-    quality->addWidget(metered_);
-    quality->addWidget(textTiles_);
+    hostGroup->addWidget(virtualDisplay_);
+    hostGroup->addWidget(virtualDisplayNote_);
+
+    qualityServiceNote_ = new QFrame;
+    qualityServiceNote_->setObjectName("qualityServiceNote");
+    auto *qsnLayout = new QHBoxLayout(qualityServiceNote_);
+    qsnLayout->setContentsMargins(12, 8, 12, 8);
+    qsnLayout->setSpacing(8);
+    qualityServiceIcon_ = new IconView(16);
+    auto *qsnText = label(tr("主机由系统服务运行，被控时的设置重装系统服务后才生效"), "qualityServiceNoteText");
+    qsnLayout->addWidget(qualityServiceIcon_, 0, Qt::AlignTop);
+    qsnLayout->addWidget(qsnText, 1);
+    hostGroup->addWidget(qualityServiceNote_);
+
+    qualityPlainNote_ = label(tr("被控时的设置在下次启动主机时生效；有人连着时修改会先询问"), "qualityPlainNote");
+    qualityPlainNote_->setProperty("role", "subtitle");
+    hostGroup->addWidget(qualityPlainNote_);
+    updateQualityServiceNote();
+
+    QVBoxLayout *clientGroup = settingsGroup(quality, "qualityClientGroup", tr("控制别人时"), &qualityClientGroup_);
+    const SegmentedControl presetSeg = makeSegmentedControl(
+        QStringLiteral("qualityPreset"), tr("画质预设"),
+        {{0, tr("清晰"), QStringLiteral("presetClear"), {}},
+         {1, tr("均衡"), QStringLiteral("presetBalanced"), {}},
+         {2, tr("流畅"), QStringLiteral("presetSmooth"), {}}},
+        options_.qualityPreset, true);
+    qualityPresetGroup_ = presetSeg.group;
+    settingsRow(clientGroup, tr("画质预设"), presetSeg.frame);
+
+    qualityPresetNote_ = label(qualityPresetDescription(options_.qualityPreset), "qualityPresetNote");
+    qualityPresetNote_->setProperty("role", "subtitle");
+    clientGroup->addWidget(qualityPresetNote_);
+
+    metered_ = toggleSwitch("metered", {}, options_.metered);
+    clientGroup->addWidget(makeTwoLineSettingRow(tr("省流"), tr("用手机热点时降低码率"), metered_).row);
 
     QVBoxLayout *audio = sections[int(BasicSection::Audio)];
+    audio->setSpacing(12);
+    QVBoxLayout *audioHostGroup = settingsGroup(audio, "audioHostGroup", tr("被控时（别人连我）"), &audioHostGroup_);
+    audioHostGroup_->setVisible(QFileInfo(coreProgram(true)).isExecutable());
     audio_ = toggleSwitch("audio", tr("传输系统声音"), options_.audio);
-    microphone_ = toggleSwitch("microphone", tr("发送本机麦克风"), options_.microphone);
-    audio->addWidget(audio_);
-    audio->addWidget(microphone_);
+    audioHostGroup->addWidget(audio_);
+
+    QVBoxLayout *audioClientGroup = settingsGroup(audio, "audioClientGroup", tr("控制别人时"), &audioClientGroup_);
+    microphone_ = toggleSwitch("microphone", {}, options_.microphone);
+    audioClientGroup->addWidget(
+        makeTwoLineSettingRow(tr("发送本机麦克风"), tr("对方需要安装虚拟声卡驱动才能放出来"), microphone_).row);
+
+    audioOutput_ = new AudioOutputCombo([this] { refreshAudioOutputs(); });
+    audioOutput_->setObjectName("audioOutput");
+    audioOutput_->setMinimumWidth(140);
+    audioOutput_->setMaximumWidth(280);
+    audioOutput_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    settingsRow(audioClientGroup, tr("播放设备"), audioOutput_);
+    refreshAudioOutputs();
+    if (auto *basicStack = page->findChild<QStackedWidget *>(QStringLiteral("basicStack"))) {
+        connect(basicStack, &QStackedWidget::currentChanged, this, [this](int idx) {
+            if (idx == int(BasicSection::Audio)) refreshAudioOutputs();
+        });
+    }
 
     QVBoxLayout *appearance = sections[int(BasicSection::Appearance)];
     theme_ = choiceBox("theme", {tr("跟随系统"), tr("浅色"), tr("深色")}, options_.theme);
@@ -1251,7 +1538,7 @@ QWidget *MainWindow::buildBasicSettings() {
     appearance->addWidget(reduceMotion_);
 
     buildShortcutsSection(sections[int(BasicSection::Shortcuts)]);
-    sections[int(BasicSection::About)]->addWidget(label(QStringLiteral("AshDesk %1").arg(QStringLiteral(ASHDESK_VERSION_STRING))));
+    buildAboutSection(sections[int(BasicSection::About)]);
     for (QVBoxLayout *section : sections) {
         section->addStretch();
     }
@@ -1283,7 +1570,7 @@ QWidget *MainWindow::buildAdvancedSettings() {
     totpLayout->setContentsMargins(0, 0, 0, 0);
     totpLayout->setSpacing(8);
     totp_ = choiceBox("totp", {tr("关"), tr("配对时"), tr("配对和每次会话")}, options_.totp);
-    totp_->setMinimumWidth(150);
+    totp_->setMinimumWidth(130);
     totp_->setAccessibleName(tr("主机要求二次验证的时机"));
     totpSetup_ = button(tr("生成密钥…"), "totpSetup");
     totpLayout->addWidget(totp_);
@@ -1437,7 +1724,7 @@ QWidget *MainWindow::buildAdvancedSettings() {
     tempPassword_ = toggleSwitch("tempPassword", tr("临时密码"), false);
     tempLength_ = new QComboBox;
     tempLength_->setObjectName("tempLength");
-    tempLength_->setMinimumWidth(150);
+    tempLength_->setMinimumWidth(130);
     tempLength_->setAccessibleName(tr("临时密码长度"));
     tempLength_->addItem(tr("6 位"), 6);
     tempLength_->addItem(tr("8 位"), 8);
@@ -1487,7 +1774,7 @@ QWidget *MainWindow::buildAdvancedSettings() {
     keyFile_->setObjectName("keyFile");
     keyFile_->setPlaceholderText(tr("十六进制密钥文件路径"));
     keyFile_->setAccessibleName(tr("十六进制密钥文件路径"));
-    keyFile_->setMinimumWidth(180);
+    keyFile_->setMinimumWidth(120);
     browseKey_ = iconButton(tr("选择…"), "browseKey", "", "folder");
     keyLayout->addWidget(keyFile_, 1);
     keyLayout->addWidget(browseKey_);
@@ -1555,9 +1842,100 @@ QWidget *MainWindow::buildAdvancedSettings() {
     viewOnly_ = toggleSwitch("viewOnly", tr("默认仅查看"), options_.viewOnly);
     group("permClientGroup", tr("控制别人时"))->addWidget(viewOnly_);
 
-    auto *history = label(tr("还没有连接记录"), "emptyState");
-    history->setAlignment(Qt::AlignCenter);
-    sections[int(AdvancedSection::ConnectionHistory)]->addWidget(history);
+    QVBoxLayout *historySection = sections[int(AdvancedSection::ConnectionHistory)];
+    historySection->setSpacing(10);
+    historyTop_ = new QBoxLayout(QBoxLayout::LeftToRight);
+    historyTop_->setSpacing(8);
+    const SegmentedControl filterSeg = makeSegmentedControl(
+        QStringLiteral("historyFilter"), tr("记录类型"),
+        {{0, tr("全部", "history"), QStringLiteral("historyTabAll"), {}},
+         {1, tr("来访", "history"), QStringLiteral("historyTabIn"), {}},
+         {2, tr("发起", "history"), QStringLiteral("historyTabOut"), {}}},
+        0, true);
+    historyFilterGroup_ = filterSeg.group;
+    historyTop_->addWidget(filterSeg.frame, 0, Qt::AlignLeft);
+    historyTop_->addItem(new QSpacerItem(0, 0, QSizePolicy::Expanding, QSizePolicy::Ignored));
+    auto *historyActions = new QWidget;
+    auto *historyActionsLayout = new QHBoxLayout(historyActions);
+    historyActionsLayout->setContentsMargins(0, 0, 0, 0);
+    historyActionsLayout->setSpacing(8);
+    exportHistoryCsv_ = button(tr("导出 CSV…"), "exportHistoryCsv");
+    clearHistory_ = button(tr("清空…"), "clearHistory");
+    exportHistoryCsv_->setEnabled(false);
+    clearHistory_->setEnabled(false);
+    historyActionsLayout->addWidget(exportHistoryCsv_);
+    historyActionsLayout->addWidget(clearHistory_);
+    historyTop_->addWidget(historyActions, 0, Qt::AlignLeft);
+    historySection->addLayout(historyTop_);
+
+    auto *historyHeader = new QFrame;
+    historyHeader->setObjectName("historyHeader");
+    auto *headLayout = new QHBoxLayout(historyHeader);
+    headLayout->setContentsMargins(4, 6, 4, 6);
+    headLayout->setSpacing(8);
+    const auto addHeadCol = [&](const QString &titleText, int fixedW, int stretch) {
+        auto *lbl = label(titleText, "historyHeadCell");
+        if (fixedW > 0) lbl->setFixedWidth(fixedW);
+        else {
+            lbl->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+            lbl->setMinimumWidth(0);
+        }
+        headLayout->addWidget(lbl, stretch);
+    };
+    addHeadCol(tr("时间", "history"), 104, 0);
+    addHeadCol(tr("方向", "history"), 46, 0);
+    addHeadCol(tr("设备", "history"), 0, 1);
+    addHeadCol(tr("时长", "history"), 64, 0);
+    addHeadCol(tr("结果", "history"), 108, 0);
+    historySection->addWidget(historyHeader);
+
+    historyScroll_ = new QScrollArea;
+    historyScroll_->setObjectName("historyScroll");
+    historyScroll_->setWidgetResizable(true);
+    historyScroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    historyScroll_->setMinimumHeight(260);
+    historyScroll_->setMaximumHeight(360);
+    seeThrough(historyScroll_);
+
+    historyListWidget_ = new QWidget;
+    historyListWidget_->setObjectName("historyList");
+    historyListWidget_->setAutoFillBackground(false);
+    historyRowsLayout_ = new QVBoxLayout(historyListWidget_);
+    historyRowsLayout_->setContentsMargins(0, 0, 0, 0);
+    historyRowsLayout_->setSpacing(0);
+    historyEmpty_ = label(tr("还没有连接记录"), "emptyState");
+    historyEmpty_->setAlignment(Qt::AlignCenter);
+    historyRowsLayout_->addWidget(historyEmpty_);
+    loadMoreHistory_ = button(tr("加载更早的记录"), "loadMoreHistory");
+    loadMoreHistory_->hide();
+    historyRowsLayout_->addWidget(loadMoreHistory_, 0, Qt::AlignCenter);
+    historyRowsLayout_->addStretch();
+    historyScroll_->setWidget(historyListWidget_);
+    historySection->addWidget(historyScroll_);
+
+    connect(historyFilterGroup_, &QButtonGroup::idClicked, this, [this](int id) {
+        historyFilter_ = id;
+        rebuildHistoryView(true);
+    });
+    connect(exportHistoryCsv_, &QPushButton::clicked, this, &MainWindow::exportHistoryToCsv);
+    connect(clearHistory_, &QPushButton::clicked, this, &MainWindow::openClearHistoryDialog);
+    connect(loadMoreHistory_, &QPushButton::clicked, this, [this] {
+        visibleHistoryCount_ += kHistoryPageSize;
+        renderHistoryRows(false);
+    });
+    connect(historyScroll_->verticalScrollBar(), &QScrollBar::valueChanged, this, [this](int val) {
+        if (historyRefreshing_) return;
+        QScrollBar *bar = historyScroll_->verticalScrollBar();
+        if (bar->maximum() > 0 && bar->maximum() - val <= 24 && visibleHistoryCount_ < filteredHistory_.size()) {
+            visibleHistoryCount_ += kHistoryPageSize;
+            renderHistoryRows(false);
+        }
+    });
+    if (auto *advStack = page->findChild<QStackedWidget *>(QStringLiteral("advStack"))) {
+        connect(advStack, &QStackedWidget::currentChanged, this, [this](int idx) {
+            if (idx == int(AdvancedSection::ConnectionHistory)) requestIncomingHistory(0);
+        });
+    }
 
     QVBoxLayout *support = sections[int(AdvancedSection::Diagnostics)];
     netdiagNote_ = label(tr("检查 NAT、出站连接和端口映射"), "netdiagNote");
@@ -1612,7 +1990,9 @@ QWidget *MainWindow::buildAdvancedSettings() {
 
     auto *corePath = new QLineEdit(QDir::toNativeSeparators(coreDirectory_));
     corePath->setReadOnly(true);
-    corePath->setMinimumWidth(200);
+    corePath->setMinimumWidth(140);
+    corePath->setMaximumWidth(280);
+    corePath->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     corePath->setCursorPosition(0);
     settingsRow(support, tr("核心目录"), corePath);
     connect(netdiag_, &QPushButton::clicked, this, &MainWindow::runNetdiag);
@@ -1674,6 +2054,13 @@ void MainWindow::buildTray() {
     trayPermissions_->setObjectName("trayPermissions");
     trayPermissions_->setAccessibleName(tr("收回权限"));
     menu->addSeparator();
+    trayUpdate_ = menu->addAction(tr("有新版本，重启并更新"));
+    trayUpdate_->setObjectName("trayUpdate");
+    trayUpdate_->setVisible(false);
+    connect(trayUpdate_, &QAction::triggered, this, [this] {
+        restoreFromTray();
+        onUpdateActionTriggered();
+    });
     QAction *quit = menu->addAction(tr("退出"));
     quit->setObjectName("trayQuit");
     tray_->setContextMenu(menu);
@@ -1706,17 +2093,71 @@ void MainWindow::restoreFromTray() {
 void MainWindow::bindSettings() {
     for (auto *control : {theme_, material_, language_, totp_, confirm_})
         connect(control, &QComboBox::currentIndexChanged, this, [this] { saveOptions(); });
+    connect(audioOutput_, &QComboBox::currentIndexChanged, this, [this] { saveOptions(); });
     connect(credGroup_, &QButtonGroup::idClicked, this, [this] {
         saveOptions();
         syncHostSettings();
     });
-    for (auto *control : {fps_, bitrate_, port_})
+    for (auto *control : {port_})
         connect(control, &QSpinBox::valueChanged, this, [this] { saveOptions(); });
     for (auto *control : {reduceTransparency_, reduceMotion_, audio_, microphone_, clipboard_, files_, allowCurtain_,
                           viewOnly_, metered_, textTiles_, hostControl_, numberHost_, virtualDisplay_})
         connect(control, &QCheckBox::toggled, this, [this] { saveOptions(); });
     for (auto *control : {keyFile_, rendezvous_})
         connect(control, &QLineEdit::textChanged, this, [this] { saveOptions(); });
+
+    connect(fpsGroup_, &QButtonGroup::idClicked, this, [this](int id) {
+        if (id == 0) {
+            if (fpsCustomInput_->isHidden()) {
+                const QSignalBlocker blocker(fpsCustomInput_);
+                fpsCustomInput_->setText(QString::number(options_.fps));
+                setStyleFlag(fpsCustomInput_, "invalid", false);
+                fpsCustomInput_->setAccessibleDescription({});
+                fpsError_->hide();
+                fpsCustomInput_->show();
+            }
+            fpsCustomInput_->setFocus(Qt::OtherFocusReason);
+            fpsCustomInput_->selectAll();
+            return;
+        }
+        fpsCustomInput_->hide();
+        fpsError_->hide();
+        setStyleFlag(fpsCustomInput_, "invalid", false);
+        fpsCustomInput_->setAccessibleDescription({});
+        saveOptions();
+        syncHostSettings();
+    });
+    connect(fpsCustomInput_, &QLineEdit::textChanged, this, [this](const QString &text) {
+        bool ok = false;
+        const int val = text.trimmed().toInt(&ok);
+        const bool valid = ok && val >= 30 && val <= 144;
+        setStyleFlag(fpsCustomInput_, "invalid", !valid);
+        fpsCustomInput_->setAccessibleDescription(valid ? QString() : fpsError_->text());
+        fpsError_->setVisible(!valid);
+        if (valid) saveOptions();
+    });
+    connect(fpsCustomInput_, &QLineEdit::editingFinished, this, [this] {
+        if (fpsCustomInput_->isHidden()) return;
+        bool ok = false;
+        const int val = fpsCustomInput_->text().trimmed().toInt(&ok);
+        if (ok && val >= 30 && val <= 144) {
+            saveOptions();
+            syncHostSettings();
+        }
+    });
+
+    connect(bitrateSlider_, &QSlider::valueChanged, this, [this](int val) {
+        bitrateValue_->setText(tr("%1 Mb/s").arg(val));
+        saveOptions();
+    });
+    connect(bitrateSlider_, &QSlider::sliderReleased, this, &MainWindow::commitBitrateIfChanged);
+    bitrateSlider_->installEventFilter(this);
+
+    connect(qualityPresetGroup_, &QButtonGroup::idClicked, this, [this](int id) {
+        qualityPresetNote_->setText(qualityPresetDescription(id));
+        saveOptions();
+    });
+
     // 被控端设置（hostArguments 用到的那些）：选项和开关一改就让主机生效；输入框和数字框等编辑完（回车或移开焦点），
     // 不在打字途中一下一下地重启。主机加了参数，对应的控件也要加进来
     for (auto *control : {totp_, confirm_})
@@ -1727,12 +2168,20 @@ void MainWindow::bindSettings() {
         saveOptions();
         syncHostSettings();
     });
-    for (auto *control : {port_, fps_, bitrate_})
+    for (auto *control : {port_})
         connect(control, &QSpinBox::editingFinished, this, &MainWindow::syncHostSettings);
     for (auto *control : {keyFile_, rendezvous_})
         connect(control, &QLineEdit::editingFinished, this, &MainWindow::syncHostSettings);
     // 会话结束后锁定这台电脑：不经过 syncHostSettings()，免重启实时下发（V6-03 M1）
     connect(lockAfterSession_, &QCheckBox::toggled, this, &MainWindow::toggleLockAfterSession);
+    connect(autoCheckUpdateToggle_, &QCheckBox::toggled, this, [this](bool on) {
+        saveOptions();
+        updateController_.setAutoCheck(on);
+    });
+    connect(autoAfterSessionToggle_, &QCheckBox::toggled, this, [this](bool on) {
+        saveOptions();
+        updateController_.setAutoAfterSession(on);
+    });
     const bool isFile = options_.authentication == 1;
     keyFile_->setEnabled(isFile);
     browseKey_->setEnabled(isFile);
@@ -2379,6 +2828,11 @@ bool MainWindow::isSecuritySectionVisible() const {
            advStack_->currentIndex() == int(AdvancedSection::Security);
 }
 
+bool MainWindow::isHistorySectionVisible() const {
+    return pages_ && pages_->currentIndex() == kAdvancedSettingsPage && advStack_ &&
+           advStack_->currentIndex() == int(AdvancedSection::ConnectionHistory);
+}
+
 void MainWindow::applyQueriedWhitelist(bool on, const QStringList &rules) {
     QStringList validRules;
     for (const QString &raw : rules) {
@@ -2423,10 +2877,27 @@ void MainWindow::saveOptions() {
     options_.authentication = credFile_->isChecked() ? 1 : 0;
     options_.keyFile = keyFile_->text().trimmed();
     options_.port = port_->value();
-    options_.fps = fps_->value();
-    options_.bitrate = bitrate_->value();
+    if (const int fpsId = fpsGroup_->checkedId(); fpsId > 0) {
+        options_.fps = fpsId;
+    } else {
+        bool ok = false;
+        const int customFps = fpsCustomInput_->text().trimmed().toInt(&ok);
+        if (ok && customFps >= 30 && customFps <= 144) options_.fps = customFps;
+    }
+    options_.bitrate = bitrateSlider_->value();
+    if (const int presetId = qualityPresetGroup_->checkedId(); presetId >= 0 && presetId <= 2) {
+        options_.qualityPreset = presetId;
+    }
     options_.audio = audio_->isChecked();
     options_.microphone = microphone_->isChecked();
+    if (audioOutput_) {
+        const int idx = audioOutput_->currentIndex();
+        options_.audioDevice = idx >= 0 ? audioOutput_->itemData(idx).toString().trimmed() : QString();
+        const QString rawName = idx >= 0 ? audioOutput_->itemData(idx, Qt::UserRole + 1).toString().trimmed() : QString();
+        options_.audioDeviceName = options_.audioDevice.isEmpty()
+                                       ? QString()
+                                       : (!rawName.isEmpty() ? rawName : audioOutput_->itemText(idx).trimmed());
+    }
     options_.clipboard = clipboard_->isChecked();
     options_.files = files_->isChecked();
     options_.defaultDevicePerms = defaultPermsPicker_->permissions();
@@ -2443,6 +2914,8 @@ void MainWindow::saveOptions() {
     options_.confirm = confirm_->currentIndex();
     options_.rendezvous = rendezvous_->text().trimmed();
     options_.whitelistOn = whitelistToggle_->isChecked();
+    if (autoCheckUpdateToggle_) options_.autoCheckUpdate = autoCheckUpdateToggle_->isChecked();
+    if (autoAfterSessionToggle_) options_.autoUpdateAfterSession = autoAfterSessionToggle_->isChecked();
     options_.save(settings_);
     if (netdiagCompleted_ && !netdiagRunning_ && currentNetdiagInputs() != lastNetdiagInputs_) {
         netdiagNote_->setText(tr("网络或传输设置已更改，请重新诊断"));
@@ -2458,6 +2931,63 @@ void MainWindow::saveOptions() {
     if (settings_.status() != QSettings::NoError) message(tr("设置保存失败，请检查配置目录权限"));
     else if (languageChanged) message(tr("重新打开 AshDesk 后切换语言"));
     else message(tr("设置已保存"));
+}
+
+void MainWindow::commitBitrateIfChanged() {
+    if (!bitrateSlider_) return;
+    const int current = bitrateSlider_->value();
+    if (current == lastSyncedBitrate_) return;
+    lastSyncedBitrate_ = current;
+    syncHostSettings();
+}
+
+void MainWindow::updateQualityServiceNote() {
+    if (!qualityServiceNote_ || !qualityPlainNote_) return;
+    const ServiceInspection info = inspectCurrentService();
+    const bool byService = host_.attached() || (info.installed && info.running && isServiceFromHere(info.commandLine));
+    qualityServiceNote_->setVisible(byService);
+    qualityPlainNote_->setVisible(!byService);
+}
+
+QString MainWindow::qualityPresetDescription(int preset) const {
+    if (preset == 0) return tr("画质优先，网速不够时帧率先降");
+    if (preset == 2) return tr("帧率优先，网速不够时画质先降");
+    return tr("画质和帧率兼顾");
+}
+
+void MainWindow::refreshAudioOutputs() {
+    if (!audioOutput_) return;
+    const QSignalBlocker blocker(audioOutput_);
+    audioOutput_->clear();
+    audioOutput_->addItem(tr("跟随系统", "audioOutput"), QString{});
+
+    const QList<AudioOutputDevice> devices = enumerateAudioOutputs();
+    QHash<QString, int> nameCounts;
+    for (const AudioOutputDevice &dev : devices) {
+        nameCounts[dev.name] = nameCounts.value(dev.name, 0) + 1;
+    }
+    QHash<QString, int> seenCounts;
+    int matchedIndex = 0;
+    const QString savedId = options_.audioDevice.trimmed();
+    for (const AudioOutputDevice &dev : devices) {
+        const int order = seenCounts.value(dev.name, 0) + 1;
+        seenCounts[dev.name] = order;
+        const QString labelText =
+            nameCounts.value(dev.name, 0) > 1 ? QStringLiteral("%1 (#%2)").arg(dev.name).arg(order) : dev.name;
+        audioOutput_->addItem(labelText, dev.id);
+        audioOutput_->setItemData(audioOutput_->count() - 1, dev.name, Qt::UserRole + 1);
+        if (!savedId.isEmpty() && dev.id == savedId) {
+            matchedIndex = audioOutput_->count() - 1;
+        }
+    }
+    if (!savedId.isEmpty() && matchedIndex == 0) {
+        const QString missingName =
+            options_.audioDeviceName.trimmed().isEmpty() ? savedId : options_.audioDeviceName.trimmed();
+        audioOutput_->addItem(tr("%1（未连接）").arg(missingName), savedId);
+        audioOutput_->setItemData(audioOutput_->count() - 1, missingName, Qt::UserRole + 1);
+        matchedIndex = audioOutput_->count() - 1;
+    }
+    audioOutput_->setCurrentIndex(matchedIndex);
 }
 
 void MainWindow::syncHostSettings() {
@@ -2622,8 +3152,15 @@ void MainWindow::applyTheme() {
     passwordNoteIcon_->setIcon(warnIcon_);
     importWarnIcon_->setIcon(warnIcon_);
     whitelistEmptyIcon_->setIcon(warnIcon_);
-    trustedFullIcon_->setIcon(warnIcon_);
+    if (pairingDialog_) {
+        pairingDialog_->applyTheme(line, accent, text, text, muted, warnText, dangerText, goodText);
+    }
+    if (updateToastIcon_) updateToastIcon_->setIcon(lineIcon("check", goodText));
+    if (updateToastClose_) updateToastClose_->setIcon(lineIcon("close", muted, text));
+    if (updateConflictIcon_) updateConflictIcon_->setIcon(warnIcon_);
+    if (updateVerifyIcon_) updateVerifyIcon_->setIcon(errorIcon_);
     serviceInstallInfoIcon_->setIcon(infoIcon_);
+    if (qualityServiceIcon_) qualityServiceIcon_->setIcon(infoIcon_);
     serviceNoteIcon_->setIcon(serviceNote_->property("tone").toString() == QLatin1String("err") ? alertIcon_ : infoIcon_);
     failureIcon_->setIcon(failureBadge_->property("tone").toString() == QLatin1String("warn") ? warnIcon_ : errorIcon_);
     for (StepSpinner *mark : findChildren<StepSpinner *>()) {
@@ -2660,8 +3197,19 @@ void MainWindow::showPage(int index) {
         refreshPairedTrustStates();
         refreshPaired();
     }
-    if (index == kAdvancedSettingsPage && isSecuritySectionVisible()) {
-        queryHostWhitelist();
+    if (index == kBasicSettingsPage) {
+        if (auto *stack = findChild<QStackedWidget *>(QStringLiteral("basicStack"));
+            stack && stack->currentIndex() == int(BasicSection::Audio)) {
+            refreshAudioOutputs();
+        }
+    }
+    if (index == kAdvancedSettingsPage) {
+        if (isSecuritySectionVisible()) {
+            queryHostWhitelist();
+        }
+        if (advStack_ && advStack_->currentIndex() == int(AdvancedSection::ConnectionHistory)) {
+            requestIncomingHistory(0);
+        }
     }
 }
 
@@ -2675,22 +3223,98 @@ void MainWindow::openAdvancedSection(AdvancedSection section) {
     findChild<NavButton *>(QStringLiteral("advNav%1").arg(int(section)))->click();
 }
 
+void MainWindow::showEvent(QShowEvent *event) {
+    QMainWindow::showEvent(event);
+    applyResponsiveLayout();
+}
+
 void MainWindow::resizeEvent(QResizeEvent *event) {
     QMainWindow::resizeEvent(event);
     closeHistoryPopup();
+    applyResponsiveLayout();
+}
+
+void MainWindow::applyResponsiveLayout() {
     modalOverlay_->setGeometry(surface_->rect());
-    homeTop_->setDirection(width() < kHomeNarrowWidth ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-    const bool narrow = width() < kSettingsNarrowWidth;
-    for (const auto &[wrap, subnav] : std::as_const(settingsWraps_)) {
-        wrap->setDirection(narrow ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-        if (narrow) {
-            subnav->setMinimumWidth(0);
-            subnav->setMaximumWidth(QWIDGETSIZE_MAX);
-        } else {
-            subnav->setFixedWidth(kSubnavWidth + subnav->contentsMargins().left() + subnav->contentsMargins().right());
-        }
+    setNarrowMode(width() < kHomeNarrowWidth);
+    compactSettings_ = width() < kSettingsNarrowWidth;
+    if (historyTop_) {
+        historyTop_->setDirection(compactSettings_ ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
     }
+    for (const SettingsSubnavEntry &entry : std::as_const(settingsWraps_)) {
+        entry.wrap->setDirection(compactSettings_ ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+        entry.wrap->setAlignment(entry.subnav, compactSettings_ ? Qt::Alignment() : Qt::AlignTop);
+        entry.flow->setSingleColumn(!compactSettings_);
+        for (NavButton *btn : entry.buttons) {
+            btn->setCompact(compactSettings_);
+        }
+        if (compactSettings_) {
+            entry.subnav->setMinimumWidth(0);
+            entry.subnav->setMaximumWidth(QWIDGETSIZE_MAX);
+            QSizePolicy sp = entry.subnav->sizePolicy();
+            sp.setHorizontalPolicy(QSizePolicy::Expanding);
+            sp.setHeightForWidth(true);
+            entry.subnav->setSizePolicy(sp);
+        } else {
+            QSizePolicy sp = entry.subnav->sizePolicy();
+            sp.setHorizontalPolicy(QSizePolicy::Fixed);
+            sp.setHeightForWidth(true);
+            entry.subnav->setSizePolicy(sp);
+            entry.subnav->setFixedWidth(kSubnavWidth + entry.subnav->contentsMargins().left() +
+                                        entry.subnav->contentsMargins().right());
+        }
+        entry.body->updateGeometry();
+        entry.subnav->updateGeometry();
+    }
+    clampModalSheets();
+    repositionFloatingUpdateWidgets();
+}
+
+void MainWindow::setNarrowMode(bool narrow) {
+    narrowWindow_ = narrow;
+    homeTop_->setDirection(narrow ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    updateRecentHeight();
     updatePairedNarrowLayout();
+}
+
+void MainWindow::updateRecentHeight() {
+    if (!recent_) return;
+    if (narrowWindow_) {
+        recent_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        int contentH = 12;
+        for (int i = 0; i < recent_->count(); ++i) {
+            const int rh = recent_->sizeHintForRow(i);
+            contentH += rh > 0 ? rh : 28;
+        }
+        const int targetH = qMax(200, contentH);
+        recent_->setMinimumHeight(targetH);
+        recent_->setMaximumHeight(targetH);
+    } else {
+        recent_->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+        recent_->setMinimumHeight(120);
+        recent_->setMaximumHeight(QWIDGETSIZE_MAX);
+    }
+    recent_->updateGeometry();
+}
+
+void MainWindow::clampModalSheets() {
+    if (!modalOverlay_) return;
+    const QSize viewportSize = modalOverlay_->size().isEmpty() ? size() : modalOverlay_->size();
+    const int availW = qMax(280, viewportSize.width() - 32);
+    const int availH = qMax(200, viewportSize.height() - 40);
+    for (GlassPanel *sheet : std::as_const(allSheets_)) {
+        const QMargins shadow = sheet->contentsMargins();
+        const int defaultSheetW = kDialogWidth + shadow.left() + shadow.right();
+        const int pref = sheet->property("preferredWidth").toInt();
+        const int targetW = qBound(280, pref > 0 ? pref : defaultSheetW, availW);
+        const int bodyW = qMax(1, targetW - shadow.left() - shadow.right());
+        if (auto *scroll = sheet->findChild<QScrollArea *>("sheetScroll", Qt::FindDirectChildrenOnly)) {
+            scroll->setProperty("bodyWidth", bodyW);
+            scroll->updateGeometry();
+        }
+        sheet->setFixedWidth(targetW);
+        sheet->setMaximumHeight(availH);
+    }
 }
 
 void MainWindow::changeEvent(QEvent *event) {
@@ -2713,6 +3337,16 @@ void MainWindow::keyPressEvent(QKeyEvent *event) {
             closeExportIdentity();
         } else if (!importIdentitySheet_->isHidden()) {
             closeImportIdentity();
+        } else if (pairingSheet_ && !pairingSheet_->isHidden()) {
+            closePairingSheet();
+        } else if (updateConflictSheet_ && !updateConflictSheet_->isHidden()) {
+            closeOverlay();
+            if (updateController_.state() == UpdateController::State::WaitingForSessionEnd) {
+                updateController_.setWaitingForSessionEnd(false);
+            }
+        } else if (updateVerifySheet_ && !updateVerifySheet_->isHidden()) {
+            closeOverlay();
+            updateController_.resetAfterVerifyDismiss();
         } else {
             closeOverlay();
         }
@@ -2745,6 +3379,36 @@ bool MainWindow::focusNextPrevChild(bool next) {
 }
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
+    if (watched && watched == updateToast_) {
+        if ((event->type() == QEvent::Enter || event->type() == QEvent::FocusIn) && updateToastTimer_.isActive()) {
+            const int rem = updateToastTimer_.remainingTime();
+            if (rem > 0) updateToastRemainingMs_ = rem;
+            updateToastTimer_.stop();
+        } else if ((event->type() == QEvent::Leave || event->type() == QEvent::FocusOut) && !updateToast_->isHidden() &&
+                   !updateToastTimer_.isActive()) {
+            updateToastTimer_.start(qMax(1000, updateToastRemainingMs_));
+        }
+        return QMainWindow::eventFilter(watched, event);
+    }
+    if (watched == bitrateSlider_) {
+        switch (event->type()) {
+        case QEvent::MouseButtonRelease:
+        case QEvent::FocusOut:
+            commitBitrateIfChanged();
+            break;
+        case QEvent::KeyPress: {
+            const auto *key = static_cast<QKeyEvent *>(event);
+            if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) {
+                commitBitrateIfChanged();
+                return true;
+            }
+            break;
+        }
+        default:
+            break;
+        }
+        return QMainWindow::eventFilter(watched, event);
+    }
     if (watched != address_) return QMainWindow::eventFilter(watched, event);
     switch (event->type()) {
     case QEvent::FocusIn:
@@ -3013,8 +3677,15 @@ void MainWindow::launchClient(const QStringList &arguments) {
     clientErrorWait_ = 0;
     clientExit_ = 0;
     streamed_ = false;
+    outgoingAttemptActive_ = true;
+    outgoingTrialAttempt_ = numberTrial_;
+    outgoingRecorded_ = false;
+    outgoingActiveSeq_ = 0;
+    outgoingStartUtc_ = QDateTime::currentSecsSinceEpoch();
     activeClientForwardPorts_.clear();
     if (!client_.start(coreProgram(false), arguments + QStringList{"--log", coreLog("client")})) {
+        outgoingAttemptActive_ = false;
+        outgoingTrialAttempt_ = false;
         wipe(pendingPassword_);
         numberTrial_ = false;
         showStatus();
@@ -3048,10 +3719,17 @@ void MainWindow::launchClient(const QStringList &arguments) {
 void MainWindow::showSheet(GlassPanel *sheet) {
     // 焦点在要藏起来的那张上时先拿掉：不然 Qt 藏它时把焦点挪去下一个控件，会落到遮罩下面
     if (QWidget *focus = focusWidget(); focus && modalOverlay_->isAncestorOf(focus)) focus->clearFocus();
+    const bool wasHidden = sheet->isHidden();
     for (GlassPanel *each : std::as_const(allSheets_)) each->setVisible(each == sheet);
+    modalOverlay_->setGeometry(surface_->rect());
+    clampModalSheets();
+    if (wasHidden) {
+        if (auto *scroll = sheet->findChild<QScrollArea *>("sheetScroll", Qt::FindDirectChildrenOnly)) {
+            scroll->verticalScrollBar()->setValue(0);
+        }
+    }
     if (!modalOverlay_->isHidden()) return;
     focusBeforeModal_ = focusWidget();
-    modalOverlay_->setGeometry(surface_->rect());
     modalOverlay_->show();
     modalOverlay_->raise();
 }
@@ -3082,10 +3760,12 @@ void MainWindow::buildConnecting() {
     modalOverlay_ = new QWidget(surface_);
     modalOverlay_->setObjectName("modalOverlay");
     modalOverlay_->hide();
-    modalOverlay_->setLayout(new QVBoxLayout);
+    auto *overlayLayout = new QVBoxLayout(modalOverlay_);
+    overlayLayout->setContentsMargins(16, 20, 16, 20);
+    overlayLayout->setSpacing(0);
     connectingDialog_ = addSheet(modalOverlay_, "connectingDialog");
     allSheets_.append(connectingDialog_);
-    auto *layout = static_cast<QVBoxLayout *>(connectingDialog_->layout());
+    auto *layout = sheetLayout(connectingDialog_);
     // 头上：浅蓝底的显示器图标，名字，有名字时下面一行是地址
     const SheetHead head = addSheetHead(connectingDialog_);
     connectingIcon_ = head.icon;
@@ -3176,7 +3856,7 @@ void MainWindow::cancelConnecting() {
 void MainWindow::buildPasswordSheet() {
     passwordSheet_ = addSheet(modalOverlay_, "passwordDialog");
     allSheets_.append(passwordSheet_);
-    auto *layout = static_cast<QVBoxLayout *>(passwordSheet_->layout());
+    auto *layout = sheetLayout(passwordSheet_);
     const SheetHead head = addSheetHead(passwordSheet_);
     passwordIcon_ = head.icon;
     passwordTitle_ = head.title;
@@ -3311,7 +3991,7 @@ void MainWindow::submitPassword() {
 void MainWindow::buildFailureSheet() {
     failureSheet_ = addSheet(modalOverlay_, "connectFailedDialog");
     allSheets_.append(failureSheet_);
-    auto *layout = static_cast<QVBoxLayout *>(failureSheet_->layout());
+    auto *layout = sheetLayout(failureSheet_);
     const SheetHead head = addSheetHead(failureSheet_);
     failureBadge_ = head.badge;
     failureIcon_ = head.icon;
@@ -3377,7 +4057,7 @@ void MainWindow::buildSecuritySheets() {
     totpReplaceSheet_ = addSheet(modalOverlay_, "totpReplaceConfirm");
     allSheets_.append(totpReplaceSheet_);
     {
-        auto *layout = static_cast<QVBoxLayout *>(totpReplaceSheet_->layout());
+        auto *layout = sheetLayout(totpReplaceSheet_);
         layout->addWidget(label(tr("换成新密钥？"), "sheetTitle"));
         layout->addWidget(label(tr("验证器里的旧条目会失效。"), "sheetBody"));
         auto *actions = new QHBoxLayout;
@@ -3399,7 +4079,7 @@ void MainWindow::buildSecuritySheets() {
     totpKeySheet_ = addSheet(modalOverlay_, "totpDialog");
     allSheets_.append(totpKeySheet_);
     {
-        auto *layout = static_cast<QVBoxLayout *>(totpKeySheet_->layout());
+        auto *layout = sheetLayout(totpKeySheet_);
         layout->addWidget(label(tr("二次验证密钥"), "sheetTitle"));
         layout->addWidget(label(tr("用验证器 App 扫码，或者手动输入密钥。"), "sheetBody"));
         auto *body = new QHBoxLayout;
@@ -3448,7 +4128,7 @@ void MainWindow::buildSecuritySheets() {
     fixedPasswordSheet_ = addSheet(modalOverlay_, "fixedPasswordDialog");
     allSheets_.append(fixedPasswordSheet_);
     {
-        auto *layout = static_cast<QVBoxLayout *>(fixedPasswordSheet_->layout());
+        auto *layout = sheetLayout(fixedPasswordSheet_);
         fixedSheetTitle_ = label(tr("设置固定密码"), "sheetTitle");
         layout->addWidget(fixedSheetTitle_);
         fixedPass1_ = makeField(layout, tr("新的固定密码"), "fixedPass1");
@@ -3476,7 +4156,7 @@ void MainWindow::buildSecuritySheets() {
     clearFixedSheet_ = addSheet(modalOverlay_, "clearFixedConfirm");
     allSheets_.append(clearFixedSheet_);
     {
-        auto *layout = static_cast<QVBoxLayout *>(clearFixedSheet_->layout());
+        auto *layout = sheetLayout(clearFixedSheet_);
         layout->addWidget(label(tr("清除固定密码？"), "sheetTitle"));
         clearFixedBody_ = label({}, "sheetBody");
         layout->addWidget(clearFixedBody_);
@@ -3500,7 +4180,7 @@ void MainWindow::buildSecuritySheets() {
     exportIdentitySheet_ = addSheet(modalOverlay_, "exportIdentityDialog");
     allSheets_.append(exportIdentitySheet_);
     {
-        auto *layout = static_cast<QVBoxLayout *>(exportIdentitySheet_->layout());
+        auto *layout = sheetLayout(exportIdentitySheet_);
         layout->addWidget(label(tr("导出身份"), "sheetTitle"));
         layout->addWidget(label(tr("设备代码、设备表和密钥会用口令加密，存成一个文件。"), "sheetBody"));
         exportPass1_ = makeField(layout, tr("口令"), "passphrase");
@@ -3527,7 +4207,7 @@ void MainWindow::buildSecuritySheets() {
     importIdentitySheet_ = addSheet(modalOverlay_, "importIdentityDialog");
     allSheets_.append(importIdentitySheet_);
     {
-        auto *layout = static_cast<QVBoxLayout *>(importIdentitySheet_->layout());
+        auto *layout = sheetLayout(importIdentitySheet_);
         layout->addWidget(label(tr("导入身份"), "sheetTitle"));
         auto *badge = new QFrame;
         badge->setObjectName("importFileBadge");
@@ -3574,7 +4254,7 @@ void MainWindow::buildSecuritySheets() {
     serviceInstallSheet_ = addSheet(modalOverlay_, "serviceInstallConfirm");
     allSheets_.append(serviceInstallSheet_);
     {
-        auto *layout = static_cast<QVBoxLayout *>(serviceInstallSheet_->layout());
+        auto *layout = sheetLayout(serviceInstallSheet_);
         layout->addWidget(label(tr("装成系统服务？"), "sheetTitle"));
         serviceInstallBody_ = label(tr("锁屏、登录界面、重启后没人登录时，别人都能连进来。需要管理员授权一次。"), "sheetBody");
         layout->addWidget(serviceInstallBody_);
@@ -3604,7 +4284,7 @@ void MainWindow::buildSecuritySheets() {
     serviceUninstallSheet_ = addSheet(modalOverlay_, "serviceUninstallConfirm");
     allSheets_.append(serviceUninstallSheet_);
     {
-        auto *layout = static_cast<QVBoxLayout *>(serviceUninstallSheet_->layout());
+        auto *layout = sheetLayout(serviceUninstallSheet_);
         layout->addWidget(label(tr("卸载系统服务？"), "sheetTitle"));
         layout->addWidget(label(tr("卸载以后，关掉 AshDesk 或锁屏时，别人就连不进来了。需要管理员授权。"), "sheetBody"));
         auto *actions = new QHBoxLayout;
@@ -3623,7 +4303,7 @@ void MainWindow::buildSecuritySheets() {
     serviceSwitchSheet_ = addSheet(modalOverlay_, "serviceSwitchConfirm");
     allSheets_.append(serviceSwitchSheet_);
     {
-        auto *layout = static_cast<QVBoxLayout *>(serviceSwitchSheet_->layout());
+        auto *layout = sheetLayout(serviceSwitchSheet_);
         layout->addWidget(label(tr("换成这一份 AshDesk？"), "sheetTitle"));
         serviceSwitchBody_ = label({}, "sheetBody");
         layout->addWidget(serviceSwitchBody_);
@@ -3643,7 +4323,7 @@ void MainWindow::buildSecuritySheets() {
     trustPeriodSheet_ = addSheet(modalOverlay_, "trustPeriodDialog");
     allSheets_.append(trustPeriodSheet_);
     {
-        auto *layout = static_cast<QVBoxLayout *>(trustPeriodSheet_->layout());
+        auto *layout = sheetLayout(trustPeriodSheet_);
         trustPeriodTitle_ = label({}, "sheetTitle");
         layout->addWidget(trustPeriodTitle_);
         trustPeriodCurrent_ = label({}, "trustPeriodCurrent");
@@ -3692,35 +4372,53 @@ void MainWindow::buildSecuritySheets() {
         });
     }
 
-    // 11. 长期信任设备已满 64 台提示（PairingStates.dc.html）
-    trustedFullSheet_ = addSheet(modalOverlay_, "trustedFullDialog");
-    allSheets_.append(trustedFullSheet_);
+    // 11. 配对弹窗（DS-18，含 64 台满额告警与「展示配对码 / 输入配对码」双标签）
+    pairingSheet_ = addSheet(modalOverlay_, "pairingDialog", 460);
+    allSheets_.append(pairingSheet_);
     {
-        auto *layout = static_cast<QVBoxLayout *>(trustedFullSheet_->layout());
-        const SheetHead head = addSheetHead(trustedFullSheet_);
-        head.badge->setProperty("tone", "warn");
-        trustedFullIcon_ = head.icon;
-        head.title->setText(tr("已信任的设备满了"));
-        head.detail->hide();
-        auto *body = label(tr("最多 %1 台。先在「已配对」里撤销不用的设备，再来配对。").arg(kMaxTrustedDevices), "sheetBody");
-        layout->addWidget(body);
-        auto *actions = new QHBoxLayout;
-        actions->setSpacing(8);
-        actions->addStretch();
-        cancelTrustedFull_ = button(tr("取消"), "cancelTrustedFull");
-        goToPairedFromFull_ = button(tr("去已配对"), "goToPairedFromFull", "primary");
-        actions->addWidget(cancelTrustedFull_);
-        actions->addWidget(goToPairedFromFull_);
-        layout->addLayout(actions);
-        trustedFullSheet_->setAccessibleName(head.title->text());
-        trustedFullSheet_->setAccessibleDescription(body->text());
-        connect(cancelTrustedFull_, &QPushButton::clicked, this, &MainWindow::closeOverlay);
-        connect(goToPairedFromFull_, &QPushButton::clicked, this, [this] {
-            closeOverlay();
+        auto *layout = sheetLayout(pairingSheet_);
+        pairingDialog_ = new PairingDialog;
+        layout->addWidget(pairingDialog_);
+        connect(pairingDialog_, &PairingDialog::closeRequested, this, &MainWindow::closePairingSheet);
+        connect(pairingDialog_, &PairingDialog::openShowRequested, this, [this](bool onlyOnce) {
+            if (!onlyOnce && permanentPairedCount_ >= kMaxTrustedDevices) {
+                pairingDialog_->onShowFullLimit(kMaxTrustedDevices);
+                return;
+            }
+            if (host_.busy()) {
+                if (host_.attached() && (serviceAgent_.isEmpty() || serviceAgent_ == QLatin1String("0"))) {
+                    return;
+                }
+                host_.send(onlyOnce ? QStringLiteral("pair temp") : QStringLiteral("pair open"));
+                return;
+            }
+            startHost(onlyOnce ? Pairing::Temporary : Pairing::Device);
+            if (!host_.busy()) {
+                pairingDialog_->onShowHostStopped();
+            }
+        });
+        connect(pairingDialog_, &PairingDialog::cancelShowRequested, this, [this] {
+            if (host_.busy() && (!host_.attached() || (!serviceAgent_.isEmpty() && serviceAgent_ != QLatin1String("0")))) {
+                host_.send(QStringLiteral("pair close"));
+            }
+        });
+        connect(pairingDialog_, &PairingDialog::navigateToPairedRequested, this, [this] {
+            closePairingSheet();
             showPage(kDevicesPage);
             if (auto *scroll = qobject_cast<QScrollArea *>(pages_->currentWidget())) {
                 scroll->ensureWidgetVisible(pairedSection_);
             }
+        });
+        connect(pairingDialog_, &PairingDialog::lanScanRequested, this, &MainWindow::startLanScan);
+        connect(pairingDialog_, &PairingDialog::submitEnterRequested, this, &MainWindow::startClientPair);
+        connect(pairingDialog_, &PairingDialog::editPermissionsRequested, this,
+                [this](const QString &id, const QString &name, const QString &permsSpec) {
+                    returnToPairingAfterPerm_ = true;
+                    openDevicePermissionsDialog(id, name, permsSpec);
+                });
+        connect(pairingDialog_, &PairingDialog::copyTextRequested, this, [this](const QString &text, const QString &feedback) {
+            QApplication::clipboard()->setText(text);
+            message(feedback);
         });
     }
 
@@ -3728,7 +4426,7 @@ void MainWindow::buildSecuritySheets() {
     devicePermSheet_ = addSheet(modalOverlay_, "devicePermDialog");
     allSheets_.append(devicePermSheet_);
     {
-        auto *layout = static_cast<QVBoxLayout *>(devicePermSheet_->layout());
+        auto *layout = sheetLayout(devicePermSheet_);
         devicePermTitle_ = label({}, "sheetTitle");
         layout->addWidget(devicePermTitle_);
         devicePermNote_ = label(tr("修改后在下次连接时生效"), "devicePermNote");
@@ -3748,11 +4446,22 @@ void MainWindow::buildSecuritySheets() {
         actions->addWidget(savePerm_);
         layout->addLayout(actions);
 
-        connect(cancelPerm_, &QPushButton::clicked, this, &MainWindow::closeOverlay);
+        connect(cancelPerm_, &QPushButton::clicked, this, [this] {
+            if (std::exchange(returnToPairingAfterPerm_, false) && pairingSheet_) {
+                showSheet(pairingSheet_);
+            } else {
+                closeOverlay();
+            }
+        });
         connect(savePerm_, &QPushButton::clicked, this, [this] {
             const QString id = permDialogDeviceId_;
             const QString perms = formatPermSpec(devicePermPicker_->permissions());
-            closeOverlay();
+            if (std::exchange(returnToPairingAfterPerm_, false) && pairingSheet_ && pairingDialog_) {
+                pairingDialog_->updateShowSuccessPermissions(id, perms);
+                showSheet(pairingSheet_);
+            } else {
+                closeOverlay();
+            }
             changePaired({"device-perm", id, perms}, tr("设备权限已更新，下次连接生效"), tr("设备权限修改失败"));
         });
     }
@@ -3761,7 +4470,7 @@ void MainWindow::buildSecuritySheets() {
     sessionPermSheet_ = addSheet(modalOverlay_, "sessionPermDialog");
     allSheets_.append(sessionPermSheet_);
     {
-        auto *layout = static_cast<QVBoxLayout *>(sessionPermSheet_->layout());
+        auto *layout = sheetLayout(sessionPermSheet_);
         sessionPermTitle_ = label({}, "sheetTitle");
         layout->addWidget(sessionPermTitle_);
         sessionPermNote_ = label(tr("改了马上生效"), "sessionPermNote");
@@ -3792,7 +4501,7 @@ void MainWindow::buildSecuritySheets() {
     resetShortcutsSheet_ = addSheet(modalOverlay_, "resetShortcutsDialog");
     allSheets_.append(resetShortcutsSheet_);
     {
-        auto *layout = static_cast<QVBoxLayout *>(resetShortcutsSheet_->layout());
+        auto *layout = sheetLayout(resetShortcutsSheet_);
         layout->addWidget(label(tr("全部恢复默认？"), "sheetTitle"));
         resetShortcutsBody_ = label({}, "sheetBody");
         layout->addWidget(resetShortcutsBody_);
@@ -3824,6 +4533,93 @@ void MainWindow::buildSecuritySheets() {
                 uiRow.pendingConflicts.clear();
             }
             applyShortcutChange(clientChanged, hostChanged);
+        });
+    }
+
+    // 15. 清空连接记录确认弹窗（DS-20）
+    clearHistorySheet_ = addSheet(modalOverlay_, "clearHistoryDialog");
+    allSheets_.append(clearHistorySheet_);
+    {
+        auto *layout = sheetLayout(clearHistorySheet_);
+        layout->addWidget(label(tr("清空连接记录？"), "sheetTitle"));
+        layout->addWidget(label(tr("清空以后找不回来。要留底，先导出 CSV。"), "sheetBody"));
+        auto *actions = new QHBoxLayout;
+        actions->setSpacing(8);
+        actions->addStretch();
+        cancelClearHistory_ = button(tr("取消"), "historyClearCancel");
+        confirmClearHistory_ = button(tr("清空"), "historyClearConfirm", "danger");
+        actions->addWidget(cancelClearHistory_);
+        actions->addWidget(confirmClearHistory_);
+        layout->addLayout(actions);
+        clearHistorySheet_->setAccessibleName(tr("清空连接记录？"));
+        connect(cancelClearHistory_, &QPushButton::clicked, this, &MainWindow::closeOverlay);
+        connect(confirmClearHistory_, &QPushButton::clicked, this, &MainWindow::confirmClearHistory);
+    }
+
+    // 16. 更新中断活跃会话确认弹窗（DS-17）
+    updateConflictSheet_ = addSheet(modalOverlay_, "updateConflictDialog");
+    allSheets_.append(updateConflictSheet_);
+    {
+        auto *layout = sheetLayout(updateConflictSheet_);
+        const SheetHead head = addSheetHead(updateConflictSheet_);
+        head.badge->setProperty("tone", "warn");
+        updateConflictIcon_ = head.icon;
+        updateConflictTitle_ = head.title;
+        head.detail->hide();
+        updateConflictList_ = label({}, "sheetBody");
+        layout->addWidget(updateConflictList_);
+        auto *actions = new QHBoxLayout;
+        actions->setSpacing(8);
+        actions->addStretch();
+        cancelUpdateConflict_ = button(tr("取消"), "cancelUpdateConflict");
+        disconnectUpdateBtn_ = button(tr("断开并更新"), "disconnectUpdateBtn", "danger");
+        deferUpdateBtn_ = button(tr("会话结束后更新"), "deferUpdateBtn", "primary");
+        actions->addWidget(cancelUpdateConflict_);
+        actions->addWidget(disconnectUpdateBtn_);
+        actions->addWidget(deferUpdateBtn_);
+        layout->addLayout(actions);
+        connect(cancelUpdateConflict_, &QPushButton::clicked, this, [this] {
+            closeOverlay();
+            if (updateController_.state() == UpdateController::State::WaitingForSessionEnd) {
+                updateController_.setWaitingForSessionEnd(false);
+            }
+        });
+        connect(disconnectUpdateBtn_, &QPushButton::clicked, this, [this] { triggerApplyUpdate(true); });
+        connect(deferUpdateBtn_, &QPushButton::clicked, this, [this] {
+            closeOverlay();
+            updateController_.setWaitingForSessionEnd(true);
+        });
+    }
+
+    // 17. 更新安装包校验失败弹窗（DS-17）
+    updateVerifySheet_ = addSheet(modalOverlay_, "updateVerifyDialog");
+    allSheets_.append(updateVerifySheet_);
+    {
+        auto *layout = sheetLayout(updateVerifySheet_);
+        const SheetHead head = addSheetHead(updateVerifySheet_);
+        head.badge->setProperty("tone", "error");
+        updateVerifyIcon_ = head.icon;
+        head.title->setText(tr("没有安装新版本"));
+        head.detail->hide();
+        updateVerifyBody_ = label(tr("下载的安装包签名不对，可能被改过，已经删掉。"), "sheetBody");
+        layout->addWidget(updateVerifyBody_);
+        auto *actions = new QHBoxLayout;
+        actions->setSpacing(8);
+        actions->addStretch();
+        closeVerifyFailedBtn_ = button(tr("关闭"), "closeVerifyFailedBtn");
+        retryVerifyFailedBtn_ = button(tr("重新下载"), "retryVerifyFailedBtn", "primary");
+        actions->addWidget(closeVerifyFailedBtn_);
+        actions->addWidget(retryVerifyFailedBtn_);
+        layout->addLayout(actions);
+        updateVerifySheet_->setAccessibleName(head.title->text());
+        updateVerifySheet_->setAccessibleDescription(updateVerifyBody_->text());
+        connect(closeVerifyFailedBtn_, &QPushButton::clicked, this, [this] {
+            closeOverlay();
+            updateController_.resetAfterVerifyDismiss();
+        });
+        connect(retryVerifyFailedBtn_, &QPushButton::clicked, this, [this] {
+            closeOverlay();
+            updateController_.retryDownload();
         });
     }
 }
@@ -4249,7 +5045,7 @@ void MainWindow::showLocal() {
 void MainWindow::startHost(Pairing pairing) {
     if (!authenticationReady() || !totpReady()) return;
     if (pairing == Pairing::Device && permanentPairedCount_ >= kMaxTrustedDevices) {
-        openTrustedFullDialog();
+        if (pairingDialog_) pairingDialog_->onShowFullLimit(kMaxTrustedDevices);
         return;
     }
     if (host_.busy()) {
@@ -4272,6 +5068,7 @@ void MainWindow::startHost(Pairing pairing) {
         return;
     }
     hostPairing_ = pairing;
+    hostHistorySynced_ = false;
     offeredDrivers_.clear();
     hostLogLines_.clear();
     message({});
@@ -4296,6 +5093,10 @@ bool MainWindow::attachHost() {
         queryHostWhitelist();
     }
     syncHotkeysToHost();
+    updateQualityServiceNote();
+    if (!serviceAgent_.isEmpty() && serviceAgent_ != QLatin1String("0") && isHistorySectionVisible()) {
+        requestIncomingHistory(0);
+    }
     return true;
 }
 
@@ -4334,6 +5135,25 @@ void MainWindow::clientMessage(const CoreMessage &message) {
         if (!modalOverlay_->isHidden()) showConnectingPhase();
         if (clientPhase_ == QLatin1String("stream")) {
             streamed_ = true;
+            if (outgoingAttemptActive_ && !outgoingRecorded_) {
+                outgoingRecorded_ = true;
+                outgoingActiveSeq_ = nextOutgoingSeq_++;
+                outgoingStartUtc_ = QDateTime::currentSecsSinceEpoch();
+                ConnectionRecord rec;
+                rec.direction = HistoryDirection::Out;
+                rec.seq = outgoingActiveSeq_;
+                rec.startUtc = outgoingStartUtc_;
+                rec.durationSec = -1;
+                rec.deviceName = currentOutgoingTargetName();
+                rec.deviceId = currentOutgoingTargetId();
+                rec.auth = pendingPassword_.isEmpty() && lastPassword_.isEmpty() ? QStringLiteral("trusted-device")
+                                                                                  : QStringLiteral("password");
+                rec.mfa = lastCode_.isEmpty() ? QStringLiteral("none") : QStringLiteral("totp");
+                rec.result = HistoryResult::Accepted;
+                upsertHistoryRecord(outgoingHistory_, rec);
+                saveHistoryTsv(outgoingHistoryPath(), outgoingHistory_);
+                rebuildHistoryView(false);
+            }
             forgetCredentials();
             if (isConnectionSheetVisible()) closeOverlay();
         } else {
@@ -4430,6 +5250,14 @@ void MainWindow::hostMessage(const CoreMessage &message) {
             hostWhitelistSynced_ = true;
             syncWhitelistToHost();
         }
+        if ((hostPhase_ == QLatin1String("listening") || hostPhase_ == QLatin1String("stream")) && !hostHistorySynced_ &&
+            (!host_.attached() || isHistorySectionVisible())) {
+            hostHistorySynced_ = true;
+            requestIncomingHistory(0);
+        }
+        if (hostPhase_ != QLatin1String("stream") && hostPhase_ != QLatin1String("negotiate")) {
+            checkDeferredUpdateOnSessionEnd();
+        }
     } else if (message.topic == "fixed") {
         fixedReported(message);
     } else if (message.topic == "temp") {
@@ -4449,6 +5277,48 @@ void MainWindow::hostMessage(const CoreMessage &message) {
             }
         } else if (message.value("ok") == "0") {
             this->message(tr("访问白名单没能保存"));
+        }
+    } else if (message.topic == "history") {
+        if (historyQueryPending_) {
+            ConnectionRecord rec;
+            if (parseHistoryRecord(message, rec)) {
+                incomingHistoryBatch_.append(rec);
+            }
+        }
+    } else if (message.topic == "history-end") {
+        if (std::exchange(historyQueryPending_, false)) {
+            const qsizetype batchSize = incomingHistoryBatch_.size();
+            const qsizetype prevSize = incomingHistory_.size();
+            if (historyQueryOffset_ == 0) {
+                incomingHistory_ = std::exchange(incomingHistoryBatch_, {});
+            } else {
+                for (const ConnectionRecord &rec : std::as_const(incomingHistoryBatch_)) {
+                    upsertHistoryRecord(incomingHistory_, rec);
+                }
+                incomingHistoryBatch_.clear();
+            }
+            const int total = message.value("total").toInt();
+            const int nextOffset = historyQueryOffset_ + int(batchSize);
+            if (batchSize > 0 && (historyQueryOffset_ == 0 || incomingHistory_.size() > prevSize) &&
+                nextOffset < total && incomingHistory_.size() < kMaxHistoryEntries) {
+                requestIncomingHistory(nextOffset);
+            } else {
+                rebuildHistoryView(true);
+            }
+        }
+    } else if (message.topic == "history-ev") {
+        ConnectionRecord rec;
+        if (parseHistoryRecord(message, rec)) {
+            upsertHistoryRecord(incomingHistory_, rec);
+            rebuildHistoryView(false);
+        }
+    } else if (message.topic == "history-cleared") {
+        if (message.value("ok") == "1") {
+            incomingHistory_.clear();
+            incomingHistoryBatch_.clear();
+            rebuildHistoryView(true);
+        } else {
+            this->message(tr("连接记录没有清空"));
         }
     } else if (message.topic == "trusted") {
         showTrusted(message);
@@ -4502,6 +5372,10 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         showLocal();
         showFixed();
         showTemp();
+        if (pairingSheet_ && !pairingSheet_->isHidden() && pairingDialog_) {
+            pairingDialog_->setHostAvailability(QFileInfo(coreProgram(true)).isExecutable(), host_.attached(),
+                                                !serviceAgent_.isEmpty() && serviceAgent_ != QLatin1String("0"));
+        }
         // 设备页开着：新代理起来了就按它的设备表重画；安全设置开着就查询服务生效的访问白名单
         if (serviceAgent_ != "0") {
             if (pages_->currentIndex() == kDevicesPage) {
@@ -4509,6 +5383,9 @@ void MainWindow::hostMessage(const CoreMessage &message) {
             }
             if (isSecuritySectionVisible()) {
                 queryHostWhitelist();
+            }
+            if (isHistorySectionVisible()) {
+                requestIncomingHistory(0);
             }
             syncHotkeysToHost();
         }
@@ -4773,6 +5650,7 @@ void MainWindow::showService() {
         serviceNoteText_->setText(noteText);
         serviceNote_->show();
     }
+    updateQualityServiceNote();
 }
 
 QString MainWindow::effectiveInstallDirectory() const {
@@ -4811,37 +5689,30 @@ bool MainWindow::runServiceElevated(const ElevatedCommand &command, bool install
     return runElevated(command, this, [this, installing](int code) { serviceChanged(installing, code); });
 }
 
-// "pair code=… ttl=… temp=…" 把码亮出来并开始倒计时；"pair full=1 max=64" 满额提醒；"pair done" / "pair closed" 没有 code，收起
+// "@ui pair code=… ttl=600 temp=0|1 [rotated=expired|fails]" / "@ui pair closed reason=full|..." / "@ui pair done ..."
 void MainWindow::showPairing(const CoreMessage &pairing) {
+    if (!pairingDialog_) return;
     if (pairing.value("full") == "1") {
-        pairing_->hide();
-        pairingTimer_.stop();
-        openTrustedFullDialog();
+        pairingDialog_->onShowFullLimit(pairing.value("max").toInt());
         return;
     }
-    QString code = pairing.value("code");
-    pairing_->setVisible(!code.isEmpty());
-    if (code.isEmpty()) {
-        pairingTimer_.stop();
-        if (pairing.action != "done") return;
-        message(tr("已配对：%1").arg(pairing.value("name")));
+    if (pairing.action == "closed") {
+        pairingDialog_->onPairClosed(pairing.value("reason"), pairing.value("max").toInt());
+        return;
+    }
+    if (pairing.action == "done") {
+        const QString name = pairing.value("name");
+        const bool temp = pairing.value("temp") == "1";
+        if (!temp) ++permanentPairedCount_;
+        pairingSucceededThisOpen_ = true;
+        pairingDialog_->onPairDone(name, pairing.value("addr"), pairing.value("id"), pairing.value("perms"), temp);
+        message(tr("已配对：%1").arg(name));
         if (pages_->currentIndex() == kDevicesPage) refreshPaired();
         return;
     }
-    for (qsizetype i = 3; i < code.size(); i += 4) code.insert(i, ' ');
-    pairingTitle_->setText(pairing.value("temp") == "1" ? tr("临时口令") : tr("配对码"));
-    pairingCode_->setText(code);
-    pairingDeadline_ = QDateTime::currentDateTime().addSecs(pairing.value("ttl").toInt());
-    showPairingTime();
-    pairingTimer_.start();
-}
-
-void MainWindow::showPairingTime() {
-    const qint64 left = QDateTime::currentDateTime().secsTo(pairingDeadline_);
-    pairingTime_->setText(QStringLiteral("%1:%2").arg(left / 60).arg(left % 60, 2, 10, QLatin1Char('0')));
-    if (left > 0) return;
-    pairing_->hide();
-    pairingTimer_.stop();
+    const QString code = pairing.value("code");
+    if (code.isEmpty()) return;
+    pairingDialog_->onPairCode(code, pairing.value("ttl").toInt(), pairing.value("temp") == "1", pairing.value("rotated"));
 }
 
 // 托盘“收回权限”子菜单：列出这个会话开始时设备有的权限，勾选状态在 showStatus 里跟着核心报的有效权限走
@@ -5035,6 +5906,65 @@ void MainWindow::showFixed() {
 void MainWindow::clientFinished(int code) {
     activeClientForwardPorts_.clear();
     revalidateClientForwarding(false);
+    const bool hadOutgoingAttempt = std::exchange(outgoingAttemptActive_, false);
+    const bool wasTrialAttempt = std::exchange(outgoingTrialAttempt_, false);
+    const bool wasRecorded = std::exchange(outgoingRecorded_, false);
+    const quint64 outSeq = std::exchange(outgoingActiveSeq_, 0);
+    const qint64 outStartUtc = outgoingStartUtc_;
+    const bool cancelled = userCancelled_;
+    const auto settleOutgoing = [&] {
+        if (!hadOutgoingAttempt) return;
+        if (wasRecorded && outSeq > 0) {
+            const qint64 dur = std::max<qint64>(0, QDateTime::currentSecsSinceEpoch() - outStartUtc);
+            for (ConnectionRecord &rec : outgoingHistory_) {
+                if (rec.seq == outSeq) {
+                    rec.durationSec = dur;
+                    rec.result = (code == 0 || cancelled || closing_ || clientErrorCode_ == kSessionEnded)
+                                     ? HistoryResult::Normal
+                                     : HistoryResult::NetDrop;
+                    break;
+                }
+            }
+            saveHistoryTsv(outgoingHistoryPath(), outgoingHistory_);
+            rebuildHistoryView(false);
+            return;
+        }
+        if (cancelled || closing_) return;
+        if (wasTrialAttempt && (clientErrorCode_ == 30 || clientErrorCode_ == 29)) return;
+        if (code == 3 && clientErrorCode_ == 5 && lastCode_.isEmpty()) return;
+
+        ConnectionRecord rec;
+        rec.direction = HistoryDirection::Out;
+        rec.seq = nextOutgoingSeq_++;
+        rec.startUtc = outStartUtc > 0 ? outStartUtc : QDateTime::currentSecsSinceEpoch();
+        rec.durationSec = -2;
+        rec.deviceName = currentOutgoingTargetName();
+        rec.deviceId = currentOutgoingTargetId();
+        rec.auth = lastPassword_.isEmpty() ? QStringLiteral("trusted-device") : QStringLiteral("password");
+        rec.mfa = lastCode_.isEmpty() ? QStringLiteral("none") : QStringLiteral("totp");
+        if (code == 3 && clientErrorCode_ == 3) {
+            rec.result = HistoryResult::Rejected;
+            rec.why = QStringLiteral("busy");
+        } else if (clientErrorCode_ == 20 || clientErrorCode_ == 22 || clientErrorCode_ == 31 ||
+                   (code == 3 && clientErrorCode_ == 5)) {
+            rec.result = HistoryResult::WrongAuth;
+        } else if (clientErrorCode_ == 23) {
+            rec.result = HistoryResult::Blocked;
+            rec.why = QStringLiteral("rate_limit");
+        } else if (clientErrorCode_ == 34) {
+            rec.result = HistoryResult::Blocked;
+            rec.why = QStringLiteral("whitelist");
+        } else if (code == 3 && (clientErrorCode_ == 1 || clientErrorCode_ == 2 || clientErrorCode_ == 4 ||
+                                 clientErrorCode_ == 21)) {
+            rec.result = HistoryResult::Rejected;
+        } else {
+            rec.result = HistoryResult::NetDrop;
+        }
+        upsertHistoryRecord(outgoingHistory_, rec);
+        saveHistoryTsv(outgoingHistoryPath(), outgoingHistory_);
+        rebuildHistoryView(false);
+    };
+    settleOutgoing();
     if (const std::optional<QStringList> nextLaunch = std::exchange(pendingClientLaunch_, std::nullopt);
         nextLaunch.has_value() && !closing_) {
         pendingPassword_ = pendingClientPassword_;
@@ -5046,7 +5976,7 @@ void MainWindow::clientFinished(int code) {
     }
     wipe(pendingClientPassword_);
     activePeerKey_.clear();
-    const bool cancelled = std::exchange(userCancelled_, false);
+    userCancelled_ = false;
     numberTrial_ = false;
     wipe(pendingPassword_);
     clientPhase_.clear();
@@ -5069,6 +5999,7 @@ void MainWindow::clientFinished(int code) {
         }
         clientExit_ = cancelled ? 0 : code;
         showStatus();
+        checkDeferredUpdateOnSessionEnd();
         return;
     }
     // 浮层上说了为什么，状态栏不再说一遍
@@ -5076,6 +6007,7 @@ void MainWindow::clientFinished(int code) {
     clientErrorCode_ = 0;
     clientExit_ = 0;
     showStatus();
+    checkDeferredUpdateOnSessionEnd();
     if (const auto *asked = std::get_if<PasswordReason>(&failure)) {
         // 密码不对这一类，刚才的密码作废；要动态码时密码已经对了，留着
         if (*asked != PasswordReason::CodeNeeded && *asked != PasswordReason::CodeWrong) wipe(lastPassword_);
@@ -5112,6 +6044,8 @@ void MainWindow::hostFinished() {
     showFixed();
     showTemp();
     showStatus();
+    updateQualityServiceNote();
+    checkDeferredUpdateOnSessionEnd();
     if (const std::optional<Pairing> pairing = std::exchange(hostRestart_, std::nullopt); pairing && !closing_) {
         startHost(*pairing);
         return;
@@ -5124,7 +6058,166 @@ void MainWindow::hostFinished() {
         goOnline();
     }
     // 托盘图标随主机核心消失：窗口还收着的话就没有入口了
-    if (inTray_) restoreFromTray();
+    if (inTray_ && !closing_) restoreFromTray();
+}
+
+QString MainWindow::outgoingHistoryPath() const {
+    return QDir(dataDirectory_).filePath(QStringLiteral("outgoing.tsv"));
+}
+
+QString MainWindow::incomingHistoryPath() const {
+    return QDir(dataDirectory_).filePath(QStringLiteral("connections.tsv"));
+}
+
+QString MainWindow::currentOutgoingTargetName() const {
+    const QString alias = pendingName();
+    if (!alias.isEmpty()) return alias;
+    return !pendingNumber_.isEmpty() ? groupDigits(pendingNumber_) : pendingAddress_;
+}
+
+QString MainWindow::currentOutgoingTargetId() const {
+    return !pendingNumber_.isEmpty() ? groupDigits(pendingNumber_) : pendingAddress_;
+}
+
+void MainWindow::requestIncomingHistory(int offset) {
+    if (host_.busy() && (!host_.attached() || (!serviceAgent_.isEmpty() && serviceAgent_ != QLatin1String("0")))) {
+        if (offset == 0) incomingHistoryBatch_.clear();
+        historyQueryPending_ = true;
+        historyQueryOffset_ = offset;
+        host_.send(QStringLiteral("history %1 200").arg(offset));
+        return;
+    }
+    historyQueryPending_ = false;
+    incomingHistory_ = loadHistoryTsv(incomingHistoryPath(), HistoryDirection::In);
+    rebuildHistoryView(true);
+}
+
+void MainWindow::rebuildHistoryView(bool resetPage) {
+    if (!historyRowsLayout_) return;
+    const QList<ConnectionRecord> all = mergeHistoryRecords(incomingHistory_, outgoingHistory_);
+    filteredHistory_.clear();
+    for (const ConnectionRecord &rec : all) {
+        if (historyFilter_ == 1 && rec.direction != HistoryDirection::In) continue;
+        if (historyFilter_ == 2 && rec.direction != HistoryDirection::Out) continue;
+        filteredHistory_.append(rec);
+    }
+    if (exportHistoryCsv_) exportHistoryCsv_->setEnabled(!filteredHistory_.isEmpty());
+    if (clearHistory_) clearHistory_->setEnabled(!all.isEmpty());
+    renderHistoryRows(resetPage);
+}
+
+void MainWindow::renderHistoryRows(bool resetPage) {
+    if (!historyRowsLayout_) return;
+    historyRefreshing_ = true;
+    if (resetPage) {
+        visibleHistoryCount_ = kHistoryPageSize;
+        if (historyScroll_) historyScroll_->verticalScrollBar()->setValue(0);
+    }
+    qDeleteAll(historyListWidget_->findChildren<QFrame *>(QStringLiteral("historyRow"), Qt::FindDirectChildrenOnly));
+
+    const qsizetype shown = std::min(filteredHistory_.size(), qsizetype(visibleHistoryCount_));
+    const QDateTime nowLocal = QDateTime::currentDateTime();
+    for (qsizetype i = 0; i < shown; ++i) {
+        const ConnectionRecord &rec = filteredHistory_[i];
+        auto *row = new QFrame(historyListWidget_);
+        row->setObjectName("historyRow");
+        auto *line = new QHBoxLayout(row);
+        line->setContentsMargins(4, 9, 4, 9);
+        line->setSpacing(8);
+
+        auto *timeLbl = label(formatHistoryTime(rec.startUtc, nowLocal), "historyTime");
+        timeLbl->setFixedWidth(104);
+        timeLbl->setToolTip(formatHistoryTimeTooltip(rec.startUtc, rec.auth, rec.mfa));
+        line->addWidget(timeLbl, 0, Qt::AlignVCenter);
+
+        auto *dirLbl = label(formatHistoryDirection(rec.direction), "historyDir");
+        dirLbl->setFixedWidth(46);
+        line->addWidget(dirLbl, 0, Qt::AlignVCenter);
+
+        const bool unauthenticated = (rec.result == HistoryResult::WrongAuth || rec.result == HistoryResult::Blocked);
+        QString devPrimary = (unauthenticated || rec.deviceName.isEmpty()) ? tr("未知设备") : rec.deviceName;
+        if (!rec.deviceId.isEmpty() && rec.deviceId != devPrimary) {
+            devPrimary += QStringLiteral(" · ") + rec.deviceId;
+        }
+        auto *devLbl = new QLabel(devPrimary);
+        devLbl->setTextFormat(Qt::PlainText);
+        devLbl->setObjectName("historyDevice");
+        devLbl->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        devLbl->setMinimumWidth(0);
+        devLbl->setToolTip(devPrimary);
+        line->addWidget(devLbl, 1, Qt::AlignVCenter);
+
+        auto *durLbl = label(formatHistoryDuration(rec.durationSec), "historyDur");
+        durLbl->setFixedWidth(64);
+        line->addWidget(durLbl, 0, Qt::AlignVCenter);
+
+        auto *resCol = new QWidget;
+        resCol->setFixedWidth(108);
+        auto *resLayout = new QVBoxLayout(resCol);
+        resLayout->setContentsMargins(0, 0, 0, 0);
+        resLayout->setSpacing(2);
+        const QString resText = formatHistoryResultText(rec.direction, rec.result);
+        auto *resLbl = label(resText, rec.result == HistoryResult::Blocked ? "historyChip" : "historyResult");
+        if (rec.result == HistoryResult::Rejected || rec.result == HistoryResult::WrongAuth ||
+            rec.result == HistoryResult::NetDrop) {
+            resLbl->setProperty("tone", "warn");
+            resLbl->style()->unpolish(resLbl);
+            resLbl->style()->polish(resLbl);
+        }
+        if (rec.result == HistoryResult::Blocked) {
+            resLayout->addWidget(resLbl, 0, Qt::AlignLeft);
+        } else {
+            resLayout->addWidget(resLbl);
+        }
+        const QString whyText = formatHistoryWhyText(rec.why);
+        if (!whyText.isEmpty()) {
+            auto *whyLbl = label(whyText, "historyWhy");
+            whyLbl->setProperty("role", "subtitle");
+            resLayout->addWidget(whyLbl);
+        }
+        line->addWidget(resCol, 0, Qt::AlignVCenter);
+
+        historyRowsLayout_->insertWidget(int(i), row);
+    }
+
+    historyEmpty_->setVisible(filteredHistory_.isEmpty());
+    loadMoreHistory_->setVisible(shown < filteredHistory_.size());
+    historyRefreshing_ = false;
+}
+
+void MainWindow::exportHistoryToCsv() {
+    if (filteredHistory_.isEmpty()) return;
+    const QString suggested = QStringLiteral("AshDesk-connections-%1.csv")
+                                  .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss")));
+    const QString path = historyCsvPathPicker_
+                             ? historyCsvPathPicker_(suggested)
+                             : QFileDialog::getSaveFileName(this, tr("导出连接记录"), suggested, tr("CSV 文件 (*.csv)"));
+    if (path.isEmpty()) return;
+    QString err;
+    if (!exportHistoryCsv(path, filteredHistory_, &err)) {
+        message(tr("导出连接记录失败：%1").arg(err));
+        return;
+    }
+    message(tr("已导出 %1 条记录").arg(filteredHistory_.size()));
+}
+
+void MainWindow::openClearHistoryDialog() {
+    if (!clearHistorySheet_ || !clearHistory_ || !clearHistory_->isEnabled()) return;
+    showSheet(clearHistorySheet_);
+    cancelClearHistory_->setFocus(Qt::OtherFocusReason);
+}
+
+void MainWindow::confirmClearHistory() {
+    closeOverlay();
+    outgoingHistory_.clear();
+    saveHistoryTsv(outgoingHistoryPath(), outgoingHistory_);
+    if (host_.busy() && (!host_.attached() || (!serviceAgent_.isEmpty() && serviceAgent_ != QLatin1String("0")))) {
+        host_.send(QStringLiteral("history-clear"));
+    } else {
+        QFile::remove(incomingHistoryPath());
+        incomingHistory_.clear();
+    }
+    rebuildHistoryView(true);
 }
 
 void MainWindow::clearHostSession() {
@@ -5132,8 +6225,9 @@ void MainWindow::clearHostSession() {
     hostPerms_.clear();
     hostGranted_.clear();
     hostTrustDevice_.clear();
-    pairing_->hide();
-    pairingTimer_.stop();
+    if (pairingSheet_ && !pairingSheet_->isHidden() && pairingDialog_) {
+        pairingDialog_->onShowHostStopped();
+    }
     listSessionPermissions();
     if (sessionPermSheet_ && !sessionPermSheet_->isHidden()) {
         closeOverlay();
@@ -5385,6 +6479,7 @@ const QIcon &MainWindow::recentIcon(RecentStatus status) const {
 }
 
 void MainWindow::refreshPaired() {
+    const quint64 generation = ++pairedGeneration_;
     if (host_.busy()) {
         // 设备表在跑着的主机手里：问它，答复（@ui device … / @ui devices）在 hostMessage 里攒齐了再画
         host_.send(QStringLiteral("devices"));
@@ -5396,7 +6491,8 @@ void MainWindow::refreshPaired() {
         [devices](const CoreMessage &device) {
             if (device.topic == "device") devices->append(device);
         },
-        [this, devices](int code) {
+        [this, generation, devices](int code) {
+            if (generation != pairedGeneration_) return;
             paired_->parentWidget()->setEnabled(true);
             if (code == 0) showPaired(*devices);
             else message(tr("读取已配对设备失败"));
@@ -5450,9 +6546,156 @@ void MainWindow::openTrustPeriodDialog(const QString &id, const QString &name, q
     trustPeriodCombo_->setFocus(Qt::OtherFocusReason);
 }
 
-void MainWindow::openTrustedFullDialog() {
-    showSheet(trustedFullSheet_);
-    goToPairedFromFull_->setFocus(Qt::OtherFocusReason);
+void MainWindow::openPairingDialog() {
+    if (closing_ || !pairingSheet_ || !pairingDialog_) return;
+    const bool clientAvailable = QFileInfo(coreProgram(false)).isExecutable();
+    const bool hostAvailable = QFileInfo(coreProgram(true)).isExecutable();
+    if (!clientAvailable && !hostAvailable) return;
+    pairingSucceededThisOpen_ = false;
+    returnToPairingAfterPerm_ = false;
+    const bool agentReady = !host_.attached() || (!serviceAgent_.isEmpty() && serviceAgent_ != QLatin1String("0"));
+    showSheet(pairingSheet_);
+    pairingDialog_->resetForOpen(hostAvailable, clientAvailable, host_.attached(), agentReady, permanentPairedCount_,
+                                 options_.port, formatPermSpec(options_.defaultDevicePerms));
+    pairingDialog_->defaultFocusWidget()->setFocus(Qt::OtherFocusReason);
+}
+
+void MainWindow::closePairingSheet() {
+    if (lanScanTool_) {
+        lanScanTool_->disconnect(this);
+        lanScanTool_->stopWithin(std::chrono::milliseconds(100));
+        lanScanTool_->deleteLater();
+        lanScanTool_.clear();
+    }
+    if (pairTool_) {
+        pairTool_->disconnect(this);
+        pairTool_->stopWithin(std::chrono::milliseconds(100));
+        pairTool_->deleteLater();
+        pairTool_.clear();
+    }
+    if (pairingDialog_ && pairingDialog_->hasOpenShowRequest()) {
+        if (host_.busy() && (!host_.attached() || (!serviceAgent_.isEmpty() && serviceAgent_ != QLatin1String("0")))) {
+            host_.send(QStringLiteral("pair close"));
+        }
+        pairingDialog_->clearShowRequest();
+    }
+    returnToPairingAfterPerm_ = false;
+    closeOverlay();
+    if (std::exchange(pairingSucceededThisOpen_, false) && pages_->currentIndex() == kDevicesPage && !pairedSection_->isHidden()) {
+        refreshPaired();
+    }
+}
+
+void MainWindow::startLanScan() {
+    if (!pairingDialog_) return;
+    if (lanScanTool_) {
+        lanScanTool_->disconnect(this);
+        lanScanTool_->stopWithin(std::chrono::milliseconds(100));
+        lanScanTool_->deleteLater();
+        lanScanTool_.clear();
+    }
+    auto *tool = new CoreProcess(this);
+    lanScanTool_ = tool;
+    const auto hosts = std::make_shared<QList<LanHostEntry>>();
+    auto *timeout = new QTimer(tool);
+    timeout->setSingleShot(true);
+    timeout->setInterval(5000);
+    connect(timeout, &QTimer::timeout, tool, [tool] {
+        tool->stopWithin(std::chrono::milliseconds(100));
+    });
+    connect(tool, &CoreProcess::message, this, [hosts](const CoreMessage &msg) {
+        if (msg.topic != QLatin1String("lan")) return;
+        LanHostEntry entry;
+        entry.ip = msg.value(QStringLiteral("ip"));
+        const int port = msg.value(QStringLiteral("port")).toInt();
+        entry.port = port > 0 ? port : 44100;
+        entry.name = msg.value(QStringLiteral("name"));
+        entry.pairing = msg.value(QStringLiteral("pairing")) == QLatin1String("1");
+        entry.temp = msg.value(QStringLiteral("temp")) == QLatin1String("1");
+        if (!entry.ip.isEmpty()) hosts->append(entry);
+    });
+    connect(tool, &CoreProcess::finished, this, [this, tool, timeout, hosts](int code) {
+        timeout->stop();
+        if (lanScanTool_ == tool) lanScanTool_.clear();
+        tool->deleteLater();
+        if (pairingDialog_) pairingDialog_->onLanScanResult(*hosts, code);
+    });
+    if (!tool->start(coreProgram(false), {QStringLiteral("--lan-scan"), QStringLiteral("--ui-control")})) {
+        timeout->stop();
+        lanScanTool_.clear();
+        tool->deleteLater();
+        pairingDialog_->onLanScanResult({}, -1);
+        return;
+    }
+    timeout->start();
+}
+
+void MainWindow::startClientPair(const Endpoint &endpoint, const QString &pairCode, const QString &totpCode) {
+    if (!pairingDialog_) return;
+    if (pairTool_) {
+        pairTool_->disconnect(this);
+        pairTool_->stopWithin(std::chrono::milliseconds(100));
+        pairTool_->deleteLater();
+        pairTool_.clear();
+    }
+    auto *tool = new CoreProcess(this);
+    pairTool_ = tool;
+    auto *timeout = new QTimer(tool);
+    timeout->setSingleShot(true);
+    // 25s: covers client's two 10s pairing rounds + 300ms discovery probe
+    timeout->setInterval(25000);
+    connect(timeout, &QTimer::timeout, tool, [tool] {
+        tool->stopWithin(std::chrono::milliseconds(100));
+    });
+    connect(tool, &CoreProcess::message, this, [this, endpoint](const CoreMessage &msg) {
+        if (!pairingDialog_) return;
+        pairingDialog_->onPairClientLine(msg);
+        if (msg.topic == QLatin1String("pair-client") && msg.value(QStringLiteral("ok")) == QLatin1String("1")) {
+            pairingSucceededThisOpen_ = true;
+            if (msg.value(QStringLiteral("temp")) != QLatin1String("1")) {
+                const QString rawAddr = msg.value(QStringLiteral("addr"));
+                saveFavoriteDevice(msg.value(QStringLiteral("name")), rawAddr.isEmpty() ? endpoint.address() : rawAddr);
+            }
+        }
+    });
+    connect(tool, &CoreProcess::finished, this, [this, tool, timeout](int code) {
+        timeout->stop();
+        if (pairTool_ == tool) pairTool_.clear();
+        tool->deleteLater();
+        if (pairingDialog_) pairingDialog_->onPairClientFinished(code);
+    });
+    QStringList args{QStringLiteral("--host"), endpoint.host, QStringLiteral("--port"),
+                     QString::number(endpoint.port), QStringLiteral("--pair"), pairCode};
+    if (!totpCode.isEmpty()) {
+        args << QStringLiteral("--totp") << totpCode;
+    }
+    args << QStringLiteral("--ui-control");
+    pairingDialog_->onPairClientStarted();
+    if (!tool->start(coreProgram(false), args)) {
+        timeout->stop();
+        pairTool_.clear();
+        tool->deleteLater();
+        pairingDialog_->onPairClientFinished(-1);
+        return;
+    }
+    timeout->start();
+}
+
+void MainWindow::saveFavoriteDevice(const QString &name, const QString &rawAddress) {
+    Endpoint ep;
+    QString err;
+    if (!parseEndpoint(rawAddress, options_.port, ep, err)) return;
+    for (int i = 0; i < devices_->rowCount(); ++i) {
+        if (devices_->item(i, 1)->text() == ep.address()) return;
+    }
+    const int row = devices_->rowCount();
+    settings_.beginWriteArray("devices", row + 1);
+    settings_.setArrayIndex(row);
+    settings_.setValue("name", name.trimmed().isEmpty() ? ep.host : name.trimmed());
+    settings_.setValue("address", ep.address());
+    settings_.endArray();
+    settings_.sync();
+    refreshDevices();
 }
 
 void MainWindow::updatePairedNarrowLayout() {
@@ -5517,6 +6760,7 @@ QWidget *MainWindow::pairedRow(const CoreMessage &device) {
     permBtn->setAccessibleName(tr("%1 的权限：%2").arg(name, permTip));
     head->addWidget(permBtn);
     connect(permBtn, &QPushButton::clicked, this, [this, id, name, permsSpec] {
+        returnToPairingAfterPerm_ = false;
         openDevicePermissionsDialog(id, name, permsSpec);
     });
     auto *moreBtn = button(QStringLiteral("⋯"), QStringLiteral("more-") + id.left(8), "rowMore");
@@ -5528,6 +6772,7 @@ QWidget *MainWindow::pairedRow(const CoreMessage &device) {
     permAction->setObjectName(QStringLiteral("permAction-") + id.left(8));
     connect(permAction, &QAction::triggered, this, [this, moreMenu, id, name, permsSpec] {
         moreMenu->close();
+        returnToPairingAfterPerm_ = false;
         openDevicePermissionsDialog(id, name, permsSpec);
     });
     connect(moreBtn, &QPushButton::clicked, this, [moreBtn, moreMenu] {
@@ -5564,6 +6809,7 @@ QWidget *MainWindow::pairedRow(const CoreMessage &device) {
 // 吊销 / 改权限：说一句结果，再按设备表的实际内容重画这一栏；重画完（refreshPaired）之前这一栏不可点。
 // 主机在跑就把命令发给它（答复到了走 pairedChanged），没在跑另起一个带 --revoke / --device-perm 的主机核心
 void MainWindow::changePaired(const QStringList &command, const QString &succeeded, const QString &failed) {
+    ++pairedGeneration_;
     paired_->parentWidget()->setEnabled(false);
     if (host_.busy()) {
         pairedSucceeded_ = succeeded;
@@ -5809,6 +7055,401 @@ QString MainWindow::coreProgram(bool host) const {
     return QDir(coreDirectory_).filePath(name);
 }
 
+QString MainWindow::updaterProgram() const {
+    QString name = QStringLiteral("ashdesk_update");
+#ifdef Q_OS_WIN
+    name += QLatin1String(".exe");
+#endif
+    return QDir(coreDirectory_).filePath(name);
+}
+
+void MainWindow::buildAboutSection(QVBoxLayout *about) {
+    auto *verRow = new QHBoxLayout;
+    verRow->setSpacing(16);
+    auto *left = new QVBoxLayout;
+    left->setContentsMargins(0, 4, 0, 4);
+    left->setSpacing(2);
+    aboutVersionLabel_ = label(QStringLiteral("AshDesk %1").arg(QStringLiteral(ASHDESK_VERSION_STRING)), "aboutVersionLabel");
+    aboutCheckNote_ = label({}, "aboutCheckNote");
+    aboutCheckNote_->setProperty("role", "subtitle");
+    aboutCheckNote_->hide();
+    checkUpdateBtn_ = button(tr("检查更新"), "checkUpdateBtn");
+    aboutVersionLabel_->setBuddy(checkUpdateBtn_);
+    left->addWidget(aboutVersionLabel_);
+    left->addWidget(aboutCheckNote_);
+    verRow->addLayout(left, 1);
+    verRow->addWidget(checkUpdateBtn_, 0, Qt::AlignVCenter);
+    about->addLayout(verRow);
+
+    auto buildToggleRow = [](QVBoxLayout *parent, const QString &objName, const QString &title, const QString &subtitle,
+                             bool checked, QWidget *&rowOut, QCheckBox *&toggleOut) {
+        rowOut = new QWidget;
+        auto *layout = new QHBoxLayout(rowOut);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(16);
+        auto *textCol = new QVBoxLayout;
+        textCol->setContentsMargins(0, 4, 0, 4);
+        textCol->setSpacing(2);
+        auto *titleLabel = label(title);
+        auto *subLabel = label(subtitle);
+        subLabel->setProperty("role", "subtitle");
+        textCol->addWidget(titleLabel);
+        textCol->addWidget(subLabel);
+        toggleOut = toggleSwitch(objName, QString(), checked);
+        toggleOut->setAccessibleName(title);
+        toggleOut->setAccessibleDescription(subtitle);
+        titleLabel->setBuddy(toggleOut);
+        layout->addLayout(textCol, 1);
+        layout->addWidget(toggleOut, 0, Qt::AlignVCenter);
+        parent->addWidget(rowOut);
+    };
+
+    buildToggleRow(about, "autoCheckUpdateToggle", tr("自动检查更新"), tr("关着时，只有点「检查更新」才会联网"),
+                   options_.autoCheckUpdate, autoCheckUpdateRow_, autoCheckUpdateToggle_);
+    buildToggleRow(about, "autoAfterSessionToggle", tr("会话结束后自动更新"), tr("更新不会在会话中途安装"),
+                   options_.autoUpdateAfterSession, autoAfterSessionRow_, autoAfterSessionToggle_);
+
+    connect(checkUpdateBtn_, &QPushButton::clicked, this, [this] {
+        if (!updateController_.hasUpdater() || !updateController_.unsupportedMinVersion().isEmpty()) {
+            openExternalUrl(QUrl(QStringLiteral("https://github.com/mrQzs/AshDesk/releases/latest")));
+            return;
+        }
+        updateController_.checkManually();
+    });
+}
+
+void MainWindow::syncUpdateUi() {
+    const bool hasUpdater = updateController_.hasUpdater();
+    if (autoCheckUpdateRow_) autoCheckUpdateRow_->setVisible(hasUpdater);
+    if (autoAfterSessionRow_) autoAfterSessionRow_->setVisible(hasUpdater);
+    if (autoCheckUpdateToggle_) autoCheckUpdateToggle_->setVisible(hasUpdater);
+    if (autoAfterSessionToggle_) autoAfterSessionToggle_->setVisible(hasUpdater);
+
+    const UpdateController::State st = updateController_.state();
+    if (checkUpdateBtn_) {
+        const bool checking = (st == UpdateController::State::Checking);
+        const bool busy = (checking || st == UpdateController::State::Downloading || st == UpdateController::State::Applying);
+        checkUpdateBtn_->setEnabled(!busy);
+        if (checking) {
+            checkUpdateBtn_->setText(tr("正在检查…"));
+        } else if (!updateController_.unsupportedMinVersion().isEmpty()) {
+            checkUpdateBtn_->setText(tr("打开下载页"));
+        } else {
+            checkUpdateBtn_->setText(tr("检查更新"));
+        }
+    }
+    if (aboutCheckNote_) {
+        const QString note = updateController_.checkNote();
+        aboutCheckNote_->setText(note);
+        aboutCheckNote_->setVisible(!note.isEmpty());
+        setStyleProperty(aboutCheckNote_, "tone", updateController_.checkNoteTone());
+    }
+
+    if (updatePill_) {
+        QString pillText;
+        QString pillTone;
+        QString pillTip;
+        bool pillVisible = false;
+        bool pillEnabled = false;
+        bool showBar = false;
+        switch (st) {
+        case UpdateController::State::Downloading: {
+            const int pct = updateController_.progressPercent();
+            pillText = tr("正在下载新版本 %1%").arg(pct);
+            pillTone = QStringLiteral("downloading");
+            pillVisible = true;
+            showBar = true;
+            if (updatePillBar_) updatePillBar_->setValue(pct);
+            break;
+        }
+        case UpdateController::State::ReadyToInstall:
+            pillText = tr("有新版本 · 重启并更新");
+            pillTone = QStringLiteral("ready");
+            pillTip = tr("更新会在下次没有会话时自动安装");
+            pillVisible = true;
+            pillEnabled = true;
+            break;
+        case UpdateController::State::WaitingForSessionEnd:
+            pillText = tr("会话结束后更新");
+            pillTone = QStringLiteral("wait");
+            pillTip = tr("会话结束后将自动重启并更新");
+            pillVisible = true;
+            pillEnabled = true;
+            break;
+        case UpdateController::State::DownloadError:
+            pillText = tr("新版本下载失败 · 重试");
+            pillTone = QStringLiteral("err");
+            pillTip = updateController_.errorDetail().isEmpty() ? tr("连不上更新服务器") : updateController_.errorDetail();
+            pillVisible = true;
+            pillEnabled = true;
+            break;
+        case UpdateController::State::Idle:
+        case UpdateController::State::Checking:
+        case UpdateController::State::VerifyFailed:
+        case UpdateController::State::Applying:
+            break;
+        }
+        updatePill_->setText(pillText);
+        updatePill_->setAccessibleName(pillText);
+        updatePill_->setToolTip(pillTip);
+        updatePill_->setEnabled(pillEnabled);
+        setStyleProperty(updatePill_, "tone", pillTone);
+        if (updatePillBar_) updatePillBar_->setVisible(showBar);
+        updatePill_->setVisible(pillVisible);
+        if (pillVisible) repositionFloatingUpdateWidgets();
+    }
+
+    if (trayUpdate_) {
+        switch (st) {
+        case UpdateController::State::Downloading:
+            trayUpdate_->setText(tr("正在下载新版本 %1%").arg(updateController_.progressPercent()));
+            trayUpdate_->setEnabled(false);
+            trayUpdate_->setVisible(true);
+            break;
+        case UpdateController::State::ReadyToInstall:
+            trayUpdate_->setText(tr("有新版本，重启并更新"));
+            trayUpdate_->setEnabled(true);
+            trayUpdate_->setVisible(true);
+            break;
+        case UpdateController::State::WaitingForSessionEnd:
+            trayUpdate_->setText(tr("会话结束后更新"));
+            trayUpdate_->setEnabled(true);
+            trayUpdate_->setVisible(true);
+            break;
+        case UpdateController::State::DownloadError:
+            trayUpdate_->setText(tr("新版本下载失败，重试"));
+            trayUpdate_->setEnabled(true);
+            trayUpdate_->setVisible(true);
+            break;
+        case UpdateController::State::Idle:
+        case UpdateController::State::Checking:
+        case UpdateController::State::VerifyFailed:
+        case UpdateController::State::Applying:
+            trayUpdate_->setVisible(false);
+            break;
+        }
+    }
+}
+
+QStringList MainWindow::activeUpdateSessions() const {
+    QStringList list;
+    if (client_.busy()) {
+        QString target = pendingName();
+        if (target.isEmpty()) {
+            target = !pendingNumber_.isEmpty() ? groupDigits(pendingNumber_) : pendingAddress_;
+        }
+        if (target.isEmpty()) target = tr("远程设备");
+        list << tr("%1（你在控制它）").arg(target);
+    }
+    if (host_.busy() && (hostPhase_ == QLatin1String("stream") || hostPhase_ == QLatin1String("negotiate"))) {
+        QString peer = !hostPeerName_.isEmpty() ? hostPeerName_ : hostPeer_;
+        if (peer.isEmpty()) peer = tr("来访设备");
+        list << tr("%1（在控制这台电脑）").arg(peer);
+    }
+    return list;
+}
+
+void MainWindow::onUpdateStagedReady() {
+    const QStringList sessions = activeUpdateSessions();
+    if (!sessions.isEmpty() && options_.autoUpdateAfterSession) {
+        updateController_.setWaitingForSessionEnd(true);
+        return;
+    }
+    // P-H601-1 = B: 主窗口最小化托盘且自动检查与会话结束后自动更新均开启、且无活跃会话时静默完成重启更新
+    if (sessions.isEmpty() && inTray_ && options_.autoCheckUpdate && options_.autoUpdateAfterSession) {
+        triggerApplyUpdate(false);
+    }
+}
+
+void MainWindow::onUpdateActionTriggered() {
+    const UpdateController::State st = updateController_.state();
+    if (st == UpdateController::State::DownloadError) {
+        updateController_.retryDownload();
+        return;
+    }
+    if (st != UpdateController::State::ReadyToInstall && st != UpdateController::State::WaitingForSessionEnd) {
+        return;
+    }
+    const QStringList sessions = activeUpdateSessions();
+    if (sessions.isEmpty()) {
+        triggerApplyUpdate(false);
+    } else {
+        showUpdateConflictSheet(sessions);
+    }
+}
+
+void MainWindow::showUpdateConflictSheet(const QStringList &sessions) {
+    if (!updateConflictSheet_) return;
+    updateConflictTitle_->setText(tr("现在更新会断开 %1 个会话").arg(sessions.size()));
+    QStringList bulletLines;
+    for (const QString &s : sessions) {
+        bulletLines << QStringLiteral("• ") + s;
+    }
+    updateConflictList_->setText(bulletLines.join(u'\n'));
+    updateConflictSheet_->setAccessibleName(updateConflictTitle_->text());
+    updateConflictSheet_->setAccessibleDescription(updateConflictList_->text());
+    showSheet(updateConflictSheet_);
+    deferUpdateBtn_->setFocus(Qt::OtherFocusReason);
+}
+
+void MainWindow::showUpdateVerifyAlert(const QString &detail) {
+    if (!updateVerifySheet_) return;
+    updateVerifyBody_->setText(detail.isEmpty() ? tr("下载的安装包签名不对，可能被改过，已经删掉。") : detail);
+    updateVerifySheet_->setAccessibleDescription(updateVerifyBody_->text());
+    showSheet(updateVerifySheet_);
+    closeVerifyFailedBtn_->setFocus(Qt::OtherFocusReason);
+}
+
+void MainWindow::triggerApplyUpdate(bool disconnectSessions) {
+    const QString updater = QDir::toNativeSeparators(updaterProgram());
+    if (updater.isEmpty() || !QFileInfo(updater).isExecutable()) return;
+
+    const QString installDir = effectiveInstallDirectory();
+    QStringList args{QStringLiteral("apply"),
+                     QStringLiteral("--staged"),
+                     QDir::toNativeSeparators(updateController_.stageDir()),
+                     QStringLiteral("--wait-pid"),
+                     QString::number(QCoreApplication::applicationPid()),
+                     QStringLiteral("--relaunch")};
+    if (!installDir.isEmpty()) {
+        args << QStringLiteral("--install-dir") << QDir::toNativeSeparators(installDir);
+    }
+    if (!serviceName_.isEmpty() && serviceInstalled(serviceName_)) {
+        args << QStringLiteral("--service") << serviceName_;
+    }
+
+    const bool elevated = installDirNeedsElevation(installDir, serviceName_);
+    bool started = false;
+#ifdef ASHDESK_BUILD_TESTS
+    if (updateApplyLauncher_) {
+        started = updateApplyLauncher_(updater, args, elevated);
+    } else
+#endif
+    {
+        if (elevated) {
+            QStringList quoted;
+            for (const QString &arg : std::as_const(args)) quoted << quotedArgument(arg);
+            started = runElevated({updater, quoted.join(u' ')}, this, [](int) {});
+        } else {
+            started = QProcess::startDetached(updater, args, QFileInfo(updater).absolutePath());
+        }
+    }
+    if (!started) {
+        updateController_.markApplying(false);
+        return;
+    }
+
+    settings_.setValue(QStringLiteral("update/pendingFromVersion"), QStringLiteral(ASHDESK_VERSION_STRING));
+    settings_.setValue(QStringLiteral("update/pendingTargetVersion"), updateController_.latestVersion());
+    settings_.sync();
+    updateController_.markApplying(true);
+    if (updateConflictSheet_ && !updateConflictSheet_->isHidden()) closeOverlay();
+
+    if (disconnectSessions && host_.busy() &&
+        (hostPhase_ == QLatin1String("stream") || hostPhase_ == QLatin1String("negotiate"))) {
+        host_.send(QStringLiteral("disconnect"));
+    }
+    hostRestart_.reset();
+    if (client_.busy()) client_.stop();
+    if (host_.busy() && !host_.attached()) host_.stop();
+    exiting_ = true;
+    closing_ = true;
+    QTimer::singleShot(0, this, [this] { close(); });
+}
+
+void MainWindow::checkDeferredUpdateOnSessionEnd() {
+    if (closing_) return;
+    if (updateController_.state() == UpdateController::State::WaitingForSessionEnd && activeUpdateSessions().isEmpty()) {
+        triggerApplyUpdate(false);
+    }
+}
+
+void MainWindow::checkPostUpdateStatus() {
+    const QString currentVer = QStringLiteral(ASHDESK_VERSION_STRING);
+    const QString pendingFrom = settings_.value(QStringLiteral("update/pendingFromVersion")).toString();
+    const QString pendingTarget = settings_.value(QStringLiteral("update/pendingTargetVersion")).toString();
+    const QString lastSeen = settings_.value(QStringLiteral("update/lastSeenVersion")).toString();
+
+    if (!pendingFrom.isEmpty()) {
+        settings_.remove(QStringLiteral("update/pendingFromVersion"));
+        settings_.remove(QStringLiteral("update/pendingTargetVersion"));
+        settings_.setValue(QStringLiteral("update/lastSeenVersion"), currentVer);
+        settings_.sync();
+        if (currentVer != pendingFrom && (!pendingTarget.isEmpty() || !lastSeen.isEmpty())) {
+            showPostUpdateToast(currentVer);
+        } else {
+            message(tr("新版本自检未通过，已自动恢复到当前版本"));
+        }
+        return;
+    }
+
+    if (!lastSeen.isEmpty() && lastSeen != currentVer) {
+        const QVersionNumber prevNum = QVersionNumber::fromString(lastSeen);
+        const QVersionNumber curNum = QVersionNumber::fromString(currentVer);
+        settings_.setValue(QStringLiteral("update/lastSeenVersion"), currentVer);
+        settings_.sync();
+        if (curNum > prevNum) {
+            showPostUpdateToast(currentVer);
+        }
+        return;
+    }
+
+    if (lastSeen.isEmpty()) {
+        settings_.setValue(QStringLiteral("update/lastSeenVersion"), currentVer);
+    }
+}
+
+void MainWindow::showPostUpdateToast(const QString &version) {
+    if (!updateToast_) return;
+    updateToastText_->setText(tr("已更新到 %1").arg(version));
+    updateToast_->setAccessibleName(updateToastText_->text());
+    updateToastRemainingMs_ = 8000;
+    updateToast_->show();
+    updateToast_->raise();
+    repositionFloatingUpdateWidgets();
+    updateToastTimer_.start(updateToastRemainingMs_);
+}
+
+void MainWindow::hidePostUpdateToast() {
+    updateToastTimer_.stop();
+    if (updateToast_) updateToast_->hide();
+}
+
+void MainWindow::repositionFloatingUpdateWidgets() {
+    if (!surface_) return;
+    const QSize sz = surface_->size().isEmpty() ? size() : surface_->size();
+    if (updatePill_ && updatePill_->isVisible()) {
+        updatePill_->adjustSize();
+        const int pw = qMax(140, updatePill_->sizeHint().width());
+        const int ph = qMax(30, updatePill_->sizeHint().height());
+        updatePill_->setGeometry(qMax(12, sz.width() - pw - 16), 12, pw, ph);
+        if (updatePillBar_) {
+            updatePillBar_->setGeometry(10, ph - 4, qMax(10, pw - 20), 3);
+        }
+        updatePill_->raise();
+    }
+    if (updateToast_ && updateToast_->isVisible()) {
+        updateToast_->adjustSize();
+        const int tw = qMin(qMax(240, sz.width() - 32), qMax(260, updateToast_->sizeHint().width()));
+        const int th = qMax(38, updateToast_->sizeHint().height());
+        updateToast_->setGeometry((sz.width() - tw) / 2, qMax(12, sz.height() - th - 16), tw, th);
+        updateToast_->raise();
+    }
+    if (modalOverlay_ && !modalOverlay_->isHidden()) {
+        modalOverlay_->raise();
+    }
+}
+
+void MainWindow::openExternalUrl(const QUrl &url) {
+#ifdef ASHDESK_BUILD_TESTS
+    if (externalUrlOpener_) {
+        externalUrlOpener_(url);
+        return;
+    }
+#endif
+    QDesktopServices::openUrl(url);
+}
+
 void MainWindow::updateProcesses() {
     const bool clientAvailable = QFileInfo(coreProgram(false)).isExecutable();
     const bool hostAvailable = QFileInfo(coreProgram(true)).isExecutable();
@@ -5819,10 +7460,9 @@ void MainWindow::updateProcesses() {
     const QString serviceTip = service ? tr("主机由系统服务运行") : QString();
     startHost_->setEnabled(hostAvailable && !host_.busy());
     startHost_->setToolTip(service ? serviceTip : hostAvailable ? QString() : tr("未安装此平台的主机核心"));
-    pairDevice_->setEnabled(hostAvailable && !closing_ && !service);
-    pairTemporary_->setEnabled(hostAvailable && !closing_ && !service);
-    pairDevice_->setToolTip(serviceTip);
-    pairTemporary_->setToolTip(serviceTip);
+    const bool canPair = (clientAvailable || hostAvailable) && !closing_;
+    openPairing_->setEnabled(canPair);
+    openPairing_->setToolTip(canPair ? QString() : tr("未安装此平台的核心程序"));
     netdiag_->setEnabled(hostAvailable && !netdiagRunning_);
     netdiag_->setToolTip(hostAvailable ? QString() : tr("未安装此平台的主机核心"));
     stopHost_->setEnabled(host_.busy() && !service);
@@ -5835,7 +7475,7 @@ void MainWindow::updateProcesses() {
     showFixed();
     showTemp();
     showService();
-    if (closing_ && !client_.busy() && !host_.busy())
+    if (closing_ && !client_.busy() && (!host_.busy() || host_.attached()))
         QTimer::singleShot(0, this, [this] { close(); });
 }
 
@@ -5949,6 +7589,7 @@ void MainWindow::refreshRecent() {
         item->setFlags(Qt::NoItemFlags);
     }
     historyButton_->setEnabled(!entries.isEmpty());
+    updateRecentHeight();
     probeRecent();
 }
 

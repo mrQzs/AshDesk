@@ -1,9 +1,11 @@
 #pragma once
 
+#include "connection_history.h"
 #include "controls.h"
 #include "core_process.h"
 #include "desktop_options.h"
 #include "driver_install.h"
+#include "update_controller.h"
 #include <QDateTime>
 #include <QHash>
 #include <QIcon>
@@ -11,6 +13,7 @@
 #include <QPointer>
 #include <QSet>
 #include <QTimer>
+#include <QUrl>
 #include <functional>
 #include <optional>
 
@@ -26,7 +29,10 @@ class QLineEdit;
 class QListWidget;
 class QMenu;
 class QProcess;
+class QProgressBar;
 class QPushButton;
+class QScrollArea;
+class QSlider;
 class QSpinBox;
 class QStackedWidget;
 class QSystemTrayIcon;
@@ -37,6 +43,7 @@ namespace ashdesk {
 
 class GlassPanel;
 class GlassSurface;
+class PairingDialog;
 class QrCodeWidget;
 struct MainWindowTestAccess;
 
@@ -54,6 +61,7 @@ public:
     explicit MainWindow(QSettings &settings, const QString &coreDirectory = {}, const QString &dataDirectory = {},
                         QWidget *parent = nullptr);
     ~MainWindow() override;
+    bool isNarrowWindow() const { return narrowWindow_; }
     void message(const QString &text);
     // 程序一打开就调：号码连接开着时让本机上线，主页马上有号码和密码（RustDesk、ToDesk 都是打开就有）。
     // 主机归系统服务管时接上服务的那一个，不另起；关了“允许用本机号码连接”就什么都不做
@@ -64,6 +72,7 @@ public:
 
 protected:
     void closeEvent(QCloseEvent *event) override;
+    void showEvent(QShowEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     void changeEvent(QEvent *event) override;
     // 浮层开着时按 Esc：连接中的等于点「取消」，输入密码、连接失败的等于点「取消」「关闭」
@@ -89,6 +98,21 @@ private:
                                            const QString &prefix, const QList<QPair<QString, QString>> &sections);
     void openBasicSection(BasicSection section);
     void openAdvancedSection(AdvancedSection section);
+    void buildAboutSection(QVBoxLayout *about);
+    QString updaterProgram() const;
+    void syncUpdateUi();
+    void onUpdateStagedReady();
+    void onUpdateActionTriggered();
+    QStringList activeUpdateSessions() const;
+    void showUpdateConflictSheet(const QStringList &sessions);
+    void showUpdateVerifyAlert(const QString &detail);
+    void triggerApplyUpdate(bool disconnectSessions);
+    void checkDeferredUpdateOnSessionEnd();
+    void checkPostUpdateStatus();
+    void showPostUpdateToast(const QString &version);
+    void hidePostUpdateToast();
+    void repositionFloatingUpdateWidgets();
+    void openExternalUrl(const QUrl &url);
     void buildShortcutsSection(QVBoxLayout *shortcuts);
     void refreshShortcutsUi();
     void refreshVirtualDisplayNote();
@@ -114,6 +138,7 @@ private:
     void syncWhitelistToHost();
     void queryHostWhitelist();
     bool isSecuritySectionVisible() const;
+    bool isHistorySectionVisible() const;
     void applyQueriedWhitelist(bool on, const QStringList &rules);
     void buildTray();
     void restoreFromTray();
@@ -232,7 +257,10 @@ private:
     // 临时密码关着、也没设固定密码时的一句提醒（别人只能用信任过的设备连进来）；不是这样时为空
     QString passwordsOffNotice() const;
     void showPairing(const CoreMessage &pairing);
-    void showPairingTime();
+    void openPairingDialog();
+    void closePairingSheet();
+    void startLanScan();
+    void startClientPair(const Endpoint &endpoint, const QString &pairCode, const QString &totpCode);
     // 跑一次查完 / 改完就退出的主机核心命令：它报来的每行状态交给 report（可空），退出码交给 done（没跑起来是 -1）
     void runHostTool(const QStringList &arguments, const std::function<void(const CoreMessage &)> &report,
                      const std::function<void(int)> &done);
@@ -275,7 +303,25 @@ private:
     void refreshPairedTrustStates();
     QWidget *pairedRow(const CoreMessage &device);
     void openTrustPeriodDialog(const QString &id, const QString &name, qint64 expiresUnix, bool skipTotp);
-    void openTrustedFullDialog();
+    void saveFavoriteDevice(const QString &name, const QString &rawAddress);
+    void commitBitrateIfChanged();
+    void updateQualityServiceNote();
+    void refreshAudioOutputs();
+    QString outgoingHistoryPath() const;
+    QString incomingHistoryPath() const;
+    QString currentOutgoingTargetName() const;
+    QString currentOutgoingTargetId() const;
+    void requestIncomingHistory(int offset = 0);
+    void rebuildHistoryView(bool resetPage = true);
+    void renderHistoryRows(bool resetPage);
+    void exportHistoryToCsv();
+    void openClearHistoryDialog();
+    void confirmClearHistory();
+    QString qualityPresetDescription(int preset) const;
+    void applyResponsiveLayout();
+    void setNarrowMode(bool narrow);
+    void clampModalSheets();
+    void updateRecentHeight();
     void updatePairedNarrowLayout();
     void openDevicePermissionsDialog(const QString &id, const QString &name, const QString &permsSpec);
     void openSessionPermissionsDialog();
@@ -382,8 +428,10 @@ private:
     QStringList appliedHostArgs_;
     // 这次主机运行里已经问过要不要装的驱动；这次界面运行里装成功过的驱动（用法见 offerDriver）
     QStringList offeredDrivers_, installedDrivers_;
-    QDateTime pairingDeadline_;
-    QTimer pairingTimer_;
+    bool returnToPairingAfterPerm_ = false;
+    bool pairingSucceededThisOpen_ = false;
+    QPointer<CoreProcess> lanScanTool_;
+    QPointer<CoreProcess> pairTool_;
     // 装了系统服务时主机归服务管（A2）：host_ 接到服务的管道上。没接上时每 2 s 试一次；
     // serviceAgent_ 是服务报的代理进程号，"0" = 服务正在（重新）拉起它
     QString serviceName_, serviceAgent_;
@@ -412,6 +460,8 @@ private:
     QString serviceInstallDirOverride_;
     std::function<ServiceInspection(const QString &)> serviceInspector_;
     std::function<bool(const ElevatedCommand &, bool, const std::function<void(int)> &)> serviceElevatedRunner_;
+    std::function<void(const QUrl &)> externalUrlOpener_;
+    std::function<bool(const QString &, const QStringList &, bool)> updateApplyLauncher_;
 #endif
     bool netdiagRunning_ = false;
     bool netdiagCompleted_ = false;
@@ -428,6 +478,7 @@ private:
     QAction *trayDisconnect_ = nullptr;
     QAction *trayTrust_ = nullptr;
     QMenu *trayPermissions_ = nullptr;
+    QAction *trayUpdate_ = nullptr;
     int appearance_ = -1;
     GlassSurface *surface_ = nullptr;
     GlassPanel *status_ = nullptr;
@@ -444,8 +495,17 @@ private:
     QStackedWidget *pages_ = nullptr;
     QStackedWidget *advStack_ = nullptr;
     // 主页的两张卡片、两页设置的子导航和内容面板：窗口窄了改成上下排（resizeEvent），子导航那时不再定宽
+    bool narrowWindow_ = false;
+    bool compactSettings_ = false;
     QBoxLayout *homeTop_ = nullptr;
-    QList<QPair<QBoxLayout *, QWidget *>> settingsWraps_;
+    struct SettingsSubnavEntry {
+        QBoxLayout *wrap = nullptr;
+        GlassPanel *subnav = nullptr;
+        QWidget *body = nullptr;
+        FlowLayout *flow = nullptr;
+        QList<NavButton *> buttons;
+    };
+    QList<SettingsSubnavEntry> settingsWraps_;
     QLineEdit *address_ = nullptr;
     QLineEdit *keyFile_ = nullptr;
     QLineEdit *rendezvous_ = nullptr;
@@ -531,12 +591,26 @@ private:
     QComboBox *totp_ = nullptr;
     QComboBox *confirm_ = nullptr;
     QSpinBox *port_ = nullptr;
-    QSpinBox *fps_ = nullptr;
-    QSpinBox *bitrate_ = nullptr;
+    QWidget *qualityHostGroup_ = nullptr;
+    QWidget *qualityClientGroup_ = nullptr;
+    QButtonGroup *fpsGroup_ = nullptr;
+    QLineEdit *fpsCustomInput_ = nullptr;
+    QLabel *fpsError_ = nullptr;
+    QSlider *bitrateSlider_ = nullptr;
+    QLabel *bitrateValue_ = nullptr;
+    int lastSyncedBitrate_ = 30;
+    QFrame *qualityServiceNote_ = nullptr;
+    IconView *qualityServiceIcon_ = nullptr;
+    QLabel *qualityPlainNote_ = nullptr;
+    QButtonGroup *qualityPresetGroup_ = nullptr;
+    QLabel *qualityPresetNote_ = nullptr;
     QCheckBox *reduceTransparency_ = nullptr;
     QCheckBox *reduceMotion_ = nullptr;
+    QWidget *audioHostGroup_ = nullptr;
+    QWidget *audioClientGroup_ = nullptr;
     QCheckBox *audio_ = nullptr;
     QCheckBox *microphone_ = nullptr;
+    QComboBox *audioOutput_ = nullptr;
     QCheckBox *clipboard_ = nullptr;
     QCheckBox *files_ = nullptr;
     QCheckBox *allowCurtain_ = nullptr;
@@ -641,10 +715,8 @@ private:
     QPushButton *cancelTrustPeriod_ = nullptr;
     QPushButton *saveTrustPeriod_ = nullptr;
     QString trustDialogDeviceId_, trustDialogDeviceName_;
-    GlassPanel *trustedFullSheet_ = nullptr;
-    IconView *trustedFullIcon_ = nullptr;
-    QPushButton *cancelTrustedFull_ = nullptr;
-    QPushButton *goToPairedFromFull_ = nullptr;
+    GlassPanel *pairingSheet_ = nullptr;
+    PairingDialog *pairingDialog_ = nullptr;
     GlassPanel *devicePermSheet_ = nullptr;
     QLabel *devicePermTitle_ = nullptr;
     QLabel *devicePermNote_ = nullptr;
@@ -661,8 +733,67 @@ private:
     QLabel *resetShortcutsBody_ = nullptr;
     QPushButton *cancelResetShortcuts_ = nullptr;
     QPushButton *confirmResetShortcuts_ = nullptr;
+    GlassPanel *clearHistorySheet_ = nullptr;
+    QPushButton *cancelClearHistory_ = nullptr;
+    QPushButton *confirmClearHistory_ = nullptr;
+    QList<ConnectionRecord> incomingHistory_;
+    QList<ConnectionRecord> incomingHistoryBatch_;
+    QList<ConnectionRecord> outgoingHistory_;
+    QList<ConnectionRecord> filteredHistory_;
+    bool historyQueryPending_ = false;
+    int historyQueryOffset_ = 0;
+    bool hostHistorySynced_ = false;
+    bool outgoingAttemptActive_ = false;
+    bool outgoingTrialAttempt_ = false;
+    bool outgoingRecorded_ = false;
+    quint64 outgoingActiveSeq_ = 0;
+    quint64 nextOutgoingSeq_ = 1;
+    quint64 pairedGeneration_ = 0;
+    qint64 outgoingStartUtc_ = 0;
+    int historyFilter_ = 0;
+    int visibleHistoryCount_ = kHistoryPageSize;
+    bool historyRefreshing_ = false;
+    QBoxLayout *historyTop_ = nullptr;
+    QButtonGroup *historyFilterGroup_ = nullptr;
+    QPushButton *exportHistoryCsv_ = nullptr;
+    QPushButton *clearHistory_ = nullptr;
+    QScrollArea *historyScroll_ = nullptr;
+    QWidget *historyListWidget_ = nullptr;
+    QVBoxLayout *historyRowsLayout_ = nullptr;
+    QLabel *historyEmpty_ = nullptr;
+    QPushButton *loadMoreHistory_ = nullptr;
+    UpdateController updateController_;
+    QLabel *aboutVersionLabel_ = nullptr;
+    QLabel *aboutCheckNote_ = nullptr;
+    QPushButton *checkUpdateBtn_ = nullptr;
+    QWidget *autoCheckUpdateRow_ = nullptr;
+    QCheckBox *autoCheckUpdateToggle_ = nullptr;
+    QWidget *autoAfterSessionRow_ = nullptr;
+    QCheckBox *autoAfterSessionToggle_ = nullptr;
+    QPushButton *updatePill_ = nullptr;
+    QProgressBar *updatePillBar_ = nullptr;
+    GlassPanel *updateToast_ = nullptr;
+    IconView *updateToastIcon_ = nullptr;
+    QLabel *updateToastText_ = nullptr;
+    QPushButton *updateToastNotes_ = nullptr;
+    QPushButton *updateToastClose_ = nullptr;
+    QTimer updateToastTimer_;
+    int updateToastRemainingMs_ = 8000;
+    GlassPanel *updateConflictSheet_ = nullptr;
+    IconView *updateConflictIcon_ = nullptr;
+    QLabel *updateConflictTitle_ = nullptr;
+    QLabel *updateConflictList_ = nullptr;
+    QPushButton *cancelUpdateConflict_ = nullptr;
+    QPushButton *disconnectUpdateBtn_ = nullptr;
+    QPushButton *deferUpdateBtn_ = nullptr;
+    GlassPanel *updateVerifySheet_ = nullptr;
+    IconView *updateVerifyIcon_ = nullptr;
+    QLabel *updateVerifyBody_ = nullptr;
+    QPushButton *closeVerifyFailedBtn_ = nullptr;
+    QPushButton *retryVerifyFailedBtn_ = nullptr;
     // 仅供测试注入的非阻塞文件选择器（空时走系统 QFileDialog）
     std::function<QString(bool out)> identityFilePicker_;
+    std::function<QString(const QString &suggestedName)> historyCsvPathPicker_;
     // 琥珀、红、蓝信息三种警示/状态图标，跟着主题换色
     QIcon warnIcon_, errorIcon_, infoIcon_, alertIcon_;
     // 遮罩打开前焦点在哪，关上时还回去
@@ -678,23 +809,18 @@ private:
     QLabel *hostStatus_ = nullptr;
     QLabel *hostDetail_ = nullptr;
     QLabel *fixedState_ = nullptr;
-    QLabel *pairingTitle_ = nullptr;
-    QLabel *pairingCode_ = nullptr;
-    QLabel *pairingTime_ = nullptr;
     QLabel *netdiagNote_ = nullptr;
     QFrame *netdiagVerdictBanner_ = nullptr;
     QLabel *netdiagVerdict_ = nullptr;
     QHash<QString, DiagStatusIcon *> netdiagIcons_;
     QHash<QString, QLabel *> netdiagValues_;
-    QWidget *pairing_ = nullptr;
     QWidget *pairedSection_ = nullptr;
     QWidget *netdiagResults_ = nullptr;
     QVBoxLayout *paired_ = nullptr;
     QPushButton *connect_ = nullptr;
     QPushButton *startHost_ = nullptr;
     QPushButton *stopHost_ = nullptr;
-    QPushButton *pairDevice_ = nullptr;
-    QPushButton *pairTemporary_ = nullptr;
+    QPushButton *openPairing_ = nullptr;
     QPushButton *trustDevice_ = nullptr;
     QPushButton *sessionPermsBtn_ = nullptr;
     QPushButton *setFixed_ = nullptr;

@@ -1,3 +1,6 @@
+#include "ashdesk_version.h"
+#include "audio_devices.h"
+#include "connection_history.h"
 #include "controls.h"
 #include "core_process.h"
 #include "desktop_options.h"
@@ -6,7 +9,9 @@
 #include "firewall.h"
 #include "liquid_glass.h"
 #include "main_window.h"
+#include "pairing_dialog.h"
 #include "security_dialogs.h"
+#include "update_controller.h"
 
 #include <gtest/gtest.h>
 #include <QAccessible>
@@ -49,6 +54,7 @@
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimeZone>
 #include <QTimer>
 #include <QToolTip>
 #include <QUdpSocket>
@@ -81,6 +87,9 @@ struct MainWindowTestAccess {
     static void setIdentityFilePicker(MainWindow &window, std::function<QString(bool out)> picker) {
         window.identityFilePicker_ = std::move(picker);
     }
+    static void setHistoryCsvPathPicker(MainWindow &window, std::function<QString(const QString &suggestedName)> picker) {
+        window.historyCsvPathPicker_ = std::move(picker);
+    }
     static QString exportDiagnostics(MainWindow &window, const QString &target) {
         return window.exportDiagnosticsTo(target);
     }
@@ -102,6 +111,16 @@ struct MainWindowTestAccess {
     static QString hostLogText(const MainWindow &window) {
         return window.hostLogLines_.join(u'\n');
     }
+    static UpdateController &updateController(MainWindow &w) { return w.updateController_; }
+    static void setInTray(MainWindow &w, bool v) { w.inTray_ = v; }
+    static void setExternalUrlOpener(MainWindow &w, std::function<void(const QUrl &)> fn) {
+        w.externalUrlOpener_ = std::move(fn);
+    }
+    static void setUpdateApplyLauncher(MainWindow &w, std::function<bool(const QString &, const QStringList &, bool)> fn) {
+        w.updateApplyLauncher_ = std::move(fn);
+    }
+    static bool updateToastTimerActive(const MainWindow &w) { return w.updateToastTimer_.isActive(); }
+    static int updateToastTimerInterval(const MainWindow &w) { return w.updateToastTimer_.interval(); }
 };
 } // namespace ashdesk
 
@@ -128,7 +147,7 @@ struct FakeCores {
     FakeCores() {
         const QFileInfo self(QCoreApplication::applicationFilePath());
         const QString suffix = self.suffix().isEmpty() ? QString() : '.' + self.suffix();
-        for (const char *name : {"adrd_host", "adrd_client"})
+        for (const char *name : {"adrd_host", "adrd_client", "ashdesk_update"})
             EXPECT_TRUE(QFile::copy(self.dir().filePath("ashdesk_fake_core" + suffix), directory.filePath(name + suffix)));
     }
 
@@ -184,8 +203,18 @@ QStringList screenTexts(const QWidget &root) {
     for (const auto *label : root.findChildren<QLabel *>()) texts << label->text();
     for (const auto *button : root.findChildren<QAbstractButton *>()) texts << button->text();
     for (const auto *line : root.findChildren<QLineEdit *>()) texts << line->placeholderText();
-    for (const auto *combo : root.findChildren<QComboBox *>())
-        for (int i = 0; i < combo->count(); ++i) texts << combo->itemText(i);
+    for (const auto *combo : root.findChildren<QComboBox *>()) {
+        for (int i = 0; i < combo->count(); ++i) {
+            QString text = combo->itemText(i);
+            // 系统播放设备列表来自本机声卡驱动（如中文设备名）：剥去原始设备名后，仍检查“（未连接）”或“跟随系统”等界面文案是否漏译
+            if (combo->objectName() == QLatin1String("audioOutput") && !combo->itemData(i).toString().isEmpty()) {
+                const QString rawName = combo->itemData(i, Qt::UserRole + 1).toString();
+                if (text == rawName) continue;
+                if (!rawName.isEmpty()) text.replace(rawName, QString());
+            }
+            texts << text;
+        }
+    }
     for (const auto *list : root.findChildren<QListWidget *>())
         for (int i = 0; i < list->count(); ++i) texts << list->item(i)->text();
     for (const auto *action : root.findChildren<QAction *>()) texts << action->text() << action->toolTip();
@@ -1398,8 +1427,9 @@ TEST(DesktopSettings, HostSettingsChangesRestartRunningHostUniformly) {
     EXPECT_EQ(value("--takeover-confirm"), "always");
     control<QPushButton>(window, "nav2")->click();
     control<QPushButton>(window, "basicNav0")->click();
-    auto *fps = control<QSpinBox>(window, "fps");
-    fps->setValue(120);
+    control<QPushButton>(window, "fpsCustom")->click();
+    auto *fps = control<QLineEdit>(window, "fpsCustomInput");
+    fps->setText(QStringLiteral("120"));
     EXPECT_TRUE(stays(4));
     QTest::keyClick(fps, Qt::Key_Return);
     ASSERT_TRUE(restarted(5));
@@ -1461,8 +1491,8 @@ TEST(DesktopWidgets, AllPagesRemainReachableWithoutACore) {
     QTest::qWait(30);
     EXPECT_FALSE(control<QPushButton>(window, "connect")->isEnabled());
     EXPECT_FALSE(control<QPushButton>(window, "startHost")->isEnabled());
-    for (const char *needsHostCore : {"pairDevice", "pairTemporary", "startNetdiag"})
-        EXPECT_FALSE(control<QPushButton>(window, needsHostCore)->isEnabled()) << needsHostCore;
+    for (const char *needsCore : {"openPairing", "startNetdiag"})
+        EXPECT_FALSE(control<QPushButton>(window, needsCore)->isEnabled()) << needsCore;
     EXPECT_TRUE(control<QWidget>(window, "pairedSection")->isHidden());
     const QString snapshots = qEnvironmentVariable("ASHDESK_UI_SNAPSHOT_DIR");
     for (int i = 0; i < 5; ++i) {
@@ -1501,7 +1531,7 @@ TEST(DesktopWidgets, PreferencesSurviveReopeningAndThemeAppliesImmediately) {
         ashdesk::MainWindow window(settings, directory.path());
         control<QComboBox>(window, "theme")->setCurrentIndex(2);
         control<QSpinBox>(window, "port")->setValue(44202);
-        control<QSpinBox>(window, "fps")->setValue(120);
+        control<QPushButton>(window, "fps120")->click();
         control<QCheckBox>(window, "hostControl")->setChecked(true);
         control<QCheckBox>(window, "files")->setChecked(true);
         EXPECT_TRUE(control<QCheckBox>(window, "textTiles")->isChecked());   /* 默认开 */
@@ -1530,7 +1560,8 @@ TEST(DesktopWidgets, PreferencesSurviveReopeningAndThemeAppliesImmediately) {
     EXPECT_EQ(control<QLineEdit>(reopened, "socks5Edit")->text(), "1080");
     EXPECT_EQ(reopened.findChild<QWidget *>("fwdRule-0"), nullptr);
     EXPECT_EQ(control<QSpinBox>(reopened, "port")->value(), 44202);
-    EXPECT_EQ(control<QSpinBox>(reopened, "fps")->value(), 120);
+    EXPECT_TRUE(control<QPushButton>(reopened, "fps120")->isChecked());
+    EXPECT_EQ(ashdesk::DesktopOptions::load(restored).fps, 120);
     EXPECT_TRUE(control<QCheckBox>(reopened, "hostControl")->isChecked());
     EXPECT_TRUE(control<QCheckBox>(reopened, "files")->isChecked());
     EXPECT_FALSE(control<QCheckBox>(reopened, "textTiles")->isChecked());
@@ -2225,11 +2256,19 @@ TEST(DesktopLanguage, EnglishCoversLiveStatusTrayPairedDevicesDiagnosticsAndDial
         EXPECT_EQ(permissions->actions().size(), 7);
     }
     host->consume("@ui phase=stream peer=192.0.2.7:50000 name=Laptop perms=control,files,clipboard,audio,mic,curtain,forward\n"
-                  "@ui stats fps=60 mbps=35.29 rtt_ms=0.2 loss=0.0 path=direct enc=1 cap=1 perms=control,files curtain=0 blocked=0\n"
-                  "@ui pair code=135792 ttl=600 temp=1\n");
+                  "@ui stats fps=60 mbps=35.29 rtt_ms=0.2 loss=0.0 path=direct enc=1 cap=1 perms=control,files curtain=0 blocked=0\n");
+    control<QPushButton>(window, "nav1")->click();
+    control<QPushButton>(window, "openPairing")->click();
+    {
+        auto *pairDlg = control<QWidget>(window, "pairingDialog");
+        ASSERT_FALSE(pairDlg->isHidden());
+        host->consume("@ui pair code=135792 ttl=600 temp=1\n");
+        collect();
+        snapshot(window, "en-host-pairing");
+        control<QPushButton>(*pairDlg, "closePairing")->click();
+    }
+    host->consume("@ui pair closed reason=closed\n@ui phase=listening\n");
     control<QPushButton>(window, "nav0")->click();
-    snapshot(window, "en-host-pairing");
-    host->consume("@ui pair closed reason=expired\n@ui phase=listening\n");
 
     // N4：信任这台设备（入口、确认框、成了和没成的各句），固定密码的各句，对方信任了本机
     host->consume("@ui phase=stream peer=192.0.2.7:50000 name=Laptop perms=control trust=1 dev=00112233445566778899aabbccddeeff\n");
@@ -2303,11 +2342,14 @@ TEST(DesktopLanguage, EnglishCoversLiveStatusTrayPairedDevicesDiagnosticsAndDial
     };
     ASSERT_TRUE(waitUntil([&] { return window.findChild<QPushButton *>("permBtn-00112233") != nullptr; }));
     window.resize(640, 480);
-    QTest::qWait(30);
-    EXPECT_FALSE(scrollsSideways());
-    EXPECT_TRUE(window.findChild<QPushButton *>("permBtn-00112233")->isHidden());
     auto *enMore = window.findChild<QPushButton *>("more-00112233");
     ASSERT_NE(enMore, nullptr);
+    ASSERT_TRUE(waitUntil([&] {
+        return !scrollsSideways() && window.findChild<QPushButton *>("permBtn-00112233")->isHidden() &&
+               enMore->isVisible();
+    }));
+    EXPECT_FALSE(scrollsSideways());
+    EXPECT_TRUE(window.findChild<QPushButton *>("permBtn-00112233")->isHidden());
     EXPECT_TRUE(enMore->isVisible());
     collect();
     snapshot(window, "en-paired-small");
@@ -2429,14 +2471,22 @@ TEST(DesktopLanguage, EnglishCoversLiveStatusTrayPairedDevicesDiagnosticsAndDial
     EXPECT_TRUE(control<QLabel>(window, "clientStatus")->text().isEmpty());
     collect();
 
-    // 被控中再配对的确认框；会话结束后收尾
+    // 被控中打开配对弹窗（免重启不中断当前会话）；切至展示与输入配对码检查英文覆盖，会话结束后收尾
     control<QComboBox>(window, "totp")->setCurrentIndex(0);
     control<QPushButton>(window, "startHost")->click();
     ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == "Waiting for a connection"; }));
     host->consume("@ui phase=stream peer=192.0.2.7:50000 name=Laptop perms=control\n");
-    answer(QMessageBox::Cancel);
-    control<QPushButton>(window, "pairTemporary")->click();
-    collect();
+    control<QPushButton>(window, "nav1")->click();
+    control<QPushButton>(window, "openPairing")->click();
+    {
+        auto *pairDlg = control<QWidget>(window, "pairingDialog");
+        ASSERT_FALSE(pairDlg->isHidden());
+        collect();
+        control<QPushButton>(*pairDlg, "tabEnterCode")->click();
+        collect();
+        control<QPushButton>(*pairDlg, "closePairing")->click();
+    }
+    control<QPushButton>(window, "nav0")->click();
     control<QPushButton>(window, "stopHost")->click();
     ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
     collect();
@@ -4174,7 +4224,7 @@ TEST(DesktopService, HostRunByTheServiceIsShownAndDrivenThroughItsPipe) {
     EXPECT_FALSE(startHost->isEnabled());
     EXPECT_FALSE(startHost->toolTip().isEmpty());
     EXPECT_FALSE(control<QPushButton>(window, "stopHost")->isEnabled());
-    EXPECT_FALSE(control<QPushButton>(window, "pairDevice")->isEnabled());
+    EXPECT_TRUE(control<QPushButton>(window, "openPairing")->isEnabled());
     EXPECT_EQ(window.findChild<QLabel *>("hostBanner"), nullptr);
 
     pipe->write("@ui service agent=0\n");
@@ -4249,6 +4299,12 @@ TEST(DesktopService, HostRunByTheServiceIsShownAndDrivenThroughItsPipe) {
     EXPECT_TRUE(received("devices"));
     pipe->write("@ui device id=00112233445566778899aabbccddeeff name=Laptop perms=control paired=1762000000 temp=0\n@ui devices n=1\n");
     ASSERT_TRUE(waitUntil([&] { return message->text() == QStringLiteral("设备权限已更新，下次连接生效") && control<QWidget>(window, "paired")->isEnabled(); }));
+
+    // DS-18 / P-UID7-2(b): 系统服务状态下直接经服务管道透传 pair open / pair close，无需重装或重启服务
+    control<QPushButton>(window, "openPairing")->click();
+    EXPECT_TRUE(received("pair open"));
+    control<QPushButton>(window, "closePairing")->click();
+    EXPECT_TRUE(received("pair close"));
     QTimer::singleShot(0, &window, [] {
         auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
         ASSERT_NE(dialog, nullptr);
@@ -4834,60 +4890,61 @@ TEST(DesktopPairing, PairActionsRestartTheHostAndShowTheCodeUntilPairingEnds) {
     window.show();
     control<QPushButton>(window, "nav0")->click();
     auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    CoreOutput hostOutput(host);
     auto *status = control<QLabel>(window, "hostStatus");
-    auto *panel = control<QWidget>(window, "pairing");
-    auto *code = control<QLabel>(window, "pairingCode");
-    auto *title = control<QLabel>(window, "pairingTitle");
+    auto *pairDlg = control<QWidget>(window, "pairingDialog");
     const auto listening = [&] { return status->text() == QStringLiteral("等待连接"); };
-    EXPECT_TRUE(panel->isHidden());
+    EXPECT_TRUE(pairDlg->isHidden());
     control<QPushButton>(window, "startHost")->click();
     ASSERT_TRUE(waitUntil(listening));
-    EXPECT_TRUE(panel->isHidden());
+    EXPECT_TRUE(pairDlg->isHidden());
 
-    control<QPushButton>(window, "pairDevice")->click();
-    ASSERT_TRUE(waitUntil([&] { return panel->isVisible(); }));
-    EXPECT_EQ(code->text(), "135 792");
-    EXPECT_EQ(title->text(), QStringLiteral("配对码"));
-    const QString left = control<QLabel>(window, "pairingTime")->text();
+    control<QPushButton>(window, "openPairing")->click();
+    auto *code = control<QLabel>(*pairDlg, "showPairCode");
+    auto *ring = control<ashdesk::CountdownRingWidget>(*pairDlg, "countdownRing");
+    ASSERT_TRUE(waitUntil([&] { return pairDlg->isVisible() && code->text() == "135 792"; }));
+    EXPECT_FALSE(control<QCheckBox>(*pairDlg, "pairOnlyOnce")->isChecked());
+    const QString left = ring->timeText();
     EXPECT_TRUE(left == "10:00" || left == "9:59") << left.toStdString();
-    ASSERT_EQ(cores.calls().size(), 2);
-    EXPECT_TRUE(cores.calls()[1].contains("--pair "));
+    EXPECT_EQ(cores.calls().size(), 1);
+    EXPECT_TRUE(hostOutput.text().contains("command pair open"));
     host->consume(QStringLiteral("@ui phase=stream peer=192.0.2.7:50000 name=书房\\s笔记本 perms=control,files,clipboard\n"
                                  "@ui stats fps=60 mbps=35.29 rtt_ms=0.2 loss=0.0 path=direct enc=1 cap=1 "
                                  "perms=control,files,clipboard curtain=0 blocked=0\n")
                       .toUtf8());
-    EXPECT_TRUE(panel->isVisible());
+    EXPECT_TRUE(pairDlg->isVisible());
     snapshot(window, "host-pairing");
     host->consume("@ui phase=listening\n");
-    host->consume(QStringLiteral("@ui pair done name=书房\\s笔记本 id=0011aabb temp=0\n").toUtf8());
-    EXPECT_TRUE(panel->isHidden());
+    host->consume(QStringLiteral("@ui pair done name=书房\\s笔记本 addr=192.0.2.7:44100 id=0011aabbccddeeff0011223344556677 "
+                                 "perms=control,clipboard,audio temp=0\n")
+                      .toUtf8());
     EXPECT_EQ(control<QLabel>(window, "message")->text(), QStringLiteral("已配对：书房 笔记本"));
+    EXPECT_FALSE(control<QWidget>(*pairDlg, "showPairSuccess")->isHidden());
+    control<QPushButton>(*pairDlg, "showPairDone")->click();
+    EXPECT_TRUE(pairDlg->isHidden());
 
-    control<QPushButton>(window, "pairTemporary")->click();
-    ASSERT_TRUE(waitUntil([&] { return panel->isVisible() && code->text() == "246 801"; }));
-    EXPECT_EQ(title->text(), QStringLiteral("临时口令"));
-    EXPECT_TRUE(cores.calls().constLast().contains("--pair-temp "));
+    control<QPushButton>(window, "openPairing")->click();
+    ASSERT_TRUE(waitUntil([&] { return pairDlg->isVisible() && code->text() == "135 792"; }));
+    control<QCheckBox>(*pairDlg, "pairOnlyOnce")->click();
+    ASSERT_TRUE(waitUntil([&] { return code->text() == "246 801" && control<QCheckBox>(*pairDlg, "pairOnlyOnce")->isChecked(); }));
+    // DS-18：到期后弹窗不收起，等候自动换新码
     host->consume("@ui pair closed reason=expired\n");
-    EXPECT_TRUE(panel->isHidden());
+    EXPECT_TRUE(pairDlg->isVisible());
+    EXPECT_EQ(ring->timeText(), "0:00");
+    control<QPushButton>(*pairDlg, "closePairing")->click();
+    EXPECT_TRUE(pairDlg->isHidden());
 
-    // 被控中再点配对要先确认：重启主机会把对方踢下线
+    // 被控中直接打开配对弹窗不中断当前会话、不重启主机
     host->consume("@ui phase=stream peer=192.0.2.7:50000 name=Laptop perms=control\n");
-    QTimer::singleShot(0, &window, [] {
-        auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-        ASSERT_NE(dialog, nullptr);
-        dialog->button(QMessageBox::Cancel)->click();
-    });
-    control<QPushButton>(window, "pairDevice")->click();
+    control<QPushButton>(window, "openPairing")->click();
+    ASSERT_TRUE(waitUntil([&] { return pairDlg->isVisible() && code->text() == "135 792"; }));
     EXPECT_TRUE(host->busy());
-    EXPECT_EQ(cores.calls().size(), 3);
+    EXPECT_EQ(cores.calls().size(), 1);
+    control<QPushButton>(*pairDlg, "closePairing")->click();
+    EXPECT_TRUE(pairDlg->isHidden());
 
     control<QPushButton>(window, "stopHost")->click();
     ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
-    control<QPushButton>(window, "pairDevice")->click();
-    ASSERT_TRUE(waitUntil([&] { return panel->isVisible(); }));
-    control<QPushButton>(window, "stopHost")->click();
-    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
-    EXPECT_TRUE(panel->isHidden());
     window.close();
 }
 
@@ -5280,17 +5337,22 @@ TEST(DesktopNumber, HomeShowsTheHostNumberAndPasswordAndConnectingByNumberAsksFo
     host->consume("@ui number id=123456789 online=1\n");
     EXPECT_FALSE(number->property("offline").toBool());
     EXPECT_EQ(number->toolTip(), QStringLiteral("复制设备代码和密码"));
-    // 带配对窗口重启主机：核心这时不开连接密码，号码还在、密码那几样收起来
+    // 打开配对弹窗并切至仅本次配对：主机不重启，本机号码与临时连接密码保持共存可用
+    const qsizetype callsBeforePair = cores.calls().size();
+    control<QPushButton>(window, "nav1")->click();
+    control<QPushButton>(window, "openPairing")->click();
+    auto *pairDlg = control<QWidget>(window, "pairingDialog");
+    ASSERT_TRUE(waitUntil([&] { return pairDlg->isVisible() && control<QLabel>(*pairDlg, "showPairCode")->text() == "135 792"; }));
+    control<QCheckBox>(*pairDlg, "pairOnlyOnce")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(*pairDlg, "showPairCode")->text() == "246 801"; }));
+    control<QPushButton>(*pairDlg, "closePairing")->click();
+    EXPECT_EQ(cores.calls().size(), callsBeforePair);
     control<QPushButton>(window, "nav0")->click();
-    control<QPushButton>(window, "pairTemporary")->click();
-    ASSERT_TRUE(waitUntil([&] { return cores.calls().constLast().contains("--pair-temp") && number->text() == "123 456 789"; }));
-    EXPECT_FALSE(cores.calls().constLast().contains("--password"));
-    EXPECT_TRUE(password->isHidden());
-    EXPECT_TRUE(reveal->isHidden());
-    EXPECT_TRUE(renew->isHidden());
-    // 没有连接密码：只复制号码
-    EXPECT_EQ(number->toolTip(), QStringLiteral("复制设备代码"));
-    EXPECT_EQ(number->property("share").toString(), "123456789");
+    EXPECT_EQ(number->text(), "123 456 789");
+    EXPECT_FALSE(password->isHidden());
+    EXPECT_FALSE(reveal->isHidden());
+    EXPECT_FALSE(renew->isHidden());
+    EXPECT_EQ(number->toolTip(), QStringLiteral("复制设备代码和密码"));
     // 主机停了：换回机器名
     control<QPushButton>(window, "stopHost")->click();
     ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
@@ -9070,23 +9132,32 @@ TEST(DesktopTrustedDevices, SixtyFourPermanentDevicesShowTrustedFullDialogAndNav
     ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
     window.show();
 
-    // 路径 1：尚未拉过设备表时点「配对」，由核心回报 @ui pair full=1 max=64 触发满额提示卡
-    control<QPushButton>(window, "pairDevice")->click();
-    auto *fullDlg = control<QWidget>(window, "trustedFullDialog");
-    ASSERT_TRUE(waitUntil([&] { return !fullDlg->isHidden(); }));
-    EXPECT_EQ(control<QLabel>(*fullDlg, "dialogTitle")->text(), QStringLiteral("已信任的设备满了"));
-    control<QPushButton>(*fullDlg, "goToPairedFromFull")->click();
-    EXPECT_TRUE(fullDlg->isHidden());
-    ASSERT_TRUE(waitUntil([&] { return control<QPushButton>(window, "nav1")->isChecked() && window.findChild<QPushButton *>("trustPeriod-00000000") != nullptr; }));
+    // 路径 1：尚未拉过设备表时点「配对」，由核心回报 @ui pair full=1 max=64 触发弹窗内满额提示卡
+    control<QPushButton>(window, "nav1")->click();
+    control<QPushButton>(window, "openPairing")->click();
+    auto *pairDlg = control<QWidget>(window, "pairingDialog");
+    ASSERT_TRUE(waitUntil([&] { return !pairDlg->isHidden() && !control<QWidget>(*pairDlg, "pairFullAlert")->isHidden(); }));
+    EXPECT_EQ(control<QLabel>(*pairDlg, "pairFullTitle")->text(), QStringLiteral("已信任的设备满了"));
+    control<QPushButton>(*pairDlg, "goToPairedFromFull")->click();
+    EXPECT_TRUE(pairDlg->isHidden());
+    ASSERT_TRUE(waitUntil([&] {
+        return control<QPushButton>(window, "nav1")->isChecked() && control<QWidget>(window, "paired")->isEnabled() &&
+               window.findChild<QPushButton *>("trustPeriod-00000000") != nullptr && cores.calls().size() >= 3;
+    }));
 
-    // 路径 2：已知 64 台长期设备后回主页再点「配对」，不拉起主机直接弹出满额提示卡
-    control<QPushButton>(window, "nav0")->click();
+    // 路径 2：已知 64 台长期设备后再点「配对」，不拉起主机直接在弹窗内展示满额提示卡
     const qsizetype callsBefore = cores.calls().size();
-    control<QPushButton>(window, "pairDevice")->click();
-    EXPECT_FALSE(fullDlg->isHidden());
+    control<QPushButton>(window, "openPairing")->click();
+    EXPECT_FALSE(pairDlg->isHidden());
+    EXPECT_FALSE(control<QWidget>(*pairDlg, "pairFullAlert")->isHidden());
     EXPECT_EQ(cores.calls().size(), callsBefore);
-    control<QPushButton>(*fullDlg, "cancelTrustedFull")->click();
-    EXPECT_TRUE(fullDlg->isHidden());
+    control<QPushButton>(*pairDlg, "cancelTrustedFull")->click();
+    EXPECT_TRUE(pairDlg->isHidden());
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    if (host->busy()) {
+        host->stop();
+        ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    }
     window.close();
 }
 
@@ -9129,8 +9200,7 @@ TEST(DesktopTrustedDevices, EnglishCoversTrustedDeviceStatesAndDialogs) {
     expectNoChinese(screenTexts(window));
     control<QPushButton>(window, "cancelTrustPeriod")->click();
 
-    control<QPushButton>(window, "nav0")->click();
-    control<QPushButton>(window, "pairDevice")->click();
+    control<QPushButton>(window, "openPairing")->click();
     expectNoChinese(screenTexts(window));
     control<QPushButton>(window, "cancelTrustedFull")->click();
     window.close();
@@ -9885,6 +9955,1346 @@ TEST(DesktopShortcuts, NarrowWindowAndEnglishTranslations) {
     EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0);
     window.close();
     ashdesk::useLanguage(1);
+}
+
+TEST(DesktopNarrowLayout, ModalSheetClampsWithin640x480Viewport) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.resize(640, 480);
+    window.show();
+    ASSERT_TRUE(waitUntil([&] { return window.isVisible() && window.isNarrowWindow(); }));
+    EXPECT_EQ(window.width(), 640);
+    EXPECT_EQ(window.height(), 480);
+
+    // 960 px 断点响应式钩子切换幂等准确
+    window.resize(960, 600);
+    ASSERT_TRUE(waitUntil([&] { return !window.isNarrowWindow(); }));
+    window.resize(959, 600);
+    ASSERT_TRUE(waitUntil([&] { return window.isNarrowWindow(); }));
+    window.resize(640, 480);
+    ASSERT_TRUE(waitUntil([&] { return window.width() == 640 && window.height() == 480 && window.isNarrowWindow(); }));
+
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+    host->consume(QStringLiteral(
+        "@ui phase=stream peer=192.0.2.7:50000 name=Studio\\sMac perms=control,clipboard,audio trust=1 "
+        "dev=00112233445566778899aabbccddeeff\n")
+                      .toUtf8());
+
+    auto *sessionBtn = control<QPushButton>(window, "sessionPermsBtn");
+    auto *dlg = control<QWidget>(window, "sessionPermDialog");
+    sessionBtn->click();
+    ASSERT_TRUE(waitUntil([&] { return dlg->isVisible(); }));
+
+    EXPECT_GE(dlg->width(), 280);
+    EXPECT_LE(dlg->width(), window.width() - 32);
+    EXPECT_LE(dlg->height(), window.height() - 40);
+    EXPECT_TRUE(window.rect().contains(dlg->geometry()));
+
+    auto *scroll = dlg->findChild<QScrollArea *>("sheetScroll", Qt::FindDirectChildrenOnly);
+    ASSERT_NE(scroll, nullptr);
+    EXPECT_EQ(scroll->horizontalScrollBarPolicy(), Qt::ScrollBarAlwaysOff);
+    EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0);
+
+    // 注入确定超过 h - 40 的正文，锁死 640×480 下最大高度限幅与内部纵向滚动触达底部主按钮
+    ASSERT_NE(scroll->widget(), nullptr);
+    ASSERT_NE(scroll->widget()->layout(), nullptr);
+    auto *tallNote = new QLabel(QStringList(24, QStringLiteral("窄窗口弹窗内容溢出滚动验证行")).join(u'\n'));
+    tallNote->setWordWrap(true);
+    scroll->widget()->layout()->addWidget(tallNote);
+    ASSERT_TRUE(waitUntil([&] { return scroll->verticalScrollBar()->maximum() > 0 && dlg->height() <= window.height() - 40; }));
+
+    EXPECT_GE(dlg->width(), 280);
+    EXPECT_LE(dlg->width(), window.width() - 32);
+    EXPECT_LE(dlg->height(), window.height() - 40);
+    EXPECT_TRUE(window.rect().contains(dlg->geometry()));
+    EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0);
+
+    // 若弹窗偏好宽度超过窗口宽度 - 32（例如较宽配对或更新弹窗），仍严格钳制到 qBound(280, pref, w - 32)
+    dlg->setProperty("preferredWidth", 720);
+    window.resize(641, 480);
+    window.resize(640, 480);
+    ASSERT_TRUE(waitUntil([&] { return dlg->width() == window.width() - 32; }));
+    EXPECT_TRUE(window.rect().contains(dlg->geometry()));
+
+    auto *closeBtn = dlg->findChild<QPushButton *>("closeSessionPerm");
+    ASSERT_NE(closeBtn, nullptr);
+    scroll->ensureWidgetVisible(closeBtn);
+    QCoreApplication::processEvents();
+    const QRect btnInViewport(closeBtn->mapTo(scroll->viewport(), QPoint(0, 0)), closeBtn->size());
+    EXPECT_TRUE(scroll->viewport()->rect().contains(btnInViewport));
+
+    closeBtn->click();
+    EXPECT_FALSE(dlg->isVisible());
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
+TEST(DesktopNarrowLayout, HomeStacksCardsBelow960AndScrollsWholePageAt640x480) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    QList<ashdesk::RecentConnection> entries;
+    for (int i = 0; i < 6; ++i) {
+        entries.append({QStringLiteral("192.0.2.%1:44100").arg(i + 10), QStringLiteral("Dev-%1").arg(i), QStringLiteral("Office")});
+    }
+    ashdesk::saveRecent(settings, entries);
+
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.resize(1120, 740);
+    window.show();
+    ASSERT_TRUE(waitUntil([&] { return window.isVisible() && !window.isNarrowWindow(); }));
+
+    auto *me = control<QWidget>(window, "thisDevice");
+    auto *peer = control<QWidget>(window, "remoteControl");
+    auto *connectBtn = control<QPushButton>(window, "connect");
+    const int wideFontPx = connectBtn->fontInfo().pixelSize();
+    EXPECT_LT(me->geometry().x(), peer->geometry().x());
+
+    // < 960 px：由左右并排切换为上下单列叠放
+    window.resize(959, 600);
+    ASSERT_TRUE(waitUntil([&] { return window.isNarrowWindow() && me->geometry().bottom() <= peer->geometry().top() + 2; }));
+
+    // 640×480：字号不缩、无横向滚动、最近列表交由外层 pageScroll 整页纵向滚动
+    window.resize(640, 480);
+    ASSERT_TRUE(waitUntil([&] { return window.width() == 640 && window.height() == 480; }));
+    QTest::qWait(15);
+    EXPECT_EQ(connectBtn->fontInfo().pixelSize(), wideFontPx);
+
+    auto *pages = control<QStackedWidget>(window, "pages");
+    auto *scroll = qobject_cast<QScrollArea *>(pages->widget(0));
+    ASSERT_NE(scroll, nullptr);
+    EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0);
+    EXPECT_GT(scroll->verticalScrollBar()->maximum(), 0);
+
+    auto *recent = control<QListWidget>(window, "recent");
+    EXPECT_EQ(recent->verticalScrollBarPolicy(), Qt::ScrollBarAlwaysOff);
+    EXPECT_GE(recent->height(), 200);
+
+    scroll->ensureWidgetVisible(recent);
+    scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum());
+    QCoreApplication::processEvents();
+    EXPECT_GT(scroll->verticalScrollBar()->value(), 0);
+    window.close();
+}
+
+TEST(DesktopNarrowLayout, AllPagesAndTwelveSettingsSubsectionsHaveZeroHorizontalOverflowInChineseAndEnglish) {
+    struct LanguageGuard {
+        explicit LanguageGuard(int lang) { ashdesk::useLanguage(lang); }
+        ~LanguageGuard() { ashdesk::useLanguage(1); }
+    };
+
+    for (const int lang : {1, 2}) {
+        const LanguageGuard guard(lang);
+        const FakeCores cores;
+        cores.write("devices.txt",
+                    "@ui device id=00112233445566778899aabbccddeeff name=LongOfficeWorkstation perms=all "
+                    "paired=1762000000 temp=0 expires=0 skip_totp=0\n");
+        cores.write("history.txt",
+                    "@ui history seq=1 ts=1765000000 dur=45 name=StudioMac id=00112233445566778899aabbccddeeff "
+                    "auth=trusted-device mfa=none result=accepted why=\n");
+
+        QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+        settings.setValue(QStringLiteral("appearance/language"), lang);
+        settings.setValue(QStringLiteral("security/whitelistOn"), true);
+        settings.setValue(QStringLiteral("security/whitelist"), QStringList{QStringLiteral("192.168.1.0/24")});
+
+        ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+        window.resize(640, 480);
+        window.show();
+        ASSERT_TRUE(waitUntil([&] { return window.isVisible() && window.isNarrowWindow(); }));
+
+        auto *pages = control<QStackedWidget>(window, "pages");
+        for (int p = 0; p < 5; ++p) {
+            control<QPushButton>(window, qPrintable(QStringLiteral("nav%1").arg(p)))->click();
+            QCoreApplication::processEvents();
+            auto *scroll = qobject_cast<QScrollArea *>(pages->currentWidget());
+            ASSERT_NE(scroll, nullptr);
+            EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0) << "lang=" << lang << " page=" << p;
+        }
+
+        // 基础设置 5 个子栏
+        control<QPushButton>(window, "nav2")->click();
+        QTest::qWait(15);
+        auto *basicScroll = qobject_cast<QScrollArea *>(pages->currentWidget());
+        auto *basicSubnav = control<QWidget>(window, "basicSubnav");
+        auto *basicContent = control<QWidget>(window, "basicContent");
+        EXPECT_LT(basicSubnav->height(), 100) << "lang=" << lang;
+        EXPECT_GE(basicContent->width(), 460) << "lang=" << lang;
+        for (int s = 0; s < 5; ++s) {
+            control<QPushButton>(window, qPrintable(QStringLiteral("basicNav%1").arg(s)))->click();
+            QTest::qWait(10);
+            EXPECT_EQ(basicScroll->horizontalScrollBar()->maximum(), 0) << "lang=" << lang << " basic=" << s;
+            EXPECT_GE(basicContent->width(), 460) << "lang=" << lang << " basic=" << s;
+        }
+
+        // 高级设置 7 个子栏
+        control<QPushButton>(window, "nav3")->click();
+        QTest::qWait(15);
+        auto *advScroll = qobject_cast<QScrollArea *>(pages->currentWidget());
+        auto *advSubnav = control<QWidget>(window, "advSubnav");
+        auto *advContent = control<QWidget>(window, "advContent");
+        EXPECT_LT(advSubnav->height(), 100) << "lang=" << lang;
+        EXPECT_GE(advContent->width(), 460) << "lang=" << lang;
+        for (int s = 0; s < 7; ++s) {
+            control<QPushButton>(window, qPrintable(QStringLiteral("advNav%1").arg(s)))->click();
+            QTest::qWait(10);
+            EXPECT_EQ(advScroll->horizontalScrollBar()->maximum(), 0) << "lang=" << lang << " adv=" << s;
+            EXPECT_GE(advContent->width(), 460) << "lang=" << lang << " adv=" << s;
+        }
+
+        window.close();
+    }
+}
+
+TEST(DesktopQuality, FrameRatePresetsAndCustomValidationGuardHostRestart) {
+    const FakeCores cores;
+    const QString ini = cores.directory.filePath("desktop.ini");
+    {
+        QSettings settings(ini, QSettings::IniFormat);
+        ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+        window.show();
+        control<QPushButton>(window, "nav2")->click();
+        control<QPushButton>(window, "basicNav0")->click();
+        control<QPushButton>(window, "startHost")->click();
+        ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+        auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+        const auto hostArgs = [&] {
+            for (qsizetype i = cores.calls().size() - 1; i >= 0; --i) {
+                if (cores.calls()[i].contains("--keep-desktop")) return cores.calls()[i];
+            }
+            return QString{};
+        };
+        const auto hostCount = [&] {
+            qsizetype n = 0;
+            for (const QString &call : cores.calls()) {
+                if (call.contains("--keep-desktop")) ++n;
+            }
+            return n;
+        };
+
+        // 点击 120 / 144 立即写盘并重启主机
+        control<QPushButton>(window, "fps120")->click();
+        ASSERT_TRUE(waitUntil([&] { return hostCount() >= 2 && host->busy() && hostArgs().contains("--fps 120"); }));
+        EXPECT_EQ(ashdesk::DesktopOptions::load(settings).fps, 120);
+
+        control<QPushButton>(window, "fps144")->click();
+        ASSERT_TRUE(waitUntil([&] { return hostCount() >= 3 && host->busy() && hostArgs().contains("--fps 144"); }));
+        EXPECT_EQ(ashdesk::DesktopOptions::load(settings).fps, 144);
+
+        const qsizetype beforeCustom = hostCount();
+        control<QPushButton>(window, "fpsCustom")->click();
+        auto *input = control<QLineEdit>(window, "fpsCustomInput");
+        auto *error = control<QLabel>(window, "fpsError");
+        EXPECT_TRUE(input->isVisible());
+        EXPECT_EQ(input->text(), QStringLiteral("144"));
+        EXPECT_FALSE(error->isVisible());
+        EXPECT_EQ(hostCount(), beforeCustom);
+
+        // 非法输入（空串、29、145）标红并显示错误，绝不覆盖配置、不重启主机
+        for (const QString &bad : {QString(), QStringLiteral("29"), QStringLiteral("145")}) {
+            input->setText(bad);
+            QTest::keyClick(input, Qt::Key_Return);
+            EXPECT_TRUE(error->isVisible());
+            EXPECT_EQ(error->text(), QStringLiteral("帧率要在 30～144 之间"));
+            EXPECT_TRUE(input->property("invalid").toBool());
+            EXPECT_EQ(ashdesk::DesktopOptions::load(settings).fps, 144);
+            EXPECT_EQ(hostCount(), beforeCustom);
+        }
+
+        // 输入 90 打字途中不重启；回车后消除错误并重启一次带上 --fps 90
+        input->setText(QStringLiteral("90"));
+        EXPECT_FALSE(error->isVisible());
+        EXPECT_FALSE(input->property("invalid").toBool());
+        EXPECT_EQ(hostCount(), beforeCustom);
+        QTest::keyClick(input, Qt::Key_Return);
+        ASSERT_TRUE(waitUntil([&] { return hostCount() == beforeCustom + 1 && host->busy() && hostArgs().contains("--fps 90"); }));
+        EXPECT_EQ(ashdesk::DesktopOptions::load(settings).fps, 90);
+        host->stop();
+        ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+        window.close();
+    }
+
+    // 重开窗口自动选中自定义并回显 90
+    QSettings reopenedSettings(ini, QSettings::IniFormat);
+    ashdesk::MainWindow reopened(reopenedSettings, cores.directory.path(), cores.directory.filePath("data"));
+    EXPECT_TRUE(control<QPushButton>(reopened, "fpsCustom")->isChecked());
+    EXPECT_FALSE(control<QLineEdit>(reopened, "fpsCustomInput")->isHidden());
+    EXPECT_EQ(control<QLineEdit>(reopened, "fpsCustomInput")->text(), QStringLiteral("90"));
+    reopened.close();
+}
+
+TEST(DesktopQuality, BitrateSliderUpdatesLabelLiveAndRestartsOnlyOnCommit) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav2")->click();
+    control<QPushButton>(window, "basicNav0")->click();
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    const auto hostArgs = [&] {
+        for (qsizetype i = cores.calls().size() - 1; i >= 0; --i) {
+            if (cores.calls()[i].contains("--keep-desktop")) return cores.calls()[i];
+        }
+        return QString{};
+    };
+    const auto hostCount = [&] {
+        qsizetype n = 0;
+        for (const QString &call : cores.calls()) {
+            if (call.contains("--keep-desktop")) ++n;
+        }
+        return n;
+    };
+
+    auto *slider = control<QSlider>(window, "bitrate");
+    auto *valLabel = control<QLabel>(window, "bitrateValue");
+    EXPECT_EQ(slider->value(), 30);
+    EXPECT_EQ(valLabel->text(), QStringLiteral("30 Mb/s"));
+
+    // 鼠标拖拽途中仅更新数值与存盘，松手后重启一次
+    const qsizetype baseCount = hostCount();
+    slider->setSliderDown(true);
+    slider->setValue(65);
+    EXPECT_EQ(valLabel->text(), QStringLiteral("65 Mb/s"));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).bitrate, 65);
+    EXPECT_EQ(hostCount(), baseCount);
+
+    slider->setSliderDown(false);
+    emit slider->sliderReleased();
+    ASSERT_TRUE(waitUntil([&] { return hostCount() == baseCount + 1 && host->busy() && hostArgs().contains("--bitrate 65"); }));
+
+    // 键盘方向键连按 5 次：实时刷新至 70 Mb/s 且不重启；按回车后仅重启一次带 --bitrate 70
+    slider->setFocus(Qt::OtherFocusReason);
+    for (int i = 0; i < 5; ++i) QTest::keyClick(slider, Qt::Key_Right);
+    EXPECT_EQ(slider->value(), 70);
+    EXPECT_EQ(valLabel->text(), QStringLiteral("70 Mb/s"));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).bitrate, 70);
+    EXPECT_EQ(hostCount(), baseCount + 1);
+
+    QTest::keyClick(slider, Qt::Key_Return);
+    ASSERT_TRUE(waitUntil([&] { return hostCount() == baseCount + 2 && host->busy() && hostArgs().contains("--bitrate 70"); }));
+
+    // 会话中（phase=stream）提交码率修改弹确认框；点取消保持会话
+    host->consume("@ui phase=stream peer=192.0.2.7:50000 name=Laptop perms=control\n");
+    QTimer::singleShot(0, &window, [] {
+        auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        ASSERT_NE(dialog, nullptr);
+        dialog->button(QMessageBox::Cancel)->click();
+    });
+    slider->setFocus(Qt::OtherFocusReason);
+    QTest::keyClick(slider, Qt::Key_Right);
+    QTest::keyClick(slider, Qt::Key_Return);
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).bitrate, 71);
+    EXPECT_TRUE(host->busy());
+    EXPECT_EQ(hostCount(), baseCount + 2);
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
+TEST(DesktopQuality, ServiceBannerAndClientPresetsPersistWithoutRestartingHost) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    settings.setValue("security/serviceName", QStringLiteral("AshDeskSvcQualityBannerTest"));
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav2")->click();
+    control<QPushButton>(window, "basicNav0")->click();
+
+    auto *svcNote = control<QWidget>(window, "qualityServiceNote");
+    auto *plainNote = control<QLabel>(window, "qualityPlainNote");
+    auto *presetNote = control<QLabel>(window, "qualityPresetNote");
+    EXPECT_TRUE(svcNote->isHidden());
+    EXPECT_TRUE(plainNote->isVisible());
+    EXPECT_TRUE(control<QPushButton>(window, "presetBalanced")->isChecked());
+    EXPECT_EQ(presetNote->text(), QStringLiteral("画质和帧率兼顾"));
+
+    // 起自启主机并记录调用数；切换画质预设与省流绝不重启主机
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+    const qsizetype callsBefore = cores.calls().size();
+
+    control<QPushButton>(window, "presetClear")->click();
+    EXPECT_EQ(presetNote->text(), QStringLiteral("画质优先，网速不够时帧率先降"));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).qualityPreset, 0);
+    EXPECT_FALSE(ashdesk::clientArguments(ashdesk::Endpoint{"192.0.2.1", 44100}, ashdesk::DesktopOptions::load(settings))
+                     .contains("--preset"));
+
+    control<QPushButton>(window, "presetSmooth")->click();
+    EXPECT_EQ(presetNote->text(), QStringLiteral("帧率优先，网速不够时画质先降"));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).qualityPreset, 2);
+
+    control<QPushButton>(window, "presetBalanced")->click();
+    EXPECT_EQ(presetNote->text(), QStringLiteral("画质和帧率兼顾"));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).qualityPreset, 1);
+
+    control<QCheckBox>(window, "metered")->click();
+    EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).metered);
+    EXPECT_EQ(cores.calls().size(), callsBefore);
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !control<ashdesk::CoreProcess>(window, "hostCore")->busy(); }));
+
+    // 通过系统服务检查器模拟指向本目录的运行中服务：显示蓝色服务横幅并隐藏普通提示（跨平台 Windows/Linux）
+    const QString fakeServiceExe = QDir(cores.directory.path()).filePath(QStringLiteral("bin/adrd_svc"));
+    ashdesk::MainWindowTestAccess::setServiceTestHooks(
+        window, cores.directory.path(), [&](const QString &) {
+            ashdesk::ServiceInspection info;
+            info.installed = true;
+            info.running = true;
+            info.commandLine = QStringLiteral("\"%1\" --service").arg(QDir::toNativeSeparators(fakeServiceExe));
+            return info;
+        });
+    EXPECT_TRUE(svcNote->isVisible());
+    EXPECT_TRUE(plainNote->isHidden());
+
+    ashdesk::MainWindowTestAccess::setServiceTestHooks(
+        window, cores.directory.path(), [](const QString &) { return ashdesk::ServiceInspection{}; });
+    EXPECT_TRUE(svcNote->isHidden());
+    EXPECT_TRUE(plainNote->isVisible());
+    window.close();
+
+#ifdef Q_OS_WIN
+    // Windows 下真实管道附着（host_.attached() == true）同样切为蓝色服务横幅
+    const QString service = QStringLiteral("AshDeskSvcQualityTest%1").arg(QCoreApplication::applicationPid());
+    settings.setValue("serviceName", service);
+    QLocalServer server;
+    ASSERT_TRUE(server.listen(service + ".ui"));
+    ashdesk::MainWindow svcWindow(settings, cores.directory.path(), cores.directory.filePath("data"));
+    svcWindow.show();
+    ASSERT_TRUE(waitUntil([&] { return server.hasPendingConnections(); }));
+    QLocalSocket *pipe = server.nextPendingConnection();
+    pipe->write("@ui service agent=777\n@ui phase=listening\n");
+    pipe->flush();
+    auto *svcHost = control<ashdesk::CoreProcess>(svcWindow, "hostCore");
+    ASSERT_TRUE(waitUntil([&] { return svcHost->attached(); }));
+    control<QPushButton>(svcWindow, "nav2")->click();
+    control<QPushButton>(svcWindow, "basicNav0")->click();
+    EXPECT_TRUE(control<QWidget>(svcWindow, "qualityServiceNote")->isVisible());
+    EXPECT_TRUE(control<QLabel>(svcWindow, "qualityPlainNote")->isHidden());
+    svcWindow.close();
+#endif
+}
+
+TEST(DesktopAudio, DefaultsToSystemDefaultAndPassesSelectedDeviceToClientOnly) {
+    struct ResetAudioMock {
+        ~ResetAudioMock() { ashdesk::setAudioOutputsForTesting(std::nullopt); }
+    } resetMock;
+
+    ashdesk::setAudioOutputsForTesting(QList<ashdesk::AudioOutputDevice>{
+        {QStringLiteral("id-spk"), QStringLiteral("扬声器 (Realtek)"), true},
+        {QStringLiteral("id-usb"), QStringLiteral("耳机 (USB)"), false},
+    });
+
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+    const qsizetype hostCallsBefore = cores.calls().size();
+
+    control<QPushButton>(window, "nav2")->click();
+    control<QPushButton>(window, "basicNav1")->click();
+    auto *combo = control<QComboBox>(window, "audioOutput");
+    ASSERT_EQ(combo->count(), 3);
+    EXPECT_EQ(combo->itemText(0), QStringLiteral("跟随系统"));
+    EXPECT_EQ(combo->currentIndex(), 0);
+    EXPECT_EQ(combo->itemText(1), QStringLiteral("扬声器 (Realtek)"));
+    EXPECT_EQ(combo->itemText(2), QStringLiteral("耳机 (USB)"));
+
+    const ashdesk::Endpoint ep{"192.0.2.1", 44201};
+    const ashdesk::NumberTarget num{"123456789", "12345678"};
+    EXPECT_FALSE(ashdesk::clientArguments(ep, ashdesk::DesktopOptions::load(settings)).contains("--audio-device"));
+
+    // 选「耳机 (USB)」后立即写盘并传入三大客户端命令，且绝不重启本机被控主机
+    combo->setCurrentIndex(2);
+    const ashdesk::DesktopOptions chosen = ashdesk::DesktopOptions::load(settings);
+    EXPECT_EQ(chosen.audioDevice, QStringLiteral("id-usb"));
+    EXPECT_EQ(chosen.audioDeviceName, QStringLiteral("耳机 (USB)"));
+    EXPECT_EQ(cores.calls().size(), hostCallsBefore);
+
+    for (const QStringList &args : {ashdesk::clientArguments(ep, chosen), ashdesk::numberArguments(num, chosen),
+                                    ashdesk::directArguments(ep, true, chosen)}) {
+        const qsizetype idx = args.indexOf("--audio-device");
+        ASSERT_GE(idx, 0);
+        EXPECT_EQ(args.value(idx + 1), QStringLiteral("id-usb"));
+    }
+    EXPECT_FALSE(ashdesk::hostArguments(chosen).contains("--audio-device"));
+    const auto svcHost = ashdesk::serviceHostArguments(chosen, cores.directory.path());
+    ASSERT_TRUE(svcHost.has_value());
+    EXPECT_FALSE(svcHost->contains("--audio-device"));
+    control<ashdesk::CoreProcess>(window, "hostCore")->stop();
+    ASSERT_TRUE(waitUntil([&] { return !control<ashdesk::CoreProcess>(window, "hostCore")->busy(); }));
+    window.close();
+}
+
+TEST(DesktopAudio, UnpluggedSavedDevicePreservesPreferenceUntilUserChangesIt) {
+    struct ResetAudioMock {
+        ~ResetAudioMock() { ashdesk::setAudioOutputsForTesting(std::nullopt); }
+    } resetMock;
+
+    ashdesk::setAudioOutputsForTesting(QList<ashdesk::AudioOutputDevice>{
+        {QStringLiteral("id-spk"), QStringLiteral("扬声器 (Realtek)"), true},
+    });
+
+    const FakeCores cores;
+    const QString ini = cores.directory.filePath("desktop.ini");
+    {
+        QSettings init(ini, QSettings::IniFormat);
+        init.setValue("audio/device", QStringLiteral("id-bt"));
+        init.setValue("audio/deviceName", QStringLiteral("AirPods"));
+        init.sync();
+    }
+
+    QSettings settings(ini, QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav2")->click();
+    control<QPushButton>(window, "basicNav1")->click();
+
+    auto *combo = control<QComboBox>(window, "audioOutput");
+    EXPECT_EQ(combo->currentText(), QStringLiteral("AirPods（未连接）"));
+    EXPECT_EQ(combo->currentData().toString(), QStringLiteral("id-bt"));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).audioDevice, QStringLiteral("id-bt"));
+
+    // 耳机重新插回后点开下拉框刷新（showPopup）：文案恢复为干净设备名并保持选中
+    ashdesk::setAudioOutputsForTesting(QList<ashdesk::AudioOutputDevice>{
+        {QStringLiteral("id-spk"), QStringLiteral("扬声器 (Realtek)"), true},
+        {QStringLiteral("id-bt"), QStringLiteral("AirPods"), false},
+    });
+    combo->showPopup();
+    combo->hidePopup();
+    EXPECT_EQ(combo->currentText(), QStringLiteral("AirPods"));
+    EXPECT_EQ(combo->currentData().toString(), QStringLiteral("id-bt"));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).audioDevice, QStringLiteral("id-bt"));
+    window.close();
+}
+
+TEST(DesktopAudio, HostAudioSwitchStillRestartsRunningHost) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+    const auto hostCount = [&] {
+        qsizetype n = 0;
+        for (const QString &call : cores.calls()) {
+            if (call.contains("--keep-desktop")) ++n;
+        }
+        return n;
+    };
+    const qsizetype before = hostCount();
+
+    control<QPushButton>(window, "nav2")->click();
+    control<QPushButton>(window, "basicNav1")->click();
+    control<QCheckBox>(window, "audio")->click();
+    ASSERT_TRUE(waitUntil([&] { return hostCount() == before + 1; }));
+    EXPECT_TRUE(cores.calls().constLast().contains("--audio off"));
+    control<ashdesk::CoreProcess>(window, "hostCore")->stop();
+    ASSERT_TRUE(waitUntil([&] { return !control<ashdesk::CoreProcess>(window, "hostCore")->busy(); }));
+    window.close();
+}
+
+TEST(DesktopHistory, FiltersIncomingAndOutgoingAndConvertsUtcToLocalTime) {
+    const FakeCores cores;
+    const QDateTime nowLocal = QDateTime::currentDateTime();
+    const qint64 todayTs = nowLocal.addSecs(-120).toSecsSinceEpoch();
+    const qint64 yesterdayTs = nowLocal.addDays(-1).toSecsSinceEpoch();
+    // 确认本机时区格式化：今天 / 昨天 / 本年 / 跨年
+    EXPECT_EQ(ashdesk::formatHistoryTime(todayTs, nowLocal),
+              QStringLiteral("今天 %1").arg(QDateTime::fromSecsSinceEpoch(todayTs, QTimeZone::LocalTime).toString("HH:mm")));
+    EXPECT_EQ(ashdesk::formatHistoryTime(yesterdayTs, nowLocal),
+              QStringLiteral("昨天 %1").arg(QDateTime::fromSecsSinceEpoch(yesterdayTs, QTimeZone::LocalTime).toString("HH:mm")));
+    const QDateTime fakeToday(QDate(2026, 11, 28), QTime(14, 0), QTimeZone::LocalTime);
+    const qint64 sameYearEarlier = QDateTime(QDate(2026, 10, 5), QTime(9, 30), QTimeZone::LocalTime).toSecsSinceEpoch();
+    const qint64 prevYearTs = QDateTime(QDate(2025, 12, 1), QTime(9, 30), QTimeZone::LocalTime).toSecsSinceEpoch();
+    EXPECT_EQ(ashdesk::formatHistoryTime(sameYearEarlier, fakeToday), QStringLiteral("10 月 5 日"));
+    EXPECT_EQ(ashdesk::formatHistoryTime(prevYearTs, fakeToday), QStringLiteral("2025-12-01"));
+
+    // 注入来访（history.txt：正常结束 + 已阻止/输错密码太多次）与发起（outgoing.tsv：已拒绝/主机正忙）
+    cores.write("history.txt",
+                QStringLiteral("@ui history seq=1 ts=%1 dur=75 name=Alice\\sMac id=305662019 auth=temp-password mfa=none result=normal why=-\n"
+                               "@ui history seq=2 ts=%2 dur=-2 name=BadActor id=192.0.2.5 auth=temp-password mfa=none result=blocked why=rate_limit\n")
+                    .arg(todayTs)
+                    .arg(yesterdayTs)
+                    .toUtf8());
+    const QString dataDir = cores.directory.filePath("data");
+    ashdesk::ConnectionRecord outRec;
+    outRec.direction = ashdesk::HistoryDirection::Out;
+    outRec.seq = 1;
+    outRec.startUtc = todayTs - 30;
+    outRec.durationSec = -2;
+    outRec.deviceName = QStringLiteral("Workstation");
+    outRec.deviceId = QStringLiteral("111 222 333");
+    outRec.auth = QStringLiteral("password");
+    outRec.mfa = QStringLiteral("none");
+    outRec.result = ashdesk::HistoryResult::Rejected;
+    outRec.why = QStringLiteral("busy");
+    ASSERT_TRUE(ashdesk::saveHistoryTsv(QDir(dataDir).filePath("outgoing.tsv"), {outRec}));
+
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), dataDir);
+    window.show();
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav5")->click();
+    auto *list = control<QWidget>(window, "historyList");
+    ASSERT_TRUE(waitUntil([&] { return list->findChildren<QFrame *>("historyRow", Qt::FindDirectChildrenOnly).size() == 3; }));
+
+    const QList<QFrame *> allRows = list->findChildren<QFrame *>("historyRow", Qt::FindDirectChildrenOnly);
+    EXPECT_EQ(allRows[0]->findChild<QLabel *>("historyTime")->text(),
+              QStringLiteral("今天 %1").arg(QDateTime::fromSecsSinceEpoch(todayTs, QTimeZone::LocalTime).toString("HH:mm")));
+    EXPECT_TRUE(allRows[0]->findChild<QLabel *>("historyDevice")->text().contains(QStringLiteral("Alice Mac")));
+    EXPECT_EQ(allRows[1]->findChild<QLabel *>("historyResult")->text(), QStringLiteral("已拒绝"));
+    EXPECT_EQ(allRows[1]->findChild<QLabel *>("historyWhy")->text(), QStringLiteral("对方正在和别人连接"));
+    auto *chip = allRows[2]->findChild<QLabel *>("historyChip");
+    ASSERT_NE(chip, nullptr);
+    EXPECT_EQ(chip->text(), QStringLiteral("已阻止"));
+    EXPECT_EQ(allRows[2]->findChild<QLabel *>("historyDevice")->text(), QStringLiteral("未知设备 · 192.0.2.5"));
+    EXPECT_EQ(allRows[2]->findChild<QLabel *>("historyWhy")->text(), QStringLiteral("输错密码太多次"));
+
+    // 切来访：仅 2 条；切发起：仅 1 条；切全部：3 条
+    control<QPushButton>(window, "historyTabIn")->click();
+    EXPECT_EQ(list->findChildren<QFrame *>("historyRow", Qt::FindDirectChildrenOnly).size(), 2);
+    control<QPushButton>(window, "historyTabOut")->click();
+    EXPECT_EQ(list->findChildren<QFrame *>("historyRow", Qt::FindDirectChildrenOnly).size(), 1);
+    control<QPushButton>(window, "historyTabAll")->click();
+    EXPECT_EQ(list->findChildren<QFrame *>("historyRow", Qt::FindDirectChildrenOnly).size(), 3);
+    control<ashdesk::CoreProcess>(window, "hostCore")->stop();
+    ASSERT_TRUE(waitUntil([&] { return !control<ashdesk::CoreProcess>(window, "hostCore")->busy(); }));
+    window.close();
+}
+
+TEST(DesktopHistory, PaginatesFiftyEntriesOnScrollAndButton) {
+    const FakeCores cores;
+    const QString dataDir = cores.directory.filePath("data");
+    const qint64 baseTs = QDateTime::currentSecsSinceEpoch() - 1000;
+    QList<ashdesk::ConnectionRecord> records;
+    for (int i = 0; i < 120; ++i) {
+        ashdesk::ConnectionRecord rec;
+        rec.direction = ashdesk::HistoryDirection::Out;
+        rec.seq = quint64(i + 1);
+        rec.startUtc = baseTs + i;
+        rec.durationSec = 10 + i;
+        rec.deviceName = QStringLiteral("Peer-%1").arg(i);
+        rec.deviceId = QStringLiteral("10.0.0.%1:44100").arg(i % 250);
+        rec.auth = QStringLiteral("password");
+        rec.mfa = QStringLiteral("none");
+        rec.result = ashdesk::HistoryResult::Normal;
+        records.append(rec);
+    }
+    ASSERT_TRUE(ashdesk::saveHistoryTsv(QDir(dataDir).filePath("outgoing.tsv"), records));
+
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), dataDir);
+    window.show();
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav5")->click();
+
+    auto *list = control<QWidget>(window, "historyList");
+    auto *scroll = control<QScrollArea>(window, "historyScroll");
+    auto *loadMore = control<QPushButton>(window, "loadMoreHistory");
+    ASSERT_TRUE(waitUntil([&] { return list->findChildren<QFrame *>("historyRow", Qt::FindDirectChildrenOnly).size() == 50; }));
+    EXPECT_TRUE(loadMore->isVisible());
+
+    ASSERT_TRUE(waitUntil([&] { return scroll->verticalScrollBar()->maximum() > 0; }));
+    scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum());
+    ASSERT_TRUE(waitUntil([&] { return list->findChildren<QFrame *>("historyRow", Qt::FindDirectChildrenOnly).size() == 100; }));
+    EXPECT_TRUE(loadMore->isVisible());
+
+    loadMore->click();
+    ASSERT_TRUE(waitUntil([&] { return list->findChildren<QFrame *>("historyRow", Qt::FindDirectChildrenOnly).size() == 120; }));
+    EXPECT_TRUE(loadMore->isHidden());
+    window.close();
+}
+
+TEST(DesktopHistory, ExportsAllFilteredRecordsToCsvWithFormulaNeutralization) {
+    const FakeCores cores;
+    const QString dataDir = cores.directory.filePath("data");
+    const qint64 baseTs = QDateTime::currentSecsSinceEpoch() - 500;
+    QList<ashdesk::ConnectionRecord> inRecords;
+    for (int i = 0; i < 60; ++i) {
+        ashdesk::ConnectionRecord rec;
+        rec.direction = ashdesk::HistoryDirection::In;
+        rec.seq = quint64(i + 1);
+        rec.startUtc = baseTs + i;
+        rec.durationSec = 30;
+        rec.deviceName = i == 59 ? QStringLiteral("=cmd|' /C calc'!A0")
+                         : i == 58 ? QStringLiteral("Office, \"Main\"")
+                                   : QStringLiteral("Host-%1").arg(i);
+        rec.deviceId = QStringLiteral("305662019");
+        rec.auth = QStringLiteral("temp-password");
+        rec.mfa = QStringLiteral("none");
+        rec.result = ashdesk::HistoryResult::Normal;
+        inRecords.append(rec);
+    }
+    ASSERT_TRUE(ashdesk::saveHistoryTsv(QDir(dataDir).filePath("connections.tsv"), inRecords));
+    ashdesk::ConnectionRecord outOnly;
+    outOnly.direction = ashdesk::HistoryDirection::Out;
+    outOnly.seq = 1;
+    outOnly.startUtc = baseTs + 100;
+    outOnly.durationSec = 15;
+    outOnly.deviceName = QStringLiteral("IgnoredOut");
+    outOnly.deviceId = QStringLiteral("999888777");
+    outOnly.result = ashdesk::HistoryResult::Normal;
+    ASSERT_TRUE(ashdesk::saveHistoryTsv(QDir(dataDir).filePath("outgoing.tsv"), {outOnly}));
+
+    const QString csvPath = cores.directory.filePath("exported.csv");
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), dataDir);
+    ashdesk::MainWindowTestAccess::setHistoryCsvPathPicker(window, [csvPath](const QString &) { return csvPath; });
+    window.show();
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav5")->click();
+    control<QPushButton>(window, "historyTabIn")->click();
+    control<QPushButton>(window, "exportHistoryCsv")->click();
+
+    QFile exported(csvPath);
+    ASSERT_TRUE(exported.open(QIODevice::ReadOnly));
+    const QByteArray bytes = exported.readAll();
+    ASSERT_GE(bytes.size(), 3);
+    EXPECT_EQ(bytes.left(3), QByteArray("\xEF\xBB\xBF"));
+    const QString text = QString::fromUtf8(bytes.mid(3));
+    const QStringList lines = text.split(QStringLiteral("\r\n"), Qt::SkipEmptyParts);
+    EXPECT_EQ(lines.size(), 61);
+    EXPECT_TRUE(lines[1].contains(QStringLiteral("'=cmd|' /C calc'!A0")));
+    EXPECT_TRUE(lines[2].contains(QStringLiteral("\"Office, \"\"Main\"\"\"")));
+    EXPECT_FALSE(text.contains(QStringLiteral("IgnoredOut")));
+    window.close();
+}
+
+TEST(DesktopHistory, ClearsBothDirectionsAfterConfirmation) {
+    const FakeCores cores;
+    const QString dataDir = cores.directory.filePath("data");
+    const qint64 ts = QDateTime::currentSecsSinceEpoch() - 60;
+    cores.write("history.txt",
+                QStringLiteral("@ui history seq=1 ts=%1 dur=42 name=GuestMac id=305662019 auth=temp-password mfa=none result=normal why=-\n")
+                    .arg(ts)
+                    .toUtf8());
+    ashdesk::ConnectionRecord outRec;
+    outRec.direction = ashdesk::HistoryDirection::Out;
+    outRec.seq = 1;
+    outRec.startUtc = ts;
+    outRec.durationSec = 20;
+    outRec.deviceName = QStringLiteral("WorkPC");
+    outRec.deviceId = QStringLiteral("111222333");
+    outRec.result = ashdesk::HistoryResult::Normal;
+    ASSERT_TRUE(ashdesk::saveHistoryTsv(QDir(dataDir).filePath("outgoing.tsv"), {outRec}));
+
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), dataDir);
+    window.show();
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    const CoreOutput hostOutput(host);
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav5")->click();
+    auto *list = control<QWidget>(window, "historyList");
+    ASSERT_TRUE(waitUntil([&] { return list->findChildren<QFrame *>("historyRow", Qt::FindDirectChildrenOnly).size() == 2; }));
+
+    // 点清空 → 点取消：保留记录不变
+    control<QPushButton>(window, "clearHistory")->click();
+    auto *dlg = control<QWidget>(window, "clearHistoryDialog");
+    ASSERT_TRUE(dlg->isVisible());
+    dlg->findChild<QPushButton *>("historyClearCancel")->click();
+    EXPECT_FALSE(dlg->isVisible());
+    EXPECT_EQ(list->findChildren<QFrame *>("historyRow", Qt::FindDirectChildrenOnly).size(), 2);
+
+    // 再点清空 → 确认清空：清空 outgoing.tsv、向假主机发 history-clear、空态显示、按钮禁用
+    control<QPushButton>(window, "clearHistory")->click();
+    ASSERT_TRUE(dlg->isVisible());
+    dlg->findChild<QPushButton *>("historyClearConfirm")->click();
+    ASSERT_TRUE(waitUntil([&] { return hostOutput.text().contains("command history-clear"); }));
+    ASSERT_TRUE(waitUntil([&] { return list->findChildren<QFrame *>("historyRow", Qt::FindDirectChildrenOnly).isEmpty(); }));
+    EXPECT_TRUE(ashdesk::loadHistoryTsv(QDir(dataDir).filePath("outgoing.tsv"), ashdesk::HistoryDirection::Out).isEmpty());
+    EXPECT_TRUE(control<QLabel>(window, "emptyState")->isVisible());
+    EXPECT_FALSE(control<QPushButton>(window, "exportHistoryCsv")->isEnabled());
+    EXPECT_FALSE(control<QPushButton>(window, "clearHistory")->isEnabled());
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
+TEST(DesktopHistory, SkipsSilentPasswordPrecheckFromOutgoingHistory) {
+    const FakeCores cores;
+    const QString dataDir = cores.directory.filePath("data");
+    cores.write("password.txt", "secret-pass");
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), dataDir);
+    window.show();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    auto *pwdDlg = control<QWidget>(window, "passwordDialog");
+
+    // 1. 按号码免密预探返回 error=30 后在密码框点取消：outgoing.tsv 为空
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("987 654 321"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return pwdDlg->isVisible() && !client->busy(); }));
+    pwdDlg->findChild<QPushButton *>("cancelPassword")->click();
+    EXPECT_FALSE(pwdDlg->isVisible());
+    EXPECT_TRUE(ashdesk::loadHistoryTsv(QDir(dataDir).filePath("outgoing.tsv"), ashdesk::HistoryDirection::Out).isEmpty());
+
+    // 2. 带着密码直连失败（error=20）：写入一条 发起 · 密码错误
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("号码 987 654 321，密码 1111 2222"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return pwdDlg->isVisible() && !client->busy(); }));
+    pwdDlg->findChild<QPushButton *>("cancelPassword")->click();
+
+    const QList<ashdesk::ConnectionRecord> out =
+        ashdesk::loadHistoryTsv(QDir(dataDir).filePath("outgoing.tsv"), ashdesk::HistoryDirection::Out);
+    ASSERT_EQ(out.size(), 1);
+    EXPECT_EQ(out[0].direction, ashdesk::HistoryDirection::Out);
+    EXPECT_EQ(out[0].result, ashdesk::HistoryResult::WrongAuth);
+
+    // 3. 首次触发二次验证弹窗（error=5 且 lastCode_ 为空）取消不落盘；输入错误动态码后落盘为 WrongAuth + totp
+    cores.storeKey();
+    cores.write("totp.txt", "246810");
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("192.0.2.9:44100"));
+    control<QPushButton>(window, "connect")->click();
+    auto *code = control<ashdesk::CodeInput>(*pwdDlg, "otp6");
+    ASSERT_TRUE(waitUntil([&] { return pwdDlg->isVisible() && code->isVisible() && !client->busy(); }));
+    pwdDlg->findChild<QPushButton *>("cancelPassword")->click();
+    EXPECT_EQ(ashdesk::loadHistoryTsv(QDir(dataDir).filePath("outgoing.tsv"), ashdesk::HistoryDirection::Out).size(), 1);
+
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("192.0.2.9:44100"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return pwdDlg->isVisible() && code->isVisible() && !client->busy(); }));
+    pasteCode(*code, QStringLiteral("135790"));
+    control<QPushButton>(*pwdDlg, "submitPassword")->click();
+    ASSERT_TRUE(waitUntil([&] {
+        return ashdesk::loadHistoryTsv(QDir(dataDir).filePath("outgoing.tsv"), ashdesk::HistoryDirection::Out).size() == 2;
+    }));
+    pwdDlg->findChild<QPushButton *>("cancelPassword")->click();
+    const QList<ashdesk::ConnectionRecord> afterTotp =
+        ashdesk::loadHistoryTsv(QDir(dataDir).filePath("outgoing.tsv"), ashdesk::HistoryDirection::Out);
+    ASSERT_EQ(afterTotp.size(), 2);
+    EXPECT_EQ(afterTotp[0].result, ashdesk::HistoryResult::WrongAuth);
+    EXPECT_EQ(afterTotp[0].mfa, QStringLiteral("totp"));
+    window.close();
+}
+
+TEST(DesktopPairingModal, ShowTabDisplaysCountdownAndRotatesCodeOnExpiryAndThreeFailures) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    CoreOutput hostOutput(host);
+    // 预先设定临时密码：开配对弹窗期间不重启主机、不丢临时密码
+    host->consume("@ui password code=87654321\n");
+    ASSERT_EQ(control<QLabel>(window, "localPassword")->text(), QStringLiteral("•••• ••••"));
+
+    control<QPushButton>(window, "nav1")->click();
+    control<QPushButton>(window, "openPairing")->click();
+    auto *dlg = control<QWidget>(window, "pairingDialog");
+    ASSERT_TRUE(waitUntil([&] { return dlg->isVisible() && hostOutput.text().contains("command pair open"); }));
+    EXPECT_EQ(cores.calls().size(), 1);
+    auto *codeLabel = control<QLabel>(*dlg, "showPairCode");
+    ASSERT_TRUE(waitUntil([&] { return codeLabel->text() == QStringLiteral("135 792"); }));
+    auto *ring = control<ashdesk::CountdownRingWidget>(*dlg, "countdownRing");
+    EXPECT_GE(ring->remainingSeconds(), 599);
+
+    // 错满 3 次自动换新码
+    host->consume("@ui pair code=904268 ttl=600 temp=0 rotated=fails\n");
+    EXPECT_EQ(codeLabel->text(), QStringLiteral("904 268"));
+    auto *banner = control<QFrame>(*dlg, "showPairBanner");
+    EXPECT_FALSE(banner->isHidden());
+    EXPECT_EQ(control<QLabel>(*dlg, "showPairBannerText")->text(), QStringLiteral("输错太多次，已换了新码"));
+
+    // 勾选「只配这一次」发送 pair temp
+    control<QCheckBox>(*dlg, "pairOnlyOnce")->click();
+    ASSERT_TRUE(waitUntil([&] { return hostOutput.text().contains("command pair temp") && codeLabel->text() == QStringLiteral("246 801"); }));
+    EXPECT_TRUE(control<QCheckBox>(*dlg, "pairOnlyOnce")->isChecked());
+
+    // 本机临时密码仍在
+    EXPECT_EQ(control<QLabel>(window, "hostStatus")->text(), QStringLiteral("等待连接"));
+
+    // 关弹窗发送 pair close
+    control<QPushButton>(*dlg, "closePairing")->click();
+    EXPECT_TRUE(dlg->isHidden());
+    ASSERT_TRUE(waitUntil([&] { return hostOutput.text().contains("command pair close"); }));
+
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
+TEST(DesktopPairingModal, FullDeviceStoreShowsLimitAlertAndNavigatesToPairedTab) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+
+    control<QPushButton>(window, "nav1")->click();
+    control<QPushButton>(window, "openPairing")->click();
+    auto *dlg = control<QWidget>(window, "pairingDialog");
+    ASSERT_TRUE(waitUntil([&] { return dlg->isVisible(); }));
+    host->consume("@ui pair closed reason=full max=64\n");
+
+    auto *fullAlert = control<QWidget>(*dlg, "pairFullAlert");
+    ASSERT_FALSE(fullAlert->isHidden());
+    EXPECT_EQ(control<QLabel>(*dlg, "pairFullTitle")->text(), QStringLiteral("已信任的设备满了"));
+    EXPECT_TRUE(control<QLabel>(*dlg, "pairFullBody")->text().contains(QStringLiteral("最多 64 台")));
+
+    control<QPushButton>(*dlg, "goToPairedFromFull")->click();
+    EXPECT_TRUE(dlg->isHidden());
+    EXPECT_EQ(control<QStackedWidget>(window, "pages")->currentIndex(), 1);
+    EXPECT_FALSE(control<QWidget>(window, "pairedSection")->isHidden());
+
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
+TEST(DesktopPairingModal, EnterTabOtpNavigationPasteTwoStepTotpAndErrorRecovery) {
+    const FakeCores cores;
+    cores.write("lan.txt", "@ui lan ip=192.168.1.23 port=44100 name=STUDIO-PC pairing=1 temp=0\n");
+    cores.write("pair-code.txt", "526017");
+    cores.write("totp.txt", "654321");
+
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    control<QPushButton>(window, "nav1")->click();
+    control<QPushButton>(window, "openPairing")->click();
+    auto *dlg = control<QWidget>(window, "pairingDialog");
+    ASSERT_FALSE(dlg->isHidden());
+
+    control<QPushButton>(*dlg, "tabEnterCode")->click();
+    auto *peerAddr = control<QLineEdit>(*dlg, "pairPeerAddress");
+    ASSERT_TRUE(waitUntil([&] { return peerAddr->text() == QStringLiteral("192.168.1.23:44100"); }));
+
+    auto *submitBtn = control<QPushButton>(*dlg, "submitEnterPair");
+    EXPECT_FALSE(submitBtn->isEnabled());
+
+    auto *pairInput = control<ashdesk::OtpSixInput>(*dlg, "pairCodeInput");
+    pasteCode(*pairInput, QStringLiteral("526 017"));
+    EXPECT_EQ(pairInput->code(), QStringLiteral("526017"));
+    EXPECT_TRUE(submitBtn->isEnabled());
+
+    // 首次不带 TOTP：展开动态码 6 格并保留配对码
+    submitBtn->click();
+    auto *totpSection = control<QWidget>(*dlg, "pairTotpSection");
+    ASSERT_TRUE(waitUntil([&] { return !totpSection->isHidden() && !submitBtn->isEnabled(); }));
+    EXPECT_EQ(pairInput->code(), QStringLiteral("526017"));
+    EXPECT_EQ(control<QLabel>(*dlg, "enterPairBannerText")->text(), QStringLiteral("对方开了二次验证，请输入动态码"));
+
+    // 错动态码：仅动态码 6 格标红，改 1 格即清错
+    auto *totpInput = control<ashdesk::OtpSixInput>(*dlg, "pairTotpInput");
+    pasteCode(*totpInput, QStringLiteral("111111"));
+    EXPECT_TRUE(submitBtn->isEnabled());
+    submitBtn->click();
+    ASSERT_TRUE(waitUntil([&] {
+        return control<QLabel>(*dlg, "enterPairBannerText")->text() == QStringLiteral("动态码不对") && submitBtn->isEnabled();
+    }));
+    EXPECT_FALSE(control<QLineEdit>(*pairInput, "otpDigit0")->property("invalid").toBool());
+    EXPECT_TRUE(control<QLineEdit>(*totpInput, "otpDigit0")->property("invalid").toBool());
+
+    QTest::keyClick(control<QLineEdit>(*totpInput, "otpDigit0"), Qt::Key_6);
+    EXPECT_FALSE(control<QLineEdit>(*totpInput, "otpDigit0")->property("invalid").toBool());
+
+    // 正确动态码 -> 成功页并将长期设备自动加入收藏设备
+    pasteCode(*totpInput, QStringLiteral("654321"));
+    submitBtn->click();
+    auto *enterSuccess = control<QWidget>(*dlg, "enterPairSuccess");
+    ASSERT_TRUE(waitUntil([&] { return !enterSuccess->isHidden(); }));
+    EXPECT_EQ(control<QLabel>(*dlg, "enterPairSuccessTitle")->text(), QStringLiteral("已和「STUDIO-PC」配对"));
+    control<QPushButton>(*dlg, "enterPairDone")->click();
+    EXPECT_TRUE(dlg->isHidden());
+
+    auto *devicesTable = control<QTableWidget>(window, "devices");
+    ASSERT_EQ(devicesTable->rowCount(), 1);
+    EXPECT_EQ(devicesTable->item(0, 0)->text(), QStringLiteral("STUDIO-PC"));
+    EXPECT_EQ(devicesTable->item(0, 1)->text(), QStringLiteral("192.168.1.23:44100"));
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    if (host->busy()) {
+        host->stop();
+        ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    }
+    window.close();
+}
+
+TEST(DesktopUpdate, DefaultOffMakesZeroUpdateCalls) {
+    // 严格 key=value 清单校验：拒绝 JSON、CRLF 与超大清单，接收纯 ASCII 5 键清单
+    const QByteArray validManifest =
+        "version=1.5.0\nurl=https://github.com/mrQzs/AshDesk/releases/download/v1.5.0/AshDesk-1.5.0-win64.zip\n"
+        "size=123456\nsha256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\nmin_version=0.1.0\n";
+    ashdesk::ManifestMetadata parsed;
+    EXPECT_TRUE(ashdesk::parseKeyValueManifest(validManifest, &parsed));
+    EXPECT_EQ(parsed.version, QStringLiteral("1.5.0"));
+    EXPECT_EQ(parsed.minVersion, QStringLiteral("0.1.0"));
+    EXPECT_FALSE(ashdesk::parseKeyValueManifest("{\"version\":\"1.5.0\"}\n", &parsed));
+    EXPECT_FALSE(ashdesk::parseKeyValueManifest(validManifest.trimmed() + "\r\n", &parsed));
+    EXPECT_FALSE(ashdesk::parseKeyValueManifest(validManifest + "\xE9", &parsed));
+    EXPECT_FALSE(ashdesk::parseKeyValueManifest(QByteArray(ashdesk::kManifestMaxBytes + 1, 'a'), &parsed));
+
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    QTest::qWait(30);
+
+    control<QPushButton>(window, "nav2")->click();
+    control<QPushButton>(window, "basicNav4")->click();
+    auto *autoCheck = control<QCheckBox>(window, "autoCheckUpdateToggle");
+    auto *autoAfter = control<QCheckBox>(window, "autoAfterSessionToggle");
+    EXPECT_FALSE(autoCheck->isChecked());
+    EXPECT_TRUE(autoAfter->isChecked());
+    EXPECT_FALSE(autoCheck->isHidden());
+    EXPECT_FALSE(autoAfter->isHidden());
+    EXPECT_TRUE(control<QWidget>(window, "updatePill")->isHidden());
+
+    auto &ctrl = ashdesk::MainWindowTestAccess::updateController(window);
+    EXPECT_EQ(ctrl.initialDelayIntervalMs(), ashdesk::kInitialCheckDelayMs);
+    EXPECT_EQ(ctrl.periodicIntervalMs(), ashdesk::kPeriodicCheckMs);
+    EXPECT_EQ(ctrl.retryIntervalMs(), ashdesk::kRetryBackoffMs);
+    EXPECT_FALSE(ctrl.initialTimerActive());
+    EXPECT_TRUE(cores.calls().filter(QRegularExpression(QStringLiteral("^(check|stage|apply) "))).isEmpty());
+    window.close();
+}
+
+TEST(DesktopUpdate, ManualCheckDownloadsShowsProgressAndReadyPill) {
+    const FakeCores cores;
+    cores.write("update-check.txt", "available 1.5.0 0.1.0\n");
+    cores.write("update-stage.txt", "progress 42 420 1000\n");
+    cores.write("update-stage.hold", "1");
+
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav2")->click();
+    control<QPushButton>(window, "basicNav4")->click();
+
+    control<QPushButton>(window, "checkUpdateBtn")->click();
+    auto *pill = control<QPushButton>(window, "updatePill");
+    ASSERT_TRUE(waitUntil([&] { return pill->isVisible() && pill->text() == QStringLiteral("正在下载新版本 42%"); }));
+    EXPECT_FALSE(pill->isEnabled());
+    if (auto *trayAct = window.findChild<QAction *>("trayUpdate")) {
+        EXPECT_TRUE(trayAct->isVisible());
+        EXPECT_FALSE(trayAct->isEnabled());
+        EXPECT_EQ(trayAct->text(), QStringLiteral("正在下载新版本 42%"));
+    }
+
+    cores.remove("update-stage.hold");
+    ASSERT_TRUE(waitUntil([&] { return pill->text() == QStringLiteral("有新版本 · 重启并更新"); }));
+    EXPECT_TRUE(pill->isEnabled());
+    EXPECT_EQ(control<QLabel>(window, "aboutCheckNote")->text(), QStringLiteral("有新版本：1.5.0"));
+    if (auto *trayAct = window.findChild<QAction *>("trayUpdate")) {
+        EXPECT_TRUE(trayAct->isVisible());
+        EXPECT_TRUE(trayAct->isEnabled());
+        EXPECT_EQ(trayAct->text(), QStringLiteral("有新版本，重启并更新"));
+    }
+    window.close();
+}
+
+TEST(DesktopUpdate, NetworkFailureShowsRetryPillWithTooltip) {
+    const FakeCores cores;
+    cores.write("update-check.txt", "available 1.5.0 0.1.0\n");
+    cores.write("update-stage-exit.txt", "1");
+
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav2")->click();
+    control<QPushButton>(window, "basicNav4")->click();
+
+    control<QPushButton>(window, "checkUpdateBtn")->click();
+    auto *pill = control<QPushButton>(window, "updatePill");
+    ASSERT_TRUE(waitUntil([&] { return pill->isVisible() && pill->text() == QStringLiteral("新版本下载失败 · 重试"); }));
+    EXPECT_FALSE(pill->toolTip().isEmpty());
+    if (auto *trayAct = window.findChild<QAction *>("trayUpdate")) {
+        EXPECT_TRUE(trayAct->isVisible());
+        EXPECT_EQ(trayAct->text(), QStringLiteral("新版本下载失败，重试"));
+    }
+
+    cores.remove("update-stage-exit.txt");
+    pill->click();
+    ASSERT_TRUE(waitUntil([&] { return pill->text() == QStringLiteral("有新版本 · 重启并更新"); }));
+    window.close();
+}
+
+TEST(DesktopUpdate, SignatureMismatchDeletesPackageAndShowsAlertModal) {
+    const FakeCores cores;
+    cores.write("update-check.txt", "available 1.5.0 0.1.0\n");
+    cores.write("update-stage-exit.txt", "3");
+    ASSERT_TRUE(QDir(cores.directory.path()).mkpath("data/updates"));
+    cores.write("data/updates/package.zip", "tampered");
+
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav2")->click();
+    control<QPushButton>(window, "basicNav4")->click();
+
+    control<QPushButton>(window, "checkUpdateBtn")->click();
+    auto *verifyDlg = control<QWidget>(window, "updateVerifyDialog");
+    ASSERT_TRUE(waitUntil([&] { return !verifyDlg->isHidden(); }));
+    EXPECT_EQ(control<QLabel>(*verifyDlg, "dialogTitle")->text(), QStringLiteral("没有安装新版本"));
+    EXPECT_FALSE(QFileInfo::exists(cores.directory.filePath("data/updates/package.zip")));
+
+    control<QPushButton>(*verifyDlg, "closeVerifyFailedBtn")->click();
+    EXPECT_TRUE(verifyDlg->isHidden());
+    EXPECT_TRUE(control<QPushButton>(window, "updatePill")->isHidden());
+
+    control<QPushButton>(window, "checkUpdateBtn")->click();
+    ASSERT_TRUE(waitUntil([&] { return !verifyDlg->isHidden(); }));
+    cores.remove("update-stage-exit.txt");
+    control<QPushButton>(*verifyDlg, "retryVerifyFailedBtn")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QPushButton>(window, "updatePill")->text() == QStringLiteral("有新版本 · 重启并更新"); }));
+    window.close();
+}
+
+TEST(DesktopUpdate, ActiveSessionsPromptListsBothDirectionsAndDefersUntilEnd) {
+    const FakeCores cores;
+    cores.storeKey();
+    cores.write("hold.txt", "1");
+    cores.write("update-check.txt", "available 1.5.0 0.1.0\n");
+
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::saveRecent(settings, {{QStringLiteral("192.0.2.9:44100"), QStringLiteral("设计部-工作站"), {}}});
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    host->consume("@ui phase=stream peer=192.0.2.7:50000 name=MacBook-Pro perms=control\n");
+
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("192.0.2.9:44100"));
+    control<QPushButton>(window, "connect")->click();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    ASSERT_TRUE(waitUntil([&] { return client->busy(); }));
+
+    control<QPushButton>(window, "nav2")->click();
+    control<QPushButton>(window, "basicNav4")->click();
+    control<QPushButton>(window, "checkUpdateBtn")->click();
+    auto *pill = control<QPushButton>(window, "updatePill");
+    ASSERT_TRUE(waitUntil([&] { return pill->text() == QStringLiteral("会话结束后更新"); }));
+
+    // 取消挂起或点击正在等待的胶囊会弹出双会话冲突提示
+    pill->click();
+    auto *conflictDlg = control<QWidget>(window, "updateConflictDialog");
+    ASSERT_FALSE(conflictDlg->isHidden());
+    EXPECT_EQ(control<QLabel>(*conflictDlg, "dialogTitle")->text(), QStringLiteral("现在更新会断开 2 个会话"));
+    const QString listText = control<QLabel>(*conflictDlg, "sheetBody")->text();
+    EXPECT_TRUE(listText.contains(QStringLiteral("设计部-工作站（你在控制它）"))) << listText.toStdString();
+    EXPECT_TRUE(listText.contains(QStringLiteral("MacBook-Pro（在控制这台电脑）"))) << listText.toStdString();
+
+    control<QPushButton>(*conflictDlg, "deferUpdateBtn")->click();
+    EXPECT_TRUE(conflictDlg->isHidden());
+    EXPECT_EQ(pill->text(), QStringLiteral("会话结束后更新"));
+    EXPECT_TRUE(host->busy());
+    EXPECT_TRUE(client->busy());
+
+    QStringList launchedArgs;
+    ashdesk::MainWindowTestAccess::setUpdateApplyLauncher(window, [&](const QString &, const QStringList &args, bool) {
+        launchedArgs = args;
+        return true;
+    });
+
+    // 先结束被控端会话：还有 1 条控制端会话，不触发更新
+    host->consume("@ui phase=listening\n");
+    QTest::qWait(30);
+    EXPECT_TRUE(launchedArgs.isEmpty());
+
+    // 再结束控制端会话：全部归零瞬间自动触发 apply 并记录 pendingTargetVersion
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy() && !launchedArgs.isEmpty(); }));
+    EXPECT_EQ(launchedArgs.first(), QStringLiteral("apply"));
+    EXPECT_TRUE(launchedArgs.contains(QStringLiteral("--relaunch")));
+    EXPECT_EQ(settings.value(QStringLiteral("update/pendingTargetVersion")).toString(), QStringLiteral("1.5.0"));
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+}
+
+TEST(DesktopUpdate, DisconnectAndUpdateSendsHostDisconnectAndStopsClient) {
+    const FakeCores cores;
+    cores.storeKey();
+    cores.write("hold.txt", "1");
+    cores.write("update-check.txt", "available 1.5.0 0.1.0\n");
+
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    const CoreOutput hostOutput(host);
+    host->consume("@ui phase=negotiate peer=192.0.2.7:50000 name=PeerNeg\n");
+
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("192.0.2.9:44100"));
+    control<QPushButton>(window, "connect")->click();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    ASSERT_TRUE(waitUntil([&] { return client->busy(); }));
+
+    control<QPushButton>(window, "nav2")->click();
+    control<QPushButton>(window, "basicNav4")->click();
+    control<QPushButton>(window, "checkUpdateBtn")->click();
+    auto *pill = control<QPushButton>(window, "updatePill");
+    ASSERT_TRUE(waitUntil([&] { return pill->text() == QStringLiteral("会话结束后更新"); }));
+
+    // UAC 点「否」取消时不杀会话、不退进程
+    ashdesk::MainWindowTestAccess::setUpdateApplyLauncher(window, [](const QString &, const QStringList &, bool) {
+        return false;
+    });
+    pill->click();
+    auto *conflictDlg = control<QWidget>(window, "updateConflictDialog");
+    ASSERT_FALSE(conflictDlg->isHidden());
+    control<QPushButton>(*conflictDlg, "disconnectUpdateBtn")->click();
+    EXPECT_TRUE(client->busy());
+    EXPECT_TRUE(host->busy());
+    EXPECT_FALSE(hostOutput.text().contains("command disconnect"));
+
+    // 允许启动后：向主机发 disconnect、停客户端并记录 apply
+    QStringList appliedArgs;
+    ashdesk::MainWindowTestAccess::setUpdateApplyLauncher(window, [&](const QString &, const QStringList &args, bool) {
+        appliedArgs = args;
+        return true;
+    });
+    control<QPushButton>(*conflictDlg, "disconnectUpdateBtn")->click();
+    ASSERT_TRUE(waitUntil([&] { return hostOutput.text().contains("command disconnect") && !client->busy(); }));
+    EXPECT_FALSE(appliedArgs.isEmpty());
+    EXPECT_EQ(settings.value(QStringLiteral("update/pendingTargetVersion")).toString(), QStringLiteral("1.5.0"));
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+}
+
+TEST(DesktopUpdate, TrayMinimizedAutoAppliesWithoutPromptAndServiceDisconnectFlushesPipe) {
+    // 1. P-H601-1 = B：两个开关均开且 0 会话时，主窗口可见停留胶囊等待点击；最小化托盘则直接触发 apply
+    {
+        const FakeCores cores;
+        cores.write("update-check.txt", "available 1.5.0 0.1.0\n");
+        QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+        settings.setValue(QStringLiteral("update/autoCheck"), true);
+        settings.setValue(QStringLiteral("update/autoAfterSession"), true);
+        ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+        QStringList launched;
+        ashdesk::MainWindowTestAccess::setUpdateApplyLauncher(window, [&](const QString &, const QStringList &args, bool) {
+            launched = args;
+            return true;
+        });
+        window.show();
+        control<QPushButton>(window, "nav2")->click();
+        control<QPushButton>(window, "basicNav4")->click();
+        control<QPushButton>(window, "checkUpdateBtn")->click();
+        auto *pill = control<QPushButton>(window, "updatePill");
+        ASSERT_TRUE(waitUntil([&] { return pill->text() == QStringLiteral("有新版本 · 重启并更新"); }));
+        EXPECT_TRUE(launched.isEmpty());
+
+        ashdesk::MainWindowTestAccess::setInTray(window, true);
+        window.hide();
+        control<QPushButton>(window, "checkUpdateBtn")->click();
+        ASSERT_TRUE(waitUntil([&] { return !launched.isEmpty(); }));
+        EXPECT_EQ(launched.first(), QStringLiteral("apply"));
+        window.close();
+    }
+
+    // 2. 系统服务运行态下点「断开并更新」：runElevated 路径为本地反斜杠且不因 host_.attached() 卡死退出，并刷新管道发出 disconnect
+#ifdef Q_OS_WIN
+    const QString svcName = QStringLiteral("AshDeskSvcUpdateTest");
+    QLocalServer server;
+    ASSERT_TRUE(server.listen(svcName + QStringLiteral(".ui")));
+    const FakeCores cores;
+    cores.storeKey();
+    cores.write("hold.txt", "1");
+    cores.write("update-check.txt", "available 1.5.0 0.1.0\n");
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    settings.setValue("serviceName", svcName);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    ASSERT_TRUE(waitUntil([&] { return server.hasPendingConnections(); }));
+    QLocalSocket *pipe = server.nextPendingConnection();
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    ASSERT_TRUE(waitUntil([&] { return host->attached(); }));
+    pipe->write("@ui service agent=4242\n@ui phase=stream peer=192.0.2.7:50000 name=Laptop perms=control\n");
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text().contains(QStringLiteral("Laptop")); }));
+
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("192.0.2.9:44100"));
+    control<QPushButton>(window, "connect")->click();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    ASSERT_TRUE(waitUntil([&] { return client->busy(); }));
+
+    control<QPushButton>(window, "nav2")->click();
+    control<QPushButton>(window, "basicNav4")->click();
+    control<QPushButton>(window, "checkUpdateBtn")->click();
+    auto *pill = control<QPushButton>(window, "updatePill");
+    ASSERT_TRUE(waitUntil([&] { return pill->text() == QStringLiteral("会话结束后更新"); }));
+
+    QString appliedUpdater;
+    ashdesk::MainWindowTestAccess::setUpdateApplyLauncher(window, [&](const QString &prog, const QStringList &, bool) {
+        appliedUpdater = prog;
+        return true;
+    });
+    pill->click();
+    auto *conflictDlg = control<QWidget>(window, "updateConflictDialog");
+    ASSERT_FALSE(conflictDlg->isHidden());
+    control<QPushButton>(*conflictDlg, "disconnectUpdateBtn")->click();
+
+    QByteArray pipeBytes;
+    ASSERT_TRUE(waitUntil([&] {
+        pipeBytes += pipe->readAll();
+        return pipeBytes.contains("disconnect\n") && !client->busy() && !window.isVisible();
+    }));
+    EXPECT_TRUE(appliedUpdater.contains(u'\\')) << appliedUpdater.toStdString();
+#endif
+}
+
+TEST(DesktopUpdate, PostUpdateToastShowsForEightSecondsAndOpensReleaseTag) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("update/pendingFromVersion"), QStringLiteral("0.0.9"));
+    settings.setValue(QStringLiteral("update/pendingTargetVersion"), QStringLiteral(ASHDESK_VERSION_STRING));
+
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    QUrl openedUrl;
+    ashdesk::MainWindowTestAccess::setExternalUrlOpener(window, [&](const QUrl &url) { openedUrl = url; });
+    window.show();
+    QTest::qWait(20);
+
+    auto *toast = control<QWidget>(window, "updateToast");
+    EXPECT_FALSE(toast->isHidden());
+    EXPECT_EQ(control<QLabel>(*toast, "updateToastText")->text(),
+              QStringLiteral("已更新到 %1").arg(QStringLiteral(ASHDESK_VERSION_STRING)));
+    EXPECT_TRUE(ashdesk::MainWindowTestAccess::updateToastTimerActive(window));
+    EXPECT_EQ(ashdesk::MainWindowTestAccess::updateToastTimerInterval(window), 8000);
+
+    control<QPushButton>(*toast, "updateToastNotes")->click();
+    EXPECT_EQ(openedUrl.toString(),
+              QStringLiteral("https://github.com/mrQzs/AshDesk/releases/tag/v%1").arg(QStringLiteral(ASHDESK_VERSION_STRING)));
+
+    control<QPushButton>(*toast, "updateToastClose")->click();
+    EXPECT_TRUE(toast->isHidden());
+    EXPECT_FALSE(ashdesk::MainWindowTestAccess::updateToastTimerActive(window));
+    window.close();
+
+    // P-H601-1 = B：未随包提供更新器（macOS/Linux 或无核心环境）时隐藏自动更新开关并跳转发布页
+    QTemporaryDir emptyDir;
+    QSettings noUpdaterSettings(emptyDir.filePath("empty.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow noUpdaterWindow(noUpdaterSettings, emptyDir.path(), emptyDir.filePath("data"));
+    QUrl fallbackUrl;
+    ashdesk::MainWindowTestAccess::setExternalUrlOpener(noUpdaterWindow, [&](const QUrl &url) { fallbackUrl = url; });
+    noUpdaterWindow.show();
+    control<QPushButton>(noUpdaterWindow, "nav2")->click();
+    control<QPushButton>(noUpdaterWindow, "basicNav4")->click();
+    EXPECT_TRUE(control<QCheckBox>(noUpdaterWindow, "autoCheckUpdateToggle")->isHidden());
+    EXPECT_TRUE(control<QCheckBox>(noUpdaterWindow, "autoAfterSessionToggle")->isHidden());
+    control<QPushButton>(noUpdaterWindow, "checkUpdateBtn")->click();
+    EXPECT_EQ(fallbackUrl.toString(), QStringLiteral("https://github.com/mrQzs/AshDesk/releases/latest"));
+    noUpdaterWindow.close();
 }
 
 int main(int argc, char **argv) {

@@ -8,6 +8,7 @@
 #include <QHBoxLayout>
 #include <QIconEngine>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QPainter>
@@ -20,6 +21,7 @@
 #include <QWheelEvent>
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <iterator>
 #include <memory>
 #include <utility>
@@ -84,6 +86,7 @@ constexpr Symbol kSymbols[] = {
     {"file", R"(<path d="M6 3h8l4 4v14H6Z"/><path d="M14 3v4h4"/>)"},
     {"minus", R"(<path d="M5 12h14"/>)"},
     {"reset", R"(<path d="M4 12a8 8 0 1 0 2.34-5.66L4 8.5"/><path d="M4 3.5v5h5"/>)"},
+    {"check", R"(<path d="M5 12.5 9.5 17 19 7.5"/>)"},
     {"close", R"(<path d="M6 6l12 12M18 6 6 18"/>)"},
 };
 
@@ -96,9 +99,13 @@ constexpr int kRailTextHeight = 16;
 constexpr int kRailTextPixels = 12;
 constexpr qreal kRailRadius = 14;
 constexpr int kSectionHeight = 38;
+constexpr int kSectionCompactHeight = 28;
 constexpr int kSectionPadding = 12;
+constexpr int kSectionCompactPadding = 7;
 constexpr int kSectionIcon = 20;
+constexpr int kSectionCompactIcon = 16;
 constexpr int kSectionGap = 10;
+constexpr int kSectionCompactGap = 5;
 constexpr int kSectionTextPixels = 14;
 constexpr qreal kSectionRadius = 12;
 
@@ -197,6 +204,12 @@ FlowLayout::FlowLayout(int spacing) {
 
 FlowLayout::~FlowLayout() { qDeleteAll(items_); }
 
+void FlowLayout::setSingleColumn(bool single) {
+    if (singleColumn_ == single) return;
+    singleColumn_ = single;
+    invalidate();
+}
+
 void FlowLayout::addItem(QLayoutItem *item) { items_.append(item); }
 int FlowLayout::count() const { return int(items_.size()); }
 QLayoutItem *FlowLayout::itemAt(int index) const { return items_.value(index); }
@@ -208,7 +221,8 @@ QSize FlowLayout::sizeHint() const { return minimumSize(); }
 QSize FlowLayout::minimumSize() const {
     QSize size;
     for (const QLayoutItem *item : items_) size = size.expandedTo(item->minimumSize());
-    return size;
+    const QMargins m = contentsMargins();
+    return size + QSize(m.left() + m.right(), m.top() + m.bottom());
 }
 
 void FlowLayout::setGeometry(const QRect &rect) {
@@ -217,13 +231,22 @@ void FlowLayout::setGeometry(const QRect &rect) {
 }
 
 int FlowLayout::arrange(const QRect &rect, bool apply) const {
-    int x = rect.x();
-    int y = rect.y();
+    const QMargins m = contentsMargins();
+    const QRect area = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom());
+    int x = area.x();
+    int y = area.y();
     int rowHeight = 0;
     for (QLayoutItem *item : items_) {
+        if (item->isEmpty()) continue;
         const QSize size = item->sizeHint();
-        if (x > rect.x() && x + size.width() > rect.x() + rect.width()) {
-            x = rect.x();
+        if (singleColumn_) {
+            const QSize rowSize(std::max(0, area.width()), size.height());
+            if (apply) item->setGeometry(QRect(QPoint(area.x(), y), rowSize));
+            y += size.height() + spacing();
+            continue;
+        }
+        if (x > area.x() && x + size.width() > area.x() + area.width()) {
+            x = area.x();
             y += rowHeight + spacing();
             rowHeight = 0;
         }
@@ -231,7 +254,10 @@ int FlowLayout::arrange(const QRect &rect, bool apply) const {
         x += size.width() + spacing();
         rowHeight = std::max(rowHeight, size.height());
     }
-    return y + rowHeight - rect.y();
+    if (singleColumn_) {
+        return y > area.y() ? (y - spacing() - rect.y() + m.bottom()) : (m.top() + m.bottom());
+    }
+    return y + rowHeight - rect.y() + m.bottom();
 }
 
 void setReduceMotion(bool reduce) {
@@ -342,6 +368,16 @@ void NavButton::setColors(const Colors &colors) {
     update();
 }
 
+void NavButton::setCompact(bool compact) {
+    if (compact_ == compact) return;
+    compact_ = compact;
+    if (shape_ == Shape::Section) {
+        setFixedHeight(compact_ ? kSectionCompactHeight : kSectionHeight);
+        updateGeometry();
+        update();
+    }
+}
+
 // 样式表给所有控件定了字号，setFont 会被它盖掉：画字时自己定
 QFont NavButton::labelFont() const {
     QFont label = font();
@@ -354,8 +390,12 @@ QSize NavButton::sizeHint() const {
     if (shape_ == Shape::Rail) {
         return kRailButton;
     }
+    const int pad = compact_ ? kSectionCompactPadding : kSectionPadding;
+    const int iconExt = compact_ ? kSectionCompactIcon : kSectionIcon;
+    const int gap = compact_ ? kSectionCompactGap : kSectionGap;
+    const int height = compact_ ? kSectionCompactHeight : kSectionHeight;
     const int label = QFontMetrics(labelFont()).horizontalAdvance(text());
-    return {kSectionPadding + kSectionIcon + kSectionGap + label + kSectionPadding, kSectionHeight};
+    return {pad + iconExt + gap + label + pad, height};
 }
 
 QSize NavButton::minimumSizeHint() const { return sizeHint(); }
@@ -372,12 +412,15 @@ void NavButton::paintEvent(QPaintEvent *) {
         painter.setBrush(colors_.selectedFill);
         painter.drawRoundedRect(QRectF(rect()).adjusted(.5, .5, -.5, -.5), radius, radius);
     }
+    const int pad = compact_ ? kSectionCompactPadding : kSectionPadding;
+    const int iconExt = compact_ ? kSectionCompactIcon : kSectionIcon;
+    const int gap = compact_ ? kSectionCompactGap : kSectionGap;
     const QRect glyph = rail ? QRect((width() - kRailIcon) / 2, kRailIconTop, kRailIcon, kRailIcon)
-                             : QRect(kSectionPadding, (height() - kSectionIcon) / 2, kSectionIcon, kSectionIcon);
+                             : QRect(pad, (height() - iconExt) / 2, iconExt, iconExt);
     (hovered ? hoverIcon_ : icon_).paint(&painter, glyph, Qt::AlignCenter, QIcon::Normal, selected ? QIcon::On : QIcon::Off);
-    const int textLeft = glyph.right() + 1 + kSectionGap;
+    const int textLeft = glyph.right() + 1 + gap;
     const QRect area = rail ? QRect(2, kRailTextTop, width() - 4, kRailTextHeight)
-                            : QRect(textLeft, 0, width() - textLeft - kSectionPadding, height());
+                            : QRect(textLeft, 0, width() - textLeft - pad, height());
     painter.setFont(labelFont());
     painter.setPen(selected ? colors_.selectedText : hovered ? colors_.hoverText : colors_.text);
     painter.drawText(area, int((rail ? Qt::AlignHCenter : Qt::AlignLeft) | Qt::AlignVCenter),
@@ -694,7 +737,8 @@ void DiagStatusIcon::paintEvent(QPaintEvent *) {
     painter.drawLine(QPointF(5.0, kDiagMark / 2.0), QPointF(kDiagMark - 5.0, kDiagMark / 2.0));
 }
 
-CodeInput::CodeInput(QWidget *parent) : QWidget(parent) {
+OtpSixInput::OtpSixInput(const QString &accessiblePrefix, QWidget *parent)
+    : QWidget(parent), accessiblePrefix_(accessiblePrefix) {
     auto *row = new QHBoxLayout(this);
     row->setContentsMargins(0, 0, 0, 0);
     row->setSpacing(kCodeGap);
@@ -702,7 +746,8 @@ CodeInput::CodeInput(QWidget *parent) : QWidget(parent) {
         auto *box = new QLineEdit;
         box->setObjectName(QStringLiteral("otpDigit%1").arg(i));
         box->setProperty("role", "digit");
-        box->setAccessibleName(tr("第 %1 位").arg(i + 1));
+        box->setAccessibleName(accessiblePrefix_.isEmpty() ? tr("第 %1 位").arg(i + 1)
+                                                           : tr("%1第 %2 位").arg(accessiblePrefix_).arg(i + 1));
         box->setAlignment(Qt::AlignCenter);
         box->setFixedSize(kCodeBox);
         box->setInputMethodHints(Qt::ImhDigitsOnly);
@@ -719,7 +764,7 @@ CodeInput::CodeInput(QWidget *parent) : QWidget(parent) {
                 changed();
             }
         });
-        connect(box, &QLineEdit::returnPressed, this, &CodeInput::returnPressed);
+        connect(box, &QLineEdit::returnPressed, this, &OtpSixInput::returnPressed);
         row->addWidget(box);
         boxes_.append(box);
     }
@@ -727,19 +772,27 @@ CodeInput::CodeInput(QWidget *parent) : QWidget(parent) {
     setFocusProxy(boxes_.constFirst());
 }
 
-QString CodeInput::code() const {
+void OtpSixInput::setAccessiblePrefix(const QString &prefix) {
+    accessiblePrefix_ = prefix;
+    for (int i = 0; i < boxes_.size(); ++i) {
+        boxes_[i]->setAccessibleName(accessiblePrefix_.isEmpty() ? tr("第 %1 位").arg(i + 1)
+                                                                 : tr("%1第 %2 位").arg(accessiblePrefix_).arg(i + 1));
+    }
+}
+
+QString OtpSixInput::code() const {
     QString code;
     for (const QLineEdit *box : boxes_) code += box->text();
     return code.size() == boxes_.size() ? code : QString();
 }
 
-void CodeInput::clear() {
+void OtpSixInput::clear() {
     // setText 连撤销记录一起清掉，clear 会留着
     for (QLineEdit *box : std::as_const(boxes_)) box->setText({});
     setInvalid(false);
 }
 
-void CodeInput::setInvalid(bool invalid) {
+void OtpSixInput::setInvalid(bool invalid) {
     for (QLineEdit *box : std::as_const(boxes_)) {
         if (box->property("invalid").toBool() == invalid) continue;
         box->setProperty("invalid", invalid);
@@ -748,24 +801,24 @@ void CodeInput::setInvalid(bool invalid) {
     }
 }
 
-void CodeInput::fill(qsizetype from, const QString &digits) {
+void OtpSixInput::fill(qsizetype from, const QString &digits) {
     const qsizetype count = std::min(digits.size(), boxes_.size() - from);
     for (qsizetype i = 0; i < count; ++i) boxes_[from + i]->setText(digits.at(i));
     step(std::min(from + count, boxes_.size() - 1));
     changed();
 }
 
-void CodeInput::step(qsizetype to) {
+void OtpSixInput::step(qsizetype to) {
     boxes_[to]->setFocus(Qt::OtherFocusReason);
     boxes_[to]->selectAll();
 }
 
-void CodeInput::changed() {
+void OtpSixInput::changed() {
     setInvalid(false);
     emit edited();
 }
 
-bool CodeInput::eventFilter(QObject *watched, QEvent *event) {
+bool OtpSixInput::eventFilter(QObject *watched, QEvent *event) {
     auto *box = qobject_cast<QLineEdit *>(watched);
     const qsizetype at = boxes_.indexOf(box);
     if (at < 0) return QWidget::eventFilter(watched, event);
@@ -804,6 +857,60 @@ bool CodeInput::eventFilter(QObject *watched, QEvent *event) {
     }
     // 别的看得见的字符不收；Tab、回车、Esc 照常往下传
     return !key->text().isEmpty() && key->text().front().isPrint();
+}
+
+CountdownRingWidget::CountdownRingWidget(QWidget *parent) : QWidget(parent) {
+    setFixedSize(36, 36);
+    setCountdown(0, 600);
+}
+
+void CountdownRingWidget::setCountdown(int remainingSec, int totalSec) {
+    remaining_ = std::max(0, remainingSec);
+    total_ = std::max(1, totalSec);
+    const int mins = remaining_ / 60;
+    const int secs = remaining_ % 60;
+    setAccessibleName(tr("剩余时间 %1").arg(timeText()));
+    setAccessibleDescription(tr("%1 分 %2 秒后换新码").arg(mins).arg(secs));
+    update();
+}
+
+void CountdownRingWidget::setColors(const QColor &trackColor, const QColor &arcColor, const QColor &textColor) {
+    trackColor_ = trackColor;
+    arcColor_ = arcColor;
+    textColor_ = textColor;
+    update();
+}
+
+QString CountdownRingWidget::timeText() const {
+    const int mins = remaining_ / 60;
+    const int secs = remaining_ % 60;
+    return QStringLiteral("%1:%2").arg(mins).arg(secs, 2, 10, QLatin1Char('0'));
+}
+
+void CountdownRingWidget::paintEvent(QPaintEvent *) {
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+
+    const QRectF ringRect(2.5, 2.5, width() - 5.0, height() - 5.0);
+    QPen trackPen(trackColor_, 2.5, Qt::SolidLine, Qt::RoundCap);
+    painter.setPen(trackPen);
+    painter.setBrush(Qt::NoBrush);
+    painter.drawEllipse(ringRect);
+
+    const double ratio = std::clamp(static_cast<double>(remaining_) / static_cast<double>(total_), 0.0, 1.0);
+    if (ratio > 0.0) {
+        QPen arcPen(arcColor_, 2.5, Qt::SolidLine, Qt::RoundCap);
+        painter.setPen(arcPen);
+        const int span = -static_cast<int>(std::lround(ratio * 360.0 * 16.0));
+        painter.drawArc(ringRect, 90 * 16, span);
+    }
+
+    QFont font = painter.font();
+    font.setPixelSize(10);
+    font.setWeight(QFont::DemiBold);
+    painter.setFont(font);
+    painter.setPen(textColor_);
+    painter.drawText(rect(), Qt::AlignCenter, timeText());
 }
 
 IconView::IconView(int extent, QWidget *parent) : QWidget(parent), extent_(extent) {
@@ -1296,6 +1403,72 @@ void ShortcutCaptureButton::focusOutEvent(QFocusEvent *event) {
     if (capturing_) {
         cancelCapture();
     }
+}
+
+SegmentedControl makeSegmentedControl(const QString &objectName, const QString &accessibleName,
+                                      const QList<SegmentedOption> &options, int checkedId, bool flat) {
+    SegmentedControl result;
+    result.frame = new QFrame;
+    result.frame->setObjectName(objectName);
+    result.frame->setProperty("role", flat ? QStringLiteral("segmentedFlat") : QStringLiteral("segmented"));
+    if (!accessibleName.isEmpty()) result.frame->setAccessibleName(accessibleName);
+
+    auto *layout = new QHBoxLayout(result.frame);
+    layout->setContentsMargins(3, 3, 3, 3);
+    layout->setSpacing(2);
+
+    result.group = new QButtonGroup(result.frame);
+    result.group->setExclusive(true);
+
+    for (const SegmentedOption &opt : options) {
+        auto *btn = new QPushButton(opt.text);
+        btn->setObjectName(opt.objectName);
+        btn->setCheckable(true);
+        btn->setFocusPolicy(Qt::TabFocus);
+        btn->setCursor(Qt::PointingHandCursor);
+        if (!opt.accessibleName.isEmpty()) btn->setAccessibleName(opt.accessibleName);
+        result.group->addButton(btn, opt.id);
+        layout->addWidget(btn);
+        result.buttons.append(btn);
+    }
+    if (QAbstractButton *selected = result.group->button(checkedId)) {
+        selected->setChecked(true);
+    }
+    return result;
+}
+
+TwoLineSettingRow makeTwoLineSettingRow(const QString &titleText, const QString &subtitleText, QWidget *control,
+                                        const QString &subtitleObjectName) {
+    TwoLineSettingRow result;
+    result.row = new QWidget;
+    auto *line = new QHBoxLayout(result.row);
+    line->setContentsMargins(0, 2, 0, 2);
+    line->setSpacing(16);
+
+    auto *left = new QVBoxLayout;
+    left->setContentsMargins(0, 4, 0, 4);
+    left->setSpacing(2);
+
+    result.title = new QLabel(titleText);
+    result.title->setTextFormat(Qt::PlainText);
+    result.title->setWordWrap(true);
+    result.title->setBuddy(control);
+    if (control->accessibleName().isEmpty()) control->setAccessibleName(titleText);
+    left->addWidget(result.title);
+
+    result.subtitle = new QLabel(subtitleText);
+    result.subtitle->setTextFormat(Qt::PlainText);
+    result.subtitle->setWordWrap(true);
+    result.subtitle->setProperty("role", QStringLiteral("subtitle"));
+    if (!subtitleObjectName.isEmpty()) result.subtitle->setObjectName(subtitleObjectName);
+    if (control->accessibleDescription().isEmpty() && !subtitleText.isEmpty()) {
+        control->setAccessibleDescription(subtitleText);
+    }
+    left->addWidget(result.subtitle);
+
+    line->addLayout(left, 1);
+    line->addWidget(control, 0, Qt::AlignVCenter);
+    return result;
 }
 
 } // namespace ashdesk

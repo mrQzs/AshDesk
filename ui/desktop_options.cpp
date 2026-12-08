@@ -58,8 +58,11 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     options.port = std::clamp(settings.value("network/port", 44100).toInt(), 1, 65535);
     options.fps = std::clamp(settings.value("quality/fps", 60).toInt(), 30, 144);
     options.bitrate = std::clamp(settings.value("quality/bitrate", 30).toInt(), 5, 100);
+    options.qualityPreset = std::clamp(settings.value("quality/preset", 1).toInt(), 0, 2);
     options.audio = settings.value("audio/enabled", true).toBool();
     options.microphone = settings.value("audio/microphone", false).toBool();
+    options.audioDevice = settings.value("audio/device").toString().trimmed();
+    options.audioDeviceName = settings.value("audio/deviceName").toString().trimmed();
     options.clipboard = settings.value("security/clipboard", true).toBool();
     options.files = settings.value("security/files", true).toBool();
     options.defaultDevicePerms = loadDefaultDevicePerms(settings);
@@ -115,6 +118,8 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
         }
         mutableSettings.endGroup();
     }
+    options.autoCheckUpdate = settings.value("update/autoCheck", false).toBool();
+    options.autoUpdateAfterSession = settings.value("update/autoAfterSession", true).toBool();
     return options;
 }
 
@@ -128,8 +133,11 @@ void DesktopOptions::save(QSettings &settings) const {
     settings.setValue("network/port", port);
     settings.setValue("quality/fps", fps);
     settings.setValue("quality/bitrate", bitrate);
+    settings.setValue("quality/preset", qualityPreset);
     settings.setValue("audio/enabled", audio);
     settings.setValue("audio/microphone", microphone);
+    settings.setValue("audio/device", audioDevice.trimmed());
+    settings.setValue("audio/deviceName", audioDeviceName.trimmed());
     settings.setValue("security/clipboard", clipboard);
     settings.setValue("security/files", files);
     settings.setValue("security/defaultDevicePerms", formatPermSpec(defaultDevicePerms));
@@ -172,6 +180,8 @@ void DesktopOptions::save(QSettings &settings) const {
         settings.setValue(encoded, it.value());
     }
     settings.endGroup();
+    settings.setValue("update/autoCheck", autoCheckUpdate);
+    settings.setValue("update/autoAfterSession", autoUpdateAfterSession);
     settings.sync();
 }
 
@@ -259,6 +269,7 @@ void addClientOptions(QStringList &arguments, const DesktopOptions &options, con
     arguments << "--metered" << (options.metered ? "on" : "auto");
     if (!options.audio) arguments << "--no-audio";
     if (options.microphone) arguments << "--mic";
+    if (!options.audioDevice.trimmed().isEmpty()) arguments << "--audio-device" << options.audioDevice.trimmed();
     if (options.viewOnly) arguments << "--no-input";
     if (options.yuv444) arguments << "--yuv444";   // 全彩 4:4:4 是看画面的这一边要的，主机照两边都支持的编
 #ifdef Q_OS_MACOS

@@ -554,12 +554,163 @@
         <source>按下新的快捷键</source>
         <translation>Press new shortcut</translation>
     </message>
+    <message>
+        <source>今天 %1</source>
+        <translation>Today %1</translation>
+    </message>
+    <message>
+        <source>昨天 %1</source>
+        <translation>Yesterday %1</translation>
+    </message>
+    <message>
+        <source>历史日期格式</source>
+        <translation>MMM d</translation>
+    </message>
+    <message>
+        <source>进行中</source>
+        <translation>Active</translation>
+    </message>
+    <message>
+        <source>%1 秒</source>
+        <translation>%1 s</translation>
+    </message>
+    <message>
+        <source>%1 分</source>
+        <translation>%1 min</translation>
+    </message>
+    <message>
+        <source>%1 小时</source>
+        <translation>%1 hr</translation>
+    </message>
+    <message>
+        <source>%1 小时 %2 分</source>
+        <translation>%1 hr %2 min</translation>
+    </message>
+    <message>
+        <source>来访</source>
+        <comment>history</comment>
+        <translation>Incoming</translation>
+    </message>
+    <message>
+        <source>发起</source>
+        <comment>history</comment>
+        <translation>Outgoing</translation>
+    </message>
+    <message>
+        <source>已接受</source>
+        <translation>Accepted</translation>
+    </message>
+    <message>
+        <source>已连接</source>
+        <comment>history</comment>
+        <translation>Connected</translation>
+    </message>
+    <message>
+        <source>正常结束</source>
+        <translation>Ended normally</translation>
+    </message>
+    <message>
+        <source>已拒绝</source>
+        <translation>Declined</translation>
+    </message>
+    <message>
+        <source>密码错误</source>
+        <translation>Wrong password</translation>
+    </message>
+    <message>
+        <source>网络中断</source>
+        <translation>Connection lost</translation>
+    </message>
+    <message>
+        <source>已阻止</source>
+        <translation>Blocked</translation>
+    </message>
+    <message>
+        <source>输错密码太多次</source>
+        <translation>Too many wrong passwords</translation>
+    </message>
+    <message>
+        <source>不在允许的来源里</source>
+        <translation>Not an allowed source</translation>
+    </message>
+    <message>
+        <source>对方正在和别人连接</source>
+        <translation>Host is busy</translation>
+    </message>
+    <message>
+        <source>未知设备</source>
+        <translation>Unknown device</translation>
+    </message>
+    <message>
+        <source>本地时间</source>
+        <translation>Local time</translation>
+    </message>
+    <message>
+        <source>UTC 时间</source>
+        <translation>UTC time</translation>
+    </message>
+    <message>
+        <source>方向</source>
+        <comment>history</comment>
+        <translation>Direction</translation>
+    </message>
+    <message>
+        <source>设备名称</source>
+        <translation>Device name</translation>
+    </message>
+    <message>
+        <source>设备代码或地址</source>
+        <translation>Device code or address</translation>
+    </message>
+    <message>
+        <source>主认证方式</source>
+        <translation>Primary auth</translation>
+    </message>
+    <message>
+        <source>二次验证方式</source>
+        <translation>Two-factor auth</translation>
+    </message>
+    <message>
+        <source>时长（秒）</source>
+        <translation>Duration (s)</translation>
+    </message>
+    <message>
+        <source>结果</source>
+        <comment>history</comment>
+        <translation>Result</translation>
+    </message>
+    <message>
+        <source>说明</source>
+        <translation>Note</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::CodeInput</name>
     <message>
         <source>第 %1 位</source>
         <translation>Digit %1</translation>
+    </message>
+</context>
+<context>
+    <name>ashdesk::CountdownRingWidget</name>
+    <message>
+        <source>剩余时间 %1</source>
+        <translation>Time left %1</translation>
+    </message>
+    <message>
+        <source>%1 分 %2 秒后换新码</source>
+        <translation>New code in %1 min %2 s</translation>
+    </message>
+</context>
+<context>
+    <name>ashdesk::OtpSixInput</name>
+    <message>
+        <source>第 %1 位</source>
+        <translation>Digit %1</translation>
+    </message>
+    <message>
+        <source>%1第 %2 位</source>
+        <translation>%1 digit %2</translation>
     </message>
 </context>
 <context>
@@ -736,20 +887,8 @@
         <translation>Quality</translation>
     </message>
     <message>
-        <source>主机帧率</source>
-        <translation>Host frame rate</translation>
-    </message>
-    <message>
-        <source>主机码率上限</source>
-        <translation>Host bitrate limit</translation>
-    </message>
-    <message>
         <source>主机使用虚拟屏</source>
         <translation>Host uses a virtual display</translation>
-    </message>
-    <message>
-        <source>客户端省流</source>
-        <translation>Client data saver</translation>
     </message>
     <message>
         <source>设置已保存；系统服务的主机按安装时的设置运行，被控端设置要重装系统服务后才对它生效</source>
@@ -773,11 +912,7 @@
     </message>
     <message>
         <source>文字无损清晰</source>
-        <translation>Lossless text clarity</translation>
-    </message>
-    <message>
-        <source>画面照旧用视频编码，看着像文字的小块再用无损编码随帧发一份，文字边缘不发虚</source>
-        <translation>The picture is still video-encoded; small blocks that look like text are also sent losslessly with each frame, so text edges stay sharp</translation>
+        <translation>Lossless sharp text</translation>
     </message>
     <message>
         <source>音频</source>
@@ -2292,6 +2427,522 @@
         <source>用虚拟屏时，这台电脑的屏幕会关掉，会话结束后恢复。按 %1 随时恢复</source>
         <translation>With the virtual screen, this computer&apos;s display turns off and comes back after the session. Press %1 to restore it any time.</translation>
     </message>
+    <message>
+        <source>帧率上限</source>
+        <translation>Max frame rate</translation>
+    </message>
+    <message>
+        <source>自定义</source>
+        <translation>Custom</translation>
+    </message>
+    <message>
+        <source>自定义帧率，30 到 144</source>
+        <translation>Custom frame rate, 30 to 144</translation>
+    </message>
+    <message>
+        <source>帧率要在 30～144 之间</source>
+        <translation>Frame rate must be between 30 and 144</translation>
+    </message>
+    <message>
+        <source>码率上限</source>
+        <translation>Max bitrate</translation>
+    </message>
+    <message>
+        <source>%1 Mb/s</source>
+        <translation>%1 Mb/s</translation>
+    </message>
+    <message>
+        <source>文字单独走无损编码，代码、表格、网页上的字不发虚</source>
+        <translation>Encodes text losslessly so code, tables, and web pages stay crisp</translation>
+    </message>
+    <message>
+        <source>主机由系统服务运行，被控时的设置重装系统服务后才生效</source>
+        <translation>The host runs as a system service. These settings apply after you reinstall the service.</translation>
+    </message>
+    <message>
+        <source>被控时的设置在下次启动主机时生效；有人连着时修改会先询问</source>
+        <translation>Host settings apply the next time the host starts. If someone is connected, AshDesk asks first.</translation>
+    </message>
+    <message>
+        <source>画质预设</source>
+        <translation>Quality preset</translation>
+    </message>
+    <message>
+        <source>清晰</source>
+        <translation>Clear</translation>
+    </message>
+    <message>
+        <source>均衡</source>
+        <translation>Balanced</translation>
+    </message>
+    <message>
+        <source>流畅</source>
+        <translation>Smooth</translation>
+    </message>
+    <message>
+        <source>画质优先，网速不够时帧率先降</source>
+        <translation>Quality first. On a slow network the frame rate drops first.</translation>
+    </message>
+    <message>
+        <source>画质和帧率兼顾</source>
+        <translation>Balances quality and frame rate</translation>
+    </message>
+    <message>
+        <source>帧率优先，网速不够时画质先降</source>
+        <translation>Frame rate first. On a slow network the quality drops first.</translation>
+    </message>
+    <message>
+        <source>省流</source>
+        <translation>Data saver</translation>
+    </message>
+    <message>
+        <source>用手机热点时降低码率</source>
+        <translation>Lowers bitrate on mobile hotspots</translation>
+    </message>
+    <message>
+        <source>对方需要安装虚拟声卡驱动才能放出来</source>
+        <translation>The remote computer needs the virtual audio driver to play it</translation>
+    </message>
+    <message>
+        <source>播放设备</source>
+        <translation>Playback device</translation>
+    </message>
+    <message>
+        <source>跟随系统</source>
+        <comment>audioOutput</comment>
+        <translation>System default</translation>
+    </message>
+    <message>
+        <source>%1（未连接）</source>
+        <translation>%1 (disconnected)</translation>
+    </message>
+    <message>
+        <source>记录类型</source>
+        <translation>Entry type</translation>
+    </message>
+    <message>
+        <source>全部</source>
+        <comment>history</comment>
+        <translation>All</translation>
+    </message>
+    <message>
+        <source>来访</source>
+        <comment>history</comment>
+        <translation>Incoming</translation>
+    </message>
+    <message>
+        <source>发起</source>
+        <comment>history</comment>
+        <translation>Outgoing</translation>
+    </message>
+    <message>
+        <source>导出 CSV…</source>
+        <translation>Export CSV…</translation>
+    </message>
+    <message>
+        <source>清空…</source>
+        <translation>Clear…</translation>
+    </message>
+    <message>
+        <source>时间</source>
+        <comment>history</comment>
+        <translation>Time</translation>
+    </message>
+    <message>
+        <source>方向</source>
+        <comment>history</comment>
+        <translation>Direction</translation>
+    </message>
+    <message>
+        <source>设备</source>
+        <comment>history</comment>
+        <translation>Device</translation>
+    </message>
+    <message>
+        <source>时长</source>
+        <comment>history</comment>
+        <translation>Duration</translation>
+    </message>
+    <message>
+        <source>结果</source>
+        <comment>history</comment>
+        <translation>Result</translation>
+    </message>
+    <message>
+        <source>加载更早的记录</source>
+        <translation>Load earlier entries</translation>
+    </message>
+    <message>
+        <source>导出连接记录</source>
+        <translation>Export connection history</translation>
+    </message>
+    <message>
+        <source>CSV 文件 (*.csv)</source>
+        <translation>CSV files (*.csv)</translation>
+    </message>
+    <message>
+        <source>已导出 %1 条记录</source>
+        <translation>Exported %1 entries</translation>
+    </message>
+    <message>
+        <source>导出连接记录失败：%1</source>
+        <translation>Failed to export connection history: %1</translation>
+    </message>
+    <message>
+        <source>清空连接记录？</source>
+        <translation>Clear connection history?</translation>
+    </message>
+    <message>
+        <source>清空以后找不回来。要留底，先导出 CSV。</source>
+        <translation>This can&apos;t be undone. To keep a copy, export a CSV first.</translation>
+    </message>
+    <message>
+        <source>连接记录没有清空</source>
+        <translation>Failed to clear connection history</translation>
+    </message>
+    <message>
+        <source>未知设备</source>
+        <translation>Unknown device</translation>
+    </message>
+    <message>
+        <source>配对</source>
+        <translation>Pair</translation>
+    </message>
+    <message>
+        <source>未安装此平台的核心程序</source>
+        <translation>The core components are not installed for this platform</translation>
+    </message>
+    <message>
+        <source>看看改了什么</source>
+        <translation>See what&apos;s new</translation>
+    </message>
+    <message>
+        <source>现在更新会断开 %1 个会话</source>
+        <translation>Updating now will end %1 session(s)</translation>
+    </message>
+    <message>
+        <source>断开并更新</source>
+        <translation>Disconnect and update</translation>
+    </message>
+    <message>
+        <source>会话结束后更新</source>
+        <translation>Update after sessions end</translation>
+    </message>
+    <message>
+        <source>没有安装新版本</source>
+        <translation>The update wasn&apos;t installed</translation>
+    </message>
+    <message>
+        <source>下载的安装包签名不对，可能被改过，已经删掉。</source>
+        <translation>The downloaded installer&apos;s signature didn&apos;t match. It may have been altered, so it was deleted.</translation>
+    </message>
+    <message>
+        <source>重新下载</source>
+        <translation>Download again</translation>
+    </message>
+    <message>
+        <source>检查更新</source>
+        <translation>Check for updates</translation>
+    </message>
+    <message>
+        <source>自动检查更新</source>
+        <translation>Check for updates automatically</translation>
+    </message>
+    <message>
+        <source>关着时，只有点「检查更新」才会联网</source>
+        <translation>When off, AshDesk goes online only when you click Check for updates</translation>
+    </message>
+    <message>
+        <source>会话结束后自动更新</source>
+        <translation>Update automatically after sessions end</translation>
+    </message>
+    <message>
+        <source>更新不会在会话中途安装</source>
+        <translation>Updates never install during a session</translation>
+    </message>
+    <message>
+        <source>正在检查…</source>
+        <translation>Checking…</translation>
+    </message>
+    <message>
+        <source>打开下载页</source>
+        <translation>Open download page</translation>
+    </message>
+    <message>
+        <source>正在下载新版本 %1%</source>
+        <translation>Downloading update %1%</translation>
+    </message>
+    <message>
+        <source>有新版本 · 重启并更新</source>
+        <translation>Update available · Restart to update</translation>
+    </message>
+    <message>
+        <source>点击重启并安装新版本</source>
+        <translation>Click to restart and install the update</translation>
+    </message>
+    <message>
+        <source>更新会在下次没有会话时自动安装</source>
+        <translation>The update installs automatically when no sessions are active</translation>
+    </message>
+    <message>
+        <source>会话结束后将自动重启并更新</source>
+        <translation>AshDesk will restart and update after sessions end</translation>
+    </message>
+    <message>
+        <source>新版本下载失败 · 重试</source>
+        <translation>Update download failed · Retry</translation>
+    </message>
+    <message>
+        <source>连不上更新服务器</source>
+        <translation>Can&apos;t reach the update server</translation>
+    </message>
+    <message>
+        <source>有新版本，重启并更新</source>
+        <translation>Update available, restart to update</translation>
+    </message>
+    <message>
+        <source>新版本下载失败，重试</source>
+        <translation>Update download failed, retry</translation>
+    </message>
+    <message>
+        <source>远程设备</source>
+        <translation>Remote device</translation>
+    </message>
+    <message>
+        <source>%1（你在控制它）</source>
+        <translation>%1 (you&apos;re controlling it)</translation>
+    </message>
+    <message>
+        <source>来访设备</source>
+        <translation>Incoming peer</translation>
+    </message>
+    <message>
+        <source>%1（在控制这台电脑）</source>
+        <translation>%1 (controlling this computer)</translation>
+    </message>
+    <message>
+        <source>新版本自检未通过，已自动恢复到当前版本</source>
+        <translation>The new version failed self-check and rolled back to the current version</translation>
+    </message>
+    <message>
+        <source>已更新到 %1</source>
+        <translation>Updated to %1</translation>
+    </message>
+</context>
+<context>
+    <name>ashdesk::PairingDialog</name>
+    <message>
+        <source>最多 64 台。先在「已配对」里撤销不用的设备，再来配对。</source>
+        <translation>Up to 64 devices. Revoke an unused device under Paired first, then pair again.</translation>
+    </message>
+    <message>
+        <source>配对新设备</source>
+        <translation>Pair a new device</translation>
+    </message>
+    <message>
+        <source>关闭</source>
+        <translation>Close</translation>
+    </message>
+    <message>
+        <source>展示配对码</source>
+        <translation>Show code</translation>
+    </message>
+    <message>
+        <source>输入配对码</source>
+        <translation>Enter code</translation>
+    </message>
+    <message>
+        <source>正在获取配对码…</source>
+        <translation>Getting pairing code…</translation>
+    </message>
+    <message>
+        <source>系统服务正在拉起主机，请稍候…</source>
+        <translation>System service is starting the host, please wait…</translation>
+    </message>
+    <message>
+        <source>取消</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>在另一台设备输入此码</source>
+        <translation>Enter this code on the other device</translation>
+    </message>
+    <message>
+        <source>复制</source>
+        <translation>Copy</translation>
+    </message>
+    <message>
+        <source>已复制配对码</source>
+        <translation>Pairing code copied</translation>
+    </message>
+    <message>
+        <source>只配这一次（配上的设备只能连一次，10 分钟内没连也失效）</source>
+        <translation>Pair once (the device can connect one time; unused pairing expires after 10 minutes)</translation>
+    </message>
+    <message>
+        <source>已信任的设备满了</source>
+        <translation>Trusted device limit reached</translation>
+    </message>
+    <message>
+        <source>最多 %1 台。先在「已配对」里撤销不用的设备，再来配对。</source>
+        <translation>Up to %1 devices can be trusted. Revoke unused devices in Paired first, then try again.</translation>
+    </message>
+    <message>
+        <source>只配这一次</source>
+        <translation>Pair once</translation>
+    </message>
+    <message>
+        <source>去已配对</source>
+        <translation>Go to Paired</translation>
+    </message>
+    <message>
+        <source>权限</source>
+        <translation>Permissions</translation>
+    </message>
+    <message>
+        <source>完成</source>
+        <translation>Done</translation>
+    </message>
+    <message>
+        <source>对方地址</source>
+        <translation>Peer address</translation>
+    </message>
+    <message>
+        <source>局域网自动发现，或填对方 IP[:端口]</source>
+        <translation>Auto-discovered on LAN, or enter IP[:port]</translation>
+    </message>
+    <message>
+        <source>扫描</source>
+        <translation>Scan</translation>
+    </message>
+    <message>
+        <source>扫描局域网待配对设备</source>
+        <translation>Scan LAN for pairing hosts</translation>
+    </message>
+    <message>
+        <source>配对码</source>
+        <translation>Pairing code</translation>
+    </message>
+    <message>
+        <source>动态码</source>
+        <translation>Verification code</translation>
+    </message>
+    <message>
+        <source>验证器 App 里的 6 位数字</source>
+        <translation>The 6 digits in your authenticator app</translation>
+    </message>
+    <message>
+        <source>正在配对…</source>
+        <translation>Pairing…</translation>
+    </message>
+    <message>
+        <source>配对</source>
+        <translation>Pair</translation>
+    </message>
+    <message>
+        <source>正在扫描局域网…</source>
+        <translation>Scanning LAN…</translation>
+    </message>
+    <message>
+        <source>本机无主机核心，仅支持输入配对码</source>
+        <translation>Host core not installed; only entering a pairing code is available</translation>
+    </message>
+    <message>
+        <source>未安装客户端核心</source>
+        <translation>Client core not installed</translation>
+    </message>
+    <message>
+        <source>配对码：%1</source>
+        <translation>Pairing code: %1</translation>
+    </message>
+    <message>
+        <source>输错太多次，已换了新码</source>
+        <translation>Too many wrong tries. A new code was made.</translation>
+    </message>
+    <message>
+        <source>上一个配对码已过期，已换了新码</source>
+        <translation>Previous pairing code expired. A new code was made.</translation>
+    </message>
+    <message>
+        <source>配对窗口已关闭</source>
+        <translation>Pairing window closed</translation>
+    </message>
+    <message>
+        <source>主机已停止</source>
+        <translation>Host stopped</translation>
+    </message>
+    <message>
+        <source>主机已停止，配对已关闭</source>
+        <translation>Host stopped, pairing closed</translation>
+    </message>
+    <message>
+        <source>已和「%1」配对</source>
+        <translation>Paired with &quot;%1&quot;</translation>
+    </message>
+    <message>
+        <source>对方设备</source>
+        <translation>Peer device</translation>
+    </message>
+    <message>
+        <source>它可以连这台电脑一次。连过一次，或 10 分钟内没连，就失效。</source>
+        <translation>It can connect to this computer once. The pairing expires after that, or after 10 minutes unused.</translation>
+    </message>
+    <message>
+        <source>以后它连这台电脑不用输密码。</source>
+        <translation>From now on it can connect to this computer without a password.</translation>
+    </message>
+    <message>
+        <source>%1 的权限：%2</source>
+        <translation>Permissions for %1: %2</translation>
+    </message>
+    <message>
+        <source>未发现正在配对的局域网设备，可手动填写对方 IP[:端口]</source>
+        <translation>No pairing LAN devices found; enter IP[:port] manually</translation>
+    </message>
+    <message>
+        <source>已自动填入局域网发现设备</source>
+        <translation>Prefilled discovered LAN device</translation>
+    </message>
+    <message>
+        <source>发现 %1 台正在配对的设备，点选可填入</source>
+        <translation>Found %1 pairing devices; click one to fill</translation>
+    </message>
+    <message>
+        <source>对方开了二次验证，请输入动态码</source>
+        <translation>Two-step verification is on. Enter the code.</translation>
+    </message>
+    <message>
+        <source>动态码不对</source>
+        <translation>Wrong verification code</translation>
+    </message>
+    <message>
+        <source>这个码已经换掉了，输对方屏幕上的新码</source>
+        <translation>This code was replaced. Enter the new one on their screen.</translation>
+    </message>
+    <message>
+        <source>配对码不对</source>
+        <translation>Wrong pairing code</translation>
+    </message>
+    <message>
+        <source>对方现在没有打开配对</source>
+        <translation>The other computer is not currently accepting pairing</translation>
+    </message>
+    <message>
+        <source>连不上对方，请检查地址和局域网连接</source>
+        <translation>Could not reach peer; check address and LAN connection</translation>
+    </message>
+    <message>
+        <source>配对成功，但本机保存设备凭据失败</source>
+        <translation>Paired, but failed to save device credentials locally</translation>
+    </message>
+    <message>
+        <source>配对失败</source>
+        <translation>Pairing failed</translation>
+    </message>
+    <message>
+        <source>配对请求超时或没有收到响应</source>
+        <translation>Pairing request timed out or received no response</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::QrCodeWidget</name>
@@ -2353,6 +3004,37 @@
     <message>
         <source>主机由系统服务运行，锁屏和重启后也能连</source>
         <translation>The host runs as a system service and stays reachable when locked or after a restart.</translation>
+    </message>
+</context>
+<context>
+    <name>ashdesk::UpdateController</name>
+    <message>
+        <source>正在联网检查</source>
+        <translation>Checking online</translation>
+    </message>
+    <message>
+        <source>连不上更新服务器</source>
+        <translation>Can&apos;t reach the update server</translation>
+    </message>
+    <message>
+        <source>下载的更新清单签名不对，可能被改过。</source>
+        <translation>The downloaded manifest&apos;s signature didn&apos;t match. It may have been altered.</translation>
+    </message>
+    <message>
+        <source>下载的安装包签名不对，可能被改过，已经删掉。</source>
+        <translation>The downloaded installer&apos;s signature didn&apos;t match. It may have been altered, so it was deleted.</translation>
+    </message>
+    <message>
+        <source>已经是最新版本</source>
+        <translation>Up to date</translation>
+    </message>
+    <message>
+        <source>有新版本 %1，当前版本较旧，请前往发布页手动下载安装包</source>
+        <translation>Update %1 is available, but this version is too old to auto-update. Please download it manually from the releases page.</translation>
+    </message>
+    <message>
+        <source>有新版本：%1</source>
+        <translation>Update available: %1</translation>
     </message>
 </context>
 </TS>

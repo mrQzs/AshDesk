@@ -67,8 +67,13 @@ struct DesktopOptions {
     int port = 44100;
     int fps = 60;
     int bitrate = 30;
+    // 控制别人时画质预设（quality/preset）：0 = 清晰，1 = 均衡（默认），2 = 流畅
+    int qualityPreset = 1;
     bool audio = true;
     bool microphone = false;
+    // 控制别人时播放设备（audio/device 与 audio/deviceName）：空 = 跟随系统
+    QString audioDevice;
+    QString audioDeviceName;
     bool clipboard = true;
     bool files = true;   /* 文件复制粘贴默认开（用户实测默认关导致主机→客户端粘贴无反应） */
     // 新通过配对/密码连入的设备的默认权限（0x0D = 控制、剪贴板、声音），存在 security/defaultDevicePerms
@@ -118,6 +123,9 @@ struct DesktopOptions {
     // 按被控设备记住是否交换 Control 和 Command（[swapCtrlCmd]，上限 256 条）
     QMap<QString, bool> swapCtrlCmdByPeer;
     QStringList swapCtrlCmdOrder;
+    // 自动更新（H6-01：默认关闭自动检查，默认开启会话结束后自动更新）
+    bool autoCheckUpdate = false;
+    bool autoUpdateAfterSession = true;
 
     const QMap<QString, QString> &shortcuts(ShortcutPlatform platform = currentShortcutPlatform()) const {
         return platform == ShortcutPlatform::Mac ? shortcutsMac : shortcutsWin;
