@@ -185,8 +185,13 @@ QStringList screenTexts(const QWidget &root) {
     for (const auto *label : root.findChildren<QLabel *>()) texts << label->text();
     for (const auto *button : root.findChildren<QAbstractButton *>()) texts << button->text();
     for (const auto *line : root.findChildren<QLineEdit *>()) texts << line->placeholderText();
-    for (const auto *combo : root.findChildren<QComboBox *>())
-        for (int i = 0; i < combo->count(); ++i) texts << combo->itemText(i);
+    for (const auto *combo : root.findChildren<QComboBox *>()) {
+        for (int i = 0; i < combo->count(); ++i) {
+            // 系统播放设备列表来自本机声卡驱动（如中文设备名），只检查“跟随系统”这一项的翻译
+            if (combo->objectName() == QLatin1String("audioOutput") && !combo->itemData(i).toString().isEmpty()) continue;
+            texts << combo->itemText(i);
+        }
+    }
     for (const auto *list : root.findChildren<QListWidget *>())
         for (int i = 0; i < list->count(); ++i) texts << list->item(i)->text();
     for (const auto *action : root.findChildren<QAction *>()) texts << action->text() << action->toolTip();
@@ -10301,7 +10306,7 @@ TEST(DesktopAudio, HostAudioSwitchStillRestartsRunningHost) {
     const auto hostCount = [&] {
         qsizetype n = 0;
         for (const QString &call : cores.calls()) {
-            if (call.contains("--host")) ++n;
+            if (call.contains("--keep-desktop")) ++n;
         }
         return n;
     };
