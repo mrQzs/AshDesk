@@ -278,11 +278,11 @@ bool validFixedPassword(const QString &text);
 QString parsePassword(const QString &text);
 // 按号码连的对象：号码，和（已经知道的话）对方的连接密码。密码是 parsePassword 规整过的
 struct NumberTarget {
-    QString number;
-    QString password;
-    QString server;
-    QString relay;
-    QString serverKey;
+    QString number = {};
+    QString password = {};
+    QString server = {};
+    QString relay = {};
+    QString serverKey = {};
     bool publicServer = false;
 };
 
