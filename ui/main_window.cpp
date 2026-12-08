@@ -2947,6 +2947,7 @@ void MainWindow::connectToAddress(const QString &address, const QString &totp) {
     pendingAddress_ = endpoint.address();
     pendingNumber_.clear();
     pendingDirect_ = {};
+    activePeerKey_ = normalizePeerKey(endpoint.address());
     wipe(lastPassword_);
     lastCode_ = totp;
     launchClient(clientArguments(endpoint, effectiveClientOptions(), totp, effectiveLocalNumber()));
@@ -2959,6 +2960,7 @@ void MainWindow::connectToNumber(const NumberTarget &target, const QString &totp
     pendingAddress_ = groupDigits(target.number);
     pendingNumber_ = target.number;
     pendingDirect_ = {};
+    activePeerKey_ = normalizePeerKey(target.number);
     pendingPassword_ = target.password;
     lastPassword_ = target.password;
     lastCode_ = totp;
@@ -2973,6 +2975,7 @@ void MainWindow::connectDirect(const Endpoint &endpoint, const QString &password
     pendingAddress_ = endpoint.address();
     pendingNumber_.clear();
     pendingDirect_ = endpoint;
+    activePeerKey_ = normalizePeerKey(endpoint.address());
     pendingPassword_ = password;
     lastPassword_ = password;
     lastCode_ = totp;
@@ -4378,6 +4381,35 @@ void MainWindow::clientMessage(const CoreMessage &message) {
             else if (mode == QLatin1String("fullscreen")) options_.grabKeys = 0;
             options_.save(settings_);
         }
+        if (message.values.contains("swap_ctrl_cmd") && !activePeerKey_.isEmpty()) {
+            const QString val = message.value("swap_ctrl_cmd");
+            if (val == QLatin1String("on") || val == QLatin1String("off")) {
+                options_.setSwapCtrlCmdForPeer(activePeerKey_, val == QLatin1String("on"));
+                options_.save(settings_);
+            }
+        }
+        if (message.values.contains("kbd_mode")) {
+            const QString mode = message.value("kbd_mode");
+            if (mode == QLatin1String("key")) {
+                options_.kbdMode = 0;
+                options_.localIme = false;
+            } else if (mode == QLatin1String("char")) {
+                options_.kbdMode = 1;
+                options_.localIme = true;
+            }
+            options_.save(settings_);
+        }
+        if (message.values.contains("local_ime")) {
+            const QString val = message.value("local_ime");
+            if (val == QLatin1String("1") || val == QLatin1String("true") || val == QLatin1String("on")) {
+                options_.localIme = true;
+                options_.kbdMode = 1;
+            } else if (val == QLatin1String("0") || val == QLatin1String("false") || val == QLatin1String("off")) {
+                options_.localIme = false;
+                options_.kbdMode = 0;
+            }
+            options_.save(settings_);
+        }
         return;
     }
     showStatus();
@@ -5013,6 +5045,7 @@ void MainWindow::clientFinished(int code) {
         return;
     }
     wipe(pendingClientPassword_);
+    activePeerKey_.clear();
     const bool cancelled = std::exchange(userCancelled_, false);
     numberTrial_ = false;
     wipe(pendingPassword_);

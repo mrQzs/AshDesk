@@ -605,6 +605,283 @@ TEST(DesktopArguments, GrabKeysPersistenceAndUiControlSync) {
     window.close();
 }
 
+TEST(DesktopArguments, SwapCtrlCmdRememberedPerPeer) {
+    const FakeCores cores;
+    const QString ini = cores.directory.filePath("desktop.ini");
+    const ashdesk::Endpoint ep1{"192.0.2.1", 44100};
+    const ashdesk::Endpoint ep6{"[2001:DB8::1]", 44100};
+    const ashdesk::NumberTarget num1{"123456789", "12345678"};
+    const ashdesk::NumberTarget num2{"987654321", "12345678"};
+
+    // 规范化键与未覆盖默认不带 --swap-ctrl-cmd
+    EXPECT_EQ(ashdesk::normalizePeerKey(" 123 456 789 "), QStringLiteral("123456789"));
+    EXPECT_EQ(ashdesk::normalizePeerKey("MyHost.local"), QStringLiteral("myhost.local:44100"));
+    EXPECT_EQ(ashdesk::normalizePeerKey("[2001:DB8::1]:44100"), QStringLiteral("[2001:db8::1]:44100"));
+
+    ashdesk::DesktopOptions opts;
+    EXPECT_FALSE(ashdesk::clientArguments(ep1, opts).contains("--swap-ctrl-cmd"));
+    EXPECT_FALSE(ashdesk::numberArguments(num1, opts).contains("--swap-ctrl-cmd"));
+    EXPECT_FALSE(ashdesk::directArguments(ep1, false, opts).contains("--swap-ctrl-cmd"));
+    EXPECT_FALSE(ashdesk::hostArguments(opts).contains("--swap-ctrl-cmd"));
+
+    // IPv6 与空格设备代码做 INI/URL 安全编码且往返不丢；超出 256 条裁剪最早项
+    opts.setSwapCtrlCmdForPeer("[2001:db8::1]:44100", false);
+    for (int i = 0; i < 260; ++i) {
+        opts.setSwapCtrlCmdForPeer(QStringLiteral("10.0.%1.%2:44100").arg(i / 256).arg(i % 256), (i % 2) == 0);
+    }
+    EXPECT_EQ(opts.swapCtrlCmdByPeer.size(), ashdesk::kMaxSwapCtrlCmdPeers);
+    EXPECT_FALSE(opts.swapCtrlCmdForPeer("[2001:db8::1]:44100").has_value());
+    EXPECT_FALSE(opts.swapCtrlCmdForPeer("10.0.0.0:44100").has_value());
+    EXPECT_TRUE(opts.swapCtrlCmdForPeer("10.0.1.3:44100").has_value());
+
+    // 连接设备 123 456 789 期间收到 @ui pref swap_ctrl_cmd=off，按设备记住且不重启主机
+    cores.write("known.txt", "trusted");
+    QSettings settings(ini, QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("123 456 789"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return client->busy() && cores.calls().size() >= 2; }));
+    const qsizetype callsBeforePref = cores.calls().size();
+
+    client->consume("@ui pref swap_ctrl_cmd=off\n");
+    EXPECT_TRUE(host->busy());
+    EXPECT_EQ(cores.calls().size(), callsBeforePref);
+
+    const ashdesk::DesktopOptions saved = ashdesk::DesktopOptions::load(settings);
+    EXPECT_EQ(saved.swapCtrlCmdForPeer("123456789"), std::optional<bool>(false));
+    EXPECT_FALSE(saved.swapCtrlCmdForPeer("987654321").has_value());
+    EXPECT_FALSE(saved.swapCtrlCmdForPeer("192.0.2.1:44100").has_value());
+
+    const QStringList num1Args = ashdesk::numberArguments(num1, saved);
+    const qsizetype swapIdx = num1Args.indexOf("--swap-ctrl-cmd");
+    ASSERT_GE(swapIdx, 0);
+    EXPECT_EQ(num1Args.value(swapIdx + 1), QStringLiteral("off"));
+    EXPECT_FALSE(ashdesk::numberArguments(num2, saved).contains("--swap-ctrl-cmd"));
+    EXPECT_FALSE(ashdesk::clientArguments(ep1, saved).contains("--swap-ctrl-cmd"));
+    EXPECT_FALSE(ashdesk::directArguments(ep6, false, saved).contains("--swap-ctrl-cmd"));
+
+    // IPv6 地址偏好也能持久化并带入 directArguments
+    ashdesk::DesktopOptions v6Opts = saved;
+    v6Opts.setSwapCtrlCmdForPeer("[2001:DB8::1]:44100", true);
+    {
+        QSettings v6Settings(ini, QSettings::IniFormat);
+        v6Opts.save(v6Settings);
+    }
+    const QSettings v6ReadSettings(ini, QSettings::IniFormat);
+    const ashdesk::DesktopOptions v6Loaded = ashdesk::DesktopOptions::load(v6ReadSettings);
+    EXPECT_EQ(v6Loaded.swapCtrlCmdForPeer("[2001:db8::1]:44100"), std::optional<bool>(true));
+    const QStringList v6Args = ashdesk::directArguments(ep6, false, v6Loaded);
+    const qsizetype v6Idx = v6Args.indexOf("--swap-ctrl-cmd");
+    ASSERT_GE(v6Idx, 0);
+    EXPECT_EQ(v6Args.value(v6Idx + 1), QStringLiteral("on"));
+
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
+TEST(DesktopArguments, KeyboardModeDefaultAndPrefSync) {
+    const FakeCores cores;
+    const QString ini = cores.directory.filePath("desktop.ini");
+    const ashdesk::Endpoint endpoint{"192.0.2.1", 44201};
+    const ashdesk::NumberTarget target{"123456789", "12345678"};
+
+    const auto hasKbdMode = [](const QStringList &args, const QString &expected) {
+        const qsizetype idx = args.indexOf("--kbd-mode");
+        return idx >= 0 && args.value(idx + 1) == expected;
+    };
+
+    const ashdesk::DesktopOptions defaultOptions;
+    EXPECT_EQ(defaultOptions.kbdMode, 1);
+    for (const QStringList &args : {ashdesk::clientArguments(endpoint, defaultOptions),
+                                    ashdesk::numberArguments(target, defaultOptions),
+                                    ashdesk::directArguments(endpoint, true, defaultOptions)}) {
+        EXPECT_TRUE(hasKbdMode(args, QStringLiteral("unicode")));
+    }
+    EXPECT_FALSE(ashdesk::hostArguments(defaultOptions).contains("--kbd-mode"));
+    const auto defaultSvcHost = ashdesk::serviceHostArguments(defaultOptions, cores.directory.path());
+    ASSERT_TRUE(defaultSvcHost.has_value());
+    EXPECT_FALSE(defaultSvcHost->contains("--kbd-mode"));
+
+    // 未知值回退到按字符（1），"key" 读回按键位（0）
+    {
+        QSettings probe(ini, QSettings::IniFormat);
+        probe.setValue("input/kbdMode", "unknown");
+        probe.sync();
+        EXPECT_EQ(ashdesk::DesktopOptions::load(probe).kbdMode, 1);
+        probe.setValue("input/kbdMode", "key");
+        probe.sync();
+        EXPECT_EQ(ashdesk::DesktopOptions::load(probe).kbdMode, 0);
+        probe.remove("input/kbdMode");
+        probe.sync();
+    }
+
+    cores.storeKey();
+    QSettings settings(ini, QSettings::IniFormat);
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).kbdMode, 1);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("192.0.2.1:44201"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return client->busy() && cores.calls().size() >= 2; }));
+    const qsizetype callsBeforePref = cores.calls().size();
+
+    // @ui pref kbd_mode=key 仅写入配置，绝不触发 syncHostSettings() 重启主机
+    client->consume("@ui pref kbd_mode=key\n");
+    EXPECT_EQ(settings.value("input/kbdMode").toString(), QStringLiteral("key"));
+    EXPECT_TRUE(host->busy());
+    EXPECT_EQ(cores.calls().size(), callsBeforePref);
+
+    const ashdesk::DesktopOptions keyOptions = ashdesk::DesktopOptions::load(settings);
+    EXPECT_EQ(keyOptions.kbdMode, 0);
+    for (const QStringList &args : {ashdesk::clientArguments(endpoint, keyOptions),
+                                    ashdesk::numberArguments(target, keyOptions),
+                                    ashdesk::directArguments(endpoint, true, keyOptions)}) {
+        EXPECT_TRUE(hasKbdMode(args, QStringLiteral("scancode")));
+    }
+    EXPECT_FALSE(ashdesk::hostArguments(keyOptions).contains("--kbd-mode"));
+    const auto keySvcHost = ashdesk::serviceHostArguments(keyOptions, cores.directory.path());
+    ASSERT_TRUE(keySvcHost.has_value());
+    EXPECT_FALSE(keySvcHost->contains("--kbd-mode"));
+
+    client->consume("@ui pref kbd_mode=char\n");
+    EXPECT_EQ(settings.value("input/kbdMode").toString(), QStringLiteral("char"));
+    EXPECT_TRUE(host->busy());
+    EXPECT_EQ(cores.calls().size(), callsBeforePref);
+    const ashdesk::DesktopOptions charOptions = ashdesk::DesktopOptions::load(settings);
+    EXPECT_EQ(charOptions.kbdMode, 1);
+    EXPECT_TRUE(hasKbdMode(ashdesk::clientArguments(endpoint, charOptions), QStringLiteral("unicode")));
+
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
+TEST(DesktopArguments, LocalImeDefaultAndModeLinkage) {
+    const FakeCores cores;
+    const QString ini = cores.directory.filePath("desktop.ini");
+    const ashdesk::Endpoint endpoint{"192.0.2.1", 44201};
+    const ashdesk::NumberTarget target{"123456789", "12345678"};
+
+    const auto hasKbdMode = [](const QStringList &args, const QString &expected) {
+        const qsizetype idx = args.indexOf("--kbd-mode");
+        return idx >= 0 && args.value(idx + 1) == expected;
+    };
+
+    const ashdesk::DesktopOptions defaultOptions;
+    EXPECT_TRUE(defaultOptions.localIme);
+    EXPECT_EQ(defaultOptions.kbdMode, 1);
+    for (const QStringList &args : {ashdesk::clientArguments(endpoint, defaultOptions),
+                                    ashdesk::numberArguments(target, defaultOptions),
+                                    ashdesk::directArguments(endpoint, true, defaultOptions)}) {
+        EXPECT_TRUE(hasKbdMode(args, QStringLiteral("unicode")));
+        EXPECT_TRUE(args.contains("--local-ime"));
+    }
+    EXPECT_FALSE(ashdesk::hostArguments(defaultOptions).contains("--local-ime"));
+    const auto defaultSvcHost = ashdesk::serviceHostArguments(defaultOptions, cores.directory.path());
+    ASSERT_TRUE(defaultSvcHost.has_value());
+    EXPECT_FALSE(defaultSvcHost->contains("--local-ime"));
+
+    // 畸形 desktop.ini（kbdMode=key + localIme=true 或 kbdMode=char + localIme=false）加载时自动规整为双向一致
+    {
+        QSettings bad(ini, QSettings::IniFormat);
+        bad.setValue("input/kbdMode", "key");
+        bad.setValue("input/localIme", true);
+        bad.sync();
+        const ashdesk::DesktopOptions normKey = ashdesk::DesktopOptions::load(bad);
+        EXPECT_EQ(normKey.kbdMode, 0);
+        EXPECT_FALSE(normKey.localIme);
+
+        bad.setValue("input/kbdMode", "char");
+        bad.setValue("input/localIme", false);
+        bad.sync();
+        const ashdesk::DesktopOptions normChar = ashdesk::DesktopOptions::load(bad);
+        EXPECT_EQ(normChar.kbdMode, 1);
+        EXPECT_TRUE(normChar.localIme);
+
+        bad.remove("input/kbdMode");
+        bad.remove("input/localIme");
+        bad.sync();
+    }
+
+    cores.storeKey();
+    QSettings settings(ini, QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("192.0.2.1:44201"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return client->busy() && cores.calls().size() >= 2; }));
+    const qsizetype callsBeforePref = cores.calls().size();
+
+    // @ui pref local_ime=0 同步切到对方输入法与按键位，并仅落盘不重启主机
+    client->consume("@ui pref local_ime=0\n");
+    EXPECT_FALSE(settings.value("input/localIme").toBool());
+    EXPECT_EQ(settings.value("input/kbdMode").toString(), QStringLiteral("key"));
+    EXPECT_TRUE(host->busy());
+    EXPECT_EQ(cores.calls().size(), callsBeforePref);
+
+    const ashdesk::DesktopOptions remoteOptions = ashdesk::DesktopOptions::load(settings);
+    EXPECT_FALSE(remoteOptions.localIme);
+    EXPECT_EQ(remoteOptions.kbdMode, 0);
+    for (const QStringList &args : {ashdesk::clientArguments(endpoint, remoteOptions),
+                                    ashdesk::numberArguments(target, remoteOptions),
+                                    ashdesk::directArguments(endpoint, true, remoteOptions)}) {
+        EXPECT_TRUE(hasKbdMode(args, QStringLiteral("scancode")));
+        EXPECT_FALSE(args.contains("--local-ime"));
+    }
+    EXPECT_FALSE(ashdesk::hostArguments(remoteOptions).contains("--local-ime"));
+    const auto remoteSvcHost = ashdesk::serviceHostArguments(remoteOptions, cores.directory.path());
+    ASSERT_TRUE(remoteSvcHost.has_value());
+    EXPECT_FALSE(remoteSvcHost->contains("--local-ime"));
+
+    // @ui pref local_ime=1 同步切回本机输入法与按字符
+    client->consume("@ui pref local_ime=1\n");
+    EXPECT_TRUE(settings.value("input/localIme").toBool());
+    EXPECT_EQ(settings.value("input/kbdMode").toString(), QStringLiteral("char"));
+    EXPECT_TRUE(host->busy());
+    EXPECT_EQ(cores.calls().size(), callsBeforePref);
+
+    const ashdesk::DesktopOptions localOptions = ashdesk::DesktopOptions::load(settings);
+    EXPECT_TRUE(localOptions.localIme);
+    EXPECT_EQ(localOptions.kbdMode, 1);
+    EXPECT_TRUE(hasKbdMode(ashdesk::clientArguments(endpoint, localOptions), QStringLiteral("unicode")));
+    EXPECT_TRUE(ashdesk::clientArguments(endpoint, localOptions).contains("--local-ime"));
+
+    // 反向经由 kbd_mode=key / char 同样联动 localIme
+    client->consume("@ui pref kbd_mode=key\n");
+    EXPECT_FALSE(settings.value("input/localIme").toBool());
+    EXPECT_FALSE(ashdesk::DesktopOptions::load(settings).localIme);
+    client->consume("@ui pref kbd_mode=char\n");
+    EXPECT_TRUE(settings.value("input/localIme").toBool());
+    EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).localIme);
+
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
 // 全彩 4:4:4：控制别人时的设置，默认关。开着时三种连法（按地址、按号码、按地址连按号码认）的客户端都带 --yuv444，
 // 主机不带；存了再读回来还是开着
 TEST(DesktopArguments, FullColorOptionReachesClientCommandLinesOnly) {

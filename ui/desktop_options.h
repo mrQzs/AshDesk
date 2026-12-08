@@ -77,6 +77,10 @@ struct DesktopOptions {
     bool allowCurtain = false;
     // 控制别人时系统快捷键去向（input/grabKeys）：0 = 仅全屏时给对方，1 = 对方，2 = 本机
     int grabKeys = 0;
+    // 控制别人时键盘映射模式（input/kbdMode）：1 = 按字符（默认），0 = 按键位
+    int kbdMode = 1;
+    // 控制别人时输入法联动（input/localIme）：true = 本机输入法（与 按字符 配对），false = 对方输入法（与 按键位 配对）
+    bool localIme = true;
     bool viewOnly = false;
     bool metered = false;
     // 混合模式（引擎 docs/混合模式-视频与无损文字tile.md）：画面照旧视频编码，像文字的 tile 再用无损编码随帧发一份。
@@ -111,6 +115,9 @@ struct DesktopOptions {
     // 自定义快捷键：Windows 与 macOS 分组独立存盘，仅存非默认项（"-" 表示已清空）
     QMap<QString, QString> shortcutsWin;
     QMap<QString, QString> shortcutsMac;
+    // 按被控设备记住是否交换 Control 和 Command（[swapCtrlCmd]，上限 256 条）
+    QMap<QString, bool> swapCtrlCmdByPeer;
+    QStringList swapCtrlCmdOrder;
 
     const QMap<QString, QString> &shortcuts(ShortcutPlatform platform = currentShortcutPlatform()) const {
         return platform == ShortcutPlatform::Mac ? shortcutsMac : shortcutsWin;
@@ -120,10 +127,16 @@ struct DesktopOptions {
     }
     QString shortcutSpec(const QString &id, ShortcutPlatform platform = currentShortcutPlatform()) const;
     QString shortcutText(const QString &id, ShortcutPlatform platform = currentShortcutPlatform()) const;
+    std::optional<bool> swapCtrlCmdForPeer(const QString &peerKey) const;
+    void setSwapCtrlCmdForPeer(const QString &peerKey, bool on);
 
     static DesktopOptions load(const QSettings &settings);
     void save(QSettings &settings) const;
 };
+
+constexpr int kMaxSwapCtrlCmdPeers = 256;
+// 规范化被控设备标识键：9 位设备代码取纯数字串，直连地址取小写 主机:端口
+QString normalizePeerKey(const QString &target);
 
 // 主机带着哪种配对窗口启动：Device 配对新设备，Temporary 临时口令（配上的设备只管一次会话）
 enum class Pairing { None, Device, Temporary };
