@@ -2330,11 +2330,14 @@ TEST(DesktopLanguage, EnglishCoversLiveStatusTrayPairedDevicesDiagnosticsAndDial
     };
     ASSERT_TRUE(waitUntil([&] { return window.findChild<QPushButton *>("permBtn-00112233") != nullptr; }));
     window.resize(640, 480);
-    QTest::qWait(30);
-    EXPECT_FALSE(scrollsSideways());
-    EXPECT_TRUE(window.findChild<QPushButton *>("permBtn-00112233")->isHidden());
     auto *enMore = window.findChild<QPushButton *>("more-00112233");
     ASSERT_NE(enMore, nullptr);
+    ASSERT_TRUE(waitUntil([&] {
+        return !scrollsSideways() && window.findChild<QPushButton *>("permBtn-00112233")->isHidden() &&
+               enMore->isVisible();
+    }));
+    EXPECT_FALSE(scrollsSideways());
+    EXPECT_TRUE(window.findChild<QPushButton *>("permBtn-00112233")->isHidden());
     EXPECT_TRUE(enMore->isVisible());
     collect();
     snapshot(window, "en-paired-small");
