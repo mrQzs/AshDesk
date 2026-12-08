@@ -132,6 +132,10 @@ private:
     void buildShortcutsSection(QVBoxLayout *shortcuts);
     void refreshShortcutsUi();
     void refreshVirtualDisplayNote();
+    void updateScreenSourceUi();
+    void showDriverFailureWhy(int code, const QDateTime &when);
+    void restartAsAdministrator();
+    static QString driverInstallLogPath();
     void attemptShortcutUpdate(const QString &id, const QString &spec);
     void applyShortcutChange(bool clientChanged, bool hostChanged);
     void syncHotkeysToHost();
@@ -185,7 +189,9 @@ private:
     QString effectiveLocalNumber() const;
     QString directIpBlockedMessage(const QString &host) const;
     // totp：主机要二次验证时用户填的动态码，空 = 不带
-    void connectToAddress(const QString &address, const QString &totp = {});
+    void connectToAddress(const QString &address, const QString &totp = {}, bool skipBusyConfirm = false);
+    bool confirmConnectIfBusy(const QString &displayTarget, const QString &probeKey,
+                              std::function<void()> onConfirmed, bool forceBusy = false);
     void connectToCrossServer(const NumberTarget &target, const QString &totp = {}, bool allowUnkeyed = false);
     // 按号码连（号码连接设计 N3 / N4）。target 里没有密码：先不带密码试一次，对方信任过这台设备就直接连上；
     // 核心说要密码（error=30）或对方不再信任这台设备（29），clientFinished 里问到密码再带着它来一次
@@ -516,7 +522,9 @@ private:
     int clientErrorWait_ = 0;
     // 客户端核心上一次的退出码，重新启动时归零：不是 0 时状态栏留着它退出的原因
     int clientExit_ = 0;
-    QString hostPhase_, hostPeer_, hostPeerName_;
+    QString hostPhase_, hostPeer_, hostPeerName_, hostSessionType_;
+    bool hostPaused_ = false;
+    quint64 hostDurationSec_ = 0;
     // 会话开始时设备有的权限，和此刻还有效的（主机这边会话中收回的不在其中）
     QStringList hostGranted_, hostPerms_;
     // 主机核心正在停止、停下后要带着这种配对窗口重新启动
@@ -670,6 +678,34 @@ private:
     QList<ShortcutUiRow> shortcutRows_;
     QSet<QString> hostBusyKeys_;
     QPushButton *keysResetAll_ = nullptr;
+    enum class ScreenSourceState {
+        Real,
+        Virtual,
+        Offline,
+        NeedDriver,
+        Installing,
+        InstallFailed,
+        InstallReady,
+        NeedAdmin,
+        NeedReboot,
+        Waiting,
+    };
+    ScreenSourceState screenSourceState_ = ScreenSourceState::Real;
+    int lastDriverFailCode_ = 0;
+    QDateTime lastDriverFailTime_;
+    QLabel *sourceChip_ = nullptr;
+    QFrame *sourceBanner_ = nullptr;
+    IconView *sourceBannerIcon_ = nullptr;
+    QLabel *sourceBannerText_ = nullptr;
+    QPushButton *sourceInstallBtn_ = nullptr;
+    QPushButton *sourceRetryBtn_ = nullptr;
+    QPushButton *sourceWhyBtn_ = nullptr;
+    QPushButton *sourceRestartAdminBtn_ = nullptr;
+    GlassPanel *driverWhySheet_ = nullptr;
+    QLabel *driverWhyBody_ = nullptr;
+    QPushButton *copyDriverLogPath_ = nullptr;
+    QPushButton *openDriverLog_ = nullptr;
+    QPushButton *closeDriverWhy_ = nullptr;
     QLabel *virtualDisplayNote_ = nullptr;
     struct ClientForwardRow {
         QWidget *container = nullptr;
@@ -734,6 +770,7 @@ private:
     QVBoxLayout *passwordGroupLayout_ = nullptr;
     QComboBox *totp_ = nullptr;
     QComboBox *confirm_ = nullptr;
+    QComboBox *reconfirm_ = nullptr;
     QSpinBox *port_ = nullptr;
     QWidget *qualityHostGroup_ = nullptr;
     QWidget *qualityClientGroup_ = nullptr;
@@ -758,6 +795,7 @@ private:
     QCheckBox *clipboard_ = nullptr;
     QCheckBox *files_ = nullptr;
     QCheckBox *allowCurtain_ = nullptr;
+    QCheckBox *allowForceVirtual_ = nullptr;
     QCheckBox *viewOnly_ = nullptr;
     QCheckBox *metered_ = nullptr;
     QCheckBox *textTiles_ = nullptr;
@@ -768,7 +806,6 @@ private:
     QFrame *wolPowerNote_ = nullptr;
     IconView *wolPowerNoteIcon_ = nullptr;
     QCheckBox *numberHost_ = nullptr;
-    QCheckBox *virtualDisplay_ = nullptr;
     QCheckBox *tempPassword_ = nullptr;
     QComboBox *tempLength_ = nullptr;
     QCheckBox *tempKeep_ = nullptr;
@@ -965,6 +1002,11 @@ private:
     ImportConfigDialog *importConfigDialog_ = nullptr;
     GlassPanel *crossServerConfirmSheet_ = nullptr;
     CrossServerConfirmDialog *crossServerConfirmDialog_ = nullptr;
+    GlassPanel *busyConfirmSheet_ = nullptr;
+    QLabel *busyConfirmBody_ = nullptr;
+    QPushButton *busyConfirmCancel_ = nullptr;
+    QPushButton *busyConfirmConnect_ = nullptr;
+    std::function<void()> pendingBusyAction_;
     // 琥珀、红、蓝信息三种警示/状态图标，跟着主题换色
     QIcon warnIcon_, errorIcon_, infoIcon_, alertIcon_;
     // 遮罩打开前焦点在哪，关上时还回去
@@ -993,6 +1035,7 @@ private:
     HostCardLinkTarget hostCardLinkTarget_ = HostCardLinkTarget::Permissions;
     QPushButton *hostCardLink_ = nullptr;
     QLabel *hostDetail_ = nullptr;
+    QLabel *hostSessionDuration_ = nullptr;
     QLabel *fixedState_ = nullptr;
     QLabel *netdiagNote_ = nullptr;
     QFrame *netdiagVerdictBanner_ = nullptr;
@@ -1006,6 +1049,8 @@ private:
     QPushButton *addDeviceBtn_ = nullptr;
     QPushButton *trustDevice_ = nullptr;
     QPushButton *sessionPermsBtn_ = nullptr;
+    QPushButton *pauseHostInputBtn_ = nullptr;
+    QPushButton *hostPermsPanelBtn_ = nullptr;
     QPushButton *setFixed_ = nullptr;
     QPushButton *clearFixed_ = nullptr;
     QPushButton *totpSetup_ = nullptr;

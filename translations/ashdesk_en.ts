@@ -3762,6 +3762,120 @@
         <source>仅直连模式下未能打通点对点连接。可把线路改回「自动」经中转连接，或稍后重试。</source>
         <translation>Couldn&apos;t establish a peer-to-peer connection in Direct-only mode. Switch Route back to Auto to use a relay, or try again later.</translation>
     </message>
+    <message>
+        <source>%1 正在被控制，连上后会断开那边的会话</source>
+        <translation>%1 is being controlled. Connecting will end that session.</translation>
+    </message>
+    <message>
+        <source>暂停对方键鼠</source>
+        <translation>Pause remote input</translation>
+    </message>
+    <message>
+        <source>恢复对方键鼠</source>
+        <translation>Resume remote input</translation>
+    </message>
+    <message>
+        <source>查看权限面板</source>
+        <translation>Open permissions panel</translation>
+    </message>
+    <message>
+        <source>时长 %1</source>
+        <translation>Duration %1</translation>
+    </message>
+    <message>
+        <source>多久再确认一次</source>
+        <translation>Re-confirm every</translation>
+    </message>
+    <message>
+        <source>只问用临时密码连进来的会话</source>
+        <translation>Only sessions that used a one-time password</translation>
+    </message>
+    <message>
+        <source>不确认</source>
+        <translation>Never</translation>
+    </message>
+    <message>
+        <source>30 分钟</source>
+        <translation>30 minutes</translation>
+    </message>
+    <message>
+        <source>1 小时</source>
+        <translation>1 hour</translation>
+    </message>
+    <message>
+        <source>画面来源</source>
+        <translation>Screen source</translation>
+    </message>
+    <message>
+        <source>默认用虚拟屏；这台电脑接着显示器时改用真实屏幕</source>
+        <translation>Virtual screen by default; switches to your real display when one is connected</translation>
+    </message>
+    <message>
+        <source>现在：真实屏幕</source>
+        <translation>Now: Real screen</translation>
+    </message>
+    <message>
+        <source>现在：虚拟屏</source>
+        <translation>Now: Virtual screen</translation>
+    </message>
+    <message>
+        <source>没有上线</source>
+        <translation>Offline</translation>
+    </message>
+    <message>
+        <source>正在等待驱动就绪…</source>
+        <translation>Waiting for driver…</translation>
+    </message>
+    <message>
+        <source>看原因</source>
+        <translation>See why</translation>
+    </message>
+    <message>
+        <source>以管理员身份重启</source>
+        <translation>Restart as administrator</translation>
+    </message>
+    <message>
+        <source>驱动安装失败（退出码 %1）</source>
+        <translation>Driver installation failed (exit code %1)</translation>
+    </message>
+    <message>
+        <source>虚拟屏驱动安装失败</source>
+        <translation>Virtual display driver installation failed</translation>
+    </message>
+    <message>
+        <source>退出码 %1 · %2
+日志文件：%3</source>
+        <translation>Exit code %1 · %2
+Log file: %3</translation>
+    </message>
+    <message>
+        <source>复制日志路径</source>
+        <translation>Copy log path</translation>
+    </message>
+    <message>
+        <source>打开日志</source>
+        <translation>Open log</translation>
+    </message>
+    <message>
+        <source>已复制日志路径</source>
+        <translation>Log path copied</translation>
+    </message>
+    <message>
+        <source>未能打开日志文件，请手动查看：%1</source>
+        <translation>Couldn&apos;t open the log file. Check it manually: %1</translation>
+    </message>
+    <message>
+        <source>已取消管理员重启，虚拟屏暂不可用</source>
+        <translation>Administrator restart canceled; virtual screen is unavailable</translation>
+    </message>
+    <message>
+        <source>允许对方强制用虚拟屏</source>
+        <translation>Allow remote users to force a virtual screen</translation>
+    </message>
+    <message>
+        <source>开着时，对方能在会话里改用虚拟屏，即使这台电脑接着显示器</source>
+        <translation>When on, the viewer can switch to a virtual screen during a session even if a monitor is connected</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::PairingDialog</name>

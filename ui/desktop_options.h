@@ -98,8 +98,9 @@ struct DesktopOptions {
     bool hostControl = false;
     // 会话结束后锁定这台电脑（--lock-on-end），默认关
     bool lockAfterSession = false;
-    // 主机自己插一块虚拟屏来采集（--capture idd），要装虚拟屏驱动
-    bool virtualDisplay = false;
+    // 无头与虚拟屏生命周期由主机按需自动管理（B2-01）：界面保留命令行兼容能力，不暴露手动开关
+    // 允许对方强制用虚拟屏（X-04）：默认开启，关闭时主机带 --no-force-vd
+    bool allowForceVirtual = true;
     int language = 0;
     // 主机二次验证：0 关、1 配对时、2 配对和每次会话
     int totp = 0;
@@ -126,6 +127,8 @@ struct DesktopOptions {
     // 有人来连时：0 凭据（连接密码、固定密码、已配对的设备、共享密钥）对了就直接连，不在本机问（默认，用户 11-26 定的）；
     // 1 电脑前有人才要在本机点同意、没人直接连；2 每次都要点同意
     int confirm = 0;
+    // 会话持续确认（C2-02）：只对用临时密码连进来的会话周期再确认。0 = 不确认，1 = 30 分钟（默认），2 = 1 小时
+    int reconfirm = 1;
     // 端口转发，空 / 0 = 不开：主机肯去连的目标白名单（主机:端口[,…]）；
     // 客户端的转发规则（本地端口=主机:端口[,…]）和 SOCKS5 入口端口。写法由核心校验
     QString forwardAllow;
