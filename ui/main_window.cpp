@@ -3290,9 +3290,11 @@ void MainWindow::showPage(int index) {
     pages_->setCurrentIndex(index);
     navigation_[index]->setChecked(true);
     if (index == kHomePage) {
+        refreshDeviceViews();
         probeRecent();
     }
     if (index == kDevicesPage) {
+        refreshDeviceViews();
         if (QFileInfo(coreProgram(true)).isExecutable() || host_.attached()) {
             refreshPairedTrustStates();
             refreshPaired();

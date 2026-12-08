@@ -16,6 +16,8 @@ class QTimer;
 
 namespace ashdesk {
 
+class DeviceBook;
+
 inline constexpr qsizetype kMaxGroupNameLength = 20;
 inline constexpr qsizetype kMaxDeviceGroups = 64;
 inline constexpr qsizetype kMaxRecentTransient = 12;

@@ -12333,7 +12333,7 @@ TEST(DesktopDeviceActions, RowMenuFlipsUpwardNearScrollBottomAndAdaptsItemsToPai
 
     // 滚到底部点最后一行 ⋯：菜单应向上翻转防裁剪且仍在滚动视口之上
     auto *vbar = all->scrollArea()->verticalScrollBar();
-    ASSERT_GT(vbar->maximum(), 0);
+    ASSERT_TRUE(waitUntil([&] { return vbar->maximum() > 0; }));
     vbar->setValue(vbar->maximum());
     QCoreApplication::processEvents();
     QTest::qWait(20);
