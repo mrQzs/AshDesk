@@ -1844,8 +1844,8 @@ QWidget *MainWindow::buildAdvancedSettings() {
 
     QVBoxLayout *historySection = sections[int(AdvancedSection::ConnectionHistory)];
     historySection->setSpacing(10);
-    auto *historyTop = new QHBoxLayout;
-    historyTop->setSpacing(12);
+    historyTop_ = new QBoxLayout(QBoxLayout::LeftToRight);
+    historyTop_->setSpacing(8);
     const SegmentedControl filterSeg = makeSegmentedControl(
         QStringLiteral("historyFilter"), tr("记录类型"),
         {{0, tr("全部", "history"), QStringLiteral("historyTabAll"), {}},
@@ -1853,21 +1853,26 @@ QWidget *MainWindow::buildAdvancedSettings() {
          {2, tr("发起", "history"), QStringLiteral("historyTabOut"), {}}},
         0, true);
     historyFilterGroup_ = filterSeg.group;
-    historyTop->addWidget(filterSeg.frame);
-    historyTop->addStretch();
+    historyTop_->addWidget(filterSeg.frame, 0, Qt::AlignLeft);
+    historyTop_->addItem(new QSpacerItem(0, 0, QSizePolicy::Expanding, QSizePolicy::Ignored));
+    auto *historyActions = new QWidget;
+    auto *historyActionsLayout = new QHBoxLayout(historyActions);
+    historyActionsLayout->setContentsMargins(0, 0, 0, 0);
+    historyActionsLayout->setSpacing(8);
     exportHistoryCsv_ = button(tr("导出 CSV…"), "exportHistoryCsv");
     clearHistory_ = button(tr("清空…"), "clearHistory");
     exportHistoryCsv_->setEnabled(false);
     clearHistory_->setEnabled(false);
-    historyTop->addWidget(exportHistoryCsv_);
-    historyTop->addWidget(clearHistory_);
-    historySection->addLayout(historyTop);
+    historyActionsLayout->addWidget(exportHistoryCsv_);
+    historyActionsLayout->addWidget(clearHistory_);
+    historyTop_->addWidget(historyActions, 0, Qt::AlignLeft);
+    historySection->addLayout(historyTop_);
 
     auto *historyHeader = new QFrame;
     historyHeader->setObjectName("historyHeader");
     auto *headLayout = new QHBoxLayout(historyHeader);
     headLayout->setContentsMargins(4, 6, 4, 6);
-    headLayout->setSpacing(12);
+    headLayout->setSpacing(8);
     const auto addHeadCol = [&](const QString &titleText, int fixedW, int stretch) {
         auto *lbl = label(titleText, "historyHeadCell");
         if (fixedW > 0) lbl->setFixedWidth(fixedW);
@@ -1877,11 +1882,11 @@ QWidget *MainWindow::buildAdvancedSettings() {
         }
         headLayout->addWidget(lbl, stretch);
     };
-    addHeadCol(tr("时间", "history"), 118, 0);
-    addHeadCol(tr("方向", "history"), 52, 0);
+    addHeadCol(tr("时间", "history"), 104, 0);
+    addHeadCol(tr("方向", "history"), 46, 0);
     addHeadCol(tr("设备", "history"), 0, 1);
-    addHeadCol(tr("时长", "history"), 72, 0);
-    addHeadCol(tr("结果", "history"), 120, 0);
+    addHeadCol(tr("时长", "history"), 64, 0);
+    addHeadCol(tr("结果", "history"), 108, 0);
     historySection->addWidget(historyHeader);
 
     historyScroll_ = new QScrollArea;
@@ -3233,6 +3238,9 @@ void MainWindow::applyResponsiveLayout() {
     modalOverlay_->setGeometry(surface_->rect());
     setNarrowMode(width() < kHomeNarrowWidth);
     compactSettings_ = width() < kSettingsNarrowWidth;
+    if (historyTop_) {
+        historyTop_->setDirection(compactSettings_ ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    }
     for (const SettingsSubnavEntry &entry : std::as_const(settingsWraps_)) {
         entry.wrap->setDirection(compactSettings_ ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
         entry.wrap->setAlignment(entry.subnav, compactSettings_ ? Qt::Alignment() : Qt::AlignTop);
@@ -6115,15 +6123,15 @@ void MainWindow::renderHistoryRows(bool resetPage) {
         row->setObjectName("historyRow");
         auto *line = new QHBoxLayout(row);
         line->setContentsMargins(4, 9, 4, 9);
-        line->setSpacing(12);
+        line->setSpacing(8);
 
         auto *timeLbl = label(formatHistoryTime(rec.startUtc, nowLocal), "historyTime");
-        timeLbl->setFixedWidth(118);
+        timeLbl->setFixedWidth(104);
         timeLbl->setToolTip(formatHistoryTimeTooltip(rec.startUtc, rec.auth, rec.mfa));
         line->addWidget(timeLbl, 0, Qt::AlignVCenter);
 
         auto *dirLbl = label(formatHistoryDirection(rec.direction), "historyDir");
-        dirLbl->setFixedWidth(52);
+        dirLbl->setFixedWidth(46);
         line->addWidget(dirLbl, 0, Qt::AlignVCenter);
 
         const bool unauthenticated = (rec.result == HistoryResult::WrongAuth || rec.result == HistoryResult::Blocked);
@@ -6140,11 +6148,11 @@ void MainWindow::renderHistoryRows(bool resetPage) {
         line->addWidget(devLbl, 1, Qt::AlignVCenter);
 
         auto *durLbl = label(formatHistoryDuration(rec.durationSec), "historyDur");
-        durLbl->setFixedWidth(72);
+        durLbl->setFixedWidth(64);
         line->addWidget(durLbl, 0, Qt::AlignVCenter);
 
         auto *resCol = new QWidget;
-        resCol->setFixedWidth(120);
+        resCol->setFixedWidth(108);
         auto *resLayout = new QVBoxLayout(resCol);
         resLayout->setContentsMargins(0, 0, 0, 0);
         resLayout->setSpacing(2);

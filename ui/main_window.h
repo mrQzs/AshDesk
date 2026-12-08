@@ -753,6 +753,7 @@ private:
     int historyFilter_ = 0;
     int visibleHistoryCount_ = kHistoryPageSize;
     bool historyRefreshing_ = false;
+    QBoxLayout *historyTop_ = nullptr;
     QButtonGroup *historyFilterGroup_ = nullptr;
     QPushButton *exportHistoryCsv_ = nullptr;
     QPushButton *clearHistory_ = nullptr;
