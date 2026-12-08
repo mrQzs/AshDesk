@@ -619,6 +619,79 @@ TEST(DesktopArguments, SettingsReachTheCoreWithoutPlaintextSecretsOrShellExpansi
     EXPECT_EQ(englishClient[englishClient.indexOf("--lang") + 1], "en");
 }
 
+TEST(DesktopArguments, PassesAppearanceOptionsToClient) {
+    ashdesk::DesktopOptions options;
+    const QStringList defClient = ashdesk::clientArguments({"192.0.2.1", 44201}, options);
+    EXPECT_FALSE(defClient.contains(QStringLiteral("--theme")));
+    EXPECT_FALSE(defClient.contains(QStringLiteral("--glass")));
+    EXPECT_FALSE(defClient.contains(QStringLiteral("--reduce-motion")));
+
+    options.theme = 1;
+    options.material = 1;
+    const QStringList lightFrost = ashdesk::clientArguments({"192.0.2.1", 44201}, options);
+    ASSERT_TRUE(lightFrost.contains(QStringLiteral("--theme")));
+    EXPECT_EQ(lightFrost[lightFrost.indexOf(QStringLiteral("--theme")) + 1], QStringLiteral("light"));
+    ASSERT_TRUE(lightFrost.contains(QStringLiteral("--glass")));
+    EXPECT_EQ(lightFrost[lightFrost.indexOf(QStringLiteral("--glass")) + 1], QStringLiteral("frost"));
+    EXPECT_FALSE(lightFrost.contains(QStringLiteral("--reduce-motion")));
+
+    options.theme = 2;
+    options.material = 2;
+    options.reduceTransparency = true;
+    options.reduceMotion = true;
+    const QStringList darkSolid = ashdesk::numberArguments({QStringLiteral("123456789"), {}}, options);
+    ASSERT_TRUE(darkSolid.contains(QStringLiteral("--theme")));
+    EXPECT_EQ(darkSolid[darkSolid.indexOf(QStringLiteral("--theme")) + 1], QStringLiteral("dark"));
+    ASSERT_TRUE(darkSolid.contains(QStringLiteral("--glass")));
+    EXPECT_EQ(darkSolid[darkSolid.indexOf(QStringLiteral("--glass")) + 1], QStringLiteral("solid"));
+    EXPECT_TRUE(darkSolid.contains(QStringLiteral("--reduce-motion")));
+
+    options.reduceTransparency = false;
+    options.material = 0;
+    const QStringList explicitSolid = ashdesk::directArguments({"192.0.2.1", 44100}, false, options);
+    ASSERT_TRUE(explicitSolid.contains(QStringLiteral("--glass")));
+    EXPECT_EQ(explicitSolid[explicitSolid.indexOf(QStringLiteral("--glass")) + 1], QStringLiteral("solid"));
+
+    const QStringList host = ashdesk::hostArguments(options);
+    EXPECT_FALSE(host.contains(QStringLiteral("--theme")));
+    EXPECT_FALSE(host.contains(QStringLiteral("--glass")));
+    EXPECT_FALSE(host.contains(QStringLiteral("--reduce-motion")));
+}
+
+TEST(DesktopArguments, PassesQualityPresetToClient) {
+    ashdesk::DesktopOptions options;
+    const QStringList balanced = ashdesk::clientArguments({"192.0.2.1", 44201}, options);
+    ASSERT_TRUE(balanced.contains(QStringLiteral("--preset")));
+    EXPECT_EQ(balanced[balanced.indexOf(QStringLiteral("--preset")) + 1], QStringLiteral("balanced"));
+
+    options.qualityPreset = 0;
+    const QStringList clear = ashdesk::numberArguments({QStringLiteral("123456789"), {}}, options);
+    ASSERT_TRUE(clear.contains(QStringLiteral("--preset")));
+    EXPECT_EQ(clear[clear.indexOf(QStringLiteral("--preset")) + 1], QStringLiteral("clear"));
+
+    options.qualityPreset = 2;
+    const QStringList smooth = ashdesk::directArguments({"192.0.2.1", 44100}, false, options);
+    ASSERT_TRUE(smooth.contains(QStringLiteral("--preset")));
+    EXPECT_EQ(smooth[smooth.indexOf(QStringLiteral("--preset")) + 1], QStringLiteral("smooth"));
+
+    EXPECT_FALSE(ashdesk::hostArguments(options).contains(QStringLiteral("--preset")));
+}
+
+TEST(DesktopArguments, PassesPrefsFlagToClient) {
+    QTemporaryDir directory;
+    ashdesk::DesktopOptions options;
+    EXPECT_TRUE(ashdesk::clientArguments({"192.0.2.1", 44201}, options).contains(QStringLiteral("--prefs")));
+    EXPECT_TRUE(ashdesk::numberArguments({QStringLiteral("123456789"), {}}, options).contains(QStringLiteral("--prefs")));
+    EXPECT_TRUE(ashdesk::directArguments({"192.0.2.1", 44100}, false, options).contains(QStringLiteral("--prefs")));
+
+    EXPECT_FALSE(ashdesk::hostArguments(options).contains(QStringLiteral("--prefs")));
+    const auto svc = ashdesk::serviceHostArguments(options, directory.path());
+    ASSERT_TRUE(svc.has_value());
+    EXPECT_FALSE(svc->contains(QStringLiteral("--prefs")));
+    EXPECT_FALSE(ashdesk::identityArguments(true, directory.filePath("id.bin"), directory.path())
+                     .contains(QStringLiteral("--prefs")));
+}
+
 TEST(DesktopArguments, GrabKeysPersistenceAndUiControlSync) {
     const FakeCores cores;
     const QString ini = cores.directory.filePath("desktop.ini");
@@ -10903,8 +10976,10 @@ TEST(DesktopQuality, ServiceBannerAndClientPresetsPersistWithoutRestartingHost) 
     control<QPushButton>(window, "presetClear")->click();
     EXPECT_EQ(presetNote->text(), QStringLiteral("画质优先，网速不够时帧率先降"));
     EXPECT_EQ(ashdesk::DesktopOptions::load(settings).qualityPreset, 0);
-    EXPECT_FALSE(ashdesk::clientArguments(ashdesk::Endpoint{"192.0.2.1", 44100}, ashdesk::DesktopOptions::load(settings))
-                     .contains("--preset"));
+    const QStringList clearClientArgs =
+        ashdesk::clientArguments(ashdesk::Endpoint{"192.0.2.1", 44100}, ashdesk::DesktopOptions::load(settings));
+    ASSERT_TRUE(clearClientArgs.contains("--preset"));
+    EXPECT_EQ(clearClientArgs[clearClientArgs.indexOf("--preset") + 1], QStringLiteral("clear"));
 
     control<QPushButton>(window, "presetSmooth")->click();
     EXPECT_EQ(presetNote->text(), QStringLiteral("帧率优先，网速不够时画质先降"));
