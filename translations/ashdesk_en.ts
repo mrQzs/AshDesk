@@ -2616,6 +2616,10 @@
 <context>
     <name>ashdesk::PairingDialog</name>
     <message>
+        <source>最多 64 台。先在「已配对」里撤销不用的设备，再来配对。</source>
+        <translation>Up to 64 devices. Revoke an unused device under Paired first, then pair again.</translation>
+    </message>
+    <message>
         <source>配对新设备</source>
         <translation>Pair a new device</translation>
     </message>
@@ -2709,7 +2713,7 @@
     </message>
     <message>
         <source>验证器 App 里的 6 位数字</source>
-        <translation>The 6-digit number in your authenticator app</translation>
+        <translation>The 6 digits in your authenticator app</translation>
     </message>
     <message>
         <source>正在配对…</source>
