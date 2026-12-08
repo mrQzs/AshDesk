@@ -9128,7 +9128,10 @@ TEST(DesktopTrustedDevices, SixtyFourPermanentDevicesShowTrustedFullDialogAndNav
     EXPECT_EQ(control<QLabel>(*pairDlg, "pairFullTitle")->text(), QStringLiteral("已信任的设备满了"));
     control<QPushButton>(*pairDlg, "goToPairedFromFull")->click();
     EXPECT_TRUE(pairDlg->isHidden());
-    ASSERT_TRUE(waitUntil([&] { return control<QPushButton>(window, "nav1")->isChecked() && window.findChild<QPushButton *>("trustPeriod-00000000") != nullptr; }));
+    ASSERT_TRUE(waitUntil([&] {
+        return control<QPushButton>(window, "nav1")->isChecked() && control<QWidget>(window, "paired")->isEnabled() &&
+               window.findChild<QPushButton *>("trustPeriod-00000000") != nullptr && cores.calls().size() >= 3;
+    }));
 
     // 路径 2：已知 64 台长期设备后再点「配对」，不拉起主机直接在弹窗内展示满额提示卡
     const qsizetype callsBefore = cores.calls().size();
