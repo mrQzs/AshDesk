@@ -1,5 +1,6 @@
 #pragma once
 
+#include "desktop_options.h"
 #include <QCheckBox>
 #include <QIcon>
 #include <QLayout>
@@ -258,6 +259,46 @@ private:
     QPushButton *presetView_ = nullptr;
     QPushButton *presetCustom_ = nullptr;
     std::array<QCheckBox *, 8> checks_{};
+};
+
+// 快捷键录制胶囊按钮：支持常规键盘组合、数字前缀（preset/mon）、滚轮、按下滚轮与单右侧修饰键（toggle），
+// 并在 macOS 下反转 Control/Meta 修饰掩码及优先用 nativeVirtualKey / nativeModifiers 解析物理按键。
+class ShortcutCaptureButton final : public QPushButton {
+    Q_OBJECT
+public:
+    explicit ShortcutCaptureButton(ShortcutKind kind, ShortcutPlatform platform = currentShortcutPlatform(),
+                                   QWidget *parent = nullptr);
+    void setBinding(const QString &spec, const QString &displayText);
+    bool isCapturing() const { return capturing_; }
+    QString spec() const { return spec_; }
+    void cancelCapture();
+
+signals:
+    void captureStarted();
+    void recorded(const QString &spec);
+    void rejected(const QString &reason);
+    void canceled();
+
+protected:
+    bool event(QEvent *event) override;
+    void keyPressEvent(QKeyEvent *event) override;
+    void keyReleaseEvent(QKeyEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void focusOutEvent(QFocusEvent *event) override;
+
+private:
+    void startCapture();
+    void finishCapture();
+    void updateVisualState();
+
+    ShortcutKind kind_;
+    ShortcutPlatform platform_;
+    QString spec_;
+    QString displayText_;
+    bool capturing_ = false;
+    QString pendingRightMod_;
+    bool otherKeyPressed_ = false;
 };
 
 } // namespace ashdesk

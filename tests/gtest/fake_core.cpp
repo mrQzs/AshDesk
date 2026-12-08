@@ -34,6 +34,7 @@
 //   trusted.txt / revoked.txt / device-perm.txt / device-trust.txt 就原样打印它
 //   （测试用它安排答复，比如会话换了人时的 trusted ok=0 error=changed），没有就报 trusted ok=0 error=none（假主机没有会话）/
 //   revoked ok=1 id=设备号前 8 位 / device-perm ok=1 / device-trust ok=1。
+//   hotkeys ... / hotkeys default：回显命令，且主机侧按 hotkeys-busy.txt 报告 @ui hotkeys busy=。
 //   devices.txt 里长期设备（temp=0）达 64 台或存在 pair-full.txt 时，--pair 报 @ui pair full=1 max=64 并以 2 退出。
 //   whitelist query / clear / add <规则> / apply on|off：照真主机双缓冲暂存规则表与应答 @ui whitelist-item / @ui whitelist
 //   （有 whitelist-query.txt 时照它报，有 whitelist-store.txt 时 apply 报 ok=0）。
@@ -180,7 +181,7 @@ void setTemp(Passwords &passwords, const std::string &what) {
 }
 
 // 客户端也在这里等命令：它不会收到密码的命令，passwords 给个“没开”就行
-int serve(Passwords passwords = {false, true, false}) {
+int serve(Passwords passwords = {false, true, false}, bool isHost = true) {
     constexpr std::size_t kShortId = 8;          // 真主机在 revoked 里只报设备号的前 8 位
     constexpr std::size_t kMaxWhitelist = 64;
     const std::string revoke = "revoke ";
@@ -214,6 +215,8 @@ int serve(Passwords passwords = {false, true, false}) {
             printLines("session-perm.txt", "@ui ");
         } else if (command == "totp-reset") {
             reply("totp-reset.txt", "@ui totp-reset ok=1");
+        } else if (isHost && (command == "hotkeys" || startsWith(command, "hotkeys "))) {
+            reply("hotkeys-busy.txt", "@ui hotkeys busy=");
         } else if (command == "lock-on-end on") {
             line("@ui lock_on_end on=1");
         } else if (command == "lock-on-end off") {
@@ -292,7 +295,7 @@ int connectByNumber(int argc, char **argv) {
     }
     line("@ui phase=stream path=relay secure=1 reconnects=0");
     if (printLines("ended.txt", "@ui ") > 0) return 3;
-    return serve();
+    return serve({false, true, false}, false);
 }
 
 // 把这次调用的参数作为一行追加进 calls.txt。界面常常同时拉起两个假核心（起客户端的同时去问“最近”的在线状态），
@@ -377,13 +380,13 @@ int run(int argc, char **argv) {
         }
         if (printLines("reject.txt", "@ui ") > 0) return 3;
         if (std::ifstream("hold.txt").good()) {
-            return serve();
+            return serve({false, true, false}, false);
         }
         // 真客户端收到 STREAM_START 就开本机的转发入口、报 @ui fwd，推流阶段那一行要等下一次状态上报（最多 500 ms）
         if (has(argc, argv, "--socks5") || has(argc, argv, "--forward")) printLines("fwd.txt", "@ui ");
         line("@ui phase=stream path=direct secure=1 reconnects=0");
         if (printLines("ended.txt", "@ui ") > 0) return 3;
-        return serve();
+        return serve({false, true, false}, false);
     }
     if (has(argc, argv, "--connect")) {
         return connectByNumber(argc, argv);
@@ -429,7 +432,8 @@ int run(int argc, char **argv) {
     }
     if (has(argc, argv, "--pair-temp")) line("@ui pair code=246801 ttl=600 temp=1");
     if (has(argc, argv, "--lock-on-end")) line("@ui lock_on_end on=1");
-    return serve(passwords);
+    printLines("hotkeys-busy.txt", "@ui ");
+    return serve(passwords, true);
 }
 
 } // namespace

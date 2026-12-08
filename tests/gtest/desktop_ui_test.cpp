@@ -25,6 +25,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QInputDialog>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -32,7 +33,9 @@
 #include <QLocalSocket>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QNetworkDatagram>
+#include <QWheelEvent>
 #include <QPushButton>
 #include <QProcess>
 #include <QRegularExpression>
@@ -2443,7 +2446,7 @@ TEST(DesktopNavigation, SettingsSplitIntoBasicFiveAndAdvancedSevenSubsectionsAnd
     } basic[]{{QStringLiteral("画质"), {"fps", "bitrate", "virtualDisplay", "metered", "textTiles"}},
               {QStringLiteral("音频"), {"audio", "microphone"}},
               {QStringLiteral("外观"), {"theme", "material", "language", "reduceTransparency", "reduceMotion"}},
-              {QStringLiteral("快捷键"), {}},
+              {QStringLiteral("快捷键"), {"keyBtn-full", "keyBtn-toggle", "keysResetAll"}},
               {QStringLiteral("关于"), {}}},
       advanced[]{{QStringLiteral("网络"), {"rendezvous"}},
                  {QStringLiteral("传输"), {"port"}},
@@ -9080,6 +9083,454 @@ TEST(DesktopHostPermissions, SessionPermissionsDialogAllowsLiveGrantRevokeAndEnf
     control<QPushButton>(window, "stopHost")->click();
     ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
     window.close();
+}
+
+TEST(DesktopShortcuts, PlatformIsolationAndIniSanitization) {
+    const QTemporaryDir dir;
+    const QString ini = dir.filePath("desktop.ini");
+    {
+        QSettings s(ini, QSettings::IniFormat);
+        s.beginGroup("shortcutsWin");
+        s.setValue("full", "CA+G");
+        s.setValue("stats", "-");
+        s.setValue("kill", "-");          // 非法：不可清空
+        s.setValue("real", "-");          // 非法：不可清空
+        s.setValue("bar", "F");           // 非法：缺修饰键
+        s.setValue("focus", "CA+DEL");    // 非法：Windows 系统保留键
+        s.setValue("nextTab", "CS+ESC");  // 非法：Windows 系统保留 Esc 组合
+        s.setValue("prevTab", "CA+ESC");  // 非法：非保留 Esc 也不可绑定
+        s.setValue("saver", "CA+G");      // 重键：与 full=CA+G 冲突
+        s.setValue("unknown", "CA+Z");    // 未知动作
+        s.endGroup();
+
+        s.beginGroup("shortcutsMac");
+        s.setValue("full", "CA+G");
+        s.setValue("toggle", "RALT");
+        s.setValue("nextMon", "M+Q");     // 非法：macOS 系统保留键
+        s.setValue("kill", "CA+F11");     // macOS 无被控端热键
+        s.endGroup();
+        s.sync();
+    }
+    const QSettings loadedSettings(ini, QSettings::IniFormat);
+    ashdesk::DesktopOptions opts = ashdesk::DesktopOptions::load(loadedSettings);
+    EXPECT_EQ(opts.shortcutsWin.value("full"), QStringLiteral("CA+G"));
+    EXPECT_EQ(opts.shortcutsWin.value("stats"), QStringLiteral("-"));
+    EXPECT_FALSE(opts.shortcutsWin.contains("kill"));
+    EXPECT_FALSE(opts.shortcutsWin.contains("real"));
+    EXPECT_FALSE(opts.shortcutsWin.contains("bar"));
+    EXPECT_FALSE(opts.shortcutsWin.contains("focus"));
+    EXPECT_FALSE(opts.shortcutsWin.contains("nextTab"));
+    EXPECT_FALSE(opts.shortcutsWin.contains("prevTab"));
+    EXPECT_FALSE(opts.shortcutsWin.contains("saver"));
+    EXPECT_FALSE(opts.shortcutsWin.contains("unknown"));
+    EXPECT_EQ(opts.shortcutsMac.value("full"), QStringLiteral("CA+G"));
+    EXPECT_EQ(opts.shortcutsMac.value("toggle"), QStringLiteral("RALT"));
+    EXPECT_FALSE(opts.shortcutsMac.contains("nextMon"));
+    EXPECT_FALSE(opts.shortcutsMac.contains("kill"));
+
+    // 互换两项快捷键不丢失
+    QMap<QString, QString> swapped = ashdesk::sanitizeShortcuts(
+        {{QStringLiteral("full"), QStringLiteral("CA+S")}, {QStringLiteral("stats"), QStringLiteral("CA+F")}},
+        ashdesk::ShortcutPlatform::Windows);
+    EXPECT_EQ(swapped.value("full"), QStringLiteral("CA+S"));
+    EXPECT_EQ(swapped.value("stats"), QStringLiteral("CA+F"));
+
+    // 改 Windows 组并存盘时完整保留 macOS 组；默认零 --hotkeys，自定义精确拼出 --hotkeys
+    opts.shortcutsWin.insert(QStringLiteral("curtain"), QStringLiteral("-"));
+    opts.shortcutsWin.insert(QStringLiteral("kill"), QStringLiteral("CA+F11"));
+    {
+        QSettings saveSettings(ini, QSettings::IniFormat);
+        opts.save(saveSettings);
+    }
+    const QSettings reloadedSettings(ini, QSettings::IniFormat);
+    const ashdesk::DesktopOptions reloaded = ashdesk::DesktopOptions::load(reloadedSettings);
+    EXPECT_EQ(reloaded.shortcutsMac.value("toggle"), QStringLiteral("RALT"));
+    EXPECT_EQ(reloaded.shortcutsWin.value("curtain"), QStringLiteral("-"));
+    EXPECT_EQ(reloaded.shortcutsWin.value("kill"), QStringLiteral("CA+F11"));
+
+    ashdesk::DesktopOptions defaults;
+    EXPECT_FALSE(ashdesk::clientArguments({"127.0.0.1", 44100}, defaults).contains("--hotkeys"));
+    EXPECT_FALSE(ashdesk::numberArguments({"482113904", {}}, defaults).contains("--hotkeys"));
+    EXPECT_FALSE(ashdesk::directArguments({"127.0.0.1", 44100}, false, defaults).contains("--hotkeys"));
+    EXPECT_FALSE(ashdesk::hostArguments(defaults).contains("--hotkeys"));
+    EXPECT_FALSE(ashdesk::serviceHostArguments(defaults, dir.path()).value_or(QStringList{}).contains("--hotkeys"));
+
+    const QStringList cliArgs = ashdesk::clientArguments({"127.0.0.1", 44100}, reloaded);
+    const qsizetype cliIdx = cliArgs.indexOf("--hotkeys");
+    ASSERT_GE(cliIdx, 0);
+    EXPECT_EQ(cliArgs.value(cliIdx + 1), QStringLiteral("full=CA+G,stats=-"));
+
+    const QStringList hostArgs = ashdesk::hostArguments(reloaded);
+    const qsizetype hostIdx = hostArgs.indexOf("--hotkeys");
+    ASSERT_GE(hostIdx, 0);
+    EXPECT_EQ(hostArgs.value(hostIdx + 1), QStringLiteral("kill=CA+F11,curtain=-"));
+    const QStringList svcArgs = ashdesk::serviceHostArguments(reloaded, dir.path()).value_or(QStringList{});
+    EXPECT_TRUE(svcArgs.contains("--hotkeys"));
+    EXPECT_TRUE(svcArgs.contains(QStringLiteral("kill=CA+F11,curtain=-")));
+}
+
+TEST(DesktopShortcuts, ShortcutCaptureButtonModesAndMacWinNormalization) {
+    // 1. 普通键盘行：Esc 取消、缺修饰拒绝、有效组合录制
+    ashdesk::ShortcutCaptureButton keyBtn(ashdesk::ShortcutKind::Key, ashdesk::ShortcutPlatform::Windows);
+    keyBtn.setBinding(QStringLiteral("CA+F"), QStringLiteral("Ctrl+Alt+F"));
+    QStringList recorded, rejected;
+    int canceled = 0;
+    QObject::connect(&keyBtn, &ashdesk::ShortcutCaptureButton::recorded, [&](const QString &s) { recorded << s; });
+    QObject::connect(&keyBtn, &ashdesk::ShortcutCaptureButton::rejected, [&](const QString &r) { rejected << r; });
+    QObject::connect(&keyBtn, &ashdesk::ShortcutCaptureButton::canceled, [&] { ++canceled; });
+
+    keyBtn.click();
+    EXPECT_TRUE(keyBtn.isCapturing());
+    EXPECT_EQ(keyBtn.text(), QStringLiteral("按下新的快捷键"));
+    {
+        QKeyEvent esc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        QApplication::sendEvent(&keyBtn, &esc);
+    }
+    EXPECT_FALSE(keyBtn.isCapturing());
+    EXPECT_EQ(canceled, 1);
+
+    keyBtn.click();
+    {
+        QKeyEvent bare(QEvent::KeyPress, Qt::Key_G, Qt::NoModifier);
+        QApplication::sendEvent(&keyBtn, &bare);
+    }
+    EXPECT_FALSE(keyBtn.isCapturing());
+    EXPECT_EQ(rejected.size(), 1);
+    EXPECT_TRUE(rejected.last().contains(QStringLiteral("Ctrl 或 Alt")));
+
+    keyBtn.click();
+    {
+        QKeyEvent combo(QEvent::KeyPress, Qt::Key_G, Qt::ControlModifier | Qt::AltModifier);
+        QApplication::sendEvent(&keyBtn, &combo);
+    }
+    EXPECT_EQ(recorded, QStringList{QStringLiteral("CA+G")});
+
+    keyBtn.click();
+    {
+        QKeyEvent reservedEsc(QEvent::KeyPress, Qt::Key_Escape, Qt::ControlModifier | Qt::ShiftModifier);
+        QApplication::sendEvent(&keyBtn, &reservedEsc);
+    }
+    EXPECT_EQ(recorded, QStringList({QStringLiteral("CA+G"), QStringLiteral("CS+ESC")}));
+
+    // 2. 数字后缀行、滚轮、按下滚轮
+    ashdesk::ShortcutCaptureButton digitBtn(ashdesk::ShortcutKind::Digits, ashdesk::ShortcutPlatform::Windows);
+    QString digitSpec;
+    QObject::connect(&digitBtn, &ashdesk::ShortcutCaptureButton::recorded, [&](const QString &s) { digitSpec = s; });
+    digitBtn.click();
+    EXPECT_EQ(digitBtn.text(), QStringLiteral("按下新的修饰键，数字不变"));
+    {
+        QKeyEvent ev(QEvent::KeyPress, Qt::Key_2, Qt::ControlModifier | Qt::ShiftModifier);
+        QApplication::sendEvent(&digitBtn, &ev);
+    }
+    EXPECT_EQ(digitSpec, QStringLiteral("CS+DIGITS"));
+
+    ashdesk::ShortcutCaptureButton wheelBtn(ashdesk::ShortcutKind::Wheel, ashdesk::ShortcutPlatform::Windows);
+    QString wheelSpec, wheelErr;
+    QObject::connect(&wheelBtn, &ashdesk::ShortcutCaptureButton::recorded, [&](const QString &s) { wheelSpec = s; });
+    QObject::connect(&wheelBtn, &ashdesk::ShortcutCaptureButton::rejected, [&](const QString &r) { wheelErr = r; });
+    wheelBtn.click();
+    EXPECT_EQ(wheelBtn.text(), QStringLiteral("按住修饰键，滚动滚轮"));
+    {
+        QWheelEvent noMod(QPointF(10, 10), QPointF(10, 10), {}, QPoint(0, 120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(&wheelBtn, &noMod);
+    }
+    EXPECT_FALSE(wheelErr.isEmpty());
+    wheelBtn.click();
+    {
+        QWheelEvent okMod(QPointF(10, 10), QPointF(10, 10), {}, QPoint(0, 120), Qt::NoButton, Qt::ControlModifier | Qt::AltModifier,
+                          Qt::NoScrollPhase, false);
+        QApplication::sendEvent(&wheelBtn, &okMod);
+    }
+    EXPECT_EQ(wheelSpec, QStringLiteral("CA+WHEEL"));
+
+    ashdesk::ShortcutCaptureButton mbtnBtn(ashdesk::ShortcutKind::MiddleClick, ashdesk::ShortcutPlatform::Windows);
+    QString mbtnSpec;
+    QObject::connect(&mbtnBtn, &ashdesk::ShortcutCaptureButton::recorded, [&](const QString &s) { mbtnSpec = s; });
+    mbtnBtn.click();
+    EXPECT_EQ(mbtnBtn.text(), QStringLiteral("按住修饰键，按下滚轮"));
+    {
+        QMouseEvent mid(QEvent::MouseButtonPress, QPointF(10, 10), QPointF(10, 10), Qt::MiddleButton, Qt::MiddleButton,
+                        Qt::ControlModifier | Qt::AltModifier);
+        QApplication::sendEvent(&mbtnBtn, &mid);
+    }
+    EXPECT_EQ(mbtnSpec, QStringLiteral("CA+MBTN"));
+
+    // 3. 单右侧修饰键（Windows RCTRL / AltGr 0x021D）与 macOS Control/Meta 反转 + nativeModifiers
+    ashdesk::ShortcutCaptureButton toggleWin(ashdesk::ShortcutKind::SingleRightMod, ashdesk::ShortcutPlatform::Windows);
+    QStringList winMods;
+    QObject::connect(&toggleWin, &ashdesk::ShortcutCaptureButton::recorded, [&](const QString &s) { winMods << s; });
+    toggleWin.click();
+    {
+        QKeyEvent p(QEvent::KeyPress, Qt::Key_Control, Qt::ControlModifier, 0, 0xA3u, 0);
+        QKeyEvent r(QEvent::KeyRelease, Qt::Key_Control, Qt::NoModifier, 0, 0xA3u, 0);
+        QApplication::sendEvent(&toggleWin, &p);
+        QApplication::sendEvent(&toggleWin, &r);
+    }
+    toggleWin.click();
+    {
+        QKeyEvent p(QEvent::KeyPress, Qt::Key_Alt, Qt::ControlModifier | Qt::AltModifier, 0x021Du, 0xA5u, 0);
+        QKeyEvent r(QEvent::KeyRelease, Qt::Key_Alt, Qt::NoModifier, 0x021Du, 0xA5u, 0);
+        QApplication::sendEvent(&toggleWin, &p);
+        QApplication::sendEvent(&toggleWin, &r);
+    }
+    EXPECT_EQ(winMods, QStringList({QStringLiteral("RCTRL"), QStringLiteral("RALT")}));
+
+    ashdesk::ShortcutCaptureButton macKey(ashdesk::ShortcutKind::Key, ashdesk::ShortcutPlatform::Mac);
+    QString macSpec;
+    QObject::connect(&macKey, &ashdesk::ShortcutCaptureButton::recorded, [&](const QString &s) { macSpec = s; });
+    macKey.click();
+    {
+        // macOS Qt: MetaModifier=物理Ctrl(C), ControlModifier=物理Cmd(M)
+        QKeyEvent ev(QEvent::KeyPress, Qt::Key_G, Qt::MetaModifier | Qt::ControlModifier);
+        QApplication::sendEvent(&macKey, &ev);
+    }
+    EXPECT_EQ(macSpec, QStringLiteral("CM+G"));
+
+    ashdesk::ShortcutCaptureButton macToggle(ashdesk::ShortcutKind::SingleRightMod, ashdesk::ShortcutPlatform::Mac);
+    QString macRight;
+    QObject::connect(&macToggle, &ashdesk::ShortcutCaptureButton::recorded, [&](const QString &s) { macRight = s; });
+    macToggle.click();
+    {
+        QKeyEvent p(QEvent::KeyPress, Qt::Key_Control, Qt::ControlModifier, 0, 0, 0x00000010u);
+        QKeyEvent r(QEvent::KeyRelease, Qt::Key_Control, Qt::NoModifier, 0, 0, 0);
+        QApplication::sendEvent(&macToggle, &p);
+        QApplication::sendEvent(&macToggle, &r);
+    }
+    EXPECT_EQ(macRight, QStringLiteral("RMETA"));
+}
+
+TEST(DesktopShortcuts, ValidationCrossGroupCollisionsAndResetConfirmation) {
+    // 平台保留键（Win 6 项 + Mac 6 项）全部拒绝
+    for (const char *winReserved : {"CA+DEL", "CS+ESC", "C+ESC", "A+TAB", "A+ESC", "A+F4"}) {
+        EXPECT_TRUE(ashdesk::validateShortcutAssignment(QStringLiteral("full"), QLatin1String(winReserved), {},
+                                                        ashdesk::ShortcutPlatform::Windows)
+                        .contains(QStringLiteral("系统留着的")))
+            << winReserved;
+    }
+    for (const char *macReserved : {"M+Q", "M+TAB", "M+SPACE", "AM+ESC", "CM+Q", "CM+F"}) {
+        EXPECT_TRUE(ashdesk::validateShortcutAssignment(QStringLiteral("full"), QLatin1String(macReserved), {},
+                                                        ashdesk::ShortcutPlatform::Mac)
+                        .contains(QStringLiteral("系统留着的")))
+            << macReserved;
+    }
+    EXPECT_EQ(ashdesk::validateShortcutAssignment(QStringLiteral("full"), QStringLiteral("CA+ESC"), {},
+                                                  ashdesk::ShortcutPlatform::Windows),
+              QStringLiteral("Esc 不能用作快捷键"));
+
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav2")->click();
+    control<QPushButton>(window, "basicNav3")->click();
+
+    auto *resetAll = control<QPushButton>(window, "keysResetAll");
+    EXPECT_FALSE(resetAll->isEnabled());
+    auto *fullBtn = control<ashdesk::ShortcutCaptureButton>(window, "keyBtn-full");
+    auto *monBtn = control<ashdesk::ShortcutCaptureButton>(window, "keyBtn-mon");
+    auto *killBtn = control<ashdesk::ShortcutCaptureButton>(window, "keyBtn-kill");
+
+    // 1. full 录制 CA+2 撞上 mon (CA+1…9) -> 点「改用到这里」清空 mon
+    fullBtn->click();
+    {
+        QKeyEvent ev(QEvent::KeyPress, Qt::Key_2, Qt::ControlModifier | Qt::AltModifier);
+        QApplication::sendEvent(fullBtn, &ev);
+    }
+    auto *fullErr = control<QLabel>(window, "keyErr-full");
+    auto *fullTake = control<QPushButton>(window, "keyTake-full");
+    EXPECT_TRUE(fullErr->isVisible());
+    EXPECT_TRUE(fullErr->text().contains(QStringLiteral("切到对方第 N 块显示器")));
+    EXPECT_TRUE(fullTake->isVisible());
+    EXPECT_EQ(fullBtn->spec(), QStringLiteral("CA+F"));
+
+    fullTake->click();
+    EXPECT_EQ(fullBtn->spec(), QStringLiteral("CA+2"));
+    EXPECT_EQ(monBtn->spec(), QStringLiteral("-"));
+    EXPECT_EQ(monBtn->text(), QStringLiteral("未设置"));
+    EXPECT_FALSE(fullErr->isVisible());
+    EXPECT_TRUE(resetAll->isEnabled());
+    EXPECT_TRUE(control<QPushButton>(window, "keyClear-mon")->isHidden());
+
+    // 2. 撞不可清空的 kill (CA+F12)：拒绝且无「改用到这里」
+    fullBtn->click();
+    {
+        QKeyEvent ev(QEvent::KeyPress, Qt::Key_F12, Qt::ControlModifier | Qt::AltModifier);
+        QApplication::sendEvent(fullBtn, &ev);
+    }
+    EXPECT_TRUE(fullErr->isVisible());
+    EXPECT_TRUE(fullErr->text().contains(QStringLiteral("那个动作不能没有键，请换一个")));
+    EXPECT_TRUE(fullTake->isHidden());
+    EXPECT_EQ(fullBtn->spec(), QStringLiteral("CA+2"));
+
+    // 3. 锁定清空按钮点击无效，保留提示
+    auto *killClear = control<QPushButton>(window, "keyClear-kill");
+    EXPECT_EQ(killClear->toolTip(), QStringLiteral("不能清空：要靠它拿回自己的电脑"));
+    killClear->click();
+    EXPECT_EQ(killBtn->spec(), QStringLiteral("CA+F12"));
+
+    // 4. 全部恢复默认确认框（2 项已改：full + mon）
+    resetAll->click();
+    auto *resetDlg = control<QWidget>(window, "resetShortcutsDialog");
+    ASSERT_TRUE(resetDlg->isVisible());
+    EXPECT_EQ(resetDlg->findChild<QLabel *>("sheetBody")->text(), QStringLiteral("改过的 2 个快捷键都换回默认键。"));
+    resetDlg->findChild<QPushButton *>("cancelResetShortcuts")->click();
+    EXPECT_TRUE(resetDlg->isHidden());
+    EXPECT_EQ(fullBtn->spec(), QStringLiteral("CA+2"));
+
+    resetAll->click();
+    ASSERT_TRUE(resetDlg->isVisible());
+    resetDlg->findChild<QPushButton *>("confirmResetShortcuts")->click();
+    EXPECT_TRUE(resetDlg->isHidden());
+    EXPECT_EQ(fullBtn->spec(), QStringLiteral("CA+F"));
+    EXPECT_EQ(monBtn->spec(), QStringLiteral("CA+DIGITS"));
+    EXPECT_FALSE(resetAll->isEnabled());
+    window.close();
+}
+
+TEST(DesktopShortcuts, LiveSyncToClientHostAndServiceWithoutRestart) {
+    const FakeCores cores;
+    cores.storeKey();
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    const CoreOutput hostOutput(host);
+    const CoreOutput clientOutput(client);
+    auto *message = control<QLabel>(window, "message");
+    auto *vdNote = control<QLabel>(window, "virtualDisplayNote");
+    EXPECT_TRUE(vdNote->text().contains(QStringLiteral("Ctrl+Alt+F4")));
+
+    // 1. 起主机并连一个客户端会话
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("127.0.0.1:44100"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return client->busy() && control<QLabel>(window, "clientStatus")->text().startsWith(QStringLiteral("已连接")); }));
+    const qsizetype launchedCalls = cores.calls().size();
+
+    // 2. 运行中修改控制端快捷键：即时给客户端发 hotkeys，不重启
+    control<QPushButton>(window, "nav2")->click();
+    control<QPushButton>(window, "basicNav3")->click();
+    auto *fullBtn = control<ashdesk::ShortcutCaptureButton>(window, "keyBtn-full");
+    fullBtn->click();
+    {
+        QKeyEvent ev(QEvent::KeyPress, Qt::Key_G, Qt::ControlModifier | Qt::AltModifier);
+        QApplication::sendEvent(fullBtn, &ev);
+    }
+    ASSERT_TRUE(waitUntil([&] { return clientOutput.text().contains("command hotkeys full=CA+G"); }));
+    EXPECT_EQ(cores.calls().size(), launchedCalls);
+
+    // 3. 运行中清空 curtain、修改 real：即时给主机发 hotkeys 且不重启主机，虚拟屏说明实时跟随
+    cores.write("hotkeys-busy.txt", "@ui hotkeys busy=curtain\n");
+    control<QPushButton>(window, "keyClear-curtain")->click();
+    ASSERT_TRUE(waitUntil([&] { return hostOutput.text().contains("command hotkeys kill=CA+F12,curtain=-,real=CA+F4"); }));
+    EXPECT_EQ(cores.calls().size(), launchedCalls);
+    EXPECT_FALSE(message->text().contains(QStringLiteral("重启主机")));
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "keyBusy-curtain")->isVisible(); }));
+    EXPECT_EQ(control<QLabel>(window, "keyBusy-curtain")->text(), QStringLiteral("被其他程序占用，现在不起作用"));
+
+    cores.write("hotkeys-busy.txt", "@ui hotkeys busy=\n");
+    auto *realBtn = control<ashdesk::ShortcutCaptureButton>(window, "keyBtn-real");
+    realBtn->click();
+    {
+        QKeyEvent ev(QEvent::KeyPress, Qt::Key_F8, Qt::ControlModifier | Qt::AltModifier);
+        QApplication::sendEvent(realBtn, &ev);
+    }
+    ASSERT_TRUE(waitUntil([&] { return hostOutput.text().contains("command hotkeys kill=CA+F12,curtain=-,real=CA+F8"); }));
+    EXPECT_TRUE(vdNote->text().contains(QStringLiteral("Ctrl+Alt+F8")));
+    EXPECT_TRUE(control<QLabel>(window, "keyBusy-curtain")->isHidden());
+    EXPECT_EQ(cores.calls().size(), launchedCalls);
+
+    // 4. 客户端发 @ui open page=shortcuts -> 切回基础设置 → 快捷键栏
+    control<QPushButton>(window, "nav0")->click();
+    EXPECT_EQ(control<QStackedWidget>(window, "pages")->currentIndex(), 0);
+    client->consume("@ui open page=shortcuts\n");
+    EXPECT_EQ(control<QStackedWidget>(window, "pages")->currentIndex(), 2);
+    EXPECT_EQ(control<QStackedWidget>(window, "basicStack")->currentIndex(), 3);
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    control<QPushButton>(window, "stopHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+
+#ifdef Q_OS_WIN
+    // 5. 模拟系统服务态（service .ui 管道）：重拉代理自动补发 hotkeys，改键走管道热更新不报「要重装服务」
+    const QString serviceName = QStringLiteral("AshDeskSvcHotkeyTest%1").arg(QCoreApplication::applicationPid());
+    settings.setValue("serviceName", serviceName);
+    settings.sync();
+    QLocalServer server;
+    ASSERT_TRUE(server.listen(serviceName + ".ui"));
+    ashdesk::MainWindow svcWindow(settings, cores.directory.path(), cores.directory.filePath("data"));
+    svcWindow.show();
+    ASSERT_TRUE(waitUntil([&] { return server.hasPendingConnections(); }));
+    QLocalSocket *pipe = server.nextPendingConnection();
+    ASSERT_TRUE(waitUntil([&] { return control<ashdesk::CoreProcess>(svcWindow, "hostCore")->attached(); }));
+    pipe->write("@ui service agent=4242\n");
+    QByteArray pipeLog;
+    const auto pipeReceived = [&](const QByteArray &expected) {
+        return waitUntil([&] {
+            pipeLog += pipe->readAll();
+            const QList<QByteArray> lines = pipeLog.split('\n');
+            for (const QByteArray &ln : lines) {
+                if (ln.trimmed() == expected) return true;
+            }
+            return false;
+        });
+    };
+    EXPECT_TRUE(pipeReceived("hotkeys kill=CA+F12,curtain=-,real=CA+F8"));
+    control<QPushButton>(svcWindow, "nav2")->click();
+    control<QPushButton>(svcWindow, "basicNav3")->click();
+    auto *svcKillBtn = control<ashdesk::ShortcutCaptureButton>(svcWindow, "keyBtn-kill");
+    svcKillBtn->click();
+    {
+        QKeyEvent ev(QEvent::KeyPress, Qt::Key_F11, Qt::ControlModifier | Qt::AltModifier);
+        QApplication::sendEvent(svcKillBtn, &ev);
+    }
+    EXPECT_TRUE(pipeReceived("hotkeys kill=CA+F11,curtain=-,real=CA+F8"));
+    EXPECT_FALSE(control<QLabel>(svcWindow, "message")->text().contains(QStringLiteral("重装系统服务")));
+    svcWindow.close();
+#endif
+}
+
+TEST(DesktopShortcuts, NarrowWindowAndEnglishTranslations) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    settings.setValue("appearance/language", 2);
+    settings.sync();
+    ashdesk::useLanguage(2);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.resize(640, 480);
+    window.show();
+    control<QPushButton>(window, "nav2")->click();
+    control<QPushButton>(window, "basicNav3")->click();
+    QTest::qWait(30);
+
+    auto *scroll = qobject_cast<QScrollArea *>(control<QStackedWidget>(window, "pages")->currentWidget());
+    ASSERT_NE(scroll, nullptr);
+    EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0);
+    EXPECT_EQ(control<QPushButton>(window, "keysResetAll")->text(), QStringLiteral("Restore all defaults"));
+
+    auto *fullBtn = control<ashdesk::ShortcutCaptureButton>(window, "keyBtn-full");
+    fullBtn->click();
+    EXPECT_EQ(fullBtn->text(), QStringLiteral("Press new shortcut"));
+    {
+        QKeyEvent bare(QEvent::KeyPress, Qt::Key_G, Qt::NoModifier);
+        QApplication::sendEvent(fullBtn, &bare);
+    }
+    EXPECT_EQ(control<QLabel>(window, "keyErr-full")->text(), QStringLiteral("Include Ctrl or Alt so typing won't trigger it"));
+    EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0);
+
+    fullBtn->click();
+    {
+        QKeyEvent clash(QEvent::KeyPress, Qt::Key_S, Qt::ControlModifier | Qt::AltModifier);
+        QApplication::sendEvent(fullBtn, &clash);
+    }
+    EXPECT_TRUE(control<QLabel>(window, "keyErr-full")->text().contains(QStringLiteral("is already used for")));
+    EXPECT_EQ(control<QPushButton>(window, "keyTake-full")->text(), QStringLiteral("Use it here"));
+    EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0);
+    window.close();
+    ashdesk::useLanguage(1);
 }
 
 int main(int argc, char **argv) {

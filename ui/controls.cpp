@@ -9,6 +9,7 @@
 #include <QIconEngine>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QSignalBlocker>
 #include <QStyle>
@@ -16,6 +17,7 @@
 #include <QToolTip>
 #include <QVBoxLayout>
 #include <QVariantAnimation>
+#include <QWheelEvent>
 #include <algorithm>
 #include <array>
 #include <iterator>
@@ -81,6 +83,8 @@ constexpr Symbol kSymbols[] = {
     {"warning", R"(<path d="M12 4 2.8 20h18.4Z"/><path d="M12 10v4.5M12 17.5h.01"/>)"},
     {"file", R"(<path d="M6 3h8l4 4v14H6Z"/><path d="M14 3v4h4"/>)"},
     {"minus", R"(<path d="M5 12h14"/>)"},
+    {"reset", R"(<path d="M4 12a8 8 0 1 0 2.34-5.66L4 8.5"/><path d="M4 3.5v5h5"/>)"},
+    {"close", R"(<path d="M6 6l12 12M18 6 6 18"/>)"},
 };
 
 // NavButton 的两种样子（glass.css 的 .rail-btn、.subnav > button）。字号设计稿是 11.5 px，取整到 12
@@ -928,6 +932,369 @@ void PermissionPresetPicker::syncUi() {
     for (size_t i = 0; i < checks_.size(); ++i) {
         const QSignalBlocker blockCheck(checks_[i]);
         checks_[i]->setChecked((mask_ & items[i].bit) != 0);
+    }
+}
+
+namespace {
+
+QString normalizeCaptureModifiers(Qt::KeyboardModifiers mods, ShortcutPlatform platform) {
+    QString out;
+    if (platform == ShortcutPlatform::Mac) {
+        if (mods.testFlag(Qt::MetaModifier)) out += u'C';
+        if (mods.testFlag(Qt::AltModifier)) out += u'A';
+        if (mods.testFlag(Qt::ShiftModifier)) out += u'S';
+        if (mods.testFlag(Qt::ControlModifier)) out += u'M';
+    } else {
+        if (mods.testFlag(Qt::ControlModifier)) out += u'C';
+        if (mods.testFlag(Qt::AltModifier)) out += u'A';
+        if (mods.testFlag(Qt::ShiftModifier)) out += u'S';
+        if (mods.testFlag(Qt::MetaModifier)) out += u'M';
+    }
+    return out;
+}
+
+bool captureHasRequiredModifier(const QString &mods, ShortcutPlatform platform) {
+    return platform == ShortcutPlatform::Mac
+               ? (mods.contains(u'C') || mods.contains(u'A') || mods.contains(u'M'))
+               : (mods.contains(u'C') || mods.contains(u'A'));
+}
+
+bool isModifierQtKey(int key) {
+    return key == Qt::Key_Control || key == Qt::Key_Alt || key == Qt::Key_AltGr ||
+           key == Qt::Key_Shift || key == Qt::Key_Meta || key == Qt::Key_Super_L || key == Qt::Key_Super_R;
+}
+
+QString detectSingleRightModifier(const QKeyEvent *event, ShortcutPlatform platform) {
+    const quint32 vk = event->nativeVirtualKey();
+    if (platform == ShortcutPlatform::Mac) {
+        if (vk == 0x3Eu) return QStringLiteral("RCTRL");
+        if (vk == 0x3Du) return QStringLiteral("RALT");
+        if (vk == 0x3Cu) return QStringLiteral("RSHIFT");
+        if (vk == 0x36u) return QStringLiteral("RMETA");
+        if (vk == 0u) {
+            const quint32 nm = event->nativeModifiers();
+            if (nm & 0x00002000u) return QStringLiteral("RCTRL");
+            if (nm & 0x00000040u) return QStringLiteral("RALT");
+            if (nm & 0x00000004u) return QStringLiteral("RSHIFT");
+            if (nm & 0x00000010u) return QStringLiteral("RMETA");
+        }
+        return {};
+    }
+    if (vk == 0xA3u) return QStringLiteral("RCTRL");
+    if (vk == 0xA5u || event->nativeScanCode() == 0x021Du) return QStringLiteral("RALT");
+    if (vk == 0xA1u) return QStringLiteral("RSHIFT");
+    if (vk == 0x5Cu) return QStringLiteral("RMETA");
+    return {};
+}
+
+QString macKeyFromNativeVk(quint32 vk) {
+    switch (vk) {
+    case 0x00: return QStringLiteral("A");
+    case 0x0B: return QStringLiteral("B");
+    case 0x08: return QStringLiteral("C");
+    case 0x02: return QStringLiteral("D");
+    case 0x0E: return QStringLiteral("E");
+    case 0x03: return QStringLiteral("F");
+    case 0x05: return QStringLiteral("G");
+    case 0x04: return QStringLiteral("H");
+    case 0x22: return QStringLiteral("I");
+    case 0x26: return QStringLiteral("J");
+    case 0x28: return QStringLiteral("K");
+    case 0x25: return QStringLiteral("L");
+    case 0x2E: return QStringLiteral("M");
+    case 0x2D: return QStringLiteral("N");
+    case 0x1F: return QStringLiteral("O");
+    case 0x23: return QStringLiteral("P");
+    case 0x0C: return QStringLiteral("Q");
+    case 0x0F: return QStringLiteral("R");
+    case 0x01: return QStringLiteral("S");
+    case 0x11: return QStringLiteral("T");
+    case 0x20: return QStringLiteral("U");
+    case 0x09: return QStringLiteral("V");
+    case 0x0D: return QStringLiteral("W");
+    case 0x07: return QStringLiteral("X");
+    case 0x10: return QStringLiteral("Y");
+    case 0x06: return QStringLiteral("Z");
+    case 0x1D: return QStringLiteral("0");
+    case 0x12: return QStringLiteral("1");
+    case 0x13: return QStringLiteral("2");
+    case 0x14: return QStringLiteral("3");
+    case 0x15: return QStringLiteral("4");
+    case 0x17: return QStringLiteral("5");
+    case 0x16: return QStringLiteral("6");
+    case 0x1A: return QStringLiteral("7");
+    case 0x1C: return QStringLiteral("8");
+    case 0x19: return QStringLiteral("9");
+    case 0x1B: return QStringLiteral("MINUS");
+    case 0x18: return QStringLiteral("EQUAL");
+    case 0x21: return QStringLiteral("LBRACKET");
+    case 0x1E: return QStringLiteral("RBRACKET");
+    case 0x2A: return QStringLiteral("BACKSLASH");
+    case 0x29: return QStringLiteral("SEMICOLON");
+    case 0x27: return QStringLiteral("QUOTE");
+    case 0x2B: return QStringLiteral("COMMA");
+    case 0x2F: return QStringLiteral("PERIOD");
+    case 0x2C: return QStringLiteral("SLASH");
+    case 0x32: return QStringLiteral("GRAVE");
+    default: return {};
+    }
+}
+
+QString normalizeCaptureKey(const QKeyEvent *event, ShortcutPlatform platform) {
+    const int k = event->key();
+    if (k >= Qt::Key_A && k <= Qt::Key_Z) return QString(QChar(u'A' + (k - Qt::Key_A)));
+    if (k >= Qt::Key_0 && k <= Qt::Key_9) return QString(QChar(u'0' + (k - Qt::Key_0)));
+    if (k >= Qt::Key_F1 && k <= Qt::Key_F24) return QStringLiteral("F%1").arg(k - Qt::Key_F1 + 1);
+    switch (k) {
+    case Qt::Key_Escape: return QStringLiteral("ESC");
+    case Qt::Key_Return:
+    case Qt::Key_Enter: return QStringLiteral("ENTER");
+    case Qt::Key_Space: return QStringLiteral("SPACE");
+    case Qt::Key_Tab:
+    case Qt::Key_Backtab: return QStringLiteral("TAB");
+    case Qt::Key_Backspace: return QStringLiteral("BACKSPACE");
+    case Qt::Key_Insert: return QStringLiteral("INS");
+    case Qt::Key_Delete: return QStringLiteral("DEL");
+    case Qt::Key_Home: return QStringLiteral("HOME");
+    case Qt::Key_End: return QStringLiteral("END");
+    case Qt::Key_PageUp: return QStringLiteral("PGUP");
+    case Qt::Key_PageDown: return QStringLiteral("PGDN");
+    case Qt::Key_Up: return QStringLiteral("UP");
+    case Qt::Key_Down: return QStringLiteral("DOWN");
+    case Qt::Key_Left: return QStringLiteral("LEFT");
+    case Qt::Key_Right: return QStringLiteral("RIGHT");
+    case Qt::Key_Minus:
+    case Qt::Key_Underscore: return QStringLiteral("MINUS");
+    case Qt::Key_Equal:
+    case Qt::Key_Plus: return QStringLiteral("EQUAL");
+    case Qt::Key_BracketLeft:
+    case Qt::Key_BraceLeft: return QStringLiteral("LBRACKET");
+    case Qt::Key_BracketRight:
+    case Qt::Key_BraceRight: return QStringLiteral("RBRACKET");
+    case Qt::Key_Backslash:
+    case Qt::Key_Bar: return QStringLiteral("BACKSLASH");
+    case Qt::Key_Semicolon:
+    case Qt::Key_Colon: return QStringLiteral("SEMICOLON");
+    case Qt::Key_Apostrophe:
+    case Qt::Key_QuoteDbl: return QStringLiteral("QUOTE");
+    case Qt::Key_Comma:
+    case Qt::Key_Less: return QStringLiteral("COMMA");
+    case Qt::Key_Period:
+    case Qt::Key_Greater: return QStringLiteral("PERIOD");
+    case Qt::Key_Slash:
+    case Qt::Key_Question: return QStringLiteral("SLASH");
+    case Qt::Key_QuoteLeft:
+    case Qt::Key_AsciiTilde: return QStringLiteral("GRAVE");
+    case Qt::Key_Exclam: return QStringLiteral("1");
+    case Qt::Key_At: return QStringLiteral("2");
+    case Qt::Key_NumberSign: return QStringLiteral("3");
+    case Qt::Key_Dollar: return QStringLiteral("4");
+    case Qt::Key_Percent: return QStringLiteral("5");
+    case Qt::Key_AsciiCircum: return QStringLiteral("6");
+    case Qt::Key_Ampersand: return QStringLiteral("7");
+    case Qt::Key_Asterisk: return QStringLiteral("8");
+    case Qt::Key_ParenLeft: return QStringLiteral("9");
+    case Qt::Key_ParenRight: return QStringLiteral("0");
+    default: break;
+    }
+    if (platform == ShortcutPlatform::Mac && event->nativeVirtualKey() != 0) {
+        return macKeyFromNativeVk(event->nativeVirtualKey());
+    }
+    return {};
+}
+
+} // namespace
+
+ShortcutCaptureButton::ShortcutCaptureButton(ShortcutKind kind, ShortcutPlatform platform, QWidget *parent)
+    : QPushButton(parent), kind_(kind), platform_(platform) {
+    setProperty("role", QStringLiteral("keyBtn"));
+    setFocusPolicy(Qt::TabFocus);
+    setCursor(Qt::PointingHandCursor);
+    setMinimumWidth(150);
+    setMinimumHeight(30);
+    connect(this, &QPushButton::clicked, this, [this] {
+        if (capturing_) {
+            cancelCapture();
+        } else {
+            startCapture();
+        }
+    });
+}
+
+void ShortcutCaptureButton::setBinding(const QString &spec, const QString &displayText) {
+    spec_ = spec;
+    displayText_ = displayText;
+    if (!capturing_) {
+        updateVisualState();
+    }
+}
+
+void ShortcutCaptureButton::cancelCapture() {
+    if (!capturing_) return;
+    finishCapture();
+    emit canceled();
+}
+
+void ShortcutCaptureButton::startCapture() {
+    capturing_ = true;
+    pendingRightMod_.clear();
+    otherKeyPressed_ = false;
+    updateVisualState();
+    setFocus(Qt::OtherFocusReason);
+    emit captureStarted();
+}
+
+void ShortcutCaptureButton::finishCapture() {
+    capturing_ = false;
+    pendingRightMod_.clear();
+    otherKeyPressed_ = false;
+    updateVisualState();
+}
+
+void ShortcutCaptureButton::updateVisualState() {
+    if (capturing_) {
+        const QString prompt =
+            kind_ == ShortcutKind::Digits        ? QCoreApplication::translate("ashdesk", "按下新的修饰键，数字不变")
+            : kind_ == ShortcutKind::Wheel       ? QCoreApplication::translate("ashdesk", "按住修饰键，滚动滚轮")
+            : kind_ == ShortcutKind::MiddleClick ? QCoreApplication::translate("ashdesk", "按住修饰键，按下滚轮")
+                                                 : QCoreApplication::translate("ashdesk", "按下新的快捷键");
+        setText(prompt);
+    } else {
+        setText(displayText_);
+    }
+    setProperty("capturing", capturing_);
+    setProperty("empty", !capturing_ && (spec_.isEmpty() || spec_ == QLatin1String("-")));
+    style()->unpolish(this);
+    style()->polish(this);
+    update();
+}
+
+bool ShortcutCaptureButton::event(QEvent *event) {
+    if (capturing_ && event->type() == QEvent::ShortcutOverride) {
+        event->accept();
+        return true;
+    }
+    return QPushButton::event(event);
+}
+
+void ShortcutCaptureButton::keyPressEvent(QKeyEvent *event) {
+    if (!capturing_) {
+        QPushButton::keyPressEvent(event);
+        return;
+    }
+    if (event->isAutoRepeat()) return;
+    if (event->key() == Qt::Key_Escape && event->modifiers() == Qt::NoModifier) {
+        cancelCapture();
+        return;
+    }
+    if (isModifierQtKey(event->key())) {
+        if (kind_ == ShortcutKind::SingleRightMod && !otherKeyPressed_) {
+            const QString rightMod = detectSingleRightModifier(event, platform_);
+            Qt::KeyboardModifiers otherMods = event->modifiers();
+            if (event->key() == Qt::Key_Control) otherMods &= ~Qt::ControlModifier;
+            if (event->key() == Qt::Key_Alt || event->key() == Qt::Key_AltGr) {
+                otherMods &= ~Qt::AltModifier;
+                if (platform_ == ShortcutPlatform::Windows &&
+                    (event->nativeVirtualKey() == 0xA5u || event->nativeScanCode() == 0x021Du)) {
+                    otherMods &= ~Qt::ControlModifier; // 欧式 AltGr 合成的伪左 Ctrl
+                }
+            }
+            if (event->key() == Qt::Key_Shift) otherMods &= ~Qt::ShiftModifier;
+            if (event->key() == Qt::Key_Meta || event->key() == Qt::Key_Super_L || event->key() == Qt::Key_Super_R) {
+                otherMods &= ~Qt::MetaModifier;
+            }
+            if (!rightMod.isEmpty() && otherMods == Qt::NoModifier) {
+                pendingRightMod_ = rightMod;
+            } else {
+                pendingRightMod_.clear();
+            }
+        }
+        return;
+    }
+    otherKeyPressed_ = true;
+    pendingRightMod_.clear();
+
+    if (kind_ == ShortcutKind::Wheel || kind_ == ShortcutKind::MiddleClick) {
+        return;
+    }
+    const QString mods = normalizeCaptureModifiers(event->modifiers(), platform_);
+    if (kind_ == ShortcutKind::Digits) {
+        if (normalizeCaptureKey(event, platform_).isEmpty()) return;
+        finishCapture();
+        if (!captureHasRequiredModifier(mods, platform_)) {
+            emit rejected(missingShortcutModifierError(platform_, false));
+            return;
+        }
+        emit recorded(mods + QStringLiteral("+DIGITS"));
+        return;
+    }
+    const QString key = normalizeCaptureKey(event, platform_);
+    if (key.isEmpty()) return;
+    finishCapture();
+    if (!captureHasRequiredModifier(mods, platform_)) {
+        emit rejected(missingShortcutModifierError(platform_, kind_ == ShortcutKind::SingleRightMod));
+        return;
+    }
+    emit recorded(mods + u'+' + key);
+}
+
+void ShortcutCaptureButton::keyReleaseEvent(QKeyEvent *event) {
+    if (!capturing_ || kind_ != ShortcutKind::SingleRightMod || event->isAutoRepeat()) {
+        QPushButton::keyReleaseEvent(event);
+        return;
+    }
+    if (!isModifierQtKey(event->key())) return;
+    if (!pendingRightMod_.isEmpty() && !otherKeyPressed_) {
+        const QString rightMod = detectSingleRightModifier(event, platform_);
+        if (rightMod.isEmpty() || rightMod == pendingRightMod_) {
+            const QString recordedMod = pendingRightMod_;
+            finishCapture();
+            emit recorded(recordedMod);
+            return;
+        }
+    }
+    if (!otherKeyPressed_ && pendingRightMod_.isEmpty() && event->modifiers() == Qt::NoModifier) {
+        finishCapture();
+        emit rejected(missingShortcutModifierError(platform_, true));
+    }
+}
+
+void ShortcutCaptureButton::wheelEvent(QWheelEvent *event) {
+    if (!capturing_) {
+        QPushButton::wheelEvent(event);
+        return;
+    }
+    if (kind_ != ShortcutKind::Wheel) {
+        event->ignore();
+        return;
+    }
+    const QString mods = normalizeCaptureModifiers(event->modifiers(), platform_);
+    finishCapture();
+    if (!captureHasRequiredModifier(mods, platform_)) {
+        emit rejected(missingShortcutModifierError(platform_, false));
+        return;
+    }
+    emit recorded(mods + QStringLiteral("+WHEEL"));
+}
+
+void ShortcutCaptureButton::mousePressEvent(QMouseEvent *event) {
+    if (capturing_ && event->button() == Qt::MiddleButton && kind_ == ShortcutKind::MiddleClick) {
+        const QString mods = normalizeCaptureModifiers(event->modifiers(), platform_);
+        finishCapture();
+        if (!captureHasRequiredModifier(mods, platform_)) {
+            emit rejected(missingShortcutModifierError(platform_, false));
+            return;
+        }
+        emit recorded(mods + QStringLiteral("+MBTN"));
+        return;
+    }
+    QPushButton::mousePressEvent(event);
+}
+
+void ShortcutCaptureButton::focusOutEvent(QFocusEvent *event) {
+    QPushButton::focusOutEvent(event);
+    if (capturing_) {
+        cancelCapture();
     }
 }
 

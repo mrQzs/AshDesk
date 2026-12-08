@@ -553,6 +553,15 @@ QLabel#sheetTitle { font-size: 16px; font-weight: 600; }
 QLabel#sheetBody { color: @muted; font-size: 13px; }
 QLabel#totpSecret { font-size: 14px; font-weight: 600; }
 QLabel[role=fieldError] { color: @dangerText; font-size: 12px; font-weight: 500; }
+QLabel[role=subGroup] { color: @muted; font-size: 12px; font-weight: 500; padding-top: 8px; }
+QLabel[role=keyBusy] { color: @warnText; font-size: 12px; font-weight: 500; }
+QPushButton[role=keyBtn] { min-width: 150px; min-height: 30px; max-height: 30px; border-radius: 8px; padding: 0 12px; font-weight: 500; }
+QPushButton[role=keyBtn][empty=true] { color: @muted; font-weight: 400; }
+QPushButton[role=keyBtn][capturing=true] { background: @accentSoft; color: @accentText; border: 2px solid @ring; }
+QPushButton[role=keyIcon] { background: transparent; border: 0; border-radius: 8px; padding: 0; min-width: 30px; max-width: 30px; min-height: 30px; max-height: 30px; }
+QPushButton[role=keyIcon]:hover { background: @hover; }
+QPushButton[role=keyIcon][locked=true]:hover { background: transparent; }
+QPushButton[role=keyIcon][focusVisible=true] { border: 2px solid @ring; min-width: 26px; max-width: 26px; min-height: 26px; max-height: 26px; }
 QPushButton[role=rowDelete] { background: transparent; border: 0; border-radius: 8px; padding: 0; min-width: 32px; max-width: 32px; min-height: 32px; max-height: 32px; }
 QPushButton[role=rowDelete]:hover { background: @hover; }
 QPushButton[role=rowDelete][focusVisible=true] { border: 2px solid @ring; min-width: 28px; max-width: 28px; min-height: 28px; max-height: 28px; }
@@ -1207,10 +1216,15 @@ QWidget *MainWindow::buildBasicSettings() {
     settingsRow(quality, tr("主机帧率"), fps_);
     settingsRow(quality, tr("主机码率上限"), bitrate_);
     virtualDisplay_ = toggleSwitch("virtualDisplay", tr("主机使用虚拟屏"), options_.virtualDisplay);
+    virtualDisplayNote_ = label({}, "muted");
+    virtualDisplayNote_->setObjectName("virtualDisplayNote");
+    refreshVirtualDisplayNote();
+    virtualDisplay_->setAccessibleDescription(virtualDisplayNote_->text());
     metered_ = toggleSwitch("metered", tr("客户端省流"), options_.metered);
     textTiles_ = toggleSwitch("textTiles", tr("文字无损清晰"), options_.textTiles);
     textTiles_->setToolTip(tr("画面照旧用视频编码，看着像文字的小块再用无损编码随帧发一份，文字边缘不发虚"));
     quality->addWidget(virtualDisplay_);
+    quality->addWidget(virtualDisplayNote_);
     quality->addWidget(metered_);
     quality->addWidget(textTiles_);
 
@@ -1236,8 +1250,7 @@ QWidget *MainWindow::buildBasicSettings() {
     appearance->addWidget(contrastNote);
     appearance->addWidget(reduceMotion_);
 
-    sections[int(BasicSection::Shortcuts)]->addWidget(
-        label(tr("会话全屏等默认快捷键由客户端窗口处理；自定义快捷键即将提供。"), "muted"));
+    buildShortcutsSection(sections[int(BasicSection::Shortcuts)]);
     sections[int(BasicSection::About)]->addWidget(label(QStringLiteral("AshDesk %1").arg(QStringLiteral(ASHDESK_VERSION_STRING))));
     for (QVBoxLayout *section : sections) {
         section->addStretch();
@@ -2581,6 +2594,9 @@ void MainWindow::applyTheme() {
     for (const WhitelistRow &row : std::as_const(whitelistRows_)) {
         if (row.remove) row.remove->setIcon(lineIcon("trash", text, {}, muted));
     }
+    for (const ShortcutUiRow &row : std::as_const(shortcutRows_)) {
+        if (row.keep && row.clear) row.clear->setIcon(lineIcon("close", faint));
+    }
     // 侧栏和子导航：平常次要文字色，悬停正文色，选中强调色、铺选中底色；玻璃材质下选中的再描一圈细边
     const NavButton::Colors navigation{muted, text, accentText, selected,
                                        glass ? (dark ? rgba(255, 255, 255, .10) : rgba(15, 25, 40, .06)) : QColor(Qt::transparent),
@@ -2647,6 +2663,11 @@ void MainWindow::showPage(int index) {
     if (index == kAdvancedSettingsPage && isSecuritySectionVisible()) {
         queryHostWhitelist();
     }
+}
+
+void MainWindow::openBasicSection(BasicSection section) {
+    showPage(kBasicSettingsPage);
+    findChild<NavButton *>(QStringLiteral("basicNav%1").arg(int(section)))->click();
 }
 
 void MainWindow::openAdvancedSection(AdvancedSection section) {
@@ -3763,6 +3784,328 @@ void MainWindow::buildSecuritySheets() {
         layout->addLayout(actions);
         connect(closeSessionPerm_, &QPushButton::clicked, this, &MainWindow::closeOverlay);
     }
+
+    // 14. 全部恢复默认快捷键确认弹窗（UI-G3）
+    resetShortcutsSheet_ = addSheet(modalOverlay_, "resetShortcutsDialog");
+    allSheets_.append(resetShortcutsSheet_);
+    {
+        auto *layout = static_cast<QVBoxLayout *>(resetShortcutsSheet_->layout());
+        layout->addWidget(label(tr("全部恢复默认？"), "sheetTitle"));
+        resetShortcutsBody_ = label({}, "sheetBody");
+        layout->addWidget(resetShortcutsBody_);
+        auto *actions = new QHBoxLayout;
+        actions->setSpacing(8);
+        actions->addStretch();
+        cancelResetShortcuts_ = button(tr("取消"), "cancelResetShortcuts");
+        confirmResetShortcuts_ = button(tr("恢复默认"), "confirmResetShortcuts", "primary");
+        actions->addWidget(cancelResetShortcuts_);
+        actions->addWidget(confirmResetShortcuts_);
+        layout->addLayout(actions);
+        resetShortcutsSheet_->setAccessibleName(tr("全部恢复默认？"));
+        connect(cancelResetShortcuts_, &QPushButton::clicked, this, &MainWindow::closeOverlay);
+        connect(confirmResetShortcuts_, &QPushButton::clicked, this, [this] {
+            closeOverlay();
+            const ShortcutPlatform platform = currentShortcutPlatform();
+            QMap<QString, QString> &overrides = options_.shortcutsRef(platform);
+            bool clientChanged = false;
+            bool hostChanged = false;
+            for (const ShortcutRowSpec &row : shortcutCatalog()) {
+                if (!overrides.contains(row.id)) continue;
+                if (row.host) hostChanged = true;
+                else clientChanged = true;
+            }
+            overrides.clear();
+            for (ShortcutUiRow &uiRow : shortcutRows_) {
+                uiRow.errRow->hide();
+                uiRow.pendingSpec.clear();
+                uiRow.pendingConflicts.clear();
+            }
+            applyShortcutChange(clientChanged, hostChanged);
+        });
+    }
+}
+
+void MainWindow::buildShortcutsSection(QVBoxLayout *shortcuts) {
+    const ShortcutPlatform platform = currentShortcutPlatform();
+    QString lastGroupHead;
+    QString lastSubGroup;
+    for (const ShortcutRowSpec &row : shortcutCatalog()) {
+        const QString defSpec = shortcutDefaultSpec(row.id, platform);
+        if (defSpec.isEmpty()) continue;
+
+        if (!row.groupHead.isEmpty() && row.groupHead != lastGroupHead) {
+            lastGroupHead = row.groupHead;
+            shortcuts->addWidget(label(QCoreApplication::translate("ashdesk", row.groupHead.toUtf8().constData()), "groupTitle"));
+        }
+        if (!row.subGroup.isEmpty() && row.subGroup != lastSubGroup && row.subGroup != lastGroupHead) {
+            lastSubGroup = row.subGroup;
+            auto *sub = label(QCoreApplication::translate("ashdesk", row.subGroup.toUtf8().constData()));
+            sub->setProperty("role", "subGroup");
+            shortcuts->addWidget(sub);
+        }
+
+        auto *rowBox = new QWidget;
+        rowBox->setObjectName(QStringLiteral("keyRow-") + row.id);
+        auto *rowLayout = new QVBoxLayout(rowBox);
+        rowLayout->setContentsMargins(0, 2, 0, 2);
+        rowLayout->setSpacing(4);
+
+        auto *line = new QHBoxLayout;
+        line->setSpacing(12);
+        auto *left = new QVBoxLayout;
+        left->setContentsMargins(0, 0, 0, 0);
+        left->setSpacing(2);
+        const QString actionLabel = QCoreApplication::translate("ashdesk", row.label.toUtf8().constData());
+        auto *title = label(actionLabel);
+        title->setWordWrap(true);
+        left->addWidget(title);
+
+        QLabel *busyLabel = nullptr;
+        if (row.host) {
+            busyLabel = label(tr("被其他程序占用，现在不起作用"), QStringLiteral("keyBusy-") + row.id);
+            busyLabel->setProperty("role", "keyBusy");
+            busyLabel->hide();
+            left->addWidget(busyLabel);
+        }
+        line->addLayout(left, 1);
+
+        auto *controls = new QHBoxLayout;
+        controls->setSpacing(4);
+
+        auto *resetBtn = iconButton({}, QStringLiteral("keyReset-") + row.id, "keyIcon", "reset");
+        resetBtn->setIconSize(QSize(16, 16));
+        const QString defText = formatShortcutSpec(row.id, defSpec, platform);
+        resetBtn->setToolTip(tr("恢复默认（%1）").arg(defText));
+        resetBtn->setAccessibleName(tr("恢复 %1 为默认（%2）").arg(actionLabel, defText));
+        controls->addWidget(resetBtn);
+
+        auto *keyBtn = new ShortcutCaptureButton(row.kind, platform);
+        keyBtn->setObjectName(QStringLiteral("keyBtn-") + row.id);
+        keyBtn->setAccessibleName(actionLabel);
+        controls->addWidget(keyBtn);
+
+        QPushButton *clearBtn = nullptr;
+        if (row.keep) {
+            clearBtn = button({}, QStringLiteral("keyClear-") + row.id, "keyIcon");
+            clearBtn->setIconSize(QSize(16, 16));
+            clearBtn->setProperty("locked", true);
+            clearBtn->setCursor(Qt::ArrowCursor);
+            clearBtn->setToolTip(tr("不能清空：要靠它拿回自己的电脑"));
+            clearBtn->setAccessibleName(clearBtn->toolTip());
+        } else {
+            clearBtn = iconButton({}, QStringLiteral("keyClear-") + row.id, "keyIcon", "close");
+            clearBtn->setIconSize(QSize(16, 16));
+            clearBtn->setToolTip(tr("清空"));
+            clearBtn->setAccessibleName(tr("清空 %1").arg(actionLabel));
+            QSizePolicy sp = clearBtn->sizePolicy();
+            sp.setRetainSizeWhenHidden(true);
+            clearBtn->setSizePolicy(sp);
+        }
+        controls->addWidget(clearBtn);
+        line->addLayout(controls, 0);
+        rowLayout->addLayout(line);
+
+        auto *errRow = new QWidget;
+        errRow->setObjectName(QStringLiteral("keyErrRow-") + row.id);
+        auto *errLayout = new QHBoxLayout(errRow);
+        errLayout->setContentsMargins(0, 0, 0, 0);
+        errLayout->setSpacing(8);
+        auto *errText = label({}, QStringLiteral("keyErr-") + row.id);
+        errText->setProperty("role", "fieldError");
+        errText->setWordWrap(true);
+        auto *takeBtn = button(tr("改用到这里"), QStringLiteral("keyTake-") + row.id, "link");
+        takeBtn->hide();
+        errLayout->addWidget(errText, 1);
+        errLayout->addWidget(takeBtn, 0);
+        errRow->hide();
+        rowLayout->addWidget(errRow);
+
+        shortcuts->addWidget(rowBox);
+
+        ShortcutUiRow uiRow;
+        uiRow.id = row.id;
+        uiRow.host = row.host;
+        uiRow.keep = row.keep;
+        uiRow.busy = busyLabel;
+        uiRow.reset = resetBtn;
+        uiRow.button = keyBtn;
+        uiRow.clear = clearBtn;
+        uiRow.errRow = errRow;
+        uiRow.errText = errText;
+        uiRow.take = takeBtn;
+        const qsizetype rowIndex = shortcutRows_.size();
+        shortcutRows_.append(uiRow);
+
+        connect(keyBtn, &ShortcutCaptureButton::captureStarted, this, [this, rowIndex] {
+            for (qsizetype i = 0; i < shortcutRows_.size(); ++i) {
+                if (i != rowIndex && shortcutRows_[i].button->isCapturing()) {
+                    shortcutRows_[i].button->cancelCapture();
+                }
+            }
+            shortcutRows_[rowIndex].errRow->hide();
+        });
+        connect(keyBtn, &ShortcutCaptureButton::canceled, this, [this, rowIndex] {
+            shortcutRows_[rowIndex].errRow->hide();
+        });
+        connect(keyBtn, &ShortcutCaptureButton::rejected, this, [this, rowIndex](const QString &reason) {
+            ShortcutUiRow &r = shortcutRows_[rowIndex];
+            r.pendingSpec.clear();
+            r.pendingConflicts.clear();
+            r.errText->setText(reason);
+            r.take->hide();
+            r.errRow->show();
+        });
+        connect(keyBtn, &ShortcutCaptureButton::recorded, this, [this, rowId = row.id](const QString &spec) {
+            attemptShortcutUpdate(rowId, spec);
+        });
+        connect(resetBtn, &QPushButton::clicked, this, [this, rowId = row.id, platform] {
+            attemptShortcutUpdate(rowId, shortcutDefaultSpec(rowId, platform));
+        });
+        connect(clearBtn, &QPushButton::clicked, this, [this, rowIndex, platform] {
+            ShortcutUiRow &r = shortcutRows_[rowIndex];
+            if (r.keep) return;
+            for (ShortcutUiRow &other : shortcutRows_) {
+                other.errRow->hide();
+            }
+            options_.shortcutsRef(platform).insert(r.id, QStringLiteral("-"));
+            applyShortcutChange(!r.host, r.host);
+        });
+        connect(takeBtn, &QPushButton::clicked, this, [this, rowIndex, platform] {
+            ShortcutUiRow &r = shortcutRows_[rowIndex];
+            const QString targetSpec = r.pendingSpec;
+            const QStringList conflicts = r.pendingConflicts;
+            if (targetSpec.isEmpty()) return;
+            bool clientChanged = !r.host;
+            bool hostChanged = r.host;
+            QMap<QString, QString> &overrides = options_.shortcutsRef(platform);
+            for (const QString &cid : conflicts) {
+                const ShortcutRowSpec *cRow = findShortcutRow(cid);
+                if (!cRow || cRow->keep) continue;
+                overrides.insert(cid, QStringLiteral("-"));
+                if (cRow->host) hostChanged = true;
+                else clientChanged = true;
+            }
+            if (targetSpec == shortcutDefaultSpec(r.id, platform)) {
+                overrides.remove(r.id);
+            } else {
+                overrides.insert(r.id, targetSpec);
+            }
+            for (ShortcutUiRow &other : shortcutRows_) {
+                other.errRow->hide();
+                other.pendingSpec.clear();
+                other.pendingConflicts.clear();
+            }
+            applyShortcutChange(clientChanged, hostChanged);
+        });
+    }
+
+    auto *footer = new QHBoxLayout;
+    footer->setContentsMargins(0, 12, 0, 0);
+    footer->addStretch();
+    keysResetAll_ = button(tr("全部恢复默认"), "keysResetAll");
+    footer->addWidget(keysResetAll_);
+    shortcuts->addLayout(footer);
+    connect(keysResetAll_, &QPushButton::clicked, this, [this] {
+        const int changed = int(options_.shortcuts(currentShortcutPlatform()).size());
+        if (changed <= 0) return;
+        resetShortcutsBody_->setText(tr("改过的 %1 个快捷键都换回默认键。").arg(changed));
+        resetShortcutsSheet_->setAccessibleDescription(resetShortcutsBody_->text());
+        showSheet(resetShortcutsSheet_);
+        confirmResetShortcuts_->setFocus(Qt::OtherFocusReason);
+    });
+
+    refreshShortcutsUi();
+}
+
+void MainWindow::refreshVirtualDisplayNote() {
+    if (!virtualDisplayNote_) return;
+    const QString realText = options_.shortcutText(QStringLiteral("real"));
+    const QString text = realText.isEmpty() || realText == QCoreApplication::translate("ashdesk", "未设置")
+                             ? tr("用虚拟屏时，这台电脑的屏幕会关掉，会话结束后恢复。")
+                             : tr("用虚拟屏时，这台电脑的屏幕会关掉，会话结束后恢复。按 %1 随时恢复").arg(realText);
+    virtualDisplayNote_->setText(text);
+    if (virtualDisplay_) {
+        virtualDisplay_->setAccessibleDescription(text);
+    }
+}
+
+void MainWindow::refreshShortcutsUi() {
+    const ShortcutPlatform platform = currentShortcutPlatform();
+    const QMap<QString, QString> &overrides = options_.shortcuts(platform);
+    for (const ShortcutUiRow &r : std::as_const(shortcutRows_)) {
+        const QString defSpec = shortcutDefaultSpec(r.id, platform);
+        const QString curSpec = overrides.value(r.id, defSpec);
+        const QString curText = formatShortcutSpec(r.id, curSpec, platform);
+        r.button->setBinding(curSpec, curText);
+        r.reset->setVisible(curSpec != defSpec);
+        if (!r.keep) {
+            r.clear->setVisible(curSpec != QLatin1String("-"));
+        }
+        if (r.busy) {
+            r.busy->setVisible(hostBusyKeys_.contains(r.id));
+        }
+    }
+    if (keysResetAll_) {
+        keysResetAll_->setEnabled(!overrides.isEmpty());
+    }
+    refreshVirtualDisplayNote();
+}
+
+void MainWindow::attemptShortcutUpdate(const QString &id, const QString &spec) {
+    const ShortcutPlatform platform = currentShortcutPlatform();
+    QStringList conflictIds;
+    bool canTake = false;
+    const QString err =
+        validateShortcutAssignment(id, spec, options_.shortcuts(platform), platform, &conflictIds, &canTake);
+    for (ShortcutUiRow &r : shortcutRows_) {
+        if (r.id != id) {
+            r.errRow->hide();
+            continue;
+        }
+        if (!err.isEmpty()) {
+            r.pendingSpec = spec;
+            r.pendingConflicts = conflictIds;
+            r.errText->setText(err);
+            r.take->setVisible(canTake);
+            r.errRow->show();
+            return;
+        }
+        r.pendingSpec.clear();
+        r.pendingConflicts.clear();
+        r.errRow->hide();
+        QMap<QString, QString> &overrides = options_.shortcutsRef(platform);
+        if (spec == shortcutDefaultSpec(id, platform)) {
+            overrides.remove(id);
+        } else {
+            overrides.insert(id, spec);
+        }
+        applyShortcutChange(!r.host, r.host);
+        return;
+    }
+}
+
+void MainWindow::applyShortcutChange(bool clientChanged, bool hostChanged) {
+    saveOptions();
+    refreshShortcutsUi();
+    if (clientChanged && client_.busy()) {
+        const ShortcutPlatform platform = currentShortcutPlatform();
+        const QString spec = serializeHotkeysArg(options_.shortcuts(platform), platform, false);
+        client_.send(QStringLiteral("hotkeys ") + (spec.isEmpty() ? QStringLiteral("default") : spec));
+    }
+    if (hostChanged && host_.busy()) {
+        const QString full = serializeHotkeysArg(options_.shortcutsWin, ShortcutPlatform::Windows, true, true);
+        host_.send(QStringLiteral("hotkeys ") + (full.isEmpty() ? QStringLiteral("default") : full));
+        appliedHostArgs_ = hostArguments(options_, host_.attached() ? Pairing::None : hostPairing_, hostStore());
+    }
+}
+
+void MainWindow::syncHotkeysToHost() {
+    if (!host_.busy()) return;
+    if (host_.attached() && (serviceAgent_.isEmpty() || serviceAgent_ == QLatin1String("0"))) return;
+    const QString overridesOnly = serializeHotkeysArg(options_.shortcutsWin, ShortcutPlatform::Windows, true, false);
+    if (overridesOnly.isEmpty()) return;
+    const QString full = serializeHotkeysArg(options_.shortcutsWin, ShortcutPlatform::Windows, true, true);
+    host_.send(QStringLiteral("hotkeys ") + full);
 }
 
 void MainWindow::openFixedPasswordSheet() {
@@ -3949,6 +4292,7 @@ bool MainWindow::attachHost() {
     if (isSecuritySectionVisible()) {
         queryHostWhitelist();
     }
+    syncHotkeysToHost();
     return true;
 }
 
@@ -4019,6 +4363,12 @@ void MainWindow::clientMessage(const CoreMessage &message) {
         const int port = message.value("port").toInt();
         this->message(port > 0 ? tr("本机转发端口 %1 已被占用，本次会话未开启端口转发").arg(port)
                                : tr("本机端口转发启动失败，本次会话未开启端口转发"));
+    } else if (message.topic == "open" && message.value("page") == "shortcuts") {
+        restoreFromTray();
+        openBasicSection(BasicSection::Shortcuts);
+        raise();
+        activateWindow();
+        return;
     }
     showStatus();
 }
@@ -4077,6 +4427,10 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         hostPerms_ = permissions(message.value("perms"));
     } else if (message.topic == "session-perm") {
         hostPerms_ = permissions(message.value("perms"));
+    } else if (message.topic == "hotkeys") {
+        const QStringList busy = message.value("busy").split(',', Qt::SkipEmptyParts);
+        hostBusyKeys_ = QSet<QString>(busy.cbegin(), busy.cend());
+        refreshShortcutsUi();
     } else if (message.topic == "pair") {
         showPairing(message);
     } else if (message.topic == "number") {
@@ -4114,6 +4468,7 @@ void MainWindow::hostMessage(const CoreMessage &message) {
             if (isSecuritySectionVisible()) {
                 queryHostWhitelist();
             }
+            syncHotkeysToHost();
         }
     } else if (message.topic == "need" && message.value("admin") == "vdisplay") {
         // 驱动在，是主机没有管理员权限：再装一遍也没用，只说明原因
@@ -4702,6 +5057,8 @@ void MainWindow::clientFinished(int code) {
 void MainWindow::hostFinished() {
     pendingHostTotpReset_ = false;
     clearHostSession();
+    hostBusyKeys_.clear();
+    refreshShortcutsUi();
     hostNumber_.clear();
     hostPassword_.clear();
     hostOnline_.reset();
