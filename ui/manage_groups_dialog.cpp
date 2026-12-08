@@ -43,6 +43,8 @@ void clearLayout(QLayout *layout) {
     if (!layout) return;
     while (QLayoutItem *child = layout->takeAt(0)) {
         if (QWidget *w = child->widget()) {
+            w->hide();
+            w->setParent(nullptr);
             w->deleteLater();
         }
         if (QLayout *sub = child->layout()) {
