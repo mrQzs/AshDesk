@@ -9979,14 +9979,14 @@ TEST(DesktopQuality, FrameRatePresetsAndCustomValidationGuardHostRestart) {
         auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
         const auto hostArgs = [&] {
             for (qsizetype i = cores.calls().size() - 1; i >= 0; --i) {
-                if (cores.calls()[i].contains("--host")) return cores.calls()[i];
+                if (cores.calls()[i].contains("--keep-desktop")) return cores.calls()[i];
             }
             return QString{};
         };
         const auto hostCount = [&] {
             qsizetype n = 0;
             for (const QString &call : cores.calls()) {
-                if (call.contains("--host")) ++n;
+                if (call.contains("--keep-desktop")) ++n;
             }
             return n;
         };
@@ -10054,14 +10054,14 @@ TEST(DesktopQuality, BitrateSliderUpdatesLabelLiveAndRestartsOnlyOnCommit) {
     auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
     const auto hostArgs = [&] {
         for (qsizetype i = cores.calls().size() - 1; i >= 0; --i) {
-            if (cores.calls()[i].contains("--host")) return cores.calls()[i];
+            if (cores.calls()[i].contains("--keep-desktop")) return cores.calls()[i];
         }
         return QString{};
     };
     const auto hostCount = [&] {
         qsizetype n = 0;
         for (const QString &call : cores.calls()) {
-            if (call.contains("--host")) ++n;
+            if (call.contains("--keep-desktop")) ++n;
         }
         return n;
     };
