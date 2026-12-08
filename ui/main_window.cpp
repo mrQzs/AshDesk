@@ -6964,10 +6964,10 @@ void MainWindow::runIdentityTransfer(bool out, const QString &file, const QStrin
                 importFilePath_.clear();
                 closeOverlay();
                 updateTotpButton();
-                message(tr("身份已导入（%1 个文件），原来的改名留底").arg(result->value("n")));
                 if (std::exchange(restartHostAfterImport_, false) && !closing_) {
                     goOnline();
                 }
+                message(tr("身份已导入（%1 个文件），原来的改名留底").arg(result->value("n")));
             } else {
                 // 导入失败不关卡片，口令框标红并原位报错供直接重试
                 const QString text = tr("身份没能导入：%1").arg(why.isEmpty() ? tr("核心没起来") : why);
@@ -7492,10 +7492,10 @@ void MainWindow::showStatus() {
                                                                        : phase + QStringLiteral(" · ") + clientError_);
     clientStatus_->setVisible(!clientStatus_->text().isEmpty());
     status_->setVisible(!clientStatus_->text().isEmpty() || !message_->text().isEmpty());
-    const bool hasHostCore = QFileInfo(coreProgram(true)).isExecutable() || host_.attached();
     const bool service = host_.attached();
     const bool serviceStarting = service && serviceAgent_ == QLatin1String("0");
-    const bool hostRunning = host_.busy() && !serviceStarting;
+    const bool hostRunning = (host_.busy() || !hostPhase_.isEmpty()) && !serviceStarting;
+    const bool hasHostCore = QFileInfo(coreProgram(true)).isExecutable() || hostRunning || service;
     const bool controlled = hostRunning && hostPhase_ == QLatin1String("stream");
     if (!hasHostCore) {
         hostStatusDot_->setState(HostStatusDot::State::Off);
@@ -7522,6 +7522,14 @@ void MainWindow::showStatus() {
     } else if (hostPhase_ == QLatin1String("negotiate")) {
         hostStatusDot_->setState(HostStatusDot::State::Ok);
         hostStatus_->setText(tr("正在连接"));
+        hostModeChip_->hide();
+        startHost_->hide();
+        hostCardLinkTarget_ = HostCardLinkTarget::Permissions;
+        hostCardLink_->setText(tr("被控设置"));
+        hostCardLink_->show();
+    } else if (!service && hostPhase_.isEmpty()) {
+        hostStatusDot_->setState(HostStatusDot::State::Ok);
+        hostStatus_->setText(host_.status().isEmpty() ? tr("正在启动主机…") : host_.status());
         hostModeChip_->hide();
         startHost_->hide();
         hostCardLinkTarget_ = HostCardLinkTarget::Permissions;
