@@ -2855,10 +2855,6 @@
         <translation>Updates never install during a session</translation>
     </message>
     <message>
-        <source>正在检查…</source>
-        <translation>Checking…</translation>
-    </message>
-    <message>
         <source>打开下载页</source>
         <translation>Open download page</translation>
     </message>

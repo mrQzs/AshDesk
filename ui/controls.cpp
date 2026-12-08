@@ -947,10 +947,11 @@ QIcon brandIcon(bool dark) {
 
 PermissionPresetPicker::PermissionPresetPicker(int columns, uint8_t fallbackCustomMask, QWidget *parent)
     : QWidget(parent),
+      columns_(std::max(1, columns)),
       fallbackCustomMask_((fallbackCustomMask != kPermViewOnly && fallbackCustomMask != kPermAll) ? fallbackCustomMask
                                                                                                 : kPermDefaultNewDevice),
       lastCustomMask_(fallbackCustomMask_) {
-    const int cols = std::max(1, columns);
+    const int cols = columns_;
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(12);
@@ -983,10 +984,10 @@ PermissionPresetPicker::PermissionPresetPicker(int columns, uint8_t fallbackCust
     connect(presetView_, &QPushButton::clicked, this, [this] { applyMask(kPermViewOnly, false); });
     connect(presetCustom_, &QPushButton::clicked, this, [this] { applyMask(lastCustomMask_, false); });
 
-    auto *grid = new QGridLayout;
-    grid->setContentsMargins(0, 0, 0, 0);
-    grid->setHorizontalSpacing(12);
-    grid->setVerticalSpacing(8);
+    grid_ = new QGridLayout;
+    grid_->setContentsMargins(0, 0, 0, 0);
+    grid_->setHorizontalSpacing(12);
+    grid_->setVerticalSpacing(8);
     const auto &items = permissionItems();
     for (int i = 0; i < kPermissionCount; ++i) {
         const PermissionItem &item = items[size_t(i)];
@@ -994,7 +995,7 @@ PermissionPresetPicker::PermissionPresetPicker(int columns, uint8_t fallbackCust
         box->setObjectName(QStringLiteral("permCheck-") + QLatin1String(item.key));
         box->setProperty("permission", QLatin1String(item.key));
         box->setMinimumHeight(32);
-        grid->addWidget(box, i / cols, i % cols);
+        grid_->addWidget(box, i / cols, i % cols);
         checks_[size_t(i)] = box;
         connect(box, &QCheckBox::toggled, this, [this] {
             uint8_t next = kPermViewOnly;
@@ -1005,8 +1006,22 @@ PermissionPresetPicker::PermissionPresetPicker(int columns, uint8_t fallbackCust
             applyMask(next, true);
         });
     }
-    root->addLayout(grid);
+    root->addLayout(grid_);
     setPermissions(kPermViewOnly);
+}
+
+void PermissionPresetPicker::setColumns(int columns) {
+    const int cols = std::max(1, columns);
+    if (columns_ == cols || !grid_) return;
+    columns_ = cols;
+    for (int i = 0; i < kPermissionCount; ++i) {
+        if (checks_[size_t(i)]) {
+            grid_->removeWidget(checks_[size_t(i)]);
+            grid_->addWidget(checks_[size_t(i)], i / cols, i % cols);
+        }
+    }
+    grid_->invalidate();
+    updateGeometry();
 }
 
 void PermissionPresetPicker::setPermissions(uint8_t mask) {

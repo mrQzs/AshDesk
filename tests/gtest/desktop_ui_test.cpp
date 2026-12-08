@@ -360,7 +360,6 @@ QAction *openAndFindMoreAction(QPushButton *moreBtn, const QString &actionNameOr
         return nullptr;
     }
     moreBtn->click();
-    QTest::qWait(10);
     QAction *found = byPrefix ? findChildWithPrefix<QAction>(*moreBtn, actionNameOrPrefix)
                               : moreBtn->findChild<QAction *>(actionNameOrPrefix);
     if (!found) {
@@ -2439,7 +2438,10 @@ TEST(DesktopLanguage, EnglishCoversLiveStatusTrayPairedDevicesDiagnosticsAndDial
     cores.write("devices.txt", {});
     answer(QMessageBox::Yes);
     ASSERT_TRUE(triggerMoreAction(moreBtn(), QStringLiteral("revokeAction-00112233")));
-    ASSERT_TRUE(waitUntil([&] { return allDevices->isEnabled(); }));
+    ASSERT_TRUE(waitUntil([&] {
+        return control<QLabel>(window, "message")->text() == QStringLiteral("Unpaired Laptop") &&
+               findChildWithPrefix<QPushButton>(*allDevices, QStringLiteral("deviceMore-dev_00112233")) == nullptr;
+    }));
     EXPECT_EQ(control<QLabel>(window, "message")->text(), "Unpaired Laptop");
     collect();
     // 在跑的主机对吊销的另外两种答复（N4）
@@ -6618,7 +6620,7 @@ TEST(DesktopPaired, DevicesPageListsPairedDevicesAndChangesGoThroughTheHostCore)
     ASSERT_TRUE(waitUntil([&] { return allDevices->isEnabled() && permBtn("ffeeddcc") == nullptr; }));
     EXPECT_TRUE(messageIs(QStringLiteral("已解除配对 Phone")));
     EXPECT_NE(permBtn("00112233"), nullptr);
-    EXPECT_TRUE(cores.calls().contains("--revoke ffeeddccbbaa99887766554433221100"));
+    EXPECT_TRUE(cores.calls().contains("--revoke ffeeddccbbaa99887766554433221100 --ui-control"));
 
     cores.write("devices.txt", {});
     control<QPushButton>(window, "nav1")->click();
@@ -6728,7 +6730,7 @@ TEST(DesktopPaired, RunningHostOwnsTheDeviceTableAndAnswersThroughTheControlPipe
     ASSERT_TRUE(waitUntil([&] { return permBtn("00112233") && permBtn("00112233")->text() == QStringLiteral("控制"); }));
     EXPECT_TRUE(cores.calls().contains("--devices --ui-control"));
     ASSERT_TRUE(revoke("00112233", QStringLiteral("已解除配对 书房 笔记本")));
-    EXPECT_TRUE(cores.calls().contains("--revoke 00112233445566778899aabbccddeeff"));
+    EXPECT_TRUE(cores.calls().contains("--revoke 00112233445566778899aabbccddeeff --ui-control"));
     window.close();
 }
 
@@ -9243,7 +9245,7 @@ TEST(DesktopTrustedDevices, PairedRowDisplaysStatesAndTrustPeriodDialogRenewsExp
     // 运行中主机走控制管道下发 device-trust
     control<QPushButton>(window, "startHost")->click();
     auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
-    ASSERT_TRUE(waitUntil([&] { return host->busy() && ashdesk::MainWindowTestAccess::hostLogText(window).contains("@ui phase=listening"); }));
+    ASSERT_TRUE(waitUntil([&] { return host->busy() && control<QLabel>(window, "hostStatus")->text() == QStringLiteral("等待连接"); }));
     ASSERT_TRUE(triggerMoreAction(findChildWithPrefix<QPushButton>(*allDevices, QStringLiteral("deviceMore-dev_00112233")),
                                   QStringLiteral("trustAction-00112233")));
     EXPECT_TRUE(skipSwitch->isChecked());
@@ -11462,7 +11464,7 @@ TEST(DesktopUpdate, PostUpdateToastShowsForEightSecondsAndOpensReleaseTag) {
 // ---------------- Batch 9 D1-01 Steps 1-3: DeviceBook, DeviceCollectionView, ManageGroupsDialog ----------------
 
 TEST(DeviceBookTest, NormalizesCodesEndpointsAndRejectsDecimalIpv4Confusion) {
-    EXPECT_EQ(ashdesk::kSettingsVersion, 2);
+    EXPECT_EQ(ashdesk::kSettingsVersion, 3);
 
     const auto spaced = ashdesk::normalizeDeviceKey(QStringLiteral(" 482 113 905 "), 44100);
     EXPECT_TRUE(spaced.valid);

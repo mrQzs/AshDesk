@@ -11,6 +11,7 @@
 
 class QButtonGroup;
 class QFrame;
+class QGridLayout;
 class QLabel;
 class QLineEdit;
 class QVariantAnimation;
@@ -279,6 +280,7 @@ public:
     // 每次打开弹窗或初始化状态时调用：按当前 mask 重置 lastCustomMask_（非全开/全关取 mask，否则取 fallbackCustomMask_），
     // 不跨弹窗残留记忆；不发出 permissionsChanged。
     void setPermissions(uint8_t mask);
+    void setColumns(int columns);
 
 signals:
     void permissionsChanged(uint8_t mask);
@@ -287,9 +289,11 @@ private:
     void syncUi();
     void applyMask(uint8_t mask, bool updateCustomMemory);
 
+    int columns_ = 1;
     uint8_t fallbackCustomMask_;
     uint8_t lastCustomMask_;
     uint8_t mask_ = 0;
+    QGridLayout *grid_ = nullptr;
     QPushButton *presetFull_ = nullptr;
     QPushButton *presetView_ = nullptr;
     QPushButton *presetCustom_ = nullptr;

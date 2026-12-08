@@ -1232,7 +1232,8 @@ QWidget *MainWindow::buildHome() {
     layout->addSpacing(12);
     auto *quickBar = new QWidget;
     quickBar->setObjectName("homeQuickBar");
-    auto *quickFlow = new FlowLayout(quickBar, 0, 8, 6);
+    auto *quickFlow = new FlowLayout(8);
+    quickBar->setLayout(quickFlow);
     const SegmentedControl homeTabsSeg = makeSegmentedControl(
         QStringLiteral("homeTabs"), tr("首页设备分类"),
         {{0, tr("最近连接"), QStringLiteral("homeTabRecent"), {}},
@@ -1263,6 +1264,7 @@ QWidget *MainWindow::buildHome() {
 
     auto *homeBox = panel<QVBoxLayout>(layout, 18, {8, 6, 8, 6}, 1);
     homeDevicesView_ = new DeviceCollectionView(DeviceCollectionView::Mode::HomeQuickAccess);
+    homeDevicesView_->setMinimumHeight(120);
     homeBox->addWidget(homeDevicesView_, 1);
 
     connect(homeTabGroup_, &QButtonGroup::idToggled, this, [this](int id, bool checked) {
@@ -1303,7 +1305,8 @@ QWidget *MainWindow::buildDevices() {
 
     auto *toolbar = new QWidget;
     toolbar->setObjectName("devicesToolbar");
-    auto *toolFlow = new FlowLayout(toolbar, 0, 8, 6);
+    auto *toolFlow = new FlowLayout(8);
+    toolbar->setLayout(toolFlow);
     const SegmentedControl devTabsSeg = makeSegmentedControl(
         QStringLiteral("devTabs"), tr("设备分类"),
         {{0, tr("全部"), QStringLiteral("devTabAll"), {}},
@@ -3315,6 +3318,9 @@ void MainWindow::applyResponsiveLayout() {
     compactSettings_ = width() < kSettingsNarrowWidth;
     if (historyTop_) {
         historyTop_->setDirection(compactSettings_ ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    }
+    if (defaultPermsPicker_) {
+        defaultPermsPicker_->setColumns(compactSettings_ ? 2 : 4);
     }
     for (const SettingsSubnavEntry &entry : std::as_const(settingsWraps_)) {
         entry.wrap->setDirection(compactSettings_ ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
