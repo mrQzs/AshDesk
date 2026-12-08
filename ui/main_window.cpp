@@ -445,6 +445,7 @@ GlassPanel *addSheet(QWidget *overlay, const QString &name, int preferredWidth =
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     scroll->setProperty("bodyWidth", preferredWidth);
+    scroll->setFocusPolicy(Qt::NoFocus);
     seeThrough(scroll);
 
     auto *body = new QWidget;
