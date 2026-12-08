@@ -2717,6 +2717,11 @@ bool MainWindow::isSecuritySectionVisible() const {
            advStack_->currentIndex() == int(AdvancedSection::Security);
 }
 
+bool MainWindow::isHistorySectionVisible() const {
+    return pages_ && pages_->currentIndex() == kAdvancedSettingsPage && advStack_ &&
+           advStack_->currentIndex() == int(AdvancedSection::ConnectionHistory);
+}
+
 void MainWindow::applyQueriedWhitelist(bool on, const QStringList &rules) {
     QStringList validRules;
     for (const QString &raw : rules) {
@@ -4812,7 +4817,7 @@ bool MainWindow::attachHost() {
     }
     syncHotkeysToHost();
     updateQualityServiceNote();
-    if (!serviceAgent_.isEmpty() && serviceAgent_ != QLatin1String("0")) {
+    if (!serviceAgent_.isEmpty() && serviceAgent_ != QLatin1String("0") && isHistorySectionVisible()) {
         requestIncomingHistory(0);
     }
     return true;
@@ -4968,7 +4973,8 @@ void MainWindow::hostMessage(const CoreMessage &message) {
             hostWhitelistSynced_ = true;
             syncWhitelistToHost();
         }
-        if ((hostPhase_ == QLatin1String("listening") || hostPhase_ == QLatin1String("stream")) && !hostHistorySynced_) {
+        if ((hostPhase_ == QLatin1String("listening") || hostPhase_ == QLatin1String("stream")) && !hostHistorySynced_ &&
+            (!host_.attached() || isHistorySectionVisible())) {
             hostHistorySynced_ = true;
             requestIncomingHistory(0);
         }
@@ -5094,7 +5100,9 @@ void MainWindow::hostMessage(const CoreMessage &message) {
             if (isSecuritySectionVisible()) {
                 queryHostWhitelist();
             }
-            requestIncomingHistory(0);
+            if (isHistorySectionVisible()) {
+                requestIncomingHistory(0);
+            }
             syncHotkeysToHost();
         }
     } else if (message.topic == "need" && message.value("admin") == "vdisplay") {

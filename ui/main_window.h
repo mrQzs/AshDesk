@@ -119,6 +119,7 @@ private:
     void syncWhitelistToHost();
     void queryHostWhitelist();
     bool isSecuritySectionVisible() const;
+    bool isHistorySectionVisible() const;
     void applyQueriedWhitelist(bool on, const QStringList &rules);
     void buildTray();
     void restoreFromTray();
