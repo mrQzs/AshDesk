@@ -226,6 +226,7 @@ QComboBox *choiceBox(const QString &name, const QStringList &items, int index) {
     control->setMinimumWidth(140);
     control->setMaximumWidth(280);
     control->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    control->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     return control;
 }
 
@@ -1374,8 +1375,10 @@ QList<QVBoxLayout *> MainWindow::buildSettingsPage(QWidget *page, const QString 
     // 内容面板的高度跟着打开的这一栏走：没打开的栏不算进 QStackedWidget 的高度
     const auto fitSection = [stack](int current) {
         for (int i = 0; i < stack->count(); ++i) {
-            stack->widget(i)->setSizePolicy(QSizePolicy::Preferred, i == current ? QSizePolicy::Preferred : QSizePolicy::Ignored);
+            const QSizePolicy::Policy policy = (i == current) ? QSizePolicy::Preferred : QSizePolicy::Ignored;
+            stack->widget(i)->setSizePolicy(policy, policy);
         }
+        stack->updateGeometry();
     };
     fitSection(0);
     group->button(0)->setChecked(true);
@@ -1868,7 +1871,10 @@ QWidget *MainWindow::buildAdvancedSettings() {
     const auto addHeadCol = [&](const QString &titleText, int fixedW, int stretch) {
         auto *lbl = label(titleText, "historyHeadCell");
         if (fixedW > 0) lbl->setFixedWidth(fixedW);
-        else lbl->setMinimumWidth(0);
+        else {
+            lbl->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+            lbl->setMinimumWidth(0);
+        }
         headLayout->addWidget(lbl, stretch);
     };
     addHeadCol(tr("时间", "history"), 118, 0);
