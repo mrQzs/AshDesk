@@ -13846,7 +13846,7 @@ TEST(DesktopServerKey, BuiltInServerDisablesKeyFieldAndCustomServerWarnsWhenEmpt
 
         // Diagnostics and probe carry --relay and --server-key; redaction hides --server-key / serverKey=
         control<QPushButton>(window, "advNav6")->click();
-        control<QPushButton>(window, "netdiag")->click();
+        control<QPushButton>(window, "startNetdiag")->click();
         ASSERT_TRUE(waitUntil([&] {
             for (const QString &call : cores.calls()) {
                 if (call.contains(QStringLiteral("--netdiag")) &&
@@ -13857,6 +13857,7 @@ TEST(DesktopServerKey, BuiltInServerDisablesKeyFieldAndCustomServerWarnsWhenEmpt
             }
             return false;
         }));
+        control<QPushButton>(window, "nav1")->click();
         EXPECT_TRUE(waitUntil([&] {
             for (const QString &p : cores.probes()) {
                 if (p.contains(QStringLiteral("--relay relay.example:44200")) &&
