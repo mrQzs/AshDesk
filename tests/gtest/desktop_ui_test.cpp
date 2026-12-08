@@ -646,7 +646,7 @@ TEST(DesktopArguments, SwapCtrlCmdRememberedPerPeer) {
 
     control<QLineEdit>(window, "address")->setText(QStringLiteral("123 456 789"));
     control<QPushButton>(window, "connect")->click();
-    ASSERT_TRUE(waitUntil([&] { return client->busy(); }));
+    ASSERT_TRUE(waitUntil([&] { return client->busy() && cores.calls().size() >= 2; }));
     const qsizetype callsBeforePref = cores.calls().size();
 
     client->consume("@ui pref swap_ctrl_cmd=off\n");
