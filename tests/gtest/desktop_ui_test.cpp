@@ -16998,6 +16998,7 @@ TEST(DesktopDeviceSync, ZeroKnowledgePaddingAadTamperAndRollbackRejection) {
     client.setTokens(QStringLiteral("acc"), QStringLiteral("ref"));
 
     ashdesk::DeviceBook book;
+    book.bindSyncedAccount(accountId);
     book.upsertManual(QStringLiteral("482113905"), 44100, QStringLiteral("NewestLocal"), QStringLiteral("Lab"));
     ashdesk::DeviceRecord *mut = book.findMutableByKey(QStringLiteral("482113905"));
     ASSERT_NE(mut, nullptr);
@@ -17012,6 +17013,7 @@ TEST(DesktopDeviceSync, ZeroKnowledgePaddingAadTamperAndRollbackRejection) {
     const QByteArray staleCt = ashdesk::DeviceSyncEngine::encryptDevicePayload(
         kCfg, accountId, idA, 1, 3, false,
         ashdesk::DeviceSyncEngine::serializeRecordPlaintext(staleRec, QStringLiteral("dev-old"), QStringLiteral("Old")));
+    mock.devSyncSeq = 1;
     mock.storedSlots.append(
         {idA, QString::fromLatin1(idA.toHex()), 1, 3, ++mock.devSyncSeq, false, 1000, {}, {}, staleCt});
 
@@ -17147,6 +17149,7 @@ TEST(DesktopDeviceSync, PassiveConnectionTimestampDoesNotTriggerFalseConflict) {
     const QByteArray ct = ashdesk::DeviceSyncEngine::encryptDevicePayload(
         kCfg, accountId, idRaw, 1, 3, false,
         ashdesk::DeviceSyncEngine::serializeRecordPlaintext(remoteRec, QStringLiteral("dev-A"), QStringLiteral("HostA")));
+    mock.devSyncSeq = 1;
     mock.storedSlots.append({idRaw, QString::fromLatin1(idRaw.toHex()), 1, 3, ++mock.devSyncSeq, false, 3000, {},
                              QStringLiteral("dev-A"), ct});
 
