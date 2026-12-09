@@ -707,7 +707,7 @@ TEST(DesktopArguments, LocalHostAndSwitchSidesPipeBridging) {
     // Host stopped: client launches WITHOUT --local-host
     control<QLineEdit>(window, "address")->setText(QStringLiteral("482 113 905"));
     control<QPushButton>(window, "connect")->click();
-    ASSERT_TRUE(waitUntil([&] { return !cores.connections().isEmpty(); }));
+    ASSERT_TRUE(waitUntil([&] { return !cores.connections().isEmpty() && client->ready(); }));
     EXPECT_FALSE(cores.connections().last().contains(QStringLiteral("--local-host")));
     client->stop();
     ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
@@ -720,7 +720,7 @@ TEST(DesktopArguments, LocalHostAndSwitchSidesPipeBridging) {
 
     control<QLineEdit>(window, "address")->setText(QStringLiteral("482 113 905"));
     control<QPushButton>(window, "connect")->click();
-    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() >= 2 && client->busy(); }));
+    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() >= 2 && host->ready() && client->ready(); }));
     EXPECT_TRUE(cores.connections().last().contains(QStringLiteral("--local-host 123456789@")));
     EXPECT_TRUE(cores.connections().last().contains(QStringLiteral("--local-name")));
 
@@ -810,7 +810,7 @@ TEST(DesktopArguments, LocalHostAndSwitchSidesPipeBridging) {
     ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
     control<QLineEdit>(window, "address")->setText(QStringLiteral("482113905@peer-sig.example:44200?key=%1").arg(key));
     control<QPushButton>(window, "connect")->click();
-    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() >= 3 && client->busy(); }));
+    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() >= 3 && client->ready(); }));
     const QString expectedLocalSignal = ashdesk::signalServer(ashdesk::DesktopOptions::load(settings));
     EXPECT_TRUE(cores.connections().last().contains(QStringLiteral("--local-host 123456789@%1").arg(expectedLocalSignal)));
     EXPECT_FALSE(cores.connections().last().contains(QStringLiteral("--local-host 123456789@peer-sig.example")));
@@ -820,7 +820,7 @@ TEST(DesktopArguments, LocalHostAndSwitchSidesPipeBridging) {
     ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
     control<QLineEdit>(window, "address")->setText(QStringLiteral("127.0.0.1:44100"));
     control<QPushButton>(window, "connect")->click();
-    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() >= 4 && client->busy(); }));
+    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() >= 4 && client->ready(); }));
     EXPECT_TRUE(cores.connections().last().contains(QStringLiteral("--local-host :44100")));
 
     client->stop();
