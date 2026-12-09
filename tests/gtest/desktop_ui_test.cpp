@@ -18782,7 +18782,7 @@ struct MockX03SyncServer {
     uint64_t devSyncSeq = 0;
     uint64_t minRetainedSeq = 0;
     QList<DevSlot> devSlots;
-    QList<AccountDeviceInfo> accountDevices;
+    QList<ashdesk::AccountDeviceInfo> accountDevices;
     bool forceStaleCursorOnce = false;
     int rotateCalls = 0;
     QStringList callLog;
@@ -19019,7 +19019,7 @@ TEST(DesktopSettingsSync, FirstLoginAdoptsCloudSilentlyWhenDefaultAndRejectsCros
     FakeCores cores;
     QTemporaryDir home;
     QSettings settings(home.filePath(QStringLiteral("ui.ini")), QSettings::IniFormat);
-    ScopedKeystoreFactory memKs;
+    const ScopedKeystoreFactory memKs(std::make_shared<SharedMemoryKeystore::Backing>());
 
     MockX03SyncServer srv;
     const QByteArray kCfg(32, '\x21');
@@ -19045,7 +19045,8 @@ TEST(DesktopSettingsSync, FirstLoginAdoptsCloudSilentlyWhenDefaultAndRejectsCros
     localInit.accountServer = srv.baseUrl();
     localInit.save(settings);
 
-    MainWindow window(settings, cores.directory.path(), cores.directory.filePath(QStringLiteral("data")));
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath(QStringLiteral("data")));
+    window.show();
     auto *ap = ashdesk::MainWindowTestAccess::accountPage(window);
     ashdesk::MainWindowTestAccess::accountClient(window).setTokens(QStringLiteral("acc"), QStringLiteral("ref"));
 
@@ -19093,8 +19094,8 @@ TEST(DesktopSettingsSync, SameKeyConflictShowsReadableDiffAndProxyPreflightRespe
     FakeCores cores;
     QTemporaryDir home;
     QSettings settings(home.filePath(QStringLiteral("ui.ini")), QSettings::IniFormat);
-    ScopedKeystoreFactory memKs;
-    ScopedVaultKeystoreFactory vaultKs;
+    const ScopedKeystoreFactory memKs(std::make_shared<SharedMemoryKeystore::Backing>());
+    const ScopedVaultKeystoreFactory vaultKs(std::make_shared<SharedMemoryVaultKeystore::Backing>());
 
     MockX03SyncServer srv;
     const QByteArray kCfg(32, '\x31');
@@ -19117,7 +19118,8 @@ TEST(DesktopSettingsSync, SameKeyConflictShowsReadableDiffAndProxyPreflightRespe
     localInit.accountServer = srv.baseUrl();
     localInit.save(settings);
 
-    MainWindow window(settings, cores.directory.path(), cores.directory.filePath(QStringLiteral("data")));
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath(QStringLiteral("data")));
+    window.show();
     auto *ap = ashdesk::MainWindowTestAccess::accountPage(window);
     ashdesk::MainWindowTestAccess::accountClient(window).setTokens(QStringLiteral("acc"), QStringLiteral("ref"));
     ashdesk::AccountSessionData sess;
@@ -19197,7 +19199,7 @@ TEST(DesktopSettingsSync, RemovingDeviceSyncsFirstRotatesCfgKeyPreservesOfflineD
     QTemporaryDir homeA, homeC;
     QSettings settingsA(homeA.filePath(QStringLiteral("uiA.ini")), QSettings::IniFormat);
     QSettings settingsC(homeC.filePath(QStringLiteral("uiC.ini")), QSettings::IniFormat);
-    ScopedKeystoreFactory memKs;
+    const ScopedKeystoreFactory memKs(std::make_shared<SharedMemoryKeystore::Backing>());
 
     MockX03SyncServer srv;
     const QByteArray kCfg1(32, '\x41');
@@ -19238,8 +19240,10 @@ TEST(DesktopSettingsSync, RemovingDeviceSyncsFirstRotatesCfgKeyPreservesOfflineD
         {QStringLiteral("dev-B"), QStringLiteral("LostLaptop"), QStringLiteral("444555666"), QStringLiteral("macos"), 900, false},
     };
 
-    MainWindow winA(settingsA, coresA.directory.path(), coresA.directory.filePath(QStringLiteral("data")));
-    MainWindow winC(settingsC, coresC.directory.path(), coresC.directory.filePath(QStringLiteral("data")));
+    ashdesk::MainWindow winA(settingsA, coresA.directory.path(), coresA.directory.filePath(QStringLiteral("data")));
+    ashdesk::MainWindow winC(settingsC, coresC.directory.path(), coresC.directory.filePath(QStringLiteral("data")));
+    winA.show();
+    winC.show();
 
     ashdesk::AccountSessionData sess;
     sess.accountId = srv.accountId;
@@ -19268,7 +19272,11 @@ TEST(DesktopSettingsSync, RemovingDeviceSyncsFirstRotatesCfgKeyPreservesOfflineD
     ashdesk::MainWindowTestAccess::settingsSync(winC).syncNow();
     ASSERT_TRUE(waitUntil([&] {
         return ashdesk::MainWindowTestAccess::settingsSync(winC).syncedVersion(ashdesk::SettingsCategory::Basic) == 1 &&
-               ashdesk::MainWindowTestAccess::settingsSync(winA).syncedVersion(ashdesk::SettingsCategory::Basic) == 1;
+               !ashdesk::MainWindowTestAccess::settingsSync(winC).isSyncing() &&
+               !ashdesk::MainWindowTestAccess::deviceSync(winC).isSyncing() &&
+               ashdesk::MainWindowTestAccess::settingsSync(winA).syncedVersion(ashdesk::SettingsCategory::Basic) == 1 &&
+               !ashdesk::MainWindowTestAccess::settingsSync(winA).isSyncing() &&
+               !ashdesk::MainWindowTestAccess::deviceSync(winA).isSyncing();
     }));
 
     // Device C goes offline and modifies theme=2 + adds a device group
@@ -19277,6 +19285,7 @@ TEST(DesktopSettingsSync, RemovingDeviceSyncsFirstRotatesCfgKeyPreservesOfflineD
     ashdesk::MainWindowTestAccess::settingsSync(winC).notifyLocalOptionsChanged();
 
     // Device A removes LostLaptop (dev-B), hitting one 409 stale_cursor before atomic rotate-cfg-key succeeds at epoch=2
+    control<QPushButton>(winA, "nav4")->click();
     ashdesk::MainWindowTestAccess::accountPage(winA)->refreshSignedInDevices();
     ASSERT_TRUE(waitUntil([&] {
         for (auto *btn : winA.findChildren<QPushButton *>()) {
@@ -19292,11 +19301,14 @@ TEST(DesktopSettingsSync, RemovingDeviceSyncsFirstRotatesCfgKeyPreservesOfflineD
             break;
         }
     }
-    ASSERT_TRUE(waitUntil([&] { return srv.cfgKeyEpoch == 2 && srv.rotateCalls >= 2; }));
+    ASSERT_TRUE(waitUntil([&] {
+        return srv.cfgKeyEpoch == 2 && srv.rotateCalls >= 2 &&
+               ashdesk::MainWindowTestAccess::accountPage(winA)->currentSession()->cfgKeyEpoch == 2;
+    }));
 
     // Verify M1: syncFull (since_seq=0) + settings GET ran BEFORE rotate-cfg-key!
     const qsizetype rotIdx = srv.callLog.indexOf(QStringLiteral("POST /api/v1/sync/rotate-cfg-key"));
-    const qsizetype devFullIdx = srv.callLog.indexOf(QStringLiteral("GET /api/v1/sync/devices?since_seq=0&limit=100"));
+    const qsizetype devFullIdx = srv.callLog.indexOf(QStringLiteral("GET /api/v1/sync/devices?since_seq=0&limit=256"));
     EXPECT_GE(devFullIdx, 0);
     EXPECT_GT(rotIdx, devFullIdx);
 
