@@ -17337,7 +17337,10 @@ TEST(DesktopDeviceSync, SameFieldConflictOpensDialogAndHonorsAllThreeChoices) {
     ASSERT_TRUE(waitUntil([&] { return !conflictSheet->isHidden(); }));
 
     control<QPushButton>(window, "syncConflictUseLocal")->click();
-    ASSERT_TRUE(waitUntil([&] { return mock.storedSlots[0].version == 4u; }));
+    ASSERT_TRUE(waitUntil([&] {
+        const auto *r = book.findByKey(QStringLiteral("482113905"));
+        return mock.storedSlots[0].version == 4u && r && r->syncVersion == 4u && banner->isHidden();
+    }));
     EXPECT_EQ(book.findByKey(QStringLiteral("482113905"))->customName, QStringLiteral("LocalMaster"));
     EXPECT_EQ(book.findByKey(QStringLiteral("482113905"))->syncVersion, 4u);
     EXPECT_TRUE(banner->isHidden());
@@ -17395,6 +17398,7 @@ TEST(DesktopDeviceSync, DeleteVsEditConflictAndPairedInMemoryCoexistence) {
     window.show();
 
     auto &book = ashdesk::MainWindowTestAccess::deviceBook(window);
+    book.bindSyncedAccount(accountId);
     const QString devHex = QStringLiteral("00112233445566778899aabbccddeeff");
     book.upsertManual(QStringLiteral("123123123"), 44100, QStringLiteral("Node1"), QStringLiteral("Alpha"));
     book.upsertManual(QStringLiteral("456456456"), 44100, QStringLiteral("PairedNode"), QStringLiteral("Beta"));
@@ -17412,6 +17416,7 @@ TEST(DesktopDeviceSync, DeleteVsEditConflictAndPairedInMemoryCoexistence) {
 
     // Offline edit on 123123123 while remote deleted both 123123123 and 456456456 at v2
     ASSERT_TRUE(book.renameAndGroup(QStringLiteral("123123123"), QStringLiteral("Node1"), QStringLiteral("EditedOffline")));
+    mock.devSyncSeq = 2;
     for (const QString &k : {QStringLiteral("123123123"), QStringLiteral("456456456")}) {
         const QByteArray idRaw = ashdesk::DeviceSyncEngine::computeRecordIdRaw(kCfg, k);
         const QByteArray ct = ashdesk::DeviceSyncEngine::encryptDevicePayload(
