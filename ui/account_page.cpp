@@ -94,6 +94,17 @@ QFrame *makeErrorBanner(QLabel *&labelOut, QPushButton *&settingsBtnOut, const Q
     return banner;
 }
 
+void setStyleFlag(QWidget *widget, const char *name, bool on) {
+    if (!widget) return;
+    if (widget->property(name).toBool() == on) return;
+    widget->setProperty(name, on);
+    if (QStyle *st = widget->style()) {
+        st->unpolish(widget);
+        st->polish(widget);
+    }
+    widget->update();
+}
+
 } // namespace
 
 AccountPage::AccountPage(AccountClient &client, AccountSessionStore &store, QWidget *parent)
@@ -608,6 +619,12 @@ void AccountPage::buildUi() {
     syncSecretsToggle_->setObjectName(QStringLiteral("accountSyncSecrets"));
     syncSecretsToggle_->setChecked(false);
     syncLayout->addWidget(syncSecretsToggle_);
+
+    for (ToggleSwitch *sw :
+         {syncAutoToggle_, syncDevicesToggle_, syncBasicToggle_, syncAdvancedToggle_, syncSecretsToggle_}) {
+        sw->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        sw->setMinimumWidth(0);
+    }
 
     syncExtensionLayout_ = new QVBoxLayout;
     syncExtensionLayout_->setContentsMargins(0, 0, 0, 0);
@@ -1434,22 +1451,22 @@ void AccountPage::commitForgotReset() {
 
 void AccountPage::completeAuthSuccess(const AccountAuthResult &res, const QByteArray &cfgWrapKey,
                                       const QByteArray &kCfg, bool keepSignedIn, const QByteArray &fallbackEnvelope) {
-    AccountSessionData data;
-    data.accountId = res.accountId;
-    data.email = res.email.isEmpty() ? emailInput_->text().trimmed().toLower() : res.email;
-    data.refreshToken = res.refreshToken;
-    data.cachedCfgKey = kCfg;
-    data.cfgWrapKey = cfgWrapKey;
-    data.cfgKeyEnvelope = res.cfgKeyEnvelope.isEmpty() ? fallbackEnvelope : res.cfgKeyEnvelope;
-    data.cfgKeyEpoch = res.cfgKeyEpoch;
+    AccountSessionData sessionData;
+    sessionData.accountId = res.accountId;
+    sessionData.email = res.email.isEmpty() ? emailInput_->text().trimmed().toLower() : res.email;
+    sessionData.refreshToken = res.refreshToken;
+    sessionData.cachedCfgKey = kCfg;
+    sessionData.cfgWrapKey = cfgWrapKey;
+    sessionData.cfgKeyEnvelope = res.cfgKeyEnvelope.isEmpty() ? fallbackEnvelope : res.cfgKeyEnvelope;
+    sessionData.cfgKeyEpoch = res.cfgKeyEpoch;
 
-    const bool persisted = store_.saveSession(data, keepSignedIn && store_.isPersistentAvailable());
-    setSignedInSession(data, true);
-    emit sessionEstablished(data, persisted && keepSignedIn);
+    const bool persisted = store_.saveSession(sessionData, keepSignedIn && store_.isPersistentAvailable());
+    setSignedInSession(sessionData, true);
+    emit sessionEstablished(sessionData, persisted && keepSignedIn);
     if (syncCoordinator_) {
         syncCoordinator_->onSyncNowRequested();
     }
-    data.wipe();
+    sessionData.wipe();
 }
 
 void AccountPage::refreshSignedInDevices() {

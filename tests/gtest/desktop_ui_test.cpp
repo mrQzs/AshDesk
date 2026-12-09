@@ -16441,10 +16441,12 @@ struct ScopedKeystoreFactory {
 
 void typeOtpDigits(ashdesk::OtpSixInput *otp, const QString &digits) {
     ASSERT_NE(otp, nullptr);
-    auto *first = otp->findChild<QLineEdit *>(QStringLiteral("otpDigit0"));
-    ASSERT_NE(first, nullptr);
-    first->setFocus(Qt::OtherFocusReason);
-    QTest::keyClicks(first, digits);
+    for (int i = 0; i < digits.size(); ++i) {
+        auto *box = otp->findChild<QLineEdit *>(QStringLiteral("otpDigit%1").arg(i));
+        ASSERT_NE(box, nullptr);
+        box->setFocus(Qt::OtherFocusReason);
+        QTest::keyClicks(box, digits.mid(i, 1));
+    }
 }
 
 } // namespace
