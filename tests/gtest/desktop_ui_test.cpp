@@ -17733,7 +17733,7 @@ TEST(DesktopCredentialVault, EnforcesNoDiskFallbackWithoutKeystoreAndReconnectsO
 
     auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
     ASSERT_TRUE(waitUntil([&] {
-        return client->busy() && ashdesk::MainWindowTestAccess::credentialVault(window)->hasFixedPassword(
+        return client->ready() && ashdesk::MainWindowTestAccess::credentialVault(window)->hasFixedPassword(
                                      QStringLiteral("123456789"));
     }));
     // Stop active stream session cleanly
@@ -17748,7 +17748,8 @@ TEST(DesktopCredentialVault, EnforcesNoDiskFallbackWithoutKeystoreAndReconnectsO
     control<QLineEdit>(window, "address")->setText(QStringLiteral("123 456 789"));
     control<QPushButton>(window, "connect")->click();
     ASSERT_TRUE(waitUntil([&] {
-        return client->busy() && cores.connections().size() >= connBefore + 2 && pwdSheet->isHidden();
+        return client->ready() && cores.connections().size() >= connBefore + 2 && pwdSheet->isHidden() &&
+               cores.typed().contains(QStringLiteral("SavedFixed1!"));
     }));
     EXPECT_TRUE(cores.typed().contains(QStringLiteral("SavedFixed1!")));
 
