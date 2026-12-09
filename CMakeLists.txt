@@ -160,19 +160,28 @@ add_library(ashdesk_qrcodegen STATIC third_party/qrcodegen/qrcodegen.cpp)
 target_compile_features(ashdesk_qrcodegen PUBLIC cxx_std_17)
 target_include_directories(ashdesk_qrcodegen SYSTEM PUBLIC third_party/qrcodegen)
 
-add_library(ashdesk_widgets STATIC ui/audio_devices.cpp ui/config_import_dialog.cpp ui/connection_history.cpp ui/desktop_options.cpp ui/core_process.cpp
-  ui/device_book.cpp ui/device_collection_view.cpp ui/device_dialogs.cpp ui/lan_discovery_controller.cpp
-  ui/manage_groups_dialog.cpp ui/liquid_glass.cpp ui/controls.cpp ui/pairing_dialog.cpp ui/security_dialogs.cpp
-  ui/probe_controller.cpp ui/single_instance.cpp ui/update_controller.cpp ui/wake_controller.cpp ui/main_window.cpp ui/diagnostics.cpp ui/firewall.cpp ui/driver_install.cpp)
+# 轻量零外部依赖密码学原语（Monocypher 4.0.2，BSD-2-Clause / CC0-1.0，third_party/monocypher/README.AshDesk.md）：
+add_library(ashdesk_crypto STATIC third_party/monocypher/monocypher.c)
+target_include_directories(ashdesk_crypto SYSTEM PUBLIC third_party/monocypher)
+
+set(ASHDESK_BUILTIN_ACCOUNT_URL "" CACHE STRING "Optional built-in AshDesk account service base URL (https://...)")
+
+add_library(ashdesk_widgets STATIC ui/account_client.cpp ui/account_page.cpp ui/account_session_store.cpp ui/audio_devices.cpp ui/config_import_dialog.cpp ui/connection_history.cpp ui/credential_vault.cpp ui/desktop_options.cpp ui/core_process.cpp
+  ui/device_book.cpp ui/device_collection_view.cpp ui/device_dialogs.cpp ui/device_sync.cpp ui/e2ee_crypto.cpp ui/lan_discovery_controller.cpp
+  ui/manage_groups_dialog.cpp ui/liquid_glass.cpp ui/controls.cpp ui/pairing_dialog.cpp ui/secrets_passphrase_dialogs.cpp ui/secrets_sync.cpp ui/security_dialogs.cpp ui/settings_sync.cpp ui/settings_sync_codec.cpp
+  ui/probe_controller.cpp ui/single_instance.cpp ui/sync_conflict_dialog.cpp ui/update_controller.cpp ui/wake_controller.cpp ui/main_window.cpp ui/diagnostics.cpp ui/firewall.cpp ui/driver_install.cpp)
 set_target_properties(ashdesk_widgets PROPERTIES AUTOMOC ON)
 target_compile_features(ashdesk_widgets PUBLIC cxx_std_17)
 target_include_directories(ashdesk_widgets PUBLIC ui PRIVATE ${PROJECT_BINARY_DIR}/version)
-target_link_libraries(ashdesk_widgets PUBLIC Qt6::Widgets Qt6::Network ashdesk_glass PRIVATE Qt6::Svg ashdesk_qrcodegen)
+target_link_libraries(ashdesk_widgets PUBLIC Qt6::Widgets Qt6::Network ashdesk_glass PRIVATE Qt6::Svg ashdesk_qrcodegen ashdesk_crypto)
+if(ASHDESK_BUILTIN_ACCOUNT_URL)
+  target_compile_definitions(ashdesk_widgets PRIVATE "ASHDESK_BUILTIN_ACCOUNT_URL=\"${ASHDESK_BUILTIN_ACCOUNT_URL}\"")
+endif()
 if(WIN32)
-  # ui/firewall.cpp 用系统防火墙的 COM 接口（INetFwPolicy2）查规则；ui/driver_install.cpp 用 ShellExecuteEx 提权跑安装脚本；ui/audio_devices.cpp 用 WASAPI COM 枚举
-  target_link_libraries(ashdesk_widgets PRIVATE ole32 oleaut32 shell32)
+  # ui/firewall.cpp 用系统防火墙的 COM 接口（INetFwPolicy2）查规则；ui/driver_install.cpp 用 ShellExecuteEx 提权跑安装脚本；ui/audio_devices.cpp 用 WASAPI COM 枚举；ui/account_session_store.cpp 用 DPAPI (crypt32)
+  target_link_libraries(ashdesk_widgets PRIVATE ole32 oleaut32 shell32 crypt32)
 elseif(APPLE)
-  target_link_libraries(ashdesk_widgets PRIVATE "-framework CoreAudio")
+  target_link_libraries(ashdesk_widgets PRIVATE "-framework CoreAudio" "-framework Security" "-framework CoreFoundation")
 endif()
 # ui/icons/app/* 由 tools/make_app_icon.py 从 Logo 生成，不要手改
 set(ASHDESK_APP_ICON_PNGS)
@@ -195,6 +204,7 @@ if(WIN32)
   install(FILES "${OPENSSL_BIN_DIR}/libcrypto-3-x64.dll" DESTINATION bin)
   install(FILES third_party/openssl/LICENSE.txt DESTINATION licenses/openssl)
   install(FILES third_party/qrcodegen/LICENSE DESTINATION licenses/qrcodegen)
+  install(FILES third_party/monocypher/LICENSE.md DESTINATION licenses/monocypher)
   # windeployqt 把 Qt 的 DLL 和插件装进包；VC 运行库由 InstallRequiredSystemLibraries 装。
   # Widgets 界面纯 CPU 绘制，用不到 OpenGL 软渲染和 D3D / DXC 着色器编译器
   qt_generate_deploy_app_script(TARGET ashdesk OUTPUT_SCRIPT ashdesk_deploy NO_COMPILER_RUNTIME

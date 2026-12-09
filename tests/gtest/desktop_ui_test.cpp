@@ -1,14 +1,20 @@
+#include "account_client.h"
+#include "account_page.h"
+#include "account_session_store.h"
 #include "ashdesk_version.h"
 #include "audio_devices.h"
 #include "config_import_dialog.h"
 #include "connection_history.h"
 #include "controls.h"
 #include "core_process.h"
+#include "credential_vault.h"
 #include "desktop_options.h"
 #include "device_book.h"
 #include "device_collection_view.h"
+#include "device_sync.h"
 #include "diagnostics.h"
 #include "driver_install.h"
+#include "e2ee_crypto.h"
 #include "firewall.h"
 #include "lan_discovery_controller.h"
 #include "liquid_glass.h"
@@ -16,7 +22,11 @@
 #include "manage_groups_dialog.h"
 #include "pairing_dialog.h"
 #include "probe_controller.h"
+#include "secrets_passphrase_dialogs.h"
+#include "secrets_sync.h"
 #include "security_dialogs.h"
+#include "settings_sync.h"
+#include "settings_sync_codec.h"
 #include "single_instance.h"
 #include "update_controller.h"
 #include "wake_controller.h"
@@ -30,6 +40,9 @@
 #include <QComboBox>
 #include <QFileDialog>
 #include <QDateTime>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QGridLayout>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -60,12 +73,14 @@
 #include <QSysInfo>
 #include <QSystemTrayIcon>
 #include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimeZone>
 #include <QTimer>
 #include <QToolTip>
 #include <QUdpSocket>
+#include <QUrlQuery>
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -154,6 +169,29 @@ struct MainWindowTestAccess {
     static void setSaveDirPicker(MainWindow &w, std::function<QString(bool isVideo)> picker) {
         w.saveDirPicker_ = std::move(picker);
     }
+    static void setDiagnosticsFilePicker(MainWindow &w, std::function<QString(const QString &)> picker) {
+        w.diagnosticsFilePicker_ = std::move(picker);
+    }
+    static void triggerExportDiagnostics(MainWindow &w) {
+        w.exportDiagnostics();
+    }
+    static AccountPage *accountPage(const MainWindow &w) { return w.accountPage_; }
+    static AccountClient &accountClient(MainWindow &w) { return w.accountClient_; }
+    static DeviceSyncEngine &deviceSync(MainWindow &w) { return w.deviceSync_; }
+    static void setKeystoreFactory(std::function<std::unique_ptr<ISessionKeystore>()> factory) {
+        MainWindow::testKeystoreFactory_ = std::move(factory);
+    }
+    static void setVaultKeystoreFactory(std::function<std::unique_ptr<IVaultKeystore>()> factory) {
+        MainWindow::testVaultKeystoreFactory_ = std::move(factory);
+    }
+    static CredentialVault *credentialVault(const MainWindow &w) { return w.credentialVault_.get(); }
+    static SecretsSyncEngine &secretsSync(MainWindow &w) { return w.secretsSync_; }
+    static SettingsSyncEngine &settingsSync(MainWindow &w) { return w.settingsSync_; }
+    static SecretsSetupDialog *secretsSetupDialog(const MainWindow &w) { return w.secretsSetupDialog_; }
+    static SecretsUnlockDialog *secretsUnlockDialog(const MainWindow &w) { return w.secretsUnlockDialog_; }
+    static SecretsRecoveryResetDialog *secretsRecoveryDialog(const MainWindow &w) { return w.secretsRecoveryDialog_; }
+    static SecretsClearConfirmDialog *secretsClearDialog(const MainWindow &w) { return w.secretsClearDialog_; }
+    static SecretsPskConflictDialog *secretsPskConflictDialog(const MainWindow &w) { return w.secretsPskConflictDialog_; }
 };
 } // namespace ashdesk
 
@@ -15799,6 +15837,3523 @@ TEST(DesktopMultiSession, SecondConnectionStartsConcurrentlyOnceFirstStreamsAndD
     expectNoChinese({enOpenWinBtn->text()});
     if (auto *menu = enWindow.findChild<ashdesk::DeviceRowMenu *>("deviceRowMenu")) menu->hide();
     enWindow.close();
+}
+
+TEST(DesktopAccountCrypto, BlocksPreloginKdfDowngradeAndDosCeiling) {
+    ashdesk::PreloginKdfParams valid;
+    valid.salt = QByteArray(16, '\x42');
+    EXPECT_TRUE(ashdesk::validatePreloginKdf(valid));
+
+    ashdesk::PreloginKdfParams lowMem = valid;
+    lowMem.memoryKib = 8192;
+    EXPECT_FALSE(ashdesk::validatePreloginKdf(lowMem));
+    EXPECT_FALSE(ashdesk::deriveAccountKeys(QByteArrayView("correct-horse-battery"), lowMem).valid);
+
+    ashdesk::PreloginKdfParams lowIter = valid;
+    lowIter.iterations = 1;
+    EXPECT_FALSE(ashdesk::validatePreloginKdf(lowIter));
+    EXPECT_FALSE(ashdesk::deriveAccountKeys(QByteArrayView("correct-horse-battery"), lowIter).valid);
+
+    ashdesk::PreloginKdfParams dosMem = valid;
+    dosMem.memoryKib = 524288;
+    EXPECT_FALSE(ashdesk::validatePreloginKdf(dosMem));
+    EXPECT_FALSE(ashdesk::deriveAccountKeys(QByteArrayView("correct-horse-battery"), dosMem).valid);
+
+    ashdesk::PreloginKdfParams badSalt = valid;
+    badSalt.salt = QByteArray(8, '\x11');
+    EXPECT_FALSE(ashdesk::validatePreloginKdf(badSalt));
+}
+
+TEST(DesktopAccountCrypto, DerivesDisjointAuthVerifierAndWrapKeyAndRoundTripsEnvelope) {
+    ashdesk::PreloginKdfParams params;
+    params.salt = QByteArray::fromHex("00112233445566778899aabbccddeeff");
+    params.memoryKib = ashdesk::kMinArgon2MemoryKib;
+    params.iterations = ashdesk::kMinArgon2Iterations;
+    params.parallelism = 1;
+
+    const ashdesk::DerivedAccountKeys keys =
+        ashdesk::deriveAccountKeys(QByteArrayView("SecretPassphrase!2026"), params);
+    ASSERT_TRUE(keys.valid);
+    EXPECT_NE(keys.authVerifier, keys.cfgWrapKey);
+
+    const ashdesk::DerivedAccountKeys again =
+        ashdesk::deriveAccountKeys(QByteArrayView("SecretPassphrase!2026"), params);
+    ASSERT_TRUE(again.valid);
+    EXPECT_EQ(keys.authVerifier, again.authVerifier);
+    EXPECT_EQ(keys.cfgWrapKey, again.cfgWrapKey);
+
+    const QByteArray wrapKeyView(reinterpret_cast<const char *>(keys.cfgWrapKey.data()),
+                                 static_cast<qsizetype>(keys.cfgWrapKey.size()));
+    const QByteArray kCfg = ashdesk::randomBytes(32);
+    const QByteArray aad = ashdesk::buildCfgKeyAad(QStringLiteral("acc-uuid-1"), 1);
+    const QByteArray sealed = ashdesk::aeadSeal(wrapKeyView, kCfg, aad, params);
+    ASSERT_FALSE(sealed.isEmpty());
+    EXPECT_TRUE(sealed.startsWith("ADSE"));
+
+    ashdesk::PreloginKdfParams parsedKdf;
+    ASSERT_TRUE(ashdesk::parseEnvelopeKdf(sealed, parsedKdf));
+    EXPECT_EQ(parsedKdf.salt, params.salt);
+    EXPECT_EQ(parsedKdf.memoryKib, params.memoryKib);
+    EXPECT_EQ(parsedKdf.iterations, params.iterations);
+
+    const std::optional<QByteArray> opened = ashdesk::aeadOpen(wrapKeyView, sealed, aad);
+    ASSERT_TRUE(opened.has_value());
+    EXPECT_EQ(*opened, kCfg);
+
+    EXPECT_FALSE(ashdesk::aeadOpen(wrapKeyView, sealed, ashdesk::buildCfgKeyAad(QStringLiteral("acc-uuid-1"), 2))
+                     .has_value());
+    QByteArray tampered = sealed;
+    tampered[tampered.size() - 1] = static_cast<char>(tampered.at(tampered.size() - 1) ^ 0x01);
+    EXPECT_FALSE(ashdesk::aeadOpen(wrapKeyView, tampered, aad).has_value());
+}
+
+TEST(DesktopAccountSession, PersistsSessionAndEnforcesFailClosedKeystoreAndUrlRules) {
+    struct MemoryKeystore final : public ashdesk::ISessionKeystore {
+        bool available = true;
+        QHash<QString, QByteArray> blobs;
+        bool isPersistentAvailable() const override { return available; }
+        bool writeBlob(const QString &dir, const QByteArray &blob) override {
+            if (!available) return false;
+            blobs.insert(dir, blob);
+            return true;
+        }
+        std::optional<QByteArray> readBlob(const QString &dir) override {
+            if (!available || !blobs.contains(dir)) return std::nullopt;
+            return blobs.value(dir);
+        }
+        bool clearBlob(const QString &dir) override {
+            blobs.remove(dir);
+            return true;
+        }
+    };
+
+    QTemporaryDir dir;
+    auto sharedBackend = std::make_shared<MemoryKeystore>();
+    struct ProxyKeystore final : public ashdesk::ISessionKeystore {
+        std::shared_ptr<MemoryKeystore> inner;
+        explicit ProxyKeystore(std::shared_ptr<MemoryKeystore> p) : inner(std::move(p)) {}
+        bool isPersistentAvailable() const override { return inner->isPersistentAvailable(); }
+        bool writeBlob(const QString &d, const QByteArray &b) override { return inner->writeBlob(d, b); }
+        std::optional<QByteArray> readBlob(const QString &d) override { return inner->readBlob(d); }
+        bool clearBlob(const QString &d) override { return inner->clearBlob(d); }
+    };
+
+    ashdesk::AccountSessionData session;
+    session.accountId = QStringLiteral("acc-1");
+    session.email = QStringLiteral("alex@example.com");
+    session.refreshToken = QStringLiteral("rt-secret");
+    session.cachedCfgKey = QByteArray(32, '\x2a');
+    session.cfgWrapKey = QByteArray(32, '\x3b');
+    session.cfgKeyEnvelope = QByteArrayLiteral("ADSE-stub-envelope");
+    session.cfgKeyEpoch = 3;
+
+    {
+        ashdesk::AccountSessionStore store(dir.path(), std::make_unique<ProxyKeystore>(sharedBackend));
+        EXPECT_TRUE(store.isPersistentAvailable());
+        const QString devId1 = store.deviceId();
+        EXPECT_FALSE(devId1.isEmpty());
+        EXPECT_EQ(store.deviceId(), devId1);
+        EXPECT_TRUE(store.saveSession(session, true));
+    }
+
+    {
+        ashdesk::AccountSessionStore reopened(dir.path(), std::make_unique<ProxyKeystore>(sharedBackend));
+        const std::optional<ashdesk::AccountSessionData> loaded = reopened.loadSession();
+        ASSERT_TRUE(loaded.has_value());
+        EXPECT_EQ(loaded->accountId, session.accountId);
+        EXPECT_EQ(loaded->email, session.email);
+        EXPECT_EQ(loaded->refreshToken, session.refreshToken);
+        EXPECT_EQ(loaded->cachedCfgKey, session.cachedCfgKey);
+        EXPECT_EQ(loaded->cfgWrapKey, session.cfgWrapKey);
+        EXPECT_EQ(loaded->cfgKeyEnvelope, session.cfgKeyEnvelope);
+        EXPECT_EQ(loaded->cfgKeyEpoch, 3u);
+        reopened.clearSession();
+        EXPECT_FALSE(sharedBackend->blobs.contains(dir.path()));
+    }
+
+    // Fail-closed unavailable keystore keeps session in memory only and returns false for persistent save
+    sharedBackend->available = false;
+    {
+        ashdesk::AccountSessionStore failClosed(dir.path(), std::make_unique<ProxyKeystore>(sharedBackend));
+        EXPECT_FALSE(failClosed.isPersistentAvailable());
+        EXPECT_FALSE(failClosed.saveSession(session, true));
+        EXPECT_TRUE(failClosed.loadSession().has_value());
+        EXPECT_FALSE(sharedBackend->blobs.contains(dir.path()));
+    }
+
+    // Options defaults + effectiveAccountBaseUrl HTTPS guard + diagnostics crash-dump isolation
+    QSettings settings(dir.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::DesktopOptions options = ashdesk::DesktopOptions::load(settings);
+    EXPECT_TRUE(options.accountAutoSync);
+    EXPECT_TRUE(options.syncDevices);
+    EXPECT_TRUE(options.syncBasic);
+    EXPECT_TRUE(options.syncAdvanced);
+    EXPECT_FALSE(options.syncSecrets);
+    options.syncSecrets = true;
+    options.accountServer = QStringLiteral("https://acc.example.com/");
+    options.save(settings);
+    const ashdesk::DesktopOptions reloaded = ashdesk::DesktopOptions::load(settings);
+    EXPECT_TRUE(reloaded.syncSecrets);
+
+    QString urlErr;
+    EXPECT_EQ(ashdesk::effectiveAccountBaseUrl(reloaded, &urlErr), QStringLiteral("https://acc.example.com"));
+    EXPECT_TRUE(urlErr.isEmpty());
+
+    ashdesk::DesktopOptions httpRemote = reloaded;
+    httpRemote.accountServer = QStringLiteral("http://acc.example.com");
+    EXPECT_TRUE(ashdesk::effectiveAccountBaseUrl(httpRemote, &urlErr).isEmpty());
+    EXPECT_EQ(urlErr, QStringLiteral("账号服务器必须使用 https://"));
+
+    ashdesk::DesktopOptions httpLoopback = reloaded;
+    httpLoopback.accountServer = QStringLiteral("http://127.0.0.1:18389/");
+    EXPECT_EQ(ashdesk::effectiveAccountBaseUrl(httpLoopback, &urlErr), QStringLiteral("http://127.0.0.1:18389"));
+
+    EXPECT_FALSE(ashdesk::hasCrashDumps({dir.path()}));
+    QFile dumpFile(dir.filePath(QStringLiteral("ashdesk-crash-20261208.dmp")));
+    ASSERT_TRUE(dumpFile.open(QIODevice::WriteOnly));
+    dumpFile.write("minidump");
+    dumpFile.close();
+    EXPECT_TRUE(ashdesk::hasCrashDumps({dir.path()}));
+
+    QFile sessFile(dir.filePath(QStringLiteral("account_session.dpapi")));
+    ASSERT_TRUE(sessFile.open(QIODevice::WriteOnly));
+    sessFile.write("protected-session-bytes");
+    sessFile.close();
+    const QString zipOut = dir.filePath(QStringLiteral("diag.zip"));
+    const QString packErr = ashdesk::packDiagnostics(zipOut, {{"data", dir.path()}}, {{"version.txt", "0.1.0"}});
+    ASSERT_EQ(packErr, QString());
+    QProcess unzip;
+    unzip.start(ashdesk::zipTool(), {QStringLiteral("-tf"), zipOut});
+    ASSERT_TRUE(unzip.waitForFinished(10000));
+    ASSERT_EQ(unzip.exitStatus(), QProcess::NormalExit);
+    ASSERT_EQ(unzip.exitCode(), 0);
+    const QString listing = QString::fromUtf8(unzip.readAllStandardOutput());
+    EXPECT_TRUE(listing.contains(QStringLiteral("ashdesk-crash-20261208.dmp")));
+    EXPECT_FALSE(listing.contains(QStringLiteral("account_session.dpapi")));
+    EXPECT_FALSE(listing.contains(QStringLiteral("account_device_id")));
+}
+
+TEST(DesktopAccountClient, HandlesMetaLoginTokenRefreshReplayRateLimitRevocationAndHttpsEnforcement) {
+    QTcpServer server;
+    ASSERT_TRUE(server.listen(QHostAddress::LocalHost, 0));
+
+    int preloginCount = 0;
+    int devicesCalls = 0;
+    bool returnDeviceRevoked = false;
+    QStringList seenPaths;
+    QObject::connect(&server, &QTcpServer::newConnection, &server, [&]() {
+        while (QTcpSocket *sock = server.nextPendingConnection()) {
+            auto buf = std::make_shared<QByteArray>();
+            QObject::connect(sock, &QTcpSocket::readyRead, sock, [&, sock, buf]() {
+                buf->append(sock->readAll());
+                const qsizetype hdrEnd = buf->indexOf("\r\n\r\n");
+                if (hdrEnd < 0) return;
+                const QByteArray hdrs = buf->left(hdrEnd);
+                int contentLen = 0;
+                for (const QByteArray &line : hdrs.split('\n')) {
+                    if (line.toLower().startsWith("content-length:")) {
+                        contentLen = line.mid(15).trimmed().toInt();
+                    }
+                }
+                if (buf->size() < hdrEnd + 4 + static_cast<qsizetype>(contentLen)) return;
+                const QByteArray firstLine = hdrs.split('\n').value(0).trimmed();
+                const QList<QByteArray> parts = firstLine.split(' ');
+                const QByteArray method = parts.value(0);
+                const QByteArray path = parts.value(1);
+                seenPaths << QString::fromLatin1(method + " " + path);
+
+                int code = 200;
+                QByteArray json("{}");
+                if (method == "GET" && path == "/api/v1/account/meta") {
+                    json = R"({"service":"ashdesk","api_version":1,"terms_url":"https://acc.example/terms","privacy_url":"https://acc.example/privacy"})";
+                } else if (method == "POST" && path == "/api/v1/account/prelogin") {
+                    ++preloginCount;
+                    json = preloginCount == 1
+                               ? R"({"kdf_alg":"argon2id","kdf_salt":"AAECAwQFBgcICQoLDA0ODw==","m":8192,"t":6,"p":4})"
+                               : R"({"kdf_alg":"argon2id","kdf_salt":"AAECAwQFBgcICQoLDA0ODw==","m":16384,"t":2,"p":1})";
+                } else if (method == "POST" && path == "/api/v1/account/login") {
+                    json = R"({"account_id":"acc-1","email":"alex@example.com","cfg_key_epoch":1,"cfg_key_envelope":"QUJD","access_token":"at-1","refresh_token":"rt-1","session_id":"sid-1"})";
+                } else if (method == "GET" && path == "/api/v1/account/devices") {
+                    ++devicesCalls;
+                    if (returnDeviceRevoked) {
+                        code = 401;
+                        json = R"({"error":"device_revoked"})";
+                    } else if (devicesCalls == 1) {
+                        code = 401;
+                        json = R"({"error":"token_expired"})";
+                    } else {
+                        json = R"({"devices":[{"device_id":"dev-1","device_name":"Workstation","device_code":"123456789","platform":"windows","last_seen_ms":1762000000000,"is_current":true}]})";
+                    }
+                } else if (method == "POST" && path == "/api/v1/account/token/refresh") {
+                    json = R"({"access_token":"at-2","refresh_token":"rt-2"})";
+                } else if (method == "POST" && path == "/api/v1/account/change-password") {
+                    code = 401;
+                    json = R"({"error":"current_password_wrong"})";
+                } else if (method == "POST" && path == "/api/v1/account/send-code") {
+                    code = 429;
+                    json = R"({"error":"rate_limited","retry_after_sec":180})";
+                }
+
+                const QByteArray reply = "HTTP/1.1 " + QByteArray::number(code) + " OK\r\n" +
+                                         "Content-Type: application/json\r\nContent-Length: " +
+                                         QByteArray::number(json.size()) + "\r\nConnection: close\r\n\r\n" + json;
+                sock->write(reply);
+                sock->flush();
+                sock->disconnectFromHost();
+            });
+            QObject::connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+        }
+    });
+
+    ashdesk::AccountClient client;
+    int invalidatedCount = 0;
+    QString invalidatedReason;
+    QObject::connect(&client, &ashdesk::AccountClient::sessionInvalidated, &client, [&](const QString &reason) {
+        ++invalidatedCount;
+        invalidatedReason = reason;
+    });
+
+    // 1. Plaintext non-loopback http:// rejected locally
+    {
+        ashdesk::DesktopOptions badOpts;
+        badOpts.accountServer = QStringLiteral("http://acc.example.com");
+        client.applyNetworkOptions(badOpts);
+        bool done = false;
+        ashdesk::AccountMetaResult meta;
+        client.fetchMeta([&](const ashdesk::AccountMetaResult &r) {
+            meta = r;
+            done = true;
+        });
+        ASSERT_TRUE(waitUntil([&] { return done; }));
+        EXPECT_FALSE(meta.status.ok);
+        EXPECT_EQ(meta.status.kind, ashdesk::AccountErrorKind::InvalidConfig);
+        EXPECT_EQ(ashdesk::AccountClient::localizedErrorMessage(meta.status),
+                  QStringLiteral("账号服务器必须使用 https://"));
+    }
+
+    // 2. Point at loopback HTTP mock server
+    ashdesk::DesktopOptions localOpts;
+    localOpts.accountServer = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+    client.applyNetworkOptions(localOpts);
+
+    {
+        bool done = false;
+        ashdesk::AccountMetaResult meta;
+        client.fetchMeta([&](const ashdesk::AccountMetaResult &r) {
+            meta = r;
+            done = true;
+        });
+        ASSERT_TRUE(waitUntil([&] { return done; }));
+        ASSERT_TRUE(meta.status.ok);
+        EXPECT_EQ(meta.service, QStringLiteral("ashdesk"));
+        EXPECT_EQ(meta.apiVersion, 1);
+        EXPECT_EQ(meta.termsUrl, QStringLiteral("https://acc.example/terms"));
+    }
+
+    // 3. Prelogin KDF downgrade (m=8192) rejected locally; valid (m=16384) succeeds
+    {
+        bool done = false;
+        ashdesk::AccountPreloginResult preBad;
+        client.prelogin(QStringLiteral("alex@example.com"), [&](const ashdesk::AccountPreloginResult &r) {
+            preBad = r;
+            done = true;
+        });
+        ASSERT_TRUE(waitUntil([&] { return done; }));
+        EXPECT_FALSE(preBad.status.ok);
+        EXPECT_EQ(preBad.status.errorCode, QStringLiteral("unsafe_kdf_params"));
+
+        done = false;
+        ashdesk::AccountPreloginResult preOk;
+        client.prelogin(QStringLiteral("alex@example.com"), [&](const ashdesk::AccountPreloginResult &r) {
+            preOk = r;
+            done = true;
+        });
+        ASSERT_TRUE(waitUntil([&] { return done; }));
+        ASSERT_TRUE(preOk.status.ok);
+        EXPECT_EQ(preOk.kdf.memoryKib, 16384u);
+    }
+
+    // 4. Login + 401 token_expired automatic refresh & replay
+    {
+        bool done = false;
+        ashdesk::AccountAuthResult auth;
+        ashdesk::AccountDevicePayload dev{QStringLiteral("dev-1"), QStringLiteral("Workstation"),
+                                         QStringLiteral("123456789"), QStringLiteral("windows")};
+        client.login(QStringLiteral("alex@example.com"), QByteArray(32, '\x11'), dev, true,
+                     [&](const ashdesk::AccountAuthResult &r) {
+                         auth = r;
+                         done = true;
+                     });
+        ASSERT_TRUE(waitUntil([&] { return done; }));
+        ASSERT_TRUE(auth.status.ok);
+        EXPECT_EQ(client.accessToken(), QStringLiteral("at-1"));
+
+        QString refreshedAccess;
+        QObject::connect(&client, &ashdesk::AccountClient::tokensUpdated, &client,
+                         [&](const QString &at, const QString &) { refreshedAccess = at; });
+        done = false;
+        ashdesk::AccountDevicesResult devs;
+        client.listDevices([&](const ashdesk::AccountDevicesResult &r) {
+            devs = r;
+            done = true;
+        });
+        ASSERT_TRUE(waitUntil([&] { return done; }));
+        ASSERT_TRUE(devs.status.ok);
+        EXPECT_EQ(refreshedAccess, QStringLiteral("at-2"));
+        EXPECT_TRUE(seenPaths.contains(QStringLiteral("POST /api/v1/account/token/refresh")));
+        ASSERT_EQ(devs.devices.size(), 1);
+        EXPECT_EQ(devs.devices.first().deviceName, QStringLiteral("Workstation"));
+        EXPECT_EQ(invalidatedCount, 0);
+    }
+
+    // 5. change-password 401 current_password_wrong does NOT invalidate session
+    {
+        bool done = false;
+        ashdesk::AccountChangePasswordResult chg;
+        ashdesk::PreloginKdfParams kdf;
+        kdf.salt = QByteArray(16, '\x22');
+        client.changePassword(QByteArray(32, '\x33'), kdf, QByteArray(32, '\x44'), QByteArrayLiteral("env"),
+                              [&](const ashdesk::AccountChangePasswordResult &r) {
+                                  chg = r;
+                                  done = true;
+                              });
+        ASSERT_TRUE(waitUntil([&] { return done; }));
+        EXPECT_FALSE(chg.status.ok);
+        EXPECT_EQ(chg.status.errorCode, QStringLiteral("current_password_wrong"));
+        EXPECT_EQ(ashdesk::AccountClient::localizedErrorMessage(chg.status), QStringLiteral("当前密码不对"));
+        EXPECT_EQ(invalidatedCount, 0);
+    }
+
+    // 6. 429 backoff formatting & 401 device_revoked triggers sessionInvalidated
+    {
+        bool done = false;
+        ashdesk::AccountSendCodeResult sc;
+        client.sendCode(QStringLiteral("alex@example.com"), QStringLiteral("register"),
+                        [&](const ashdesk::AccountSendCodeResult &r) {
+                            sc = r;
+                            done = true;
+                        });
+        ASSERT_TRUE(waitUntil([&] { return done; }));
+        EXPECT_EQ(sc.status.kind, ashdesk::AccountErrorKind::RateLimited);
+        EXPECT_EQ(ashdesk::AccountClient::localizedErrorMessage(sc.status), QStringLiteral("尝试太频繁，请 3 分钟后再试"));
+
+        returnDeviceRevoked = true;
+        done = false;
+        ashdesk::AccountDevicesResult devs;
+        client.listDevices([&](const ashdesk::AccountDevicesResult &r) {
+            devs = r;
+            done = true;
+        });
+        ASSERT_TRUE(waitUntil([&] { return done; }));
+        EXPECT_FALSE(devs.status.ok);
+        EXPECT_EQ(invalidatedCount, 1);
+        EXPECT_EQ(invalidatedReason, QStringLiteral("device_revoked"));
+        EXPECT_TRUE(client.accessToken().isEmpty());
+        EXPECT_TRUE(client.refreshToken().isEmpty());
+    }
+}
+
+namespace {
+
+struct MockAccountHttpServer {
+    QTcpServer server;
+    bool wrongPasswordOnLogin = false;
+    bool wrongOldPassOnChange = false;
+    bool rejectRegister = false;
+    bool allowInvalidResetCode = false;
+    int preloginCalls = 0;
+    int registerCalls = 0;
+    int loginCalls = 0;
+    int changePasswordCalls = 0;
+    int resetCommitCalls = 0;
+    int removeDeviceCalls = 0;
+    QByteArray registeredKdfSalt = QByteArray(16, '\x33');
+    QByteArray registeredEnv;
+    uint32_t cfgKeyEpoch = 1;
+    QString email = QStringLiteral("alex@example.com");
+    QString accountId = QStringLiteral("acc-ui53-0001");
+
+    MockAccountHttpServer() {
+        EXPECT_TRUE(server.listen(QHostAddress::LocalHost, 0));
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [this] {
+            while (QTcpSocket *sock = server.nextPendingConnection()) {
+                auto buf = std::make_shared<QByteArray>();
+                QObject::connect(sock, &QTcpSocket::readyRead, sock, [this, sock, buf] {
+                    buf->append(sock->readAll());
+                    const qsizetype hdrEnd = buf->indexOf("\r\n\r\n");
+                    if (hdrEnd < 0) return;
+                    const QByteArray hdr = buf->left(hdrEnd);
+                    qsizetype contentLen = 0;
+                    for (const QByteArray &line : hdr.split('\n')) {
+                        if (line.toLower().startsWith("content-length:")) {
+                            contentLen = line.mid(15).trimmed().toInt();
+                        }
+                    }
+                    if (buf->size() < hdrEnd + 4 + contentLen) return;
+                    const QList<QByteArray> parts = hdr.split('\n').first().trimmed().split(' ');
+                    const QByteArray method = parts.value(0);
+                    const QByteArray path = parts.value(1);
+                    const QByteArray bodyBytes = buf->mid(hdrEnd + 4, contentLen);
+                    const QJsonObject reqObj = QJsonDocument::fromJson(bodyBytes).object();
+
+                    int code = 200;
+                    QByteArray json;
+                    if (method == "GET" && path == "/api/v1/account/meta") {
+                        json = R"({"service":"ashdesk","api_version":1,"terms_url":"https://acc.example/terms","privacy_url":"https://acc.example/privacy"})";
+                    } else if (method == "POST" && path == "/api/v1/account/send-code") {
+                        json = R"({"ok":true,"cooldown_sec":60,"ttl_sec":600})";
+                    } else if (method == "POST" && path == "/api/v1/account/register") {
+                        ++registerCalls;
+                        if (rejectRegister) {
+                            code = 409;
+                            json = R"({"error":"email_exists"})";
+                        } else {
+                            email = reqObj.value("email").toString(email);
+                            registeredEnv = QByteArray::fromBase64(reqObj.value("cfg_key_envelope").toString().toLatin1());
+                            const QJsonObject kdf = reqObj.value("kdf").toObject();
+                            const QByteArray salt = QByteArray::fromBase64(kdf.value("salt").toString().toLatin1());
+                            if (salt.size() == 16) registeredKdfSalt = salt;
+                            QJsonObject resp;
+                            resp.insert("account_id", accountId);
+                            resp.insert("email", email);
+                            resp.insert("cfg_key_epoch", static_cast<qint64>(cfgKeyEpoch));
+                            resp.insert("cfg_key_envelope", QString::fromLatin1(registeredEnv.toBase64()));
+                            resp.insert("access_token", "acc_tok_ui53");
+                            resp.insert("refresh_token", "ref_tok_ui53");
+                            resp.insert("session_id", "sess_ui53");
+                            json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
+                        }
+                    } else if (method == "POST" && path == "/api/v1/account/prelogin") {
+                        ++preloginCalls;
+                        QJsonObject resp;
+                        resp.insert("kdf_alg", "argon2id");
+                        resp.insert("kdf_salt", QString::fromLatin1(registeredKdfSalt.toBase64()));
+                        resp.insert("m", 16384);
+                        resp.insert("t", 2);
+                        resp.insert("p", 1);
+                        json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
+                    } else if (method == "POST" && path == "/api/v1/account/login") {
+                        ++loginCalls;
+                        if (wrongPasswordOnLogin) {
+                            code = 401;
+                            json = R"({"error":"invalid_credentials","remaining_attempts":4})";
+                        } else {
+                            QJsonObject resp;
+                            resp.insert("account_id", accountId);
+                            resp.insert("email", email);
+                            resp.insert("cfg_key_epoch", static_cast<qint64>(cfgKeyEpoch));
+                            resp.insert("cfg_key_envelope", QString::fromLatin1(registeredEnv.toBase64()));
+                            resp.insert("access_token", "acc_tok_login");
+                            resp.insert("refresh_token", "ref_tok_login");
+                            resp.insert("session_id", "sess_login");
+                            json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
+                        }
+                    } else if (method == "POST" && path == "/api/v1/account/token/refresh") {
+                        json = R"({"access_token":"acc_tok_refreshed","refresh_token":"ref_tok_refreshed"})";
+                    } else if (method == "POST" && path == "/api/v1/account/logout") {
+                        json = R"({"ok":true})";
+                    } else if (method == "POST" && path == "/api/v1/account/reset-password/verify") {
+                        if (allowInvalidResetCode && reqObj.value("code").toString() != "654321") {
+                            code = 401;
+                            json = R"({"error":"invalid_code","remaining_attempts":3})";
+                        } else {
+                            json = R"({"reset_ticket":"reset-ticket-1"})";
+                        }
+                    } else if (method == "POST" && path == "/api/v1/account/reset-password/commit") {
+                        ++resetCommitCalls;
+                        ++cfgKeyEpoch;
+                        registeredEnv = QByteArray::fromBase64(reqObj.value("cfg_key_envelope").toString().toLatin1());
+                        QJsonObject resp;
+                        resp.insert("account_id", accountId);
+                        resp.insert("email", email);
+                        resp.insert("cfg_key_epoch", static_cast<qint64>(cfgKeyEpoch));
+                        resp.insert("cfg_key_envelope", QString::fromLatin1(registeredEnv.toBase64()));
+                        resp.insert("access_token", "acc_tok_reset");
+                        resp.insert("refresh_token", "ref_tok_reset");
+                        resp.insert("session_id", "sess_reset");
+                        json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
+                    } else if (method == "POST" && path == "/api/v1/account/change-password") {
+                        ++changePasswordCalls;
+                        if (wrongOldPassOnChange) {
+                            code = 401;
+                            json = R"({"error":"current_password_wrong"})";
+                        } else {
+                            registeredEnv = QByteArray::fromBase64(reqObj.value("cfg_key_envelope_new").toString().toLatin1());
+                            QJsonObject resp;
+                            resp.insert("cfg_key_epoch", static_cast<qint64>(cfgKeyEpoch));
+                            json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
+                        }
+                    } else if (method == "GET" && path == "/api/v1/account/devices") {
+                        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+                        QJsonArray arr;
+                        arr.append(QJsonObject{
+                            {"device_id", "dev-self"},
+                            {"device_name", "ThisWorkstation"},
+                            {"device_code", "123456789"},
+                            {"platform", "windows"},
+                            {"last_seen_ms", now},
+                            {"is_current", true},
+                        });
+                        arr.append(QJsonObject{
+                            {"device_id", "dev-peer-2"},
+                            {"device_name", "OfficeMac"},
+                            {"device_code", ""},
+                            {"platform", "macos"},
+                            {"last_seen_ms", now - 26LL * 3600 * 1000},
+                            {"is_current", false},
+                        });
+                        json = QJsonDocument(QJsonObject{{"devices", arr}}).toJson(QJsonDocument::Compact);
+                    } else if (method == "DELETE" && path.startsWith("/api/v1/account/devices/")) {
+                        ++removeDeviceCalls;
+                        json = R"({"ok":true})";
+                    } else {
+                        code = 404;
+                        json = R"({"error":"not_found"})";
+                    }
+
+                    const QByteArray reply = "HTTP/1.1 " + QByteArray::number(code) + " OK\r\n" +
+                                             "Content-Type: application/json\r\nContent-Length: " +
+                                             QByteArray::number(json.size()) + "\r\nConnection: close\r\n\r\n" + json;
+                    sock->write(reply);
+                    sock->flush();
+                    sock->disconnectFromHost();
+                });
+                QObject::connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+            }
+        });
+    }
+
+    QString baseUrl() const {
+        return QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+    }
+};
+
+struct SharedMemoryKeystore final : public ashdesk::ISessionKeystore {
+    struct Backing {
+        bool available = true;
+        QByteArray blob;
+    };
+    explicit SharedMemoryKeystore(std::shared_ptr<Backing> b) : backing(std::move(b)) {}
+    bool isPersistentAvailable() const override { return backing->available; }
+    bool writeBlob(const QString &, const QByteArray &blob) override {
+        if (!backing->available) return false;
+        backing->blob = blob;
+        return true;
+    }
+    std::optional<QByteArray> readBlob(const QString &) override {
+        if (!backing->available || backing->blob.isEmpty()) return std::nullopt;
+        return backing->blob;
+    }
+    bool clearBlob(const QString &) override {
+        backing->blob.clear();
+        return true;
+    }
+    std::shared_ptr<Backing> backing;
+};
+
+struct ScopedKeystoreFactory {
+    explicit ScopedKeystoreFactory(std::shared_ptr<SharedMemoryKeystore::Backing> b) {
+        ashdesk::MainWindowTestAccess::setKeystoreFactory(
+            [b = std::move(b)]() { return std::make_unique<SharedMemoryKeystore>(b); });
+    }
+    ~ScopedKeystoreFactory() { ashdesk::MainWindowTestAccess::setKeystoreFactory({}); }
+};
+
+void typeOtpDigits(ashdesk::OtpSixInput *otp, const QString &digits) {
+    ASSERT_NE(otp, nullptr);
+    for (int i = 0; i < digits.size(); ++i) {
+        auto *box = otp->findChild<QLineEdit *>(QStringLiteral("otpDigit%1").arg(i));
+        ASSERT_NE(box, nullptr);
+        box->setFocus(Qt::OtherFocusReason);
+        QTest::keyClicks(box, digits.mid(i, 1));
+    }
+}
+
+} // namespace
+
+TEST(DesktopAccountUi, RegisterRequiresAgreementCountsDownCodeAndSignsInInBothLanguages) {
+    MockAccountHttpServer mock;
+    const FakeCores cores;
+    const QString ini = cores.directory.filePath("desktop.ini");
+    {
+        QSettings initSettings(ini, QSettings::IniFormat);
+        initSettings.setValue("network/accountServer", mock.baseUrl());
+        initSettings.sync();
+    }
+
+    QSettings settings(ini, QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav4")->click();
+    ASSERT_EQ(control<QStackedWidget>(window, "pages")->currentIndex(), 4);
+
+    // Register mode requires agreement checked
+    control<QPushButton>(window, "accountTabRegister")->click();
+    auto *email = control<QLineEdit>(window, "accountEmail");
+    auto *pass = control<QLineEdit>(window, "accountPassword");
+    auto *sendCode = control<QPushButton>(window, "accountSendCode");
+    auto *agree = control<QCheckBox>(window, "accountAgreeTerms");
+    auto *submit = control<QPushButton>(window, "accountSubmit");
+    auto *regOtp = control<ashdesk::OtpSixInput>(window, "accountRegisterOtp");
+
+    email->setText(QStringLiteral("alex@example.com"));
+    pass->setText(QStringLiteral("StrongPass1!"));
+    typeOtpDigits(regOtp, QStringLiteral("123456"));
+    EXPECT_FALSE(submit->isEnabled());
+
+    sendCode->click();
+    ASSERT_TRUE(waitUntil([&] { return !sendCode->isEnabled() && sendCode->text().contains(QStringLiteral("60")); }));
+
+    agree->setChecked(true);
+    EXPECT_TRUE(submit->isEnabled());
+    submit->click();
+
+    auto *rootStack = control<QStackedWidget>(window, "accountRootStack");
+    ASSERT_TRUE(waitUntil([&] { return rootStack->currentIndex() == 1; }));
+    EXPECT_EQ(mock.registerCalls, 1);
+
+    auto *nav4 = control<ashdesk::NavButton>(window, "nav4");
+    EXPECT_EQ(nav4->avatarInitial(), QStringLiteral("A"));
+    EXPECT_TRUE(control<QCheckBox>(window, "accountSyncDevices")->isChecked());
+    EXPECT_TRUE(control<QCheckBox>(window, "accountSyncBasic")->isChecked());
+    EXPECT_TRUE(control<QCheckBox>(window, "accountSyncAdvanced")->isChecked());
+    EXPECT_FALSE(control<QCheckBox>(window, "accountSyncSecrets")->isChecked());
+
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "accountDevicesCount")->text().contains(u'2'); }));
+
+    // Narrow < 820px and 640x480 horizontal scroll check
+    window.resize(640, 480);
+    QTest::qWait(30);
+    auto *scroll = qobject_cast<QScrollArea *>(control<QStackedWidget>(window, "pages")->currentWidget());
+    ASSERT_NE(scroll, nullptr);
+    EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0);
+    window.close();
+
+    // English language check across logged-out (login, register, forgot) & logged-in & dialogs
+    const struct EnglishGuard {
+        EnglishGuard() { ashdesk::useLanguage(2); }
+        ~EnglishGuard() { ashdesk::useLanguage(1); }
+    } english;
+    QSettings enSettings(ini, QSettings::IniFormat);
+    ashdesk::MainWindow enWin(enSettings, cores.directory.path(), cores.directory.filePath("data_en"));
+    enWin.show();
+    control<QPushButton>(enWin, "nav4")->click();
+    expectNoChinese(screenTexts(enWin));
+    control<QPushButton>(enWin, "accountTabRegister")->click();
+    expectNoChinese(screenTexts(enWin));
+    control<QPushButton>(enWin, "accountForgotLink")->click();
+    expectNoChinese(screenTexts(enWin));
+    control<QPushButton>(enWin, "accountForgotBack")->click();
+
+    control<QLineEdit>(enWin, "accountEmail")->setText(QStringLiteral("alex@example.com"));
+    control<QLineEdit>(enWin, "accountPassword")->setText(QStringLiteral("StrongPass1!"));
+    typeOtpDigits(control<ashdesk::OtpSixInput>(enWin, "accountRegisterOtp"), QStringLiteral("123456"));
+    control<QCheckBox>(enWin, "accountAgreeTerms")->setChecked(true);
+    control<QPushButton>(enWin, "accountSubmit")->click();
+    auto *enRoot = control<QStackedWidget>(enWin, "accountRootStack");
+    ASSERT_TRUE(waitUntil([&] { return enRoot->currentIndex() == 1; }));
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(enWin, "accountDevicesCount")->text().contains(u'2'); }));
+    expectNoChinese(screenTexts(enWin));
+
+    control<QPushButton>(enWin, "accountChangePasswordBtn")->click();
+    QTest::qWait(20);
+    expectNoChinese(screenTexts(*control<QWidget>(enWin, "accountChangePasswordSheet")));
+    control<QPushButton>(enWin, "changePassCancel")->click();
+
+    control<QPushButton>(enWin, "accountLogoutBtn")->click();
+    QTest::qWait(20);
+    expectNoChinese(screenTexts(*control<QWidget>(enWin, "accountLogoutSheet")));
+    control<QPushButton>(enWin, "logoutCancel")->click();
+    enWin.close();
+}
+
+TEST(DesktopAccountUi, LoginErrorNetworkJumpForgotThreeStepsAndChangePasswordOldProof) {
+    MockAccountHttpServer mock;
+    // Pre-seed valid envelope on mock server using same kdf params prelogin returns (m=16384, t=2, p=1)
+    ashdesk::PreloginKdfParams seedKdf;
+    seedKdf.alg = ashdesk::KdfAlgorithm::Argon2id;
+    seedKdf.salt = mock.registeredKdfSalt;
+    seedKdf.memoryKib = 16384;
+    seedKdf.iterations = 2;
+    seedKdf.parallelism = 1;
+    const ashdesk::DerivedAccountKeys seedKeys = ashdesk::deriveAccountKeys("OldPass123", seedKdf);
+    ASSERT_TRUE(seedKeys.valid);
+    const QByteArray wrapKey(reinterpret_cast<const char *>(seedKeys.cfgWrapKey.data()),
+                             static_cast<qsizetype>(seedKeys.cfgWrapKey.size()));
+    const QByteArray kCfg = ashdesk::randomBytes(32);
+    mock.registeredEnv = ashdesk::aeadSeal(wrapKey, kCfg, ashdesk::buildCfgKeyAad(mock.accountId, 1), seedKdf);
+
+    const FakeCores cores;
+    const QString ini = cores.directory.filePath("desktop.ini");
+    {
+        QSettings initSettings(ini, QSettings::IniFormat);
+        initSettings.setValue("network/accountServer", mock.baseUrl());
+        initSettings.sync();
+    }
+
+    QSettings settings(ini, QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav4")->click();
+
+    // 1. Wrong password shows error & marks password field invalid (Login does not show/require registration agreement)
+    EXPECT_TRUE(control<QWidget>(window, "accountAgreeRow")->isHidden());
+    mock.wrongPasswordOnLogin = true;
+    control<QLineEdit>(window, "accountEmail")->setText(QStringLiteral("alex@example.com"));
+    control<QLineEdit>(window, "accountPassword")->setText(QStringLiteral("WrongPass1"));
+    control<QPushButton>(window, "accountSubmit")->click();
+    auto *errBanner = control<QFrame>(window, "accountAuthErrorBanner");
+    ASSERT_TRUE(waitUntil([&] { return !errBanner->isHidden(); }));
+    EXPECT_TRUE(control<QLabel>(window, "accountAuthErrorLabel")->text().contains(QStringLiteral("邮箱或密码不对")));
+    EXPECT_TRUE(control<QLineEdit>(window, "accountPassword")->property("invalid").toBool());
+
+    // 2. Unreachable port shows "去设置" jump targeting accountServer
+    mock.wrongPasswordOnLogin = false;
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav0")->click();
+    control<QLineEdit>(window, "accountServer")->setText(QStringLiteral("http://127.0.0.1:1"));
+    control<QPushButton>(window, "nav4")->click();
+    control<QPushButton>(window, "accountSubmit")->click();
+    auto *goSettings = control<QPushButton>(window, "accountErrorSettingsBtn");
+    ASSERT_TRUE(waitUntil([&] { return !errBanner->isHidden() && !goSettings->isHidden(); }));
+    goSettings->click();
+    QTest::qWait(20);
+    EXPECT_EQ(control<QStackedWidget>(window, "pages")->currentIndex(), 3);
+    EXPECT_EQ(window.focusWidget(), control<QLineEdit>(window, "accountServer"));
+
+    // Restore working server and complete 3-step forgot-password wizard
+    control<QLineEdit>(window, "accountServer")->setText(mock.baseUrl());
+    control<QPushButton>(window, "nav4")->click();
+    control<QPushButton>(window, "accountForgotLink")->click();
+    control<QLineEdit>(window, "accountForgotEmail")->setText(QStringLiteral("alex@example.com"));
+    control<QPushButton>(window, "accountForgotSendCode")->click();
+    auto *fSteps = control<QStackedWidget>(window, "accountForgotStepStack");
+    ASSERT_TRUE(waitUntil([&] { return fSteps->currentIndex() == 1; }));
+    typeOtpDigits(control<ashdesk::OtpSixInput>(window, "accountForgotOtp"), QStringLiteral("654321"));
+    control<QPushButton>(window, "accountForgotVerify")->click();
+    ASSERT_TRUE(waitUntil([&] { return fSteps->currentIndex() == 2; }));
+    EXPECT_FALSE(control<QFrame>(window, "accountResetWarnBanner")->isHidden());
+
+    control<QLineEdit>(window, "accountForgotNewPassword")->setText(QStringLiteral("NewResetPass1"));
+    control<QLineEdit>(window, "accountForgotConfirmPassword")->setText(QStringLiteral("NewResetPass1"));
+    control<QPushButton>(window, "accountForgotCommit")->click();
+    auto *rootStack = control<QStackedWidget>(window, "accountRootStack");
+    ASSERT_TRUE(waitUntil([&] { return rootStack->currentIndex() == 1; }));
+    EXPECT_EQ(mock.resetCommitCalls, 1);
+
+    // 3. Change password: confirm mismatch -> server 401 current_password_wrong -> valid change
+    control<QPushButton>(window, "accountChangePasswordBtn")->click();
+    QTest::qWait(20);
+    auto *cpSheet = control<QWidget>(window, "accountChangePasswordSheet");
+    ASSERT_FALSE(cpSheet->isHidden());
+    auto *cpCur = control<QLineEdit>(window, "changePassCurrent");
+    auto *cpNew = control<QLineEdit>(window, "changePassNew");
+    auto *cpConf = control<QLineEdit>(window, "changePassConfirm");
+    auto *cpErr = control<QLabel>(window, "changePassError");
+    auto *cpSubmit = control<QPushButton>(window, "changePassSubmit");
+
+    cpCur->setText(QStringLiteral("NewResetPass1"));
+    cpNew->setText(QStringLiteral("FinalPass1"));
+    cpConf->setText(QStringLiteral("Mismatch1"));
+    cpSubmit->click();
+    EXPECT_EQ(cpErr->text(), QStringLiteral("两次输入的新密码不一致"));
+
+    mock.wrongOldPassOnChange = true;
+    cpConf->setText(QStringLiteral("FinalPass1"));
+    cpSubmit->click();
+    ASSERT_TRUE(waitUntil([&] { return !cpErr->isHidden() && cpErr->text() == QStringLiteral("当前密码不对"); }));
+
+    mock.wrongOldPassOnChange = false;
+    cpSubmit->click();
+    ASSERT_TRUE(waitUntil([&] { return cpSheet->isHidden(); }));
+    EXPECT_GE(mock.changePasswordCalls, 2);
+    window.close();
+}
+
+TEST(DesktopAccountUi, KeepSignedInPersistsCfgWrapKeyAndDisablesWhenKeystoreUnavailable) {
+    MockAccountHttpServer mock;
+    const FakeCores cores;
+    const QString ini = cores.directory.filePath("desktop.ini");
+    {
+        QSettings initSettings(ini, QSettings::IniFormat);
+        initSettings.setValue("network/accountServer", mock.baseUrl());
+        initSettings.sync();
+    }
+
+    auto backing = std::make_shared<SharedMemoryKeystore::Backing>();
+    backing->available = true;
+    const ScopedKeystoreFactory ksGuard(backing);
+
+    QByteArray savedWrapKey;
+    QByteArray savedEnvelope;
+    {
+        QSettings s1(ini, QSettings::IniFormat);
+        ashdesk::MainWindow w1(s1, cores.directory.path(), cores.directory.filePath("data"));
+        w1.show();
+        control<QPushButton>(w1, "nav4")->click();
+        control<QPushButton>(w1, "accountTabRegister")->click();
+        control<QLineEdit>(w1, "accountEmail")->setText(QStringLiteral("alex@example.com"));
+        control<QLineEdit>(w1, "accountPassword")->setText(QStringLiteral("KeepSign1!"));
+        typeOtpDigits(control<ashdesk::OtpSixInput>(w1, "accountRegisterOtp"), QStringLiteral("123456"));
+        auto *keep = control<QCheckBox>(w1, "accountKeepSignedIn");
+        EXPECT_TRUE(keep->isEnabled());
+        keep->setChecked(true);
+        control<QCheckBox>(w1, "accountAgreeTerms")->setChecked(true);
+        control<QPushButton>(w1, "accountSubmit")->click();
+
+        auto *rootStack = control<QStackedWidget>(w1, "accountRootStack");
+        ASSERT_TRUE(waitUntil([&] { return rootStack->currentIndex() == 1; }));
+        auto *ap = ashdesk::MainWindowTestAccess::accountPage(w1);
+        ASSERT_NE(ap, nullptr);
+        ASSERT_TRUE(ap->currentSession().has_value());
+        savedWrapKey = ap->currentSession()->cfgWrapKey;
+        savedEnvelope = ap->currentSession()->cfgKeyEnvelope;
+        EXPECT_EQ(savedWrapKey.size(), 32);
+        EXPECT_FALSE(backing->blob.isEmpty());
+        w1.close();
+    }
+
+    // Reopen MainWindow -> restores signed-in session + cfgWrapKey/cfgKeyEnvelope automatically
+    {
+        QSettings s2(ini, QSettings::IniFormat);
+        ashdesk::MainWindow w2(s2, cores.directory.path(), cores.directory.filePath("data"));
+        w2.show();
+        auto *rootStack = control<QStackedWidget>(w2, "accountRootStack");
+        EXPECT_EQ(rootStack->currentIndex(), 1);
+        auto *ap = ashdesk::MainWindowTestAccess::accountPage(w2);
+        ASSERT_NE(ap, nullptr);
+        ASSERT_TRUE(ap->currentSession().has_value());
+        EXPECT_EQ(ap->currentSession()->cfgWrapKey, savedWrapKey);
+        EXPECT_EQ(ap->currentSession()->cfgKeyEnvelope, savedEnvelope);
+
+        // P-UI53-4=A crash dump prompt on exportDiagnostics while signed in
+        const QDir dataDir(cores.directory.filePath("data"));
+        ASSERT_TRUE(dataDir.mkpath(QStringLiteral(".")));
+        {
+            QFile dmp(dataDir.filePath(QStringLiteral("ashdesk-crash-20261208.dmp")));
+            ASSERT_TRUE(dmp.open(QIODevice::WriteOnly));
+            dmp.write("MINIDUMP");
+        }
+        const QString zipOut = cores.directory.filePath(QStringLiteral("diag-ui53.zip"));
+        ashdesk::MainWindowTestAccess::setDiagnosticsFilePicker(w2, [zipOut](const QString &) { return zipOut; });
+        ashdesk::MainWindowTestAccess::triggerExportDiagnostics(w2);
+        auto *dumpSheet = control<QWidget>(w2, "diagnosticsDumpSheet");
+        EXPECT_FALSE(dumpSheet->isHidden());
+        control<QPushButton>(w2, "diagDumpContinue")->click();
+        EXPECT_TRUE(dumpSheet->isHidden());
+        ASSERT_TRUE(QFileInfo::exists(zipOut));
+        QProcess unzip;
+        unzip.start(ashdesk::zipTool(), {QStringLiteral("-tf"), zipOut});
+        ASSERT_TRUE(unzip.waitForFinished(10000));
+        ASSERT_EQ(unzip.exitStatus(), QProcess::NormalExit);
+        ASSERT_EQ(unzip.exitCode(), 0);
+        const QString listing = QString::fromUtf8(unzip.readAllStandardOutput());
+        EXPECT_FALSE(listing.contains(QStringLiteral("account_session.dpapi")));
+        EXPECT_FALSE(listing.contains(QStringLiteral("account_device_id")));
+
+        // Sign out invokes ISyncCoordinator::onLogoutCleanup and wipes persisted session blob
+        struct SpySyncCoordinator final : public ashdesk::ISyncCoordinator {
+            void onSyncNowRequested() override {}
+            void onSyncToggleChanged(const QString &, bool) override {}
+            void onRemoteDeviceRemoved(const QString &) override {}
+            void onLogoutCleanup(bool clearSyncedSecrets) override {
+                cleanupCalled = true;
+                clearedSecrets = clearSyncedSecrets;
+            }
+            bool cleanupCalled = false;
+            bool clearedSecrets = false;
+        } spyCoordinator;
+        ap->setSyncCoordinator(&spyCoordinator);
+        control<QPushButton>(w2, "nav4")->click();
+        control<QPushButton>(w2, "accountLogoutBtn")->click();
+        QTest::qWait(20);
+        auto *clearSecrets = control<QCheckBox>(w2, "logoutClearSecrets");
+        EXPECT_FALSE(clearSecrets->isHidden());
+        clearSecrets->setChecked(true);
+        control<QPushButton>(w2, "logoutConfirm")->click();
+        ASSERT_TRUE(waitUntil([&] { return rootStack->currentIndex() == 0; }));
+        EXPECT_TRUE(spyCoordinator.cleanupCalled);
+        EXPECT_TRUE(spyCoordinator.clearedSecrets);
+        EXPECT_TRUE(backing->blob.isEmpty());
+        ap->setSyncCoordinator(nullptr);
+        w2.close();
+    }
+
+    // Unavailable keystore disables KeepSignedIn checkbox + shows notice
+    backing->available = false;
+    {
+        QSettings s3(ini, QSettings::IniFormat);
+        ashdesk::MainWindow w3(s3, cores.directory.path(), cores.directory.filePath("data"));
+        w3.show();
+        control<QPushButton>(w3, "nav4")->click();
+        auto *keep = control<QCheckBox>(w3, "accountKeepSignedIn");
+        EXPECT_FALSE(keep->isEnabled());
+        EXPECT_FALSE(keep->isChecked());
+        EXPECT_FALSE(control<QLabel>(w3, "accountKeystoreNotice")->isHidden());
+        w3.close();
+    }
+}
+
+namespace {
+
+struct MockSyncDevicesHttpServer {
+    struct StoredSlot {
+        QByteArray recordIdRaw;
+        QString recordIdHex;
+        uint32_t keyEpoch = 1;
+        uint64_t version = 1;
+        uint64_t syncSeq = 1;
+        bool deleted = false;
+        qint64 updatedAtMs = 0;
+        QString lastMutationId;
+        QString updatedByDevice;
+        QByteArray ciphertext;
+    };
+
+    QTcpServer server;
+    uint32_t cfgKeyEpoch = 1;
+    uint64_t devSyncSeq = 0;
+    uint64_t minRetainedSeq = 0;
+    QList<StoredSlot> storedSlots;
+    QByteArray lastCapturedBody;
+    QString lastCapturedPath;
+
+    MockSyncDevicesHttpServer() {
+        EXPECT_TRUE(server.listen(QHostAddress::LocalHost, 0));
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [this] {
+            while (QTcpSocket *sock = server.nextPendingConnection()) {
+                auto buf = std::make_shared<QByteArray>();
+                QObject::connect(sock, &QTcpSocket::readyRead, sock, [this, sock, buf] {
+                    buf->append(sock->readAll());
+                    const qsizetype hdrEnd = buf->indexOf("\r\n\r\n");
+                    if (hdrEnd < 0) return;
+                    const QByteArray hdr = buf->left(hdrEnd);
+                    qsizetype contentLen = 0;
+                    for (const QByteArray &line : hdr.split('\n')) {
+                        if (line.toLower().startsWith("content-length:")) {
+                            contentLen = line.mid(15).trimmed().toInt();
+                        }
+                    }
+                    if (buf->size() < hdrEnd + 4 + contentLen) return;
+                    const QList<QByteArray> parts = hdr.split('\n').first().trimmed().split(' ');
+                    const QByteArray method = parts.value(0);
+                    const QByteArray fullPath = parts.value(1);
+                    const QByteArray bodyBytes = buf->mid(hdrEnd + 4, contentLen);
+                    const QJsonObject reqObj = QJsonDocument::fromJson(bodyBytes).object();
+
+                    int code = 200;
+                    QByteArray json;
+                    if (method == "GET" && fullPath.startsWith("/api/v1/sync/devices")) {
+                        const QUrl u(QString::fromUtf8(fullPath));
+                        const QUrlQuery q(u);
+                        const uint64_t sinceSeq = q.queryItemValue(QStringLiteral("since_seq")).toULongLong();
+                        if (sinceSeq > 0 && sinceSeq < minRetainedSeq) {
+                            code = 410;
+                            QJsonObject err;
+                            err.insert("error", "cursor_expired");
+                            err.insert("min_retained_seq", static_cast<qint64>(minRetainedSeq));
+                            json = QJsonDocument(err).toJson(QJsonDocument::Compact);
+                        } else {
+                            QJsonArray arr;
+                            for (const StoredSlot &s : std::as_const(storedSlots)) {
+                                if (s.syncSeq > sinceSeq) arr.append(slotToJson(s));
+                            }
+                            QJsonObject resp;
+                            resp.insert("cfg_key_epoch", static_cast<qint64>(cfgKeyEpoch));
+                            resp.insert("server_seq", static_cast<qint64>(devSyncSeq));
+                            resp.insert("min_retained_seq", static_cast<qint64>(minRetainedSeq));
+                            resp.insert("has_more", false);
+                            resp.insert("items", arr);
+                            json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
+                        }
+                    } else if (method == "PUT" && fullPath.startsWith("/api/v1/sync/devices/")) {
+                        lastCapturedPath = QString::fromUtf8(fullPath);
+                        lastCapturedBody = bodyBytes;
+                        const QString hex = QString::fromUtf8(fullPath.mid(21));
+                        const QByteArray recIdRaw = QByteArray::fromHex(hex.toLatin1());
+                        const uint64_t baseVer = static_cast<uint64_t>(reqObj.value("base_version").toInteger());
+                        const QString mutId = reqObj.value("client_mutation_id").toString();
+                        const uint32_t reqEpoch = static_cast<uint32_t>(reqObj.value("key_epoch").toInteger());
+                        const bool del = reqObj.value("deleted").toBool();
+                        const QByteArray ct = QByteArray::fromBase64(reqObj.value("ciphertext_b64").toString().toLatin1());
+
+                        if (reqEpoch != cfgKeyEpoch) {
+                            code = 409;
+                            QJsonObject err{{"error", "epoch_mismatch"},
+                                            {"current_cfg_epoch", static_cast<qint64>(cfgKeyEpoch)}};
+                            json = QJsonDocument(err).toJson(QJsonDocument::Compact);
+                        } else {
+                            StoredSlot *found = nullptr;
+                            for (StoredSlot &s : storedSlots) {
+                                if (s.recordIdHex == hex) {
+                                    found = &s;
+                                    break;
+                                }
+                            }
+                            if (!found) {
+                                if (baseVer != 0) {
+                                    code = 400;
+                                    json = R"({"error":"invalid_version"})";
+                                } else {
+                                    StoredSlot created{recIdRaw,
+                                                       hex,
+                                                       cfgKeyEpoch,
+                                                       1,
+                                                       ++devSyncSeq,
+                                                       del,
+                                                       QDateTime::currentMSecsSinceEpoch(),
+                                                       mutId,
+                                                       QStringLiteral("dev-A"),
+                                                       ct};
+                                    storedSlots.append(created);
+                                    QJsonObject resp{{"version", 1}, {"sync_seq", static_cast<qint64>(created.syncSeq)}};
+                                    json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
+                                }
+                            } else if (found->version == baseVer + 1 && !mutId.isEmpty() &&
+                                       found->lastMutationId == mutId) {
+                                QJsonObject resp{{"version", static_cast<qint64>(found->version)},
+                                                 {"sync_seq", static_cast<qint64>(found->syncSeq)}};
+                                json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
+                            } else if (baseVer != found->version) {
+                                code = 409;
+                                QJsonObject err{{"error", "version_mismatch"}, {"server_record", slotToJson(*found)}};
+                                json = QJsonDocument(err).toJson(QJsonDocument::Compact);
+                            } else {
+                                found->version += 1;
+                                found->syncSeq = ++devSyncSeq;
+                                found->deleted = del;
+                                found->ciphertext = ct;
+                                found->lastMutationId = mutId;
+                                QJsonObject resp{{"version", static_cast<qint64>(found->version)},
+                                                 {"sync_seq", static_cast<qint64>(found->syncSeq)}};
+                                json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
+                            }
+                        }
+                    } else if (method == "GET" && fullPath == "/api/v1/account/devices") {
+                        json = R"({"devices":[]})";
+                    } else if (method == "POST" && fullPath == "/api/v1/account/token/refresh") {
+                        json = R"({"access_token":"acc_refreshed","refresh_token":"ref_refreshed"})";
+                    } else if (method == "POST" && fullPath == "/api/v1/account/logout") {
+                        json = R"({"ok":true})";
+                    } else {
+                        code = 404;
+                        json = R"({"error":"not_found"})";
+                    }
+
+                    const QByteArray reply = "HTTP/1.1 " + QByteArray::number(code) + " OK\r\n" +
+                                             "Content-Type: application/json\r\nContent-Length: " +
+                                             QByteArray::number(json.size()) + "\r\nConnection: close\r\n\r\n" + json;
+                    sock->write(reply);
+                    sock->flush();
+                    sock->disconnectFromHost();
+                });
+                QObject::connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+            }
+        });
+    }
+
+    static QJsonObject slotToJson(const StoredSlot &s) {
+        return QJsonObject{
+            {"record_id", s.recordIdHex},
+            {"key_epoch", static_cast<qint64>(s.keyEpoch)},
+            {"version", static_cast<qint64>(s.version)},
+            {"sync_seq", static_cast<qint64>(s.syncSeq)},
+            {"deleted", s.deleted},
+            {"updated_at_ms", s.updatedAtMs},
+            {"updated_by_device", s.updatedByDevice},
+            {"ciphertext_b64", QString::fromLatin1(s.ciphertext.toBase64())},
+        };
+    }
+
+    QString baseUrl() const { return QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort()); }
+};
+
+} // namespace
+
+TEST(DesktopDeviceSync, ZeroKnowledgePaddingAadTamperAndRollbackRejection) {
+    const QByteArray kCfg(32, '\x42');
+    const QString accountId = QStringLiteral("11111111-2222-3333-4444-555555555555");
+
+    // 1. Different-length custom names pad to identical ciphertext bucket length and omit plaintext identifiers
+    ashdesk::DeviceRecord recShort;
+    recShort.key = QStringLiteral("482113905");
+    recShort.connectTarget = QStringLiteral("482113905");
+    recShort.customName = QStringLiteral("A");
+    recShort.group = QStringLiteral("G");
+
+    ashdesk::DeviceRecord recLong = recShort;
+    recLong.customName = QStringLiteral("Production Rendering Workstation Node 01");
+    recLong.group = QStringLiteral("Studio Team");
+
+    const QByteArray idA = ashdesk::DeviceSyncEngine::computeRecordIdRaw(kCfg, recShort.key);
+    const QByteArray ctShort = ashdesk::DeviceSyncEngine::encryptDevicePayload(
+        kCfg, accountId, idA, 1, 1, false,
+        ashdesk::DeviceSyncEngine::serializeRecordPlaintext(recShort, QStringLiteral("dev-1"), QStringLiteral("HostA")));
+    const QByteArray ctLong = ashdesk::DeviceSyncEngine::encryptDevicePayload(
+        kCfg, accountId, idA, 1, 1, false,
+        ashdesk::DeviceSyncEngine::serializeRecordPlaintext(recLong, QStringLiteral("dev-1"), QStringLiteral("HostA")));
+    EXPECT_EQ(ctShort.size(), ctLong.size());
+    EXPECT_FALSE(ctShort.contains("482113905"));
+    EXPECT_FALSE(ctLong.contains("Production Rendering Workstation"));
+
+    // 2. Swapping record_id or forging deleted=true fails AEAD verification
+    ashdesk::SyncDeviceItem validItem;
+    validItem.recordIdRaw = idA;
+    validItem.recordIdHex = QString::fromLatin1(idA.toHex());
+    validItem.keyEpoch = 1;
+    validItem.version = 1;
+    validItem.syncSeq = 1;
+    validItem.deleted = false;
+    validItem.ciphertext = ctShort;
+    ASSERT_TRUE(ashdesk::DeviceSyncEngine::decryptDeviceItem(kCfg, accountId, validItem).has_value());
+
+    ashdesk::SyncDeviceItem forgedDelete = validItem;
+    forgedDelete.deleted = true;
+    EXPECT_FALSE(ashdesk::DeviceSyncEngine::decryptDeviceItem(kCfg, accountId, forgedDelete).has_value());
+
+    ashdesk::SyncDeviceItem swappedId = validItem;
+    swappedId.recordIdRaw = ashdesk::DeviceSyncEngine::computeRecordIdRaw(kCfg, QStringLiteral("999888777"));
+    EXPECT_FALSE(ashdesk::DeviceSyncEngine::decryptDeviceItem(kCfg, accountId, swappedId).has_value());
+
+    // 3. Same-epoch monotonicity rejects stale replay (version <= syncVersion)
+    MockSyncDevicesHttpServer mock;
+    ashdesk::AccountClient client;
+    client.setBaseUrl(mock.baseUrl());
+    client.setTokens(QStringLiteral("acc"), QStringLiteral("ref"));
+
+    ashdesk::DeviceBook book;
+    book.bindSyncedAccount(accountId);
+    book.upsertManual(QStringLiteral("482113905"), 44100, QStringLiteral("NewestLocal"), QStringLiteral("Lab"));
+    ashdesk::DeviceRecord *mut = book.findMutableByKey(QStringLiteral("482113905"));
+    ASSERT_NE(mut, nullptr);
+    mut->syncVersion = 5;
+    mut->syncKeyEpoch = 1;
+    mut->clearSyncDirty();
+    book.setSyncCursor(1, 1);
+
+    // Server replays old version=3 for same epoch=1
+    ashdesk::DeviceRecord staleRec = *mut;
+    staleRec.customName = QStringLiteral("StaleReplay");
+    const QByteArray staleCt = ashdesk::DeviceSyncEngine::encryptDevicePayload(
+        kCfg, accountId, idA, 1, 3, false,
+        ashdesk::DeviceSyncEngine::serializeRecordPlaintext(staleRec, QStringLiteral("dev-old"), QStringLiteral("Old")));
+    mock.devSyncSeq = 1;
+    mock.storedSlots.append(
+        {idA, QString::fromLatin1(idA.toHex()), 1, 3, ++mock.devSyncSeq, false, 1000, {}, {}, staleCt});
+
+    ashdesk::AccountSessionData sess;
+    sess.accountId = accountId;
+    sess.email = QStringLiteral("alex@example.com");
+    sess.refreshToken = QStringLiteral("ref");
+    sess.cachedCfgKey = kCfg;
+    sess.cfgKeyEpoch = 1;
+
+    ashdesk::DeviceSyncEngine engine(book, client);
+    engine.setSessionContext(&sess, true);
+    bool done = false;
+    QObject::connect(&engine, &ashdesk::DeviceSyncEngine::syncFinished, &engine, [&](bool) { done = true; });
+    engine.syncNow();
+    ASSERT_TRUE(waitUntil([&] { return done; }));
+
+    const ashdesk::DeviceRecord *after = book.findByKey(QStringLiteral("482113905"));
+    ASSERT_NE(after, nullptr);
+    EXPECT_EQ(after->customName, QStringLiteral("NewestLocal"));
+    EXPECT_EQ(after->syncVersion, 5u);
+}
+
+TEST(DesktopDeviceSync, CrossEpochRotationPreservesTombstonesAndOfflineDirtyFields) {
+    MockSyncDevicesHttpServer mock;
+    const QByteArray kCfgNew(32, '\x22');
+    const QString accountId = QStringLiteral("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+
+    // Device C previously synced at epoch 1 with 2 records: 111222333 (clean) & 444555666 (offline group dirty)
+    ashdesk::DeviceBook bookC;
+    bookC.bindSyncedAccount(accountId);
+    bookC.upsertManual(QStringLiteral("111222333"), 44100, QStringLiteral("CleanPeer"), QStringLiteral("OldGrp"));
+    bookC.upsertManual(QStringLiteral("444555666"), 44100, QStringLiteral("SharedPeer"), QStringLiteral("Default"));
+    for (const QString &k : {QStringLiteral("111222333"), QStringLiteral("444555666")}) {
+        auto *r = bookC.findMutableByKey(k);
+        ASSERT_NE(r, nullptr);
+        r->syncVersion = 4;
+        r->syncKeyEpoch = 1;
+        r->clearSyncDirty();
+    }
+    bookC.setSyncCursor(10, 1);
+
+    // Offline edit on C: changes group of 444555666 to "OfflineGroup"
+    ASSERT_TRUE(bookC.renameAndGroup(QStringLiteral("444555666"), QStringLiteral("SharedPeer"), QStringLiteral("OfflineGroup")));
+
+    // Device A rotated epoch 1 -> 2: deleted 111222333 (tombstone version=1) and renamed 444555666 -> "RenamedByA" (version=1)
+    mock.cfgKeyEpoch = 2;
+    mock.devSyncSeq = 20;
+    mock.minRetainedSeq = 21;
+    const QByteArray idDel = ashdesk::DeviceSyncEngine::computeRecordIdRaw(kCfgNew, QStringLiteral("111222333"));
+    const QByteArray ctDel = ashdesk::DeviceSyncEngine::encryptDevicePayload(
+        kCfgNew, accountId, idDel, 2, 1, true,
+        ashdesk::DeviceSyncEngine::serializeTombstonePlaintext(QStringLiteral("111222333"), 2000,
+                                                               QStringLiteral("dev-A"), QStringLiteral("HostA")));
+    mock.storedSlots.append({idDel, QString::fromLatin1(idDel.toHex()), 2, 1, ++mock.devSyncSeq, true, 2000, {},
+                             QStringLiteral("dev-A"), ctDel});
+
+    ashdesk::DeviceRecord recA;
+    recA.key = QStringLiteral("444555666");
+    recA.connectTarget = QStringLiteral("444555666");
+    recA.customName = QStringLiteral("RenamedByA");
+    recA.group = QStringLiteral("Default");
+    const QByteArray idLive = ashdesk::DeviceSyncEngine::computeRecordIdRaw(kCfgNew, QStringLiteral("444555666"));
+    const QByteArray ctLive = ashdesk::DeviceSyncEngine::encryptDevicePayload(
+        kCfgNew, accountId, idLive, 2, 1, false,
+        ashdesk::DeviceSyncEngine::serializeRecordPlaintext(recA, QStringLiteral("dev-A"), QStringLiteral("HostA")));
+    mock.storedSlots.append({idLive, QString::fromLatin1(idLive.toHex()), 2, 1, ++mock.devSyncSeq, false, 2000, {},
+                             QStringLiteral("dev-A"), ctLive});
+
+    ashdesk::AccountClient client;
+    client.setBaseUrl(mock.baseUrl());
+    client.setTokens(QStringLiteral("acc"), QStringLiteral("ref"));
+    ashdesk::AccountSessionData sessNew;
+    sessNew.accountId = accountId;
+    sessNew.email = QStringLiteral("alex@example.com");
+    sessNew.refreshToken = QStringLiteral("ref");
+    sessNew.cachedCfgKey = kCfgNew;
+    sessNew.cfgKeyEpoch = 2;
+
+    ashdesk::DeviceSyncEngine engine(bookC, client);
+    engine.setLocalDeviceMeta(QStringLiteral("dev-C"), QStringLiteral("HostC"));
+    engine.setSessionContext(&sessNew, true);
+    bool done = false;
+    QObject::connect(&engine, &ashdesk::DeviceSyncEngine::syncFinished, &engine, [&](bool clean) {
+        if (clean) done = true;
+    });
+    engine.syncNow();
+    ASSERT_TRUE(waitUntil([&] { return done; }));
+
+    // 111222333 removed via migrated tombstone; 444555666 merged both "RenamedByA" & "OfflineGroup" cleanly at v2!
+    EXPECT_EQ(bookC.findByKey(QStringLiteral("111222333")), nullptr);
+    const ashdesk::DeviceRecord *merged = bookC.findByKey(QStringLiteral("444555666"));
+    ASSERT_NE(merged, nullptr);
+    EXPECT_EQ(merged->customName, QStringLiteral("RenamedByA"));
+    EXPECT_EQ(merged->group, QStringLiteral("OfflineGroup"));
+    EXPECT_EQ(merged->syncVersion, 2u);
+    EXPECT_EQ(merged->syncKeyEpoch, 2u);
+    EXPECT_TRUE(engine.conflicts().isEmpty());
+}
+
+TEST(DesktopDeviceSync, PassiveConnectionTimestampDoesNotTriggerFalseConflict) {
+    MockSyncDevicesHttpServer mock;
+    const QByteArray kCfg(32, '\x55');
+    const QString accountId = QStringLiteral("bbbbbbbb-cccc-dddd-eeee-ffffffffffff");
+
+    ashdesk::DeviceBook book;
+    book.bindSyncedAccount(accountId);
+    book.upsertManual(QStringLiteral("777888999"), 44100, QStringLiteral("RenderBox"), QStringLiteral("Art"));
+    auto *rec = book.findMutableByKey(QStringLiteral("777888999"));
+    ASSERT_NE(rec, nullptr);
+    rec->syncVersion = 2;
+    rec->syncKeyEpoch = 1;
+    rec->lastConnectedAt = 1700000000;
+    rec->clearSyncDirty();
+    book.setSyncCursor(1, 1);
+
+    // Passive connect and online state probes must NOT mark dirty or emit syncMutationOccurred()
+    int mutationSignals = 0;
+    QObject::connect(&book, &ashdesk::DeviceBook::syncMutationOccurred, &book, [&] { ++mutationSignals; });
+    book.rememberConnect(QStringLiteral("777888999"), 44100, 1700005000);
+    book.updateOnlineState(QStringLiteral("777888999"), true, QStringLiteral("RenderBoxHost"), 1700005005);
+    EXPECT_EQ(book.findByKey(QStringLiteral("777888999"))->dirtyMask, 0u);
+    EXPECT_EQ(mutationSignals, 0);
+
+    // Remote renamed to "RenderBox-V2" at version=3 with older timestamp
+    ashdesk::DeviceRecord remoteRec;
+    remoteRec.key = QStringLiteral("777888999");
+    remoteRec.connectTarget = QStringLiteral("777888999");
+    remoteRec.customName = QStringLiteral("RenderBox-V2");
+    remoteRec.group = QStringLiteral("Art");
+    remoteRec.lastConnectedAt = 1700001000;
+    const QByteArray idRaw = ashdesk::DeviceSyncEngine::computeRecordIdRaw(kCfg, remoteRec.key);
+    const QByteArray ct = ashdesk::DeviceSyncEngine::encryptDevicePayload(
+        kCfg, accountId, idRaw, 1, 3, false,
+        ashdesk::DeviceSyncEngine::serializeRecordPlaintext(remoteRec, QStringLiteral("dev-A"), QStringLiteral("HostA")));
+    mock.devSyncSeq = 1;
+    mock.storedSlots.append({idRaw, QString::fromLatin1(idRaw.toHex()), 1, 3, ++mock.devSyncSeq, false, 3000, {},
+                             QStringLiteral("dev-A"), ct});
+
+    ashdesk::AccountClient client;
+    client.setBaseUrl(mock.baseUrl());
+    client.setTokens(QStringLiteral("acc"), QStringLiteral("ref"));
+    ashdesk::AccountSessionData sess;
+    sess.accountId = accountId;
+    sess.email = QStringLiteral("alex@example.com");
+    sess.refreshToken = QStringLiteral("ref");
+    sess.cachedCfgKey = kCfg;
+    sess.cfgKeyEpoch = 1;
+
+    ashdesk::DeviceSyncEngine engine(book, client);
+    engine.setSessionContext(&sess, true);
+    bool done = false;
+    QObject::connect(&engine, &ashdesk::DeviceSyncEngine::syncFinished, &engine, [&](bool) { done = true; });
+    engine.syncNow();
+    ASSERT_TRUE(waitUntil([&] { return done; }));
+
+    EXPECT_TRUE(engine.conflicts().isEmpty());
+    const auto *after = book.findByKey(QStringLiteral("777888999"));
+    ASSERT_NE(after, nullptr);
+    EXPECT_EQ(after->customName, QStringLiteral("RenderBox-V2"));
+    EXPECT_EQ(after->lastConnectedAt, 1700005000);
+    EXPECT_EQ(after->syncVersion, 3u);
+}
+
+TEST(DesktopDeviceSync, InvalidVersionTriggersSingleRealignmentWithoutInfiniteLoop) {
+    MockSyncDevicesHttpServer mock;
+    const QByteArray kCfg(32, '\x66');
+    const QString accountId = QStringLiteral("cccccccc-dddd-eeee-ffff-111111111111");
+
+    // Client holds stale syncVersion = 8 (ahead of server) and server has version 1
+    ashdesk::DeviceBook book;
+    book.bindSyncedAccount(accountId);
+    book.upsertManual(QStringLiteral("555666777"), 44100, QStringLiteral("LocalEdit"), QStringLiteral("Ops"));
+    auto *rec = book.findMutableByKey(QStringLiteral("555666777"));
+    ASSERT_NE(rec, nullptr);
+    rec->syncVersion = 8;
+    rec->syncKeyEpoch = 1;
+    rec->syncBase = {};
+    rec->syncBase.customName = QStringLiteral("BaseName");
+    rec->syncBase.group = QStringLiteral("Ops");
+    rec->dirtyMask = ashdesk::DeviceRecord::kDirtyName;
+    book.setSyncCursor(1, 1);
+
+    // Server only has empty slots or restored older snapshot v1, returning 400 invalid_version on base_version=8
+    ashdesk::AccountClient client;
+    client.setBaseUrl(mock.baseUrl());
+    client.setTokens(QStringLiteral("acc"), QStringLiteral("ref"));
+    ashdesk::AccountSessionData sess;
+    sess.accountId = accountId;
+    sess.email = QStringLiteral("alex@example.com");
+    sess.refreshToken = QStringLiteral("ref");
+    sess.cachedCfgKey = kCfg;
+    sess.cfgKeyEpoch = 1;
+
+    ashdesk::DeviceSyncEngine engine(book, client);
+    engine.setSessionContext(&sess, true);
+    int finishedCount = 0;
+    bool lastClean = false;
+    QString lastNotice;
+    QObject::connect(&engine, &ashdesk::DeviceSyncEngine::syncStatusNotice, &engine,
+                     [&](const QString &msg) { lastNotice = msg; });
+    QObject::connect(&engine, &ashdesk::DeviceSyncEngine::syncFinished, &engine, [&](bool clean) {
+        ++finishedCount;
+        lastClean = clean;
+    });
+    engine.syncNow();
+    ASSERT_TRUE(waitUntil([&] { return finishedCount == 1; }));
+    EXPECT_TRUE(lastClean);
+    EXPECT_EQ(lastNotice, QStringLiteral("同步校验异常，正在重新对齐列表"));
+    EXPECT_EQ(book.findByKey(QStringLiteral("555666777"))->syncVersion, 1u);
+}
+
+TEST(DesktopDeviceSync, SameFieldConflictOpensDialogAndHonorsAllThreeChoices) {
+    MockSyncDevicesHttpServer mock;
+    const QByteArray kCfg(32, '\x71');
+    const QString accountId = QStringLiteral("dddddddd-1111-2222-3333-444444444444");
+
+    // Seed cloud v1 for 482113905 ("BaseWorkstation")
+    ashdesk::DeviceRecord remoteBase;
+    remoteBase.key = QStringLiteral("482113905");
+    remoteBase.connectTarget = QStringLiteral("482113905");
+    remoteBase.customName = QStringLiteral("BaseWorkstation");
+    remoteBase.group = QStringLiteral("Work");
+    const QByteArray idRaw = ashdesk::DeviceSyncEngine::computeRecordIdRaw(kCfg, remoteBase.key);
+    const QByteArray ctV1 = ashdesk::DeviceSyncEngine::encryptDevicePayload(
+        kCfg, accountId, idRaw, 1, 1, false,
+        ashdesk::DeviceSyncEngine::serializeRecordPlaintext(remoteBase, QStringLiteral("dev-M"),
+                                                            QStringLiteral("MacBook-Pro")));
+    mock.storedSlots.append({idRaw, QString::fromLatin1(idRaw.toHex()), 1, 1, ++mock.devSyncSeq, false, 1000, {},
+                             QStringLiteral("dev-M"), ctV1});
+
+    const FakeCores cores;
+    const QString ini = cores.directory.filePath("desktop.ini");
+    {
+        QSettings initS(ini, QSettings::IniFormat);
+        initS.setValue("network/accountServer", mock.baseUrl());
+        initS.sync();
+    }
+
+    QSettings settings(ini, QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    ashdesk::AccountSessionData sess;
+    sess.accountId = accountId;
+    sess.email = QStringLiteral("alex@example.com");
+    sess.refreshToken = QStringLiteral("ref_tok");
+    sess.cachedCfgKey = kCfg;
+    sess.cfgKeyEpoch = 1;
+    ashdesk::MainWindowTestAccess::accountClient(window).setTokens(QStringLiteral("acc_tok"), QStringLiteral("ref_tok"));
+    auto *ap = ashdesk::MainWindowTestAccess::accountPage(window);
+    ASSERT_NE(ap, nullptr);
+    ap->setSignedInSession(sess, false);
+    ashdesk::MainWindowTestAccess::deviceSync(window).setSessionContext(&sess, true);
+
+    // Sync baseline v1 cleanly
+    control<QPushButton>(window, "nav4")->click();
+    control<QPushButton>(window, "accountSyncNowBtn")->click();
+    auto &book = ashdesk::MainWindowTestAccess::deviceBook(window);
+    ASSERT_TRUE(waitUntil([&] {
+        const auto *r = book.findByKey(QStringLiteral("482113905"));
+        return r && r->syncVersion == 1u;
+    }));
+
+    // Peer MacBook-Pro updates cloud to v2 ("RenderNode") while local updates to "OfficePc"
+    ashdesk::DeviceRecord peerV2 = remoteBase;
+    peerV2.customName = QStringLiteral("RenderNode");
+    const QByteArray ctV2 = ashdesk::DeviceSyncEngine::encryptDevicePayload(
+        kCfg, accountId, idRaw, 1, 2, false,
+        ashdesk::DeviceSyncEngine::serializeRecordPlaintext(peerV2, QStringLiteral("dev-M"),
+                                                            QStringLiteral("MacBook-Pro")));
+    mock.storedSlots[0].version = 2;
+    mock.storedSlots[0].syncSeq = ++mock.devSyncSeq;
+    mock.storedSlots[0].ciphertext = ctV2;
+
+    ASSERT_TRUE(book.renameAndGroup(QStringLiteral("482113905"), QStringLiteral("OfficePc"), QStringLiteral("Work")));
+    control<QPushButton>(window, "accountSyncNowBtn")->click();
+
+    auto *conflictSheet = control<QWidget>(window, "syncConflictSheet");
+    ASSERT_TRUE(waitUntil([&] { return !conflictSheet->isHidden(); }));
+    EXPECT_EQ(control<QPushButton>(window, "syncConflictUseRemote")->text(), QStringLiteral("用 MacBook-Pro 的"));
+
+    // 1. "稍后再说" keeps deferred banner visible on AccountPage
+    control<QPushButton>(window, "syncConflictLater")->click();
+    EXPECT_TRUE(conflictSheet->isHidden());
+    auto *banner = control<QFrame>(window, "accountSyncConflictBanner");
+    EXPECT_FALSE(banner->isHidden());
+    EXPECT_TRUE(control<QLabel>(window, "accountSyncConflictLabel")->text().contains(u'1'));
+
+    // Reopen via banner "处理…" and test "用 MacBook-Pro 的"
+    control<QPushButton>(window, "accountSyncConflictResolveBtn")->click();
+    ASSERT_FALSE(conflictSheet->isHidden());
+    control<QPushButton>(window, "syncConflictUseRemote")->click();
+    EXPECT_TRUE(conflictSheet->isHidden());
+    EXPECT_TRUE(banner->isHidden());
+    EXPECT_EQ(book.findByKey(QStringLiteral("482113905"))->customName, QStringLiteral("RenderNode"));
+    EXPECT_EQ(book.findByKey(QStringLiteral("482113905"))->syncVersion, 2u);
+
+    // 2. Create another concurrent conflict (cloud v3 "StudioMac", local "LocalMaster") and choose "用这台的"
+    ashdesk::DeviceRecord peerV3 = peerV2;
+    peerV3.customName = QStringLiteral("StudioMac");
+    const QByteArray ctV3 = ashdesk::DeviceSyncEngine::encryptDevicePayload(
+        kCfg, accountId, idRaw, 1, 3, false,
+        ashdesk::DeviceSyncEngine::serializeRecordPlaintext(peerV3, QStringLiteral("dev-M"),
+                                                            QStringLiteral("MacBook-Pro")));
+    mock.storedSlots[0].version = 3;
+    mock.storedSlots[0].syncSeq = ++mock.devSyncSeq;
+    mock.storedSlots[0].ciphertext = ctV3;
+
+    ASSERT_TRUE(
+        book.renameAndGroup(QStringLiteral("482113905"), QStringLiteral("LocalMaster"), QStringLiteral("Work")));
+    control<QPushButton>(window, "accountSyncNowBtn")->click();
+    ASSERT_TRUE(waitUntil([&] { return !conflictSheet->isHidden(); }));
+
+    control<QPushButton>(window, "syncConflictUseLocal")->click();
+    ASSERT_TRUE(waitUntil([&] {
+        const auto *r = book.findByKey(QStringLiteral("482113905"));
+        return mock.storedSlots[0].version == 4u && r && r->syncVersion == 4u && banner->isHidden();
+    }));
+    EXPECT_EQ(book.findByKey(QStringLiteral("482113905"))->customName, QStringLiteral("LocalMaster"));
+    EXPECT_EQ(book.findByKey(QStringLiteral("482113905"))->syncVersion, 4u);
+    EXPECT_TRUE(banner->isHidden());
+
+    // 3. Narrow 640x480 + English translation check on conflict dialog & banner
+    window.resize(640, 480);
+    QTest::qWait(20);
+    auto *scroll = qobject_cast<QScrollArea *>(control<QStackedWidget>(window, "pages")->currentWidget());
+    ASSERT_NE(scroll, nullptr);
+    EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0);
+    window.close();
+
+    const struct EnglishGuard {
+        EnglishGuard() { ashdesk::useLanguage(2); }
+        ~EnglishGuard() { ashdesk::useLanguage(1); }
+    } english;
+    QSettings enSettings(ini, QSettings::IniFormat);
+    ashdesk::MainWindow enWin(enSettings, cores.directory.path(), cores.directory.filePath("data_en"));
+    enWin.show();
+    ashdesk::DeviceSyncConflict sample;
+    sample.key = QStringLiteral("482113905");
+    sample.displayTarget = QStringLiteral("Workstation (482 113 905)");
+    sample.remoteDeviceName = QStringLiteral("MacBook-Pro");
+    sample.localRecord.key = sample.key;
+    sample.localRecord.customName = QStringLiteral("LocalMaster");
+    sample.remotePayload.key = sample.key;
+    sample.remotePayload.customName = QStringLiteral("StudioMac");
+    sample.changedFields = {QStringLiteral("name")};
+    auto *enDlg = enWin.findChild<ashdesk::SyncConflictDialog *>();
+    ASSERT_NE(enDlg, nullptr);
+    enDlg->setDeviceConflicts({sample});
+    expectNoChinese(screenTexts(*enDlg));
+    auto *enAp = ashdesk::MainWindowTestAccess::accountPage(enWin);
+    enAp->setPendingSyncConflicts(1);
+    expectNoChinese(screenTexts(*control<QFrame>(enWin, "accountSyncConflictBanner")));
+    enWin.close();
+}
+
+TEST(DesktopDeviceSync, DeleteVsEditConflictAndPairedInMemoryCoexistence) {
+    MockSyncDevicesHttpServer mock;
+    const QByteArray kCfg(32, '\x82');
+    const QString accountId = QStringLiteral("eeeeeeee-1111-2222-3333-444444444444");
+
+    // Pre-sync two records: 123123123 (will be offline-edited) and 456456456 (clean, engine-paired)
+    const FakeCores cores;
+    const QString ini = cores.directory.filePath("desktop.ini");
+    {
+        QSettings initS(ini, QSettings::IniFormat);
+        initS.setValue("network/accountServer", mock.baseUrl());
+        initS.sync();
+    }
+
+    QSettings settings(ini, QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto &book = ashdesk::MainWindowTestAccess::deviceBook(window);
+    book.bindSyncedAccount(accountId);
+    const QString devHex = QStringLiteral("00112233445566778899aabbccddeeff");
+    book.upsertManual(QStringLiteral("123123123"), 44100, QStringLiteral("Node1"), QStringLiteral("Alpha"));
+    book.upsertManual(QStringLiteral("456456456"), 44100, QStringLiteral("PairedNode"), QStringLiteral("Beta"));
+    ASSERT_TRUE(book.bindPairedId(QStringLiteral("456456456"), devHex));
+    book.applyEnginePaired({ashdesk::PairedState{devHex, QStringLiteral("456456456"), 0x0F, 1700000000, false, 0, false}});
+
+    for (const QString &k : {QStringLiteral("123123123"), QStringLiteral("456456456")}) {
+        auto *r = book.findMutableByKey(k);
+        ASSERT_NE(r, nullptr);
+        r->syncVersion = 1;
+        r->syncKeyEpoch = 1;
+        r->clearSyncDirty();
+    }
+    book.setSyncCursor(2, 1);
+
+    // Offline edit on 123123123 while remote deleted both 123123123 and 456456456 at v2
+    ASSERT_TRUE(book.renameAndGroup(QStringLiteral("123123123"), QStringLiteral("Node1"), QStringLiteral("EditedOffline")));
+    mock.devSyncSeq = 2;
+    for (const QString &k : {QStringLiteral("123123123"), QStringLiteral("456456456")}) {
+        const QByteArray idRaw = ashdesk::DeviceSyncEngine::computeRecordIdRaw(kCfg, k);
+        const QByteArray ct = ashdesk::DeviceSyncEngine::encryptDevicePayload(
+            kCfg, accountId, idRaw, 1, 2, true,
+            ashdesk::DeviceSyncEngine::serializeTombstonePlaintext(k, 5000, QStringLiteral("dev-R"),
+                                                                   QStringLiteral("RemoteMac")));
+        mock.storedSlots.append({idRaw, QString::fromLatin1(idRaw.toHex()), 1, 2, ++mock.devSyncSeq, true, 5000, {},
+                                 QStringLiteral("dev-R"), ct});
+    }
+
+    ashdesk::AccountSessionData sess;
+    sess.accountId = accountId;
+    sess.email = QStringLiteral("alex@example.com");
+    sess.refreshToken = QStringLiteral("ref_tok");
+    sess.cachedCfgKey = kCfg;
+    sess.cfgKeyEpoch = 1;
+    ashdesk::MainWindowTestAccess::accountClient(window).setTokens(QStringLiteral("acc_tok"), QStringLiteral("ref_tok"));
+    auto *ap = ashdesk::MainWindowTestAccess::accountPage(window);
+    ap->setSignedInSession(sess, false);
+    ashdesk::MainWindowTestAccess::deviceSync(window).setSessionContext(&sess, true);
+
+    control<QPushButton>(window, "nav4")->click();
+    control<QPushButton>(window, "accountSyncNowBtn")->click();
+
+    // 1. Delete-vs-Edit conflict opens dialog on 123123123
+    auto *conflictSheet = control<QWidget>(window, "syncConflictSheet");
+    ASSERT_TRUE(waitUntil([&] { return !conflictSheet->isHidden(); }));
+    const auto &conflicts = ashdesk::MainWindowTestAccess::deviceSync(window).conflicts();
+    ASSERT_EQ(conflicts.size(), 1);
+    EXPECT_EQ(conflicts[0].key, QStringLiteral("123123123"));
+    EXPECT_TRUE(conflicts[0].remoteDeleted);
+
+    // 2. Clean 456456456 was removed as persisted entry, yet inbound paired dev:<32hex> stays in memory (S3)
+    EXPECT_EQ(book.findByKey(QStringLiteral("456456456")), nullptr);
+    const auto *inbound = book.findByKey(QStringLiteral("dev:") + devHex);
+    ASSERT_NE(inbound, nullptr);
+    EXPECT_TRUE(inbound->isInboundOnly());
+    EXPECT_TRUE(inbound->isPaired());
+    EXPECT_TRUE(inbound->customName.isEmpty());
+    EXPECT_TRUE(inbound->group.isEmpty());
+
+    control<QPushButton>(window, "syncConflictLater")->click();
+    window.close();
+}
+
+TEST(DesktopDeviceSync, FirstLoginReconcilesExistingLocalCloudAndTombstones) {
+    MockSyncDevicesHttpServer mock;
+    const QByteArray kCfg(32, '\x93');
+    const QString accountId = QStringLiteral("ffffffff-1111-2222-3333-444444444444");
+
+    // Cloud has: live 222000222 (group "CloudGrp") and tombstone 333000333
+    ashdesk::DeviceRecord cloudLive;
+    cloudLive.key = QStringLiteral("222000222");
+    cloudLive.connectTarget = QStringLiteral("222000222");
+    cloudLive.customName = QStringLiteral("SharedDev");
+    cloudLive.group = QStringLiteral("CloudGrp");
+    const QByteArray id2 = ashdesk::DeviceSyncEngine::computeRecordIdRaw(kCfg, cloudLive.key);
+    const QByteArray ct2 = ashdesk::DeviceSyncEngine::encryptDevicePayload(
+        kCfg, accountId, id2, 1, 1, false,
+        ashdesk::DeviceSyncEngine::serializeRecordPlaintext(cloudLive, QStringLiteral("dev-A"), QStringLiteral("MacA")));
+    mock.storedSlots.append({id2, QString::fromLatin1(id2.toHex()), 1, 1, ++mock.devSyncSeq, false, 1000, {},
+                             QStringLiteral("dev-A"), ct2});
+
+    const QByteArray id3 = ashdesk::DeviceSyncEngine::computeRecordIdRaw(kCfg, QStringLiteral("333000333"));
+    const QByteArray ct3 = ashdesk::DeviceSyncEngine::encryptDevicePayload(
+        kCfg, accountId, id3, 1, 1, true,
+        ashdesk::DeviceSyncEngine::serializeTombstonePlaintext(QStringLiteral("333000333"), 1000,
+                                                               QStringLiteral("dev-A"), QStringLiteral("MacA")));
+    mock.storedSlots.append({id3, QString::fromLatin1(id3.toHex()), 1, 1, ++mock.devSyncSeq, true, 1000, {},
+                             QStringLiteral("dev-A"), ct3});
+
+    // Local pre-existing unsynced 3 devices
+    ashdesk::DeviceBook book;
+    book.upsertManual(QStringLiteral("111000111"), 44100, QStringLiteral("LocalOnly"), QStringLiteral("LocalGrp"));
+    book.upsertManual(QStringLiteral("222000222"), 44100, QStringLiteral("SharedDev"), QStringLiteral("DifferentLocalGrp"));
+    book.upsertManual(QStringLiteral("333000333"), 44100, QStringLiteral("DeletedOnCloud"), {});
+
+    ashdesk::AccountClient client;
+    client.setBaseUrl(mock.baseUrl());
+    client.setTokens(QStringLiteral("acc"), QStringLiteral("ref"));
+    ashdesk::AccountSessionData sess;
+    sess.accountId = accountId;
+    sess.email = QStringLiteral("alex@example.com");
+    sess.refreshToken = QStringLiteral("ref");
+    sess.cachedCfgKey = kCfg;
+    sess.cfgKeyEpoch = 1;
+
+    ashdesk::DeviceSyncEngine engine(book, client);
+    engine.setSessionContext(&sess, true);
+    bool done = false;
+    QObject::connect(&engine, &ashdesk::DeviceSyncEngine::syncFinished, &engine, [&](bool) { done = true; });
+    engine.syncNow();
+    ASSERT_TRUE(waitUntil([&] { return done; }));
+
+    // 111000111 uploaded cleanly; 222000222 & 333000333 entered conflicts without silent discard/overwrite
+    EXPECT_EQ(book.findByKey(QStringLiteral("111000111"))->syncVersion, 1u);
+    ASSERT_EQ(engine.conflicts().size(), 2);
+    EXPECT_NE(book.findByKey(QStringLiteral("222000222")), nullptr);
+    EXPECT_NE(book.findByKey(QStringLiteral("333000333")), nullptr);
+}
+
+namespace {
+
+struct SharedMemoryVaultKeystore final : public ashdesk::IVaultKeystore {
+    struct Backing {
+        bool available = true;
+        QByteArray vaultBlob;
+        QByteArray secKeyBlob;
+    };
+    explicit SharedMemoryVaultKeystore(std::shared_ptr<Backing> b) : backing(std::move(b)) {}
+    bool isPersistentAvailable() const override { return backing->available; }
+    bool writeVaultBlob(const QString &, const QByteArray &blob) override {
+        if (!backing->available) return false;
+        backing->vaultBlob = blob;
+        return true;
+    }
+    std::optional<QByteArray> readVaultBlob(const QString &) override {
+        if (!backing->available || backing->vaultBlob.isEmpty()) return std::nullopt;
+        return backing->vaultBlob;
+    }
+    bool clearVaultBlob(const QString &) override {
+        backing->vaultBlob.clear();
+        return true;
+    }
+    bool writeSecKeyBlob(const QString &, const QByteArray &blob) override {
+        if (!backing->available) return false;
+        backing->secKeyBlob = blob;
+        return true;
+    }
+    std::optional<QByteArray> readSecKeyBlob(const QString &) override {
+        if (!backing->available || backing->secKeyBlob.isEmpty()) return std::nullopt;
+        return backing->secKeyBlob;
+    }
+    bool clearSecKeyBlob(const QString &) override {
+        backing->secKeyBlob.clear();
+        return true;
+    }
+    std::shared_ptr<Backing> backing;
+};
+
+struct ScopedVaultKeystoreFactory {
+    explicit ScopedVaultKeystoreFactory(std::shared_ptr<SharedMemoryVaultKeystore::Backing> b) {
+        ashdesk::MainWindowTestAccess::setVaultKeystoreFactory(
+            [b = std::move(b)]() { return std::make_unique<SharedMemoryVaultKeystore>(b); });
+    }
+    ~ScopedVaultKeystoreFactory() { ashdesk::MainWindowTestAccess::setVaultKeystoreFactory({}); }
+};
+
+} // namespace
+
+TEST(DesktopSecretsCrypto, DualEnvelopeUnlocksByPassphraseOr16CharNormalizedRecoveryCode) {
+    const QString accountId = QStringLiteral("11112222-3333-4444-5555-666677778888");
+    const QByteArray kSec = ashdesk::randomBytes(32);
+
+    const QString recovery = ashdesk::generateRecoveryCode();
+    EXPECT_EQ(recovery.size(), 19); // XXXX-XXXX-XXXX-XXXX
+    const auto recEntropy = ashdesk::normalizeRecoveryCode(recovery);
+    ASSERT_TRUE(recEntropy.has_value());
+    EXPECT_EQ(recEntropy->size(), 10);
+
+    // Lowercase, spaces, hyphens, and ambiguous O/I/L characters normalize to identical entropy
+    QString messy = recovery.toLower();
+    messy.replace(u'-', QStringLiteral("  "));
+    const auto messyEntropy = ashdesk::normalizeRecoveryCode(messy);
+    ASSERT_TRUE(messyEntropy.has_value());
+    EXPECT_EQ(*messyEntropy, *recEntropy);
+
+    const auto ambig = ashdesk::normalizeRecoveryCode(QStringLiteral("o0il-11oo-00ll-iiii"));
+    const auto canonical = ashdesk::normalizeRecoveryCode(QStringLiteral("0011-1100-0011-1111"));
+    ASSERT_TRUE(ambig.has_value());
+    ASSERT_TRUE(canonical.has_value());
+    EXPECT_EQ(*ambig, *canonical);
+
+    ashdesk::PreloginKdfParams pwKdf;
+    pwKdf.alg = ashdesk::KdfAlgorithm::Argon2id;
+    pwKdf.salt = ashdesk::randomBytes(16);
+    pwKdf.memoryKib = 16384;
+    pwKdf.iterations = 2;
+    pwKdf.parallelism = 1;
+
+    ashdesk::PreloginKdfParams rcKdf = pwKdf;
+    rcKdf.salt = ashdesk::randomBytes(16);
+
+    const QByteArray envPw = ashdesk::sealSecretsEnvelope(
+        QByteArrayView("MySyncPassphrase10"), pwKdf, kSec, accountId, 1, ashdesk::kSecEnvelopeSlotPassphrase);
+    const QByteArray envRc = ashdesk::sealSecretsEnvelope(
+        *recEntropy, rcKdf, kSec, accountId, 1, ashdesk::kSecEnvelopeSlotRecovery);
+    ASSERT_FALSE(envPw.isEmpty());
+    ASSERT_FALSE(envRc.isEmpty());
+
+    const auto decPw = ashdesk::openSecretsEnvelope(
+        QByteArrayView("MySyncPassphrase10"), envPw, accountId, 1, ashdesk::kSecEnvelopeSlotPassphrase);
+    const auto decRc = ashdesk::openSecretsEnvelope(
+        *messyEntropy, envRc, accountId, 1, ashdesk::kSecEnvelopeSlotRecovery);
+    ASSERT_TRUE(decPw.has_value());
+    ASSERT_TRUE(decRc.has_value());
+    EXPECT_EQ(*decPw, kSec);
+    EXPECT_EQ(*decRc, kSec);
+
+    // Swapping slotType in AAD fails closed
+    EXPECT_FALSE(
+        ashdesk::openSecretsEnvelope(QByteArrayView("MySyncPassphrase10"), envPw, accountId, 1,
+                                     ashdesk::kSecEnvelopeSlotRecovery)
+            .has_value());
+
+    // Sec proof verifier & HMAC
+    const QByteArray proofKey = ashdesk::deriveSecProofKey(kSec);
+    const QByteArray proofVerifier = ashdesk::computeSecProofVerifier(kSec);
+    EXPECT_EQ(proofKey.size(), 32);
+    EXPECT_EQ(QCryptographicHash::hash(proofKey, QCryptographicHash::Sha256), proofVerifier);
+    EXPECT_EQ(ashdesk::computeSecProofHmac(kSec, 2).size(), 32);
+}
+
+TEST(DesktopSecretsCrypto, RejectsSyncPassphraseMatchingAccountPasswordViaRestoredEnvelope) {
+    const QString accountId = QStringLiteral("22223333-4444-5555-6666-777788889999");
+    ashdesk::PreloginKdfParams acctKdf;
+    acctKdf.alg = ashdesk::KdfAlgorithm::Argon2id;
+    acctKdf.salt = ashdesk::randomBytes(16);
+    acctKdf.memoryKib = 16384;
+    acctKdf.iterations = 2;
+    acctKdf.parallelism = 1;
+
+    const ashdesk::DerivedAccountKeys acctKeys = ashdesk::deriveAccountKeys("AccountSecret99!", acctKdf);
+    ASSERT_TRUE(acctKeys.valid);
+    const QByteArray wrapKey(reinterpret_cast<const char *>(acctKeys.cfgWrapKey.data()),
+                             static_cast<qsizetype>(acctKeys.cfgWrapKey.size()));
+    const QByteArray kCfg = ashdesk::randomBytes(32);
+    const QByteArray cfgEnv = ashdesk::aeadSeal(wrapKey, kCfg, ashdesk::buildCfgKeyAad(accountId, 1), acctKdf);
+
+    // Simulate keeping signed in where plaintext account password is NOT in memory; only cfgKeyEnvelope is restored
+    auto backing = std::make_shared<SharedMemoryKeystore::Backing>();
+    QTemporaryDir dir;
+    {
+        ashdesk::AccountSessionStore store(dir.path(), std::make_unique<SharedMemoryKeystore>(backing));
+        ashdesk::AccountSessionData s;
+        s.accountId = accountId;
+        s.email = QStringLiteral("alex@example.com");
+        s.refreshToken = QStringLiteral("ref_tok");
+        s.cachedCfgKey = kCfg;
+        s.cfgWrapKey = wrapKey;
+        s.cfgKeyEnvelope = cfgEnv;
+        s.cfgKeyEpoch = 1;
+        ASSERT_TRUE(store.saveSession(s, true));
+    }
+
+    ashdesk::AccountSessionStore restoredStore(dir.path(), std::make_unique<SharedMemoryKeystore>(backing));
+    const auto restored = restoredStore.loadSession();
+    ASSERT_TRUE(restored.has_value());
+    EXPECT_TRUE(ashdesk::decryptCfgEnvelopeWithPassword(
+                    QByteArrayView("AccountSecret99!"), restored->cfgKeyEnvelope, restored->accountId,
+                    restored->cfgKeyEpoch, restored->email)
+                    .has_value());
+    EXPECT_FALSE(ashdesk::decryptCfgEnvelopeWithPassword(
+                     QByteArrayView("DistinctSyncPass99!"), restored->cfgKeyEnvelope, restored->accountId,
+                     restored->cfgKeyEpoch, restored->email)
+                     .has_value());
+}
+
+TEST(DesktopCredentialVault, EnforcesNoDiskFallbackWithoutKeystoreAndReconnectsOnceOnError30) {
+    const FakeCores cores;
+    const QString ini = cores.directory.filePath("desktop.ini");
+    const QString dataPath = cores.directory.filePath("data");
+
+    // 1. Unavailable vault keystore (Linux simulation): no .enc written and Remember checkbox disabled
+    auto backing = std::make_shared<SharedMemoryVaultKeystore::Backing>();
+    backing->available = false;
+    const ScopedVaultKeystoreFactory vaultGuard(backing);
+    {
+        QSettings sNoKs(ini, QSettings::IniFormat);
+        ashdesk::MainWindow wNoKs(sNoKs, cores.directory.path(), dataPath);
+        wNoKs.show();
+        control<QLineEdit>(wNoKs, "address")->setText(QStringLiteral("123 456 789"));
+        control<QPushButton>(wNoKs, "connect")->click();
+        auto *pwdSheet = control<QWidget>(wNoKs, "passwordDialog");
+        ASSERT_TRUE(waitUntil([&] { return !pwdSheet->isHidden(); }));
+        control<QLineEdit>(wNoKs, "passwordEdit")->setText(QStringLiteral("SavedFixed1!"));
+        EXPECT_FALSE(control<QCheckBox>(wNoKs, "rememberPassword")->isEnabled());
+        EXPECT_FALSE(QFileInfo::exists(QDir(dataPath).filePath(QStringLiteral("credentials.enc"))));
+        control<QPushButton>(wNoKs, "cancelPassword")->click();
+        wNoKs.close();
+    }
+
+    // 2. Available vault keystore + remember fixed password + auto-reconnect on error=30 + halt on error=20
+    backing->available = true;
+    cores.write("password.txt", "SavedFixed1!");
+    QSettings s(ini, QSettings::IniFormat);
+    ashdesk::MainWindow window(s, cores.directory.path(), dataPath);
+    window.show();
+
+    auto &book = ashdesk::MainWindowTestAccess::deviceBook(window);
+    book.upsertManual(QStringLiteral("123456789"), 44100, QStringLiteral("OfficeBox"), {});
+
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("123 456 789"));
+    control<QPushButton>(window, "connect")->click();
+    auto *pwdSheet = control<QWidget>(window, "passwordDialog");
+    ASSERT_TRUE(waitUntil([&] { return !pwdSheet->isHidden(); }));
+
+    // 6-digit temporary numeric password disables Remember checkbox
+    auto *pwdEdit = control<QLineEdit>(window, "passwordEdit");
+    auto *remCheck = control<QCheckBox>(window, "rememberPassword");
+    pwdEdit->setText(QStringLiteral("123456"));
+    EXPECT_FALSE(remCheck->isEnabled());
+
+    // Valid fixed password enables Remember checkbox; check & connect
+    pwdEdit->setText(QStringLiteral("SavedFixed1!"));
+    EXPECT_TRUE(remCheck->isEnabled());
+    remCheck->setChecked(true);
+    control<QPushButton>(window, "submitPassword")->click();
+
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    ASSERT_TRUE(waitUntil([&] {
+        return client->ready() && ashdesk::MainWindowTestAccess::credentialVault(window)->hasFixedPassword(
+                                     QStringLiteral("123456789"));
+    }));
+    // Stop active stream session cleanly
+    control<QPushButton>(window, "cancelConnect")->click();
+    if (client->busy()) {
+        client->stop();
+        ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    }
+
+    // Reconnect: error=30 automatically feeds saved password once with --password - without popping passwordDialog
+    const qsizetype connBefore = cores.connections().size();
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("123 456 789"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] {
+        return client->ready() && cores.connections().size() >= connBefore + 2 && pwdSheet->isHidden() &&
+               cores.typed().contains(QStringLiteral("SavedFixed1!"));
+    }));
+    EXPECT_TRUE(cores.typed().contains(QStringLiteral("SavedFixed1!")));
+
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+
+    // Remote changed fixed password -> error=20 stops after 1 auto-try and pops passwordDialog with rejection note
+    cores.write("password.txt", "RotatedPass9!");
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("123 456 789"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return !pwdSheet->isHidden(); }));
+    EXPECT_EQ(control<QLabel>(window, "passwordReasonText")->text(), QStringLiteral("保存的固定密码已不对，请重新输入"));
+    control<QPushButton>(window, "cancelPassword")->click();
+
+    // Remote disabled fixed password (error=32 KindOff) -> stops after 1 auto-try with rejection note
+    cores.write("wrong.txt", "@ui error=32 text=password\\skind\\soff\n");
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("123 456 789"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return !pwdSheet->isHidden(); }));
+    EXPECT_EQ(control<QLabel>(window, "passwordReasonText")->text(), QStringLiteral("保存的固定密码已不对，请重新输入"));
+    control<QPushButton>(window, "cancelPassword")->click();
+    cores.remove("wrong.txt");
+
+    // Device menu "清除已保存的密码" removes entry from vault
+    control<QPushButton>(window, "nav1")->click();
+    QTest::qWait(20);
+    auto *moreBtn = window.findChild<QPushButton *>();
+    for (QPushButton *btn : window.findChildren<QPushButton *>()) {
+        if (btn->property("role").toString() == QLatin1String("rowMore")) {
+            moreBtn = btn;
+            break;
+        }
+    }
+    ASSERT_NE(moreBtn, nullptr);
+    moreBtn->click();
+    auto *clearBtn = control<QPushButton>(window, "rowMenuClearSavedPasswordBtn");
+    clearBtn->click();
+    EXPECT_FALSE(ashdesk::MainWindowTestAccess::credentialVault(window)->hasFixedPassword(QStringLiteral("123456789")));
+
+    // Verify ADCV / ADSK serialization roundtrip, purgeCloudSyncedEntries(), and UnavailableVaultKeystore behavior
+    {
+        auto *vault = ashdesk::MainWindowTestAccess::credentialVault(window);
+        vault->setFixedPassword(QStringLiteral("555666777"), QByteArrayLiteral("LocalKeep!"), false);
+        vault->setFixedPassword(QStringLiteral("888999000"), QByteArrayLiteral("CloudSecret!"), true);
+        EXPECT_TRUE(vault->saveCachedSecKey(QStringLiteral("acct-rt"), 2, QByteArray(32, '\x42')));
+        EXPECT_TRUE(vault->save());
+
+        ashdesk::CredentialVault reloaded(dataPath, std::make_unique<SharedMemoryVaultKeystore>(backing));
+        ASSERT_TRUE(reloaded.load());
+        EXPECT_EQ(reloaded.fixedPassword(QStringLiteral("555666777")), QByteArrayLiteral("LocalKeep!"));
+        EXPECT_EQ(reloaded.fixedPassword(QStringLiteral("888999000")), QByteArrayLiteral("CloudSecret!"));
+        const auto loadedKey = reloaded.loadCachedSecKey(QStringLiteral("acct-rt"));
+        ASSERT_TRUE(loadedKey.has_value());
+        EXPECT_EQ(loadedKey->secKeyEpoch, 2U);
+        EXPECT_EQ(loadedKey->kSec, QByteArray(32, '\x42'));
+
+        reloaded.purgeCloudSyncedEntries();
+        EXPECT_EQ(reloaded.fixedPassword(QStringLiteral("555666777")), QByteArrayLiteral("LocalKeep!"));
+        EXPECT_FALSE(reloaded.hasFixedPassword(QStringLiteral("888999000")));
+
+        reloaded.clearCachedSecKey();
+        EXPECT_FALSE(reloaded.loadCachedSecKey(QStringLiteral("acct-rt")).has_value());
+
+        auto unavailKs = std::make_shared<SharedMemoryVaultKeystore::Backing>();
+        unavailKs->available = false;
+        ashdesk::CredentialVault memOnly(dataPath, std::make_unique<SharedMemoryVaultKeystore>(unavailKs));
+        EXPECT_FALSE(memOnly.isPersistentAvailable());
+        EXPECT_FALSE(memOnly.saveCachedSecKey(QStringLiteral("acct-rt"), 1, QByteArray(32, '\x11')));
+        EXPECT_TRUE(unavailKs->secKeyBlob.isEmpty());
+    }
+    window.close();
+}
+
+struct MockSecretsSyncServer {
+    struct StoredSecretSlot {
+        QByteArray secretIdRaw;
+        QString secretIdHex;
+        uint32_t keyEpoch = 1;
+        uint64_t version = 1;
+        uint64_t syncSeq = 1;
+        bool deleted = false;
+        qint64 updatedAtMs = 0;
+        QString updatedByDevice;
+        QByteArray ciphertext;
+    };
+
+    QTcpServer server;
+    QString accountId = QStringLiteral("11111111-2222-3333-4444-555555555555");
+    QString email = QStringLiteral("sec@example.com");
+    bool envelopeConfigured = false;
+    bool forceNextSetupEpochMismatch = false;
+    bool rejectClearPassword = false;
+    bool lastPutHadExpectedEpoch = false;
+    uint32_t lastPutExpectedEpoch = 0;
+    uint32_t lastPutNewEpoch = 0;
+    bool lastPutHadOldProofKeys = false;
+    uint32_t secKeyEpoch = 0;
+    QJsonObject kdfObj;
+    QByteArray passphraseEnvelope;
+    QByteArray recoveryEnvelope;
+    QByteArray secProofVerifier;
+    QByteArray lastOldSecProofKey;
+    QByteArray lastSecProofHmac;
+    QByteArray lastNewSecProofVerifier;
+    QJsonArray lastRotatedItems;
+    QByteArray accountAuthSalt = QByteArray(16, '\x55');
+    QByteArray expectedAccountAuthVerifier;
+    uint64_t serverSeq = 0;
+    QList<StoredSecretSlot> items;
+    QSet<QString> conflictOnPutHexes;
+    QHash<QString, uint64_t> lastPutBaseVersions;
+    QHash<QString, QStringList> putMutationIdsByHex;
+    QString transientFailOnceHex;
+
+    MockSecretsSyncServer() {
+        EXPECT_TRUE(server.listen(QHostAddress::LocalHost, 0));
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [this] {
+            while (QTcpSocket *sock = server.nextPendingConnection()) {
+                auto buf = std::make_shared<QByteArray>();
+                QObject::connect(sock, &QTcpSocket::readyRead, sock, [this, sock, buf] {
+                    buf->append(sock->readAll());
+                    const qsizetype hdrEnd = buf->indexOf("\r\n\r\n");
+                    if (hdrEnd < 0) return;
+                    const QByteArray hdr = buf->left(hdrEnd);
+                    qsizetype contentLen = 0;
+                    for (const QByteArray &line : hdr.split('\n')) {
+                        if (line.toLower().startsWith("content-length:")) {
+                            contentLen = line.mid(15).trimmed().toInt();
+                        }
+                    }
+                    if (buf->size() < hdrEnd + 4 + contentLen) return;
+                    const QList<QByteArray> parts = hdr.split('\n').first().trimmed().split(' ');
+                    const QByteArray method = parts.value(0);
+                    const QByteArray fullPath = parts.value(1);
+                    const QByteArray bodyBytes = buf->mid(hdrEnd + 4, contentLen);
+                    const QJsonObject reqObj = QJsonDocument::fromJson(bodyBytes).object();
+
+                    int code = 200;
+                    QByteArray json;
+                    if (method == "POST" && fullPath == "/api/v1/account/prelogin") {
+                        QJsonObject resp;
+                        resp.insert("kdf_alg", "argon2id");
+                        resp.insert("kdf_salt", QString::fromLatin1(accountAuthSalt.toBase64()));
+                        resp.insert("m", 65536);
+                        resp.insert("t", 3);
+                        resp.insert("p", 1);
+                        json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
+                    } else if (method == "POST" && fullPath == "/api/v1/account/token/refresh") {
+                        json = R"({"access_token":"acc_sec_tok","refresh_token":"ref_sec_tok"})";
+                    } else if (method == "GET" && fullPath == "/api/v1/account/devices") {
+                        json = R"({"devices":[]})";
+                    } else if (method == "GET" && fullPath == "/api/v1/sync/secrets/envelope") {
+                        if (!envelopeConfigured) {
+                            code = 404;
+                            QJsonObject err{{"error", "not_configured"}, {"configured", false}};
+                            if (secKeyEpoch > 0) {
+                                err.insert("current_sec_key_epoch", static_cast<qint64>(secKeyEpoch));
+                            }
+                            json = QJsonDocument(err).toJson(QJsonDocument::Compact);
+                        } else {
+                            QJsonObject resp;
+                            resp.insert("configured", true);
+                            resp.insert("sec_key_epoch", static_cast<qint64>(secKeyEpoch));
+                            resp.insert("kdf", kdfObj);
+                            resp.insert("passphrase_envelope", QString::fromLatin1(passphraseEnvelope.toBase64()));
+                            resp.insert("recovery_envelope", QString::fromLatin1(recoveryEnvelope.toBase64()));
+                            json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
+                        }
+                    } else if (method == "PUT" && fullPath == "/api/v1/sync/secrets/envelope") {
+                        const uint32_t newEpoch = static_cast<uint32_t>(reqObj.value("sec_key_epoch").toInteger());
+                        lastPutNewEpoch = newEpoch;
+                        lastPutHadExpectedEpoch = reqObj.contains("expected_epoch");
+                        lastPutExpectedEpoch = lastPutHadExpectedEpoch
+                            ? static_cast<uint32_t>(reqObj.value("expected_epoch").toInteger())
+                            : 0;
+                        lastPutHadOldProofKeys =
+                            reqObj.contains("old_sec_proof_key") || reqObj.contains("sec_proof_hmac");
+                        const QByteArray optOldKey =
+                            QByteArray::fromBase64(reqObj.value("old_sec_proof_key").toString().toLatin1());
+                        const QByteArray optHmac =
+                            QByteArray::fromBase64(reqObj.value("sec_proof_hmac").toString().toLatin1());
+                        if (forceNextSetupEpochMismatch) {
+                            forceNextSetupEpochMismatch = false;
+                            code = 409;
+                            QJsonObject err{{"error", "epoch_mismatch"},
+                                            {"current_sec_key_epoch", static_cast<qint64>(secKeyEpoch > 0 ? secKeyEpoch : 1)}};
+                            json = QJsonDocument(err).toJson(QJsonDocument::Compact);
+                        } else if (lastPutHadOldProofKeys && (optOldKey.size() != 32 || optHmac.size() != 32)) {
+                            code = 401;
+                            json = R"({"error":"proof_invalid"})";
+                        } else if (secKeyEpoch > 0 &&
+                                   (!lastPutHadExpectedEpoch || lastPutExpectedEpoch != secKeyEpoch ||
+                                    newEpoch != secKeyEpoch + 1)) {
+                            code = 409;
+                            QJsonObject err{{"error", "epoch_mismatch"},
+                                            {"current_sec_key_epoch", static_cast<qint64>(secKeyEpoch)}};
+                            json = QJsonDocument(err).toJson(QJsonDocument::Compact);
+                        } else {
+                            if (lastPutHadExpectedEpoch) {
+                                lastOldSecProofKey = optOldKey;
+                                lastSecProofHmac = optHmac;
+                                lastRotatedItems = reqObj.value("items").toArray();
+                            }
+                            lastNewSecProofVerifier =
+                                QByteArray::fromBase64(reqObj.value("new_sec_proof_verifier").toString().toLatin1());
+                            envelopeConfigured = true;
+                            secKeyEpoch = newEpoch;
+                            kdfObj = reqObj.value("kdf").toObject();
+                            passphraseEnvelope =
+                                QByteArray::fromBase64(reqObj.value("passphrase_envelope").toString().toLatin1());
+                            recoveryEnvelope =
+                                QByteArray::fromBase64(reqObj.value("recovery_envelope").toString().toLatin1());
+                            secProofVerifier = lastNewSecProofVerifier;
+                            QJsonObject resp{{"sec_key_epoch", static_cast<qint64>(secKeyEpoch)}};
+                            json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
+                        }
+                    } else if (method == "GET" && fullPath.startsWith("/api/v1/sync/secrets")) {
+                        const QUrl u(QString::fromUtf8(fullPath));
+                        const QUrlQuery q(u);
+                        const uint64_t sinceSeq = q.queryItemValue(QStringLiteral("since_seq")).toULongLong();
+                        QJsonArray arr;
+                        for (const StoredSecretSlot &s : std::as_const(items)) {
+                            if (s.syncSeq > sinceSeq) {
+                                QJsonObject it;
+                                it.insert("secret_id", s.secretIdHex);
+                                it.insert("key_epoch", static_cast<qint64>(s.keyEpoch));
+                                it.insert("version", static_cast<qint64>(s.version));
+                                it.insert("sync_seq", static_cast<qint64>(s.syncSeq));
+                                it.insert("deleted", s.deleted);
+                                it.insert("updated_at_ms", s.updatedAtMs);
+                                it.insert("updated_by_device", s.updatedByDevice);
+                                it.insert("ciphertext_b64", QString::fromLatin1(s.ciphertext.toBase64()));
+                                arr.append(it);
+                            }
+                        }
+                        QJsonObject resp;
+                        resp.insert("sec_key_epoch", static_cast<qint64>(secKeyEpoch));
+                        resp.insert("server_seq", static_cast<qint64>(serverSeq));
+                        resp.insert("min_retained_seq", 0);
+                        resp.insert("has_more", false);
+                        resp.insert("items", arr);
+                        json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
+                    } else if (method == "PUT" && fullPath.startsWith("/api/v1/sync/secrets/")) {
+                        const QString hex = QString::fromUtf8(fullPath.mid(21));
+                        const uint64_t baseVer = static_cast<uint64_t>(reqObj.value("base_version").toInteger());
+                        const QString mutId = reqObj.value("client_mutation_id").toString();
+                        lastPutBaseVersions.insert(hex, baseVer);
+                        putMutationIdsByHex[hex].append(mutId);
+                        if (!transientFailOnceHex.isEmpty() && transientFailOnceHex == hex) {
+                            transientFailOnceHex.clear();
+                            code = 503;
+                            json = R"({"error":"server_unavailable"})";
+                        } else if (conflictOnPutHexes.contains(hex)) {
+                            code = 409;
+                            json = R"({"error":"version_conflict"})";
+                        } else {
+                            StoredSecretSlot slot;
+                            slot.secretIdHex = hex;
+                            slot.secretIdRaw = QByteArray::fromHex(hex.toLatin1());
+                            slot.keyEpoch = static_cast<uint32_t>(reqObj.value("key_epoch").toInteger());
+                            slot.version = baseVer + 1;
+                            slot.syncSeq = ++serverSeq;
+                            slot.deleted = reqObj.value("deleted").toBool();
+                            slot.ciphertext = QByteArray::fromBase64(reqObj.value("ciphertext_b64").toString().toLatin1());
+                            bool replaced = false;
+                            for (StoredSecretSlot &existing : items) {
+                                if (existing.secretIdHex == hex) {
+                                    existing = slot;
+                                    replaced = true;
+                                    break;
+                                }
+                            }
+                            if (!replaced) items.append(slot);
+                            QJsonObject resp{{"version", static_cast<qint64>(slot.version)},
+                                             {"sync_seq", static_cast<qint64>(slot.syncSeq)}};
+                            json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
+                        }
+                    } else if (method == "DELETE" && fullPath == "/api/v1/sync/secrets") {
+                        const QByteArray gotVer =
+                            QByteArray::fromBase64(reqObj.value("auth_verifier").toString().toLatin1());
+                        if (rejectClearPassword ||
+                            (!expectedAccountAuthVerifier.isEmpty() && gotVer != expectedAccountAuthVerifier)) {
+                            code = 401;
+                            json = R"({"error":"wrong_password"})";
+                        } else {
+                            envelopeConfigured = false;
+                            passphraseEnvelope.clear();
+                            recoveryEnvelope.clear();
+                            items.clear();
+                            json = R"({"ok":true})";
+                        }
+                    } else {
+                        json = R"({"ok":true})";
+                    }
+
+                    QByteArray reply;
+                    reply.append("HTTP/1.1 ").append(QByteArray::number(code)).append(" OK\r\n");
+                    reply.append("Content-Type: application/json\r\n");
+                    reply.append("Content-Length: ").append(QByteArray::number(json.size())).append("\r\n");
+                    reply.append("Connection: close\r\n\r\n");
+                    reply.append(json);
+                    sock->write(reply);
+                    sock->disconnectFromHost();
+                    buf->clear();
+                });
+                QObject::connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+            }
+        });
+    }
+
+    QString baseUrl() const { return QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort()); }
+};
+
+TEST(DesktopSecretsUi, SetupWizardHandlesConcurrentRaceRecoveryProofAndAuthenticatedClear) {
+    FakeCores cores;
+    QTemporaryDir home;
+    QSettings settings(home.filePath(QStringLiteral("ui.ini")), QSettings::IniFormat);
+    const ScopedKeystoreFactory memKs(std::make_shared<SharedMemoryKeystore::Backing>());
+    const ScopedVaultKeystoreFactory vaultKs(std::make_shared<SharedMemoryVaultKeystore::Backing>());
+
+    MockSecretsSyncServer srv;
+    ashdesk::PreloginKdfParams acctKdf;
+    acctKdf.alg = ashdesk::KdfAlgorithm::Argon2id;
+    acctKdf.salt = srv.accountAuthSalt;
+    acctKdf.memoryKib = 65536;
+    acctKdf.iterations = 3;
+    acctKdf.parallelism = 1;
+    const ashdesk::DerivedAccountKeys acctKeys =
+        ashdesk::deriveAccountKeys(QByteArrayLiteral("AccountPass123!"), acctKdf);
+    const QByteArray wrapKey(reinterpret_cast<const char *>(acctKeys.cfgWrapKey.data()),
+                             static_cast<qsizetype>(acctKeys.cfgWrapKey.size()));
+    srv.expectedAccountAuthVerifier = QByteArray(reinterpret_cast<const char *>(acctKeys.authVerifier.data()),
+                                                 static_cast<qsizetype>(acctKeys.authVerifier.size()));
+
+    const QByteArray kCfg(32, '\x44');
+    const QByteArray cfgEnv = ashdesk::aeadSeal(wrapKey, kCfg,
+                                                ashdesk::buildCfgKeyAad(srv.accountId, 1), acctKdf);
+
+    ashdesk::DesktopOptions opts;
+    opts.accountServer = srv.baseUrl();
+    opts.save(settings);
+
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath(QStringLiteral("data")));
+    window.show();
+    auto *ap = ashdesk::MainWindowTestAccess::accountPage(window);
+    ASSERT_NE(ap, nullptr);
+    ashdesk::MainWindowTestAccess::accountClient(window).setTokens(QStringLiteral("acc"), QStringLiteral("ref"));
+
+    ashdesk::AccountSessionData sess;
+    sess.accountId = srv.accountId;
+    sess.email = srv.email;
+    sess.cfgKeyEpoch = 1;
+    sess.cfgKeyEnvelope = cfgEnv;
+    sess.cfgWrapKey = wrapKey;
+    sess.refreshToken = QStringLiteral("ref");
+    ap->setSignedInSession(sess, false);
+    ashdesk::MainWindowTestAccess::secretsSync(window).setSessionContext(&sess, false, true);
+
+    // 1. Concurrent setup race (409 epoch_mismatch): simulate another device already configuring epoch 1
+    srv.forceNextSetupEpochMismatch = true;
+    const QByteArray otherSecKey(32, '\x77');
+    ashdesk::PreloginKdfParams otherKdf = acctKdf;
+    otherKdf.salt = QByteArray(16, '\x66');
+    const QByteArray otherPassEnv = ashdesk::sealSecretsEnvelope(
+        QByteArrayLiteral("SyncPassAlpha9!"), otherKdf, otherSecKey, srv.accountId, 1, ashdesk::kSecEnvelopeSlotPassphrase);
+    const QString otherRecCode = ashdesk::generateRecoveryCode();
+    const auto otherRecEntropy = ashdesk::normalizeRecoveryCode(otherRecCode);
+    ASSERT_TRUE(otherRecEntropy.has_value());
+    const QByteArray otherRecEnv = ashdesk::sealSecretsEnvelope(
+        *otherRecEntropy, otherKdf, otherSecKey, srv.accountId, 1, ashdesk::kSecEnvelopeSlotRecovery);
+
+    auto *secToggle = control<ashdesk::ToggleSwitch>(window, "accountSyncSecrets");
+    secToggle->setChecked(true);
+
+    auto *setupDlg = ashdesk::MainWindowTestAccess::secretsSetupDialog(window);
+    ASSERT_NE(setupDlg, nullptr);
+    ASSERT_TRUE(waitUntil([&] { return setupDlg->isVisible(); }));
+    setupDlg->setClipboardClearDelayMs(150);
+
+    // Verify promise bar + account-password match rejection + short passphrase rejection
+    control<QLineEdit>(window, "secSetupPass")->setText(QStringLiteral("short"));
+    control<QLineEdit>(window, "secSetupConfirm")->setText(QStringLiteral("short"));
+    control<QPushButton>(window, "secSetupNext")->click();
+    EXPECT_TRUE(control<QLabel>(window, "secSetupError")->text().contains(QStringLiteral("至少需要 10 位")));
+
+    control<QLineEdit>(window, "secSetupPass")->setText(QStringLiteral("AccountPass123!"));
+    control<QLineEdit>(window, "secSetupConfirm")->setText(QStringLiteral("AccountPass123!"));
+    control<QPushButton>(window, "secSetupNext")->click();
+    ASSERT_TRUE(waitUntil([&] {
+        return control<QLabel>(window, "secSetupError")->text().contains(QStringLiteral("不能和账号密码相同"));
+    }));
+
+    control<QLineEdit>(window, "secSetupPass")->setText(QStringLiteral("MyVaultSync99!"));
+    control<QLineEdit>(window, "secSetupConfirm")->setText(QStringLiteral("MyVaultSync99!"));
+    control<QPushButton>(window, "secSetupNext")->click();
+    ASSERT_TRUE(waitUntil([&] { return !control<QLabel>(window, "secSetupRecoveryCode")->text().isEmpty(); }));
+
+    // Save file warning & copy clipboard auto-clear
+    const QString savedTxt = home.filePath(QStringLiteral("rec.txt"));
+    setupDlg->setSaveFilePicker([savedTxt](const QString &) { return savedTxt; });
+    control<QPushButton>(window, "secSetupSaveFile")->click();
+    EXPECT_TRUE(QFileInfo::exists(savedTxt));
+    control<QPushButton>(window, "secSetupCopyCode")->click();
+    EXPECT_FALSE(QGuiApplication::clipboard()->text().isEmpty());
+    ASSERT_TRUE(waitUntil([&] { return QGuiApplication::clipboard()->text().isEmpty(); }));
+
+    // Before clicking finish, mock server flips envelopeConfigured=true for concurrent race
+    srv.envelopeConfigured = true;
+    srv.secKeyEpoch = 1;
+    srv.kdfObj = QJsonObject{{"alg", "argon2id"},
+                             {"salt", QString::fromLatin1(otherKdf.salt.toBase64())},
+                             {"m", 65536},
+                             {"t", 3},
+                             {"p", 1}};
+    srv.passphraseEnvelope = otherPassEnv;
+    srv.recoveryEnvelope = otherRecEnv;
+
+    EXPECT_FALSE(control<QPushButton>(window, "secSetupFinish")->isEnabled());
+    control<QCheckBox>(window, "secSetupSavedCheck")->setChecked(true);
+    EXPECT_TRUE(control<QPushButton>(window, "secSetupFinish")->isEnabled());
+    control<QPushButton>(window, "secSetupFinish")->click();
+
+    // Concurrent race falls back directly to SecretsUnlockDialog!
+    auto *unlockDlg = ashdesk::MainWindowTestAccess::secretsUnlockDialog(window);
+    ASSERT_TRUE(waitUntil([&] { return unlockDlg->isVisible(); }));
+
+    // 2. Test 5-attempt cooldown on UnlockDialog
+    for (int i = 0; i < 5; ++i) {
+        control<QLineEdit>(window, "secUnlockPass")->setText(QStringLiteral("WrongPassphrase1!"));
+        control<QPushButton>(window, "secUnlockSubmit")->click();
+        if (i < 4) {
+            ASSERT_TRUE(waitUntil([&] { return control<QPushButton>(window, "secUnlockSubmit")->isEnabled(); }));
+            EXPECT_EQ(control<QLabel>(window, "secUnlockError")->text(), QStringLiteral("同步口令不对"));
+        }
+    }
+    ASSERT_TRUE(waitUntil([&] {
+        return control<QLabel>(window, "secUnlockError")->text().contains(QStringLiteral("秒后再试"));
+    }));
+    EXPECT_FALSE(control<QPushButton>(window, "secUnlockSubmit")->isEnabled());
+
+    // 3. Recovery Reset wizard (normalized recovery code with lowercase/spaces -> epoch 2 proof HMAC + rotated items)
+    auto *vault = ashdesk::MainWindowTestAccess::credentialVault(window);
+    {
+        ashdesk::SecretEntry rotateEntry;
+        rotateEntry.itemKey = ashdesk::CredentialVault::itemKeyForFixedPassword(QStringLiteral("111222333"));
+        rotateEntry.secretValue = QByteArrayLiteral("SecretToRotate");
+        rotateEntry.fromCloudSync = false;
+        rotateEntry.dirty = true;
+        vault->upsertEntry(rotateEntry, false);
+    }
+
+    control<QPushButton>(window, "secUnlockUseRecovery")->click();
+    auto *recDlg = ashdesk::MainWindowTestAccess::secretsRecoveryDialog(window);
+    ASSERT_TRUE(waitUntil([&] { return recDlg->isVisible(); }));
+    QString noisyRecCode = otherRecCode.toLower();
+    noisyRecCode.remove('-');
+    noisyRecCode.insert(4, ' ');
+    control<QLineEdit>(window, "secRecoveryInput")->setText(noisyRecCode);
+    control<QPushButton>(window, "secRecoveryVerify")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLineEdit>(window, "secRecoveryNewPass")->isVisible(); }));
+
+    control<QLineEdit>(window, "secRecoveryNewPass")->setText(QStringLiteral("ResetSyncPass88!"));
+    control<QLineEdit>(window, "secRecoveryConfirmPass")->setText(QStringLiteral("ResetSyncPass88!"));
+    control<QPushButton>(window, "secRecoveryStep2Next")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QCheckBox>(window, "secRecoverySavedCheck")->isVisible(); }));
+
+    control<QCheckBox>(window, "secRecoverySavedCheck")->setChecked(true);
+    control<QPushButton>(window, "secRecoveryFinish")->click();
+    ASSERT_TRUE(waitUntil([&] { return srv.secKeyEpoch == 2 && ashdesk::MainWindowTestAccess::secretsSync(window).isUnlocked(); }));
+
+    EXPECT_EQ(srv.lastOldSecProofKey, ashdesk::deriveSecProofKey(otherSecKey));
+    EXPECT_EQ(srv.lastSecProofHmac, ashdesk::computeSecProofHmac(otherSecKey, 2));
+    EXPECT_FALSE(srv.lastNewSecProofVerifier.isEmpty());
+    ASSERT_EQ(srv.lastRotatedItems.size(), 1);
+    EXPECT_EQ(srv.lastRotatedItems[0].toObject().value("key_epoch").toInt(), 2);
+
+    // 4. Authenticated cloud clear: 401 wrong password rejected, then 200 clears cloud & turns off syncSecrets
+    ashdesk::MainWindowTestAccess::secretsSync(window).clearRuntimeKey();
+    secToggle->setChecked(true);
+    ASSERT_TRUE(waitUntil([&] { return unlockDlg->isVisible(); }));
+    control<QPushButton>(window, "secUnlockClearCloud")->click();
+    auto *clearDlg = ashdesk::MainWindowTestAccess::secretsClearDialog(window);
+    ASSERT_TRUE(waitUntil([&] { return clearDlg->isVisible(); }));
+
+    control<QLineEdit>(window, "secClearAccountPass")->setText(QStringLiteral("WrongAccountPass"));
+    control<QPushButton>(window, "secClearConfirm")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "secClearError")->text() == QStringLiteral("账号密码不对"); }));
+    EXPECT_TRUE(srv.envelopeConfigured);
+
+    control<QLineEdit>(window, "secClearAccountPass")->setText(QStringLiteral("AccountPass123!"));
+    control<QPushButton>(window, "secClearConfirm")->click();
+    ASSERT_TRUE(waitUntil([&] { return !srv.envelopeConfigured && !clearDlg->isVisible(); }));
+    EXPECT_FALSE(secToggle->isChecked());
+    window.close();
+}
+
+TEST(DesktopSecretsUi, RejectsSwappedTargetKeyPreservesLocalEntryAndHonorsLogoutPurge) {
+    FakeCores cores;
+    cores.storeKey();
+    QTemporaryDir home;
+    QSettings settings(home.filePath(QStringLiteral("ui.ini")), QSettings::IniFormat);
+    const ScopedKeystoreFactory memKs(std::make_shared<SharedMemoryKeystore::Backing>());
+    const ScopedVaultKeystoreFactory vaultKs(std::make_shared<SharedMemoryVaultKeystore::Backing>());
+
+    MockSecretsSyncServer srv;
+    srv.envelopeConfigured = true;
+    srv.secKeyEpoch = 1;
+    const QByteArray kSec(32, '\x91');
+    ashdesk::PreloginKdfParams kdf;
+    kdf.alg = ashdesk::KdfAlgorithm::Argon2id;
+    kdf.salt = QByteArray(16, '\x12');
+    kdf.memoryKib = 65536;
+    kdf.iterations = 3;
+    kdf.parallelism = 1;
+    srv.kdfObj = QJsonObject{{"alg", "argon2id"},
+                             {"salt", QString::fromLatin1(kdf.salt.toBase64())},
+                             {"m", 65536},
+                             {"t", 3},
+                             {"p", 1}};
+    srv.passphraseEnvelope = ashdesk::sealSecretsEnvelope(
+        QByteArrayLiteral("SyncPass999!"), kdf, kSec, srv.accountId, 1, ashdesk::kSecEnvelopeSlotPassphrase);
+    srv.recoveryEnvelope = ashdesk::sealSecretsEnvelope(
+        QByteArray(10, '\x5a'), kdf, kSec, srv.accountId, 1, ashdesk::kSecEnvelopeSlotRecovery);
+
+    // Prepare padded normal item ("fpw:222333444") + proxy item + psk item + swapped-target honeypot item!
+    ashdesk::SecretEntry cloudFpw;
+    cloudFpw.itemKey = ashdesk::CredentialVault::itemKeyForFixedPassword(QStringLiteral("222333444"));
+    cloudFpw.secretValue = QByteArrayLiteral("CloudPass222");
+    const QByteArray cloudFpwCt =
+        ashdesk::SecretsSyncEngine::sealSecretEntryCiphertext(cloudFpw, false, srv.accountId, kSec, 1, 1);
+    EXPECT_EQ((cloudFpwCt.size() - (6 + ashdesk::kAeadNonceBytes + ashdesk::kAeadTagBytes)) % 256, 0);
+
+    ashdesk::SecretEntry cloudProxy;
+    cloudProxy.itemKey = ashdesk::CredentialVault::itemKeyForProxy();
+    cloudProxy.secretValue = QByteArrayLiteral("ProxyCloudPass");
+    const QByteArray cloudProxyCt =
+        ashdesk::SecretsSyncEngine::sealSecretEntryCiphertext(cloudProxy, false, srv.accountId, kSec, 1, 1);
+
+    ashdesk::SecretEntry cloudPsk;
+    cloudPsk.itemKey = ashdesk::CredentialVault::itemKeyForPsk();
+    cloudPsk.secretValue = QByteArray(32, '\x2b');
+    const QByteArray cloudPskCt =
+        ashdesk::SecretsSyncEngine::sealSecretEntryCiphertext(cloudPsk, false, srv.accountId, kSec, 1, 1);
+
+    // Swapped target_key honeypot: slot id = HMAC("fpw:999888777") with matching AAD, but JSON item_key = "fpw:111222333"!
+    const QByteArray spoofSlotId =
+        ashdesk::SecretsSyncEngine::computeSecretIdRaw(kSec, QStringLiteral("fpw:999888777"));
+    const QByteArray spoofAad =
+        ashdesk::SecretsSyncEngine::buildSecretItemAad(srv.accountId, spoofSlotId, 1, 1, false);
+    const QByteArray spoofJson = R"({"item_key":"fpw:111222333","kind":"fixed_password","target_key":"111222333","secret_b64":"SG9uZXlwb3Qh"})";
+    const QByteArray spoofCt =
+        ashdesk::aeadSeal(kSec, ashdesk::SecretsSyncEngine::padSecretPlaintext256(spoofJson), spoofAad);
+
+    // Conflicting cloud entry against local non-cloud "fpw:333444555"
+    ashdesk::SecretEntry conflictCloudFpw;
+    conflictCloudFpw.itemKey = ashdesk::CredentialVault::itemKeyForFixedPassword(QStringLiteral("333444555"));
+    conflictCloudFpw.secretValue = QByteArrayLiteral("RemoteShouldNotClobber");
+    const QByteArray conflictCt =
+        ashdesk::SecretsSyncEngine::sealSecretEntryCiphertext(conflictCloudFpw, false, srv.accountId, kSec, 1, 1);
+
+    srv.serverSeq = 5;
+    srv.items = {
+        {ashdesk::SecretsSyncEngine::computeSecretIdRaw(kSec, cloudFpw.itemKey),
+         ashdesk::SecretsSyncEngine::computeSecretIdHex(kSec, cloudFpw.itemKey), 1, 1, 1, false, 100, QStringLiteral("other"), cloudFpwCt},
+        {ashdesk::SecretsSyncEngine::computeSecretIdRaw(kSec, cloudProxy.itemKey),
+         ashdesk::SecretsSyncEngine::computeSecretIdHex(kSec, cloudProxy.itemKey), 1, 1, 2, false, 101, QStringLiteral("other"), cloudProxyCt},
+        {ashdesk::SecretsSyncEngine::computeSecretIdRaw(kSec, cloudPsk.itemKey),
+         ashdesk::SecretsSyncEngine::computeSecretIdHex(kSec, cloudPsk.itemKey), 1, 1, 3, false, 102, QStringLiteral("other"), cloudPskCt},
+        {spoofSlotId, QString::fromLatin1(spoofSlotId.toHex()), 1, 1, 4, false, 103, QStringLiteral("evil"), spoofCt},
+        {ashdesk::SecretsSyncEngine::computeSecretIdRaw(kSec, conflictCloudFpw.itemKey),
+         ashdesk::SecretsSyncEngine::computeSecretIdHex(kSec, conflictCloudFpw.itemKey), 1, 1, 5, false, 104, QStringLiteral("other"), conflictCt},
+    };
+
+    ashdesk::DesktopOptions opts;
+    opts.accountServer = srv.baseUrl();
+    opts.syncSecrets = true;
+    opts.save(settings);
+
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath(QStringLiteral("data")));
+    window.show();
+    auto *vault = ashdesk::MainWindowTestAccess::credentialVault(window);
+    ASSERT_NE(vault, nullptr);
+    {
+        ashdesk::SecretEntry localReal;
+        localReal.itemKey = ashdesk::CredentialVault::itemKeyForFixedPassword(QStringLiteral("111222333"));
+        localReal.secretValue = QByteArrayLiteral("LocalRealPass");
+        localReal.fromCloudSync = false;
+        vault->upsertEntry(localReal, false);
+
+        ashdesk::SecretEntry localKeep;
+        localKeep.itemKey = ashdesk::CredentialVault::itemKeyForFixedPassword(QStringLiteral("333444555"));
+        localKeep.secretValue = QByteArrayLiteral("LocalKeepPass");
+        localKeep.fromCloudSync = false;
+        vault->upsertEntry(localKeep, false);
+    }
+
+    auto *ap = ashdesk::MainWindowTestAccess::accountPage(window);
+    ashdesk::MainWindowTestAccess::accountClient(window).setTokens(QStringLiteral("acc"), QStringLiteral("ref"));
+    ashdesk::AccountSessionData sess;
+    sess.accountId = srv.accountId;
+    sess.email = srv.email;
+    sess.cfgKeyEpoch = 1;
+    ap->setSignedInSession(sess, false);
+
+    // Note cores.storeKey() already created psk.dpapi on disk (with non-cloud bytes) BEFORE sync!
+    // First test: remove psk.dpapi temporarily to verify fresh import & PSK flag, then restore for R7 test.
+    ASSERT_TRUE(QFile::remove(cores.directory.filePath(QStringLiteral("data/psk.dpapi"))));
+
+    auto &secSync = ashdesk::MainWindowTestAccess::secretsSync(window);
+    secSync.setSessionContext(&sess, true, false);
+    secSync.setUnlockedKey(kSec, 1, true);
+    secSync.syncNow();
+
+    ASSERT_TRUE(waitUntil([&] {
+        return vault->findEntry(cloudFpw.itemKey) != nullptr && vault->pskImportedFromCloud();
+    }));
+
+    // Honeypot swapped target rejected, local 111222333 and 333444555 untouched!
+    EXPECT_EQ(vault->fixedPassword(QStringLiteral("111222333")), QByteArrayLiteral("LocalRealPass"));
+    EXPECT_EQ(vault->fixedPassword(QStringLiteral("333444555")), QByteArrayLiteral("LocalKeepPass"));
+    EXPECT_EQ(vault->fixedPassword(QStringLiteral("222333444")), QByteArrayLiteral("CloudPass222"));
+    EXPECT_NE(vault->findEntry(cloudProxy.itemKey), nullptr);
+    EXPECT_NE(vault->findEntry(cloudPsk.itemKey), nullptr);
+
+    // Verify tombstone push uses base_version >= 1 (NOT hardcoded 0) and reuses identical client_mutation_id across retry!
+    const QString cloudFpwHex = ashdesk::SecretsSyncEngine::computeSecretIdHex(kSec, cloudFpw.itemKey);
+    srv.transientFailOnceHex = cloudFpwHex;
+    ASSERT_TRUE(vault->removeFixedPassword(QStringLiteral("222333444")));
+    secSync.syncNow();
+    ASSERT_TRUE(waitUntil([&] { return srv.putMutationIdsByHex.value(cloudFpwHex).size() == 1; }));
+    // Retry after transient 503 must reuse the exact same client_mutation_id and send base_version == 1
+    secSync.syncNow();
+    ASSERT_TRUE(waitUntil([&] { return srv.putMutationIdsByHex.value(cloudFpwHex).size() == 2; }));
+    EXPECT_EQ(srv.lastPutBaseVersions.value(cloudFpwHex), 1ULL);
+    EXPECT_EQ(srv.putMutationIdsByHex.value(cloudFpwHex).at(0), srv.putMutationIdsByHex.value(cloudFpwHex).at(1));
+
+    // Wait until fake_core --psk-import wrote data/psk.dpapi
+    const QString diskPskPath = cores.directory.filePath(QStringLiteral("data/psk.dpapi"));
+    ASSERT_TRUE(waitUntil([&] { return QFileInfo::exists(diskPskPath); }));
+
+    // Verify AccountLogoutDialog shows PSK retention notice & R7 logout purge preserves local entries & psk.dpapi
+    control<QPushButton>(window, "accountLogoutBtn")->click();
+    auto *pskNotice = control<QLabel>(window, "logoutPskRetainedNotice");
+    EXPECT_TRUE(pskNotice->isVisible());
+    EXPECT_EQ(pskNotice->text(), QStringLiteral("已导入到核心的共享密钥会留在本机"));
+    control<QCheckBox>(window, "logoutClearSecrets")->setChecked(true);
+    control<QPushButton>(window, "logoutConfirm")->click();
+
+    EXPECT_EQ(vault->findEntry(cloudFpw.itemKey), nullptr);
+    EXPECT_EQ(vault->findEntry(cloudProxy.itemKey), nullptr);
+    EXPECT_EQ(vault->findEntry(cloudPsk.itemKey), nullptr);
+    EXPECT_FALSE(vault->loadCachedSecKey(srv.accountId).has_value());
+    EXPECT_EQ(vault->fixedPassword(QStringLiteral("111222333")), QByteArrayLiteral("LocalRealPass"));
+    EXPECT_EQ(vault->fixedPassword(QStringLiteral("333444555")), QByteArrayLiteral("LocalKeepPass"));
+    EXPECT_TRUE(QFileInfo::exists(diskPskPath));
+
+    // Re-login after R7 logout with surviving different psk.dpapi on disk -> MUST show PSK conflict dialog, NOT overwrite!
+    const QByteArray localSurvivorRaw(32, '\x3c');
+    {
+        QFile f(diskPskPath);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write("ADPSK1:" + localSurvivorRaw.toHex());
+    }
+    ashdesk::MainWindowTestAccess::accountClient(window).setTokens(QStringLiteral("acc"), QStringLiteral("ref"));
+    ap->setSignedInSession(sess, false);
+    secSync.setSessionContext(&sess, true, false);
+    secSync.setUnlockedKey(kSec, 1, true);
+    secSync.syncNow();
+
+    auto *pskConflictDlg = ashdesk::MainWindowTestAccess::secretsPskConflictDialog(window);
+    ASSERT_NE(pskConflictDlg, nullptr);
+    ASSERT_TRUE(waitUntil([&] { return pskConflictDlg->isVisible(); }));
+    {
+        QFile f(diskPskPath);
+        ASSERT_TRUE(f.open(QIODevice::ReadOnly));
+        EXPECT_EQ(f.readAll(), QByteArray("ADPSK1:" + localSurvivorRaw.toHex()));
+    }
+    window.close();
+}
+
+TEST(DesktopSecretsUi, ResetupAfterAuthenticatedClearPreservesEpochAndLocalizedErrors) {
+    {
+        ashdesk::AccountApiStatus proofSt;
+        proofSt.errorCode = QStringLiteral("proof_invalid");
+        const QString proofMsg = ashdesk::AccountClient::localizedErrorMessage(proofSt);
+        EXPECT_FALSE(proofMsg.isEmpty());
+        EXPECT_NE(proofMsg, QCoreApplication::translate("ashdesk", "连不上账号服务器，检查网络后再试"));
+
+        ashdesk::AccountApiStatus epochSt;
+        epochSt.errorCode = QStringLiteral("epoch_mismatch");
+        const QString epochMsg = ashdesk::AccountClient::localizedErrorMessage(epochSt);
+        EXPECT_FALSE(epochMsg.isEmpty());
+        EXPECT_NE(epochMsg, proofMsg);
+        EXPECT_NE(epochMsg, QCoreApplication::translate("ashdesk", "连不上账号服务器，检查网络后再试"));
+    }
+
+    FakeCores cores;
+    QTemporaryDir home;
+    QSettings settings(home.filePath(QStringLiteral("ui.ini")), QSettings::IniFormat);
+    const ScopedKeystoreFactory memKs(std::make_shared<SharedMemoryKeystore::Backing>());
+    const ScopedVaultKeystoreFactory vaultKs(std::make_shared<SharedMemoryVaultKeystore::Backing>());
+
+    MockSecretsSyncServer srv;
+    ashdesk::PreloginKdfParams acctKdf;
+    acctKdf.alg = ashdesk::KdfAlgorithm::Argon2id;
+    acctKdf.salt = srv.accountAuthSalt;
+    acctKdf.memoryKib = 65536;
+    acctKdf.iterations = 3;
+    acctKdf.parallelism = 1;
+    const ashdesk::DerivedAccountKeys acctKeys =
+        ashdesk::deriveAccountKeys(QByteArrayLiteral("AccountPass123!"), acctKdf);
+    const QByteArray wrapKey(reinterpret_cast<const char *>(acctKeys.cfgWrapKey.data()),
+                             static_cast<qsizetype>(acctKeys.cfgWrapKey.size()));
+    srv.expectedAccountAuthVerifier = QByteArray(reinterpret_cast<const char *>(acctKeys.authVerifier.data()),
+                                                 static_cast<qsizetype>(acctKeys.authVerifier.size()));
+
+    const QByteArray kCfg(32, '\x44');
+    const QByteArray cfgEnv = ashdesk::aeadSeal(wrapKey, kCfg,
+                                                ashdesk::buildCfgKeyAad(srv.accountId, 1), acctKdf);
+
+    // Seed configured secrets at epoch 2, then clear via DELETE /api/v1/sync/secrets before re-setup
+    const QByteArray oldSecKey(32, '\x61');
+    srv.envelopeConfigured = true;
+    srv.secKeyEpoch = 2;
+    srv.kdfObj = QJsonObject{{"alg", "argon2id"},
+                             {"salt", QString::fromLatin1(acctKdf.salt.toBase64())},
+                             {"m", 65536},
+                             {"t", 3},
+                             {"p", 1}};
+    srv.passphraseEnvelope = ashdesk::sealSecretsEnvelope(
+        QByteArrayLiteral("OldPassEpoch2!"), acctKdf, oldSecKey, srv.accountId, 2, ashdesk::kSecEnvelopeSlotPassphrase);
+    srv.recoveryEnvelope = ashdesk::sealSecretsEnvelope(
+        QByteArray(10, '\x2c'), acctKdf, oldSecKey, srv.accountId, 2, ashdesk::kSecEnvelopeSlotRecovery);
+
+    ashdesk::DesktopOptions opts;
+    opts.accountServer = srv.baseUrl();
+    opts.save(settings);
+
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath(QStringLiteral("data")));
+    window.show();
+    auto *ap = ashdesk::MainWindowTestAccess::accountPage(window);
+    ASSERT_NE(ap, nullptr);
+    ashdesk::MainWindowTestAccess::accountClient(window).setTokens(QStringLiteral("acc"), QStringLiteral("ref"));
+
+    ashdesk::AccountSessionData sess;
+    sess.accountId = srv.accountId;
+    sess.email = srv.email;
+    sess.cfgKeyEpoch = 1;
+    sess.cfgKeyEnvelope = cfgEnv;
+    sess.cfgWrapKey = wrapKey;
+    sess.refreshToken = QStringLiteral("ref");
+    ap->setSignedInSession(sess, false);
+    ashdesk::MainWindowTestAccess::secretsSync(window).setSessionContext(&sess, false, true);
+
+    auto *secToggle = control<ashdesk::ToggleSwitch>(window, "accountSyncSecrets");
+    secToggle->setChecked(true);
+    auto *unlockDlg = ashdesk::MainWindowTestAccess::secretsUnlockDialog(window);
+    ASSERT_TRUE(waitUntil([&] { return unlockDlg->isVisible(); }));
+
+    control<QPushButton>(window, "secUnlockClearCloud")->click();
+    auto *clearDlg = ashdesk::MainWindowTestAccess::secretsClearDialog(window);
+    ASSERT_TRUE(waitUntil([&] { return clearDlg->isVisible(); }));
+    control<QLineEdit>(window, "secClearAccountPass")->setText(QStringLiteral("AccountPass123!"));
+    control<QPushButton>(window, "secClearConfirm")->click();
+    ASSERT_TRUE(waitUntil([&] { return !srv.envelopeConfigured && !clearDlg->isVisible() && !secToggle->isChecked(); }));
+    EXPECT_EQ(srv.secKeyEpoch, 2u);
+
+    // Re-enabling after authenticated clear must carry current_sec_key_epoch=2 -> expected_epoch=2, sec_key_epoch=3, no proof keys
+    secToggle->setChecked(true);
+    auto *setupDlg = ashdesk::MainWindowTestAccess::secretsSetupDialog(window);
+    ASSERT_NE(setupDlg, nullptr);
+    ASSERT_TRUE(waitUntil([&] { return setupDlg->isVisible(); }));
+
+    control<QLineEdit>(window, "secSetupPass")->setText(QStringLiteral("FreshSyncPass3!"));
+    control<QLineEdit>(window, "secSetupConfirm")->setText(QStringLiteral("FreshSyncPass3!"));
+    control<QPushButton>(window, "secSetupNext")->click();
+    ASSERT_TRUE(waitUntil([&] { return !control<QLabel>(window, "secSetupRecoveryCode")->text().isEmpty(); }));
+
+    control<QCheckBox>(window, "secSetupSavedCheck")->setChecked(true);
+    control<QPushButton>(window, "secSetupFinish")->click();
+    ASSERT_TRUE(waitUntil([&] {
+        return srv.envelopeConfigured && srv.secKeyEpoch == 3u &&
+               ashdesk::MainWindowTestAccess::secretsSync(window).isUnlocked();
+    }));
+
+    EXPECT_TRUE(srv.lastPutHadExpectedEpoch);
+    EXPECT_EQ(srv.lastPutExpectedEpoch, 2u);
+    EXPECT_EQ(srv.lastPutNewEpoch, 3u);
+    EXPECT_FALSE(srv.lastPutHadOldProofKeys);
+    EXPECT_EQ(ashdesk::MainWindowTestAccess::credentialVault(window)->localSecEpoch(), 3u);
+    window.close();
+}
+
+TEST(DesktopSettingsSyncCodec, EnforcesWhitelistExcludesHostPermsPreservesCrossOsShortcutsAndUnknownFields) {
+    ashdesk::DesktopOptions opts;
+    opts.theme = 0;
+    opts.fps = 60;
+    opts.allowInsecureTls = false;
+    opts.accountServer = QStringLiteral("https://acc.trusted.example");
+    opts.allowForceVirtual = false;
+    opts.totp = 2;
+    opts.confirm = 2;
+    opts.viewOnly = true;
+    opts.shortcutsWin.insert(QStringLiteral("full"), QStringLiteral("CA+G"));
+
+    const QJsonObject injectedBasic{
+        {"schema_version", 1},
+        {"theme", 2},
+        {"material", 3},
+        {"fps", 120},
+        {"kbdMode", 0},
+        {"localIme", true},
+        {"allowInsecureTls", true},
+        {"accountServer", "https://evil.example"},
+        {"allowForceVirtual", true},
+        {"allowForceVirtualDisplay", true},
+        {"keyFile", "C:\\secret.key"},
+        {"screenshotDir", "C:\\shots"},
+        {"recordDir", "C:\\recs"},
+        {"totp", 0},
+        {"confirm", 0},
+        {"viewOnly", false},
+        {"futureFlag", 1},
+        {"shortcuts_mac", QJsonObject{{"full", "AM+M"}}},
+    };
+    opts.keyFile = QStringLiteral("D:\\local.key");
+    opts.screenshotDir = QStringLiteral("D:\\shots");
+    opts.recordDir = QStringLiteral("D:\\recs");
+    QJsonObject unknownBasic;
+    ASSERT_TRUE(ashdesk::SettingsSyncCodec::applyBasicJson(injectedBasic, opts, &unknownBasic,
+                                                            ashdesk::ShortcutPlatform::Windows));
+    EXPECT_EQ(opts.theme, 2);
+    EXPECT_EQ(opts.material, 3);
+    EXPECT_EQ(opts.fps, 120);
+    // kbdMode / localIme bidirectional invariant preserved (kbdMode == 0 => localIme == false)
+    EXPECT_EQ(opts.kbdMode, 0);
+    EXPECT_FALSE(opts.localIme);
+    // Hard-excluded security, permission, local path, and P-X03-1=A viewOnly fields remain completely untouched
+    EXPECT_FALSE(opts.allowInsecureTls);
+    EXPECT_EQ(opts.accountServer, QStringLiteral("https://acc.trusted.example"));
+    EXPECT_FALSE(opts.allowForceVirtual);
+    EXPECT_EQ(opts.keyFile, QStringLiteral("D:\\local.key"));
+    EXPECT_EQ(opts.screenshotDir, QStringLiteral("D:\\shots"));
+    EXPECT_EQ(opts.recordDir, QStringLiteral("D:\\recs"));
+    EXPECT_EQ(opts.totp, 2);
+    EXPECT_EQ(opts.confirm, 2);
+    EXPECT_TRUE(opts.viewOnly);
+    // Win shortcut untouched; Mac shortcut and unknown future field preserved losslessly on re-export
+    EXPECT_EQ(opts.shortcutsWin.value(QStringLiteral("full")), QStringLiteral("CA+G"));
+    EXPECT_EQ(opts.shortcutsMac.value(QStringLiteral("full")), QStringLiteral("AM+M"));
+    EXPECT_EQ(unknownBasic.value(QStringLiteral("futureFlag")).toInt(), 1);
+    EXPECT_FALSE(unknownBasic.contains(QStringLiteral("allowInsecureTls")));
+    EXPECT_FALSE(unknownBasic.contains(QStringLiteral("allowForceVirtualDisplay")));
+    EXPECT_FALSE(unknownBasic.contains(QStringLiteral("keyFile")));
+
+    const QJsonObject reExportedBasic = ashdesk::SettingsSyncCodec::exportBasicJson(opts, unknownBasic);
+    EXPECT_EQ(reExportedBasic.value(QStringLiteral("material")).toInt(), 3);
+    EXPECT_EQ(reExportedBasic.value(QStringLiteral("shortcuts_win")).toObject().value(QStringLiteral("full")).toString(),
+              QStringLiteral("CA+G"));
+    EXPECT_EQ(reExportedBasic.value(QStringLiteral("shortcuts_mac")).toObject().value(QStringLiteral("full")).toString(),
+              QStringLiteral("AM+M"));
+    EXPECT_EQ(reExportedBasic.value(QStringLiteral("futureFlag")).toInt(), 1);
+    EXPECT_FALSE(reExportedBasic.contains(QStringLiteral("allowInsecureTls")));
+    EXPECT_FALSE(reExportedBasic.contains(QStringLiteral("viewOnly")));
+
+    // Partial localIme: false without kbdMode also updates kbdMode == 0
+    {
+        ashdesk::DesktopOptions partialOpts;
+        ASSERT_TRUE(ashdesk::SettingsSyncCodec::applyBasicJson(QJsonObject{{"schema_version", 1}, {"localIme", false}},
+                                                                partialOpts));
+        EXPECT_FALSE(partialOpts.localIme);
+        EXPECT_EQ(partialOpts.kbdMode, 0);
+    }
+
+    // Advanced whitelist excludes accountServer & allowInsecureTls even when present in remote JSON
+    const QJsonObject injectedAdv{
+        {"schema_version", 1},
+        {"rendezvous", "sig.example.com:44200"},
+        {"proxyType", 2},
+        {"proxyAddress", "127.0.0.1:8080"},
+        {"proxyUsername", "alice"},
+        {"useWebSocket", true},
+        {"allowInsecureTls", true},
+        {"accountServer", "https://evil.example"},
+    };
+    QJsonObject unknownAdv;
+    ASSERT_TRUE(ashdesk::SettingsSyncCodec::applyAdvancedJson(injectedAdv, opts, &unknownAdv));
+    EXPECT_EQ(opts.rendezvous, QStringLiteral("sig.example.com:44200"));
+    EXPECT_EQ(opts.proxyType, 2);
+    EXPECT_EQ(opts.proxyAddress, QStringLiteral("127.0.0.1:8080"));
+    EXPECT_TRUE(opts.useWebSocket);
+    EXPECT_FALSE(opts.allowInsecureTls);
+    EXPECT_EQ(opts.accountServer, QStringLiteral("https://acc.trusted.example"));
+
+    // Cross-category swap, wrong accountId, wrong epoch, wrong version, and ciphertext tamper all fail closed via AAD/AEAD
+    const QString acctId = QStringLiteral("11111111-2222-3333-4444-555555555555");
+    const QByteArray kCfg(32, '\x3a');
+    const QByteArray basicCt = ashdesk::SettingsSyncCodec::sealPayload(
+        reExportedBasic, acctId, ashdesk::SettingsCategory::Basic, kCfg, 1, 1);
+    QJsonObject decoded;
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::openPayload(basicCt, acctId, ashdesk::SettingsCategory::Advanced, kCfg, 1, 1,
+                                                      decoded),
+              ashdesk::SettingsParseStatus::DecryptFailed);
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::openPayload(basicCt, QStringLiteral("22222222-2222-3333-4444-555555555555"),
+                                                      ashdesk::SettingsCategory::Basic, kCfg, 1, 1, decoded),
+              ashdesk::SettingsParseStatus::DecryptFailed);
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::openPayload(basicCt, acctId, ashdesk::SettingsCategory::Basic, kCfg, 2, 1,
+                                                      decoded),
+              ashdesk::SettingsParseStatus::DecryptFailed);
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::openPayload(basicCt, acctId, ashdesk::SettingsCategory::Basic, kCfg, 1, 2,
+                                                      decoded),
+              ashdesk::SettingsParseStatus::DecryptFailed);
+    QByteArray tamperedCt = basicCt;
+    tamperedCt[tamperedCt.size() - 1] = static_cast<char>(tamperedCt[tamperedCt.size() - 1] ^ 0xFF);
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::openPayload(tamperedCt, acctId, ashdesk::SettingsCategory::Basic, kCfg, 1, 1,
+                                                      decoded),
+              ashdesk::SettingsParseStatus::DecryptFailed);
+
+    // schemaVersion > 1 (both AAD header and inner JSON) & non-numeric schema_version fail closed
+    QJsonObject futureRaw{{"schema_version", 2}, {"fps", 90}};
+    EXPECT_FALSE(ashdesk::SettingsSyncCodec::applyBasicJson(futureRaw, opts));
+    EXPECT_FALSE(ashdesk::SettingsSyncCodec::applyBasicJson(QJsonObject{{"schema_version", "2"}, {"fps", 90}}, opts));
+    EXPECT_FALSE(ashdesk::SettingsSyncCodec::applyAdvancedJson(QJsonObject{{"schema_version", "bad"}}, opts));
+    const QByteArray futureAad =
+        ashdesk::SettingsSyncCodec::buildAad(acctId, ashdesk::SettingsCategory::Basic, 1, 1, 2);
+    const QByteArray futureSealed =
+        ashdesk::aeadSeal(kCfg, QJsonDocument(futureRaw).toJson(QJsonDocument::Compact), futureAad);
+    uint16_t svOut = 0;
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::openPayload(futureSealed, acctId, ashdesk::SettingsCategory::Basic, kCfg, 1,
+                                                      2, decoded, &svOut),
+              ashdesk::SettingsParseStatus::UnsupportedFutureSchema);
+    EXPECT_EQ(svOut, 2);
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::openPayload(basicCt, acctId, ashdesk::SettingsCategory::Basic, kCfg, 1, 1,
+                                                      decoded, &svOut, 2),
+              ashdesk::SettingsParseStatus::UnsupportedFutureSchema);
+    const QByteArray nonNumSealed = ashdesk::aeadSeal(
+        kCfg, QJsonDocument(QJsonObject{{"schema_version", "1"}}).toJson(QJsonDocument::Compact),
+        ashdesk::SettingsSyncCodec::buildAad(acctId, ashdesk::SettingsCategory::Basic, 1, 1, 3));
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::openPayload(nonNumSealed, acctId, ashdesk::SettingsCategory::Basic, kCfg, 1,
+                                                      3, decoded),
+              ashdesk::SettingsParseStatus::MalformedJson);
+
+    // isAllBasicDefault & isAllAdvancedDefault ignore unrelated non-synced local fields
+    ashdesk::DesktopOptions defCheck;
+    defCheck.viewOnly = true;
+    defCheck.allowInsecureTls = true;
+    EXPECT_TRUE(ashdesk::SettingsSyncCodec::isAllBasicDefault(defCheck, ashdesk::ShortcutPlatform::Windows));
+    EXPECT_TRUE(ashdesk::SettingsSyncCodec::isAllAdvancedDefault(defCheck));
+    defCheck.fps = 120;
+    defCheck.rendezvous = QStringLiteral("custom.example:44200");
+    EXPECT_FALSE(ashdesk::SettingsSyncCodec::isAllBasicDefault(defCheck, ashdesk::ShortcutPlatform::Windows));
+    EXPECT_FALSE(ashdesk::SettingsSyncCodec::isAllAdvancedDefault(defCheck));
+
+    // settingDisplayLabel & formatSettingValue (material 0..3, Undefined, kbdMode, grabKeys, deviceView)
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::settingDisplayLabel(QStringLiteral("fps")), QStringLiteral("帧率上限"));
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::formatSettingValue(QStringLiteral("material"), 0), QStringLiteral("实色"));
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::formatSettingValue(QStringLiteral("material"), 1), QStringLiteral("磨砂"));
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::formatSettingValue(QStringLiteral("material"), 2), QStringLiteral("液态玻璃"));
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::formatSettingValue(QStringLiteral("material"), 3), QStringLiteral("色散"));
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::formatSettingValue(QStringLiteral("kbdMode"), 0), QStringLiteral("按键位"));
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::formatSettingValue(QStringLiteral("kbdMode"), 1), QStringLiteral("按字符"));
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::formatSettingValue(QStringLiteral("grabKeys"), 0), QStringLiteral("仅全屏时给对方"));
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::formatSettingValue(QStringLiteral("deviceView"), 1), QStringLiteral("卡片"));
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::formatSettingValue(QStringLiteral("theme"), QJsonValue::Undefined),
+              QStringLiteral("默认"));
+
+    // mergeThreeWay: non-overlapping merge, same-key conflict, empty baseJson, hardExcludedKeys stripped
+    const QJsonObject base{{"schema_version", 1}, {"fps", 60}, {"theme", 0}, {"audio", true}};
+    const QJsonObject loc{{"schema_version", 1}, {"fps", 90}, {"theme", 0}, {"audio", true}, {"allowInsecureTls", true}};
+    const QJsonObject rem{{"schema_version", 1}, {"fps", 60}, {"theme", 2}, {"audio", true}};
+    const auto mergedClean = ashdesk::SettingsSyncCodec::mergeThreeWay(ashdesk::SettingsCategory::Basic, loc, rem, base,
+                                                                       QStringLiteral("MacMini"));
+    EXPECT_TRUE(mergedClean.conflicts.isEmpty());
+    EXPECT_EQ(mergedClean.mergedJson.value(QStringLiteral("fps")).toInt(), 90);
+    EXPECT_EQ(mergedClean.mergedJson.value(QStringLiteral("theme")).toInt(), 2);
+    EXPECT_FALSE(mergedClean.mergedJson.contains(QStringLiteral("allowInsecureTls")));
+
+    const QJsonObject remConflict{{"schema_version", 1}, {"fps", 144}, {"theme", 2}, {"audio", true}};
+    const auto mergedConflict = ashdesk::SettingsSyncCodec::mergeThreeWay(ashdesk::SettingsCategory::Basic, loc,
+                                                                          remConflict, base, QStringLiteral("MacMini"));
+    ASSERT_EQ(mergedConflict.conflicts.size(), 1);
+    EXPECT_EQ(mergedConflict.conflicts[0].key, QStringLiteral("fps"));
+    EXPECT_TRUE(mergedConflict.conflicts[0].summaryLine.contains(QStringLiteral("MacMini")));
+
+    const auto emptyBaseCmp = ashdesk::SettingsSyncCodec::mergeThreeWay(ashdesk::SettingsCategory::Basic, loc,
+                                                                        remConflict, {}, QStringLiteral("MacMini"));
+    EXPECT_GE(emptyBaseCmp.conflicts.size(), 2);
+}
+
+struct MockX03SyncServer {
+    struct SettingSlot {
+        uint64_t version = 0;
+        uint32_t cfgKeyEpoch = 1;
+        uint16_t schemaVersion = 1;
+        qint64 updatedAtMs = 1000;
+        QString updatedByDevice = QStringLiteral("dev-remote");
+        QString updatedByDeviceName = QStringLiteral("RemotePC");
+        QByteArray ciphertext;
+        QString lastMutationId;
+    };
+
+    struct DevSlot {
+        QByteArray recordIdRaw;
+        QString recordIdHex;
+        uint32_t keyEpoch = 1;
+        uint64_t version = 1;
+        uint64_t syncSeq = 1;
+        bool deleted = false;
+        QByteArray ciphertext;
+    };
+
+    QTcpServer server;
+    QString accountId = QStringLiteral("11111111-2222-3333-4444-555555555555");
+    QString email = QStringLiteral("x03@example.com");
+    uint32_t cfgKeyEpoch = 1;
+    QByteArray cfgKeyEnvelope;
+    SettingSlot basicSlot;
+    SettingSlot advSlot;
+    uint64_t devSyncSeq = 0;
+    uint64_t minRetainedSeq = 0;
+    QList<DevSlot> devSlots;
+    QList<ashdesk::AccountDeviceInfo> accountDevices;
+    bool forceStaleCursorOnce = false;
+    int rotateCalls = 0;
+    QStringList callLog;
+    bool rejectRevokedToken = false;
+    QString revokedToken = QStringLiteral("tok_devB");
+
+    MockX03SyncServer() {
+        EXPECT_TRUE(server.listen(QHostAddress::LocalHost, 0));
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [this] {
+            while (QTcpSocket *sock = server.nextPendingConnection()) {
+                auto buf = std::make_shared<QByteArray>();
+                QObject::connect(sock, &QTcpSocket::readyRead, sock, [this, sock, buf] {
+                    buf->append(sock->readAll());
+                    const qsizetype hdrEnd = buf->indexOf("\r\n\r\n");
+                    if (hdrEnd < 0) return;
+                    const QByteArray hdr = buf->left(hdrEnd);
+                    qsizetype contentLen = 0;
+                    QByteArray authHdr;
+                    for (const QByteArray &line : hdr.split('\n')) {
+                        if (line.toLower().startsWith("content-length:")) {
+                            contentLen = line.mid(15).trimmed().toInt();
+                        } else if (line.toLower().startsWith("authorization:")) {
+                            authHdr = line.mid(14).trimmed();
+                        }
+                    }
+                    if (buf->size() < hdrEnd + 4 + contentLen) return;
+                    const QList<QByteArray> parts = hdr.split('\n').first().trimmed().split(' ');
+                    const QByteArray method = parts.value(0);
+                    const QByteArray fullPath = parts.value(1);
+                    const QByteArray bodyBytes = buf->mid(hdrEnd + 4, contentLen);
+                    const QJsonObject reqObj = QJsonDocument::fromJson(bodyBytes).object();
+                    callLog.append(QString::fromUtf8(method) + u' ' + QString::fromUtf8(fullPath));
+
+                    int code = 200;
+                    QByteArray json;
+                    if (rejectRevokedToken && authHdr == ("Bearer " + revokedToken.toUtf8())) {
+                        code = 401;
+                        json = R"({"error":"device_revoked"})";
+                    } else if (method == "GET" && fullPath == "/api/v1/account/meta") {
+                        json = R"({"service":"ashdesk","api_version":1})";
+                    } else if (method == "POST" && fullPath == "/api/v1/account/token/refresh") {
+                        json = R"({"access_token":"acc_x03","refresh_token":"ref_x03"})";
+                    } else if (method == "GET" && fullPath == "/api/v1/account/devices") {
+                        QJsonArray arr;
+                        for (const auto &d : std::as_const(accountDevices)) {
+                            arr.append(QJsonObject{{"device_id", d.deviceId},
+                                                   {"device_name", d.deviceName},
+                                                   {"device_code", d.deviceCode},
+                                                   {"platform", d.platform},
+                                                   {"last_seen_ms", d.lastSeenMs},
+                                                   {"is_current", d.isCurrent}});
+                        }
+                        json = QJsonDocument(QJsonObject{{"devices", arr}}).toJson(QJsonDocument::Compact);
+                    } else if (method == "DELETE" && fullPath.startsWith("/api/v1/account/devices/")) {
+                        const QString devId = QString::fromUtf8(fullPath.mid(24));
+                        for (qsizetype i = accountDevices.size() - 1; i >= 0; --i) {
+                            if (accountDevices[i].deviceId == devId) accountDevices.removeAt(i);
+                        }
+                        rejectRevokedToken = true;
+                        json = R"({"ok":true})";
+                    } else if (method == "GET" && fullPath.startsWith("/api/v1/sync/devices")) {
+                        const QUrl u(QString::fromUtf8(fullPath));
+                        const QUrlQuery q(u);
+                        const uint64_t sinceSeq = q.queryItemValue(QStringLiteral("since_seq")).toULongLong();
+                        if (sinceSeq > 0 && sinceSeq < minRetainedSeq) {
+                            code = 410;
+                            json = QJsonDocument(QJsonObject{{"error", "cursor_expired"},
+                                                             {"min_retained_seq", static_cast<qint64>(minRetainedSeq)}})
+                                       .toJson(QJsonDocument::Compact);
+                        } else {
+                            QJsonArray arr;
+                            for (const DevSlot &s : std::as_const(devSlots)) {
+                                if (s.syncSeq > sinceSeq) {
+                                    arr.append(QJsonObject{{"record_id", s.recordIdHex},
+                                                           {"key_epoch", static_cast<qint64>(s.keyEpoch)},
+                                                           {"version", static_cast<qint64>(s.version)},
+                                                           {"sync_seq", static_cast<qint64>(s.syncSeq)},
+                                                           {"deleted", s.deleted},
+                                                           {"updated_at_ms", 1000},
+                                                           {"ciphertext_b64", QString::fromLatin1(s.ciphertext.toBase64())}});
+                                }
+                            }
+                            QJsonObject resp{{"cfg_key_epoch", static_cast<qint64>(cfgKeyEpoch)},
+                                             {"cfg_key_envelope", QString::fromLatin1(cfgKeyEnvelope.toBase64())},
+                                             {"server_seq", static_cast<qint64>(devSyncSeq)},
+                                             {"min_retained_seq", static_cast<qint64>(minRetainedSeq)},
+                                             {"has_more", false},
+                                             {"items", arr}};
+                            json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
+                        }
+                    } else if (method == "PUT" && fullPath.startsWith("/api/v1/sync/devices/")) {
+                        const QString hex = QString::fromUtf8(fullPath.mid(21));
+                        const uint32_t ep = static_cast<uint32_t>(reqObj.value("key_epoch").toInteger());
+                        const uint64_t bv = static_cast<uint64_t>(reqObj.value("base_version").toInteger());
+                        if (ep != cfgKeyEpoch) {
+                            code = 409;
+                            json = QJsonDocument(QJsonObject{{"error", "epoch_mismatch"},
+                                                             {"current_cfg_epoch", static_cast<qint64>(cfgKeyEpoch)},
+                                                             {"cfg_key_envelope", QString::fromLatin1(cfgKeyEnvelope.toBase64())}})
+                                       .toJson(QJsonDocument::Compact);
+                        } else {
+                            DevSlot slot{QByteArray::fromHex(hex.toLatin1()), hex, ep, bv + 1, ++devSyncSeq,
+                                         reqObj.value("deleted").toBool(),
+                                         QByteArray::fromBase64(reqObj.value("ciphertext_b64").toString().toLatin1())};
+                            bool found = false;
+                            for (DevSlot &s : devSlots) {
+                                if (s.recordIdHex == hex) {
+                                    s = slot;
+                                    found = true;
+                                    break;
+                                }
+                            }
+                            if (!found) devSlots.append(slot);
+                            json = QJsonDocument(QJsonObject{{"version", static_cast<qint64>(slot.version)},
+                                                             {"sync_seq", static_cast<qint64>(slot.syncSeq)}})
+                                       .toJson(QJsonDocument::Compact);
+                        }
+                    } else if (method == "GET" && (fullPath == "/api/v1/sync/settings/basic" ||
+                                                   fullPath == "/api/v1/sync/settings/advanced")) {
+                        const SettingSlot &slot = fullPath.endsWith("advanced") ? advSlot : basicSlot;
+                        if (slot.version == 0) {
+                            code = 404;
+                            json = QJsonDocument(QJsonObject{{"error", "not_found"},
+                                                             {"cfg_key_epoch", static_cast<qint64>(cfgKeyEpoch)}})
+                                       .toJson(QJsonDocument::Compact);
+                        } else {
+                            QJsonObject resp{{"version", static_cast<qint64>(slot.version)},
+                                             {"cfg_key_epoch", static_cast<qint64>(slot.cfgKeyEpoch)},
+                                             {"schema_version", static_cast<int>(slot.schemaVersion)},
+                                             {"updated_at_ms", slot.updatedAtMs},
+                                             {"updated_by_device", slot.updatedByDevice},
+                                             {"updated_by_device_name", slot.updatedByDeviceName},
+                                             {"cfg_key_envelope", QString::fromLatin1(cfgKeyEnvelope.toBase64())},
+                                             {"ciphertext_b64", QString::fromLatin1(slot.ciphertext.toBase64())}};
+                            json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
+                        }
+                    } else if (method == "PUT" && (fullPath == "/api/v1/sync/settings/basic" ||
+                                                   fullPath == "/api/v1/sync/settings/advanced")) {
+                        SettingSlot &slot = fullPath.endsWith("advanced") ? advSlot : basicSlot;
+                        const uint32_t reqEpoch = static_cast<uint32_t>(reqObj.value("cfg_key_epoch").toInteger());
+                        const uint64_t bv = static_cast<uint64_t>(reqObj.value("base_version").toInteger());
+                        const QString mutId = reqObj.value("client_mutation_id").toString();
+                        if (reqEpoch != cfgKeyEpoch) {
+                            code = 409;
+                            json = QJsonDocument(QJsonObject{{"error", "epoch_mismatch"},
+                                                             {"cfg_key_epoch", static_cast<qint64>(cfgKeyEpoch)},
+                                                             {"cfg_key_envelope", QString::fromLatin1(cfgKeyEnvelope.toBase64())}})
+                                       .toJson(QJsonDocument::Compact);
+                        } else if (bv == slot.version || (slot.version == bv + 1 && !mutId.isEmpty() && slot.lastMutationId == mutId)) {
+                            if (bv == slot.version) {
+                                slot.version = bv + 1;
+                                slot.cfgKeyEpoch = reqEpoch;
+                                slot.schemaVersion = static_cast<uint16_t>(reqObj.value("schema_version").toInt(1));
+                                slot.lastMutationId = mutId;
+                                slot.ciphertext = QByteArray::fromBase64(reqObj.value("ciphertext_b64").toString().toLatin1());
+                            }
+                            json = QJsonDocument(QJsonObject{{"version", static_cast<qint64>(slot.version)},
+                                                             {"cfg_key_epoch", static_cast<qint64>(slot.cfgKeyEpoch)}})
+                                       .toJson(QJsonDocument::Compact);
+                        } else {
+                            code = 409;
+                            QJsonObject srvRec{{"version", static_cast<qint64>(slot.version)},
+                                               {"cfg_key_epoch", static_cast<qint64>(slot.cfgKeyEpoch)},
+                                               {"schema_version", static_cast<int>(slot.schemaVersion)},
+                                               {"updated_at_ms", slot.updatedAtMs},
+                                               {"updated_by_device", slot.updatedByDevice},
+                                               {"updated_by_device_name", slot.updatedByDeviceName},
+                                               {"ciphertext_b64", QString::fromLatin1(slot.ciphertext.toBase64())}};
+                            json = QJsonDocument(QJsonObject{{"error", "version_mismatch"}, {"server_record", srvRec}})
+                                       .toJson(QJsonDocument::Compact);
+                        }
+                    } else if (method == "POST" && fullPath == "/api/v1/sync/rotate-cfg-key") {
+                        ++rotateCalls;
+                        const uint32_t baseEp = static_cast<uint32_t>(reqObj.value("base_cfg_epoch").toInteger());
+                        const uint64_t baseDev = static_cast<uint64_t>(reqObj.value("base_dev_sync_seq").toInteger());
+                        const uint64_t baseBV = static_cast<uint64_t>(reqObj.value("base_basic_version").toInteger());
+                        const uint64_t baseAV = static_cast<uint64_t>(reqObj.value("base_advanced_version").toInteger());
+                        if (forceStaleCursorOnce) {
+                            forceStaleCursorOnce = false;
+                            code = 409;
+                            json = R"({"error":"stale_cursor"})";
+                        } else if (baseEp != cfgKeyEpoch || baseDev != devSyncSeq || baseBV != basicSlot.version ||
+                                   baseAV != advSlot.version) {
+                            code = 409;
+                            json = R"({"error":"stale_cursor"})";
+                        } else {
+                            cfgKeyEpoch = baseEp + 1;
+                            cfgKeyEnvelope = QByteArray::fromBase64(reqObj.value("cfg_key_envelope").toString().toLatin1());
+                            basicSlot.version = 1;
+                            basicSlot.cfgKeyEpoch = cfgKeyEpoch;
+                            basicSlot.ciphertext =
+                                QByteArray::fromBase64(reqObj.value("basic_ciphertext_b64").toString().toLatin1());
+                            advSlot.version = 1;
+                            advSlot.cfgKeyEpoch = cfgKeyEpoch;
+                            advSlot.ciphertext =
+                                QByteArray::fromBase64(reqObj.value("advanced_ciphertext_b64").toString().toLatin1());
+                            devSlots.clear();
+                            const uint64_t firstNewSeq = devSyncSeq + 1;
+                            const QJsonArray devs = reqObj.value("devices").toArray();
+                            for (const QJsonValue &v : devs) {
+                                const QJsonObject o = v.toObject();
+                                const QString hex = o.value("record_id").toString();
+                                devSlots.append({QByteArray::fromHex(hex.toLatin1()), hex, cfgKeyEpoch, 1, ++devSyncSeq,
+                                                 o.value("deleted").toBool(),
+                                                 QByteArray::fromBase64(o.value("ciphertext_b64").toString().toLatin1())});
+                            }
+                            minRetainedSeq = devs.isEmpty() ? (devSyncSeq + 1) : firstNewSeq;
+                            json = QJsonDocument(QJsonObject{{"cfg_key_epoch", static_cast<qint64>(cfgKeyEpoch)}})
+                                       .toJson(QJsonDocument::Compact);
+                        }
+                    } else {
+                        json = R"({"ok":true})";
+                    }
+
+                    QByteArray reply;
+                    reply.append("HTTP/1.1 ").append(QByteArray::number(code)).append(" OK\r\n");
+                    reply.append("Content-Type: application/json\r\n");
+                    reply.append("Content-Length: ").append(QByteArray::number(json.size())).append("\r\n");
+                    reply.append("Connection: close\r\n\r\n");
+                    reply.append(json);
+                    sock->write(reply);
+                    sock->disconnectFromHost();
+                    buf->clear();
+                });
+                QObject::connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+            }
+        });
+    }
+
+    QString baseUrl() const { return QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort()); }
+};
+
+TEST(DesktopSettingsSync, FirstLoginAdoptsCloudSilentlyWhenDefaultAndRejectsCrossCategorySwapOrHigherSchema) {
+    FakeCores cores;
+    QTemporaryDir home;
+    QSettings settings(home.filePath(QStringLiteral("ui.ini")), QSettings::IniFormat);
+    const ScopedKeystoreFactory memKs(std::make_shared<SharedMemoryKeystore::Backing>());
+
+    MockX03SyncServer srv;
+    const QByteArray kCfg(32, '\x21');
+    const QByteArray wrapKey(32, '\x22');
+    srv.cfgKeyEnvelope = ashdesk::aeadSeal(wrapKey, kCfg, ashdesk::buildCfgKeyAad(srv.accountId, 1));
+
+    ashdesk::DesktopOptions remoteOpts;
+    remoteOpts.theme = 2;
+    remoteOpts.fps = 120;
+    remoteOpts.rendezvous = QStringLiteral("cloud-sig.example.com:44200");
+    srv.basicSlot = {1, 1, 1, 1000, QStringLiteral("dev-r"), QStringLiteral("RemotePC"),
+                     ashdesk::SettingsSyncCodec::sealPayload(
+                         ashdesk::SettingsSyncCodec::exportBasicJson(remoteOpts), srv.accountId,
+                         ashdesk::SettingsCategory::Basic, kCfg, 1, 1),
+                     {}};
+    srv.advSlot = {1, 1, 1, 1000, QStringLiteral("dev-r"), QStringLiteral("RemotePC"),
+                   ashdesk::SettingsSyncCodec::sealPayload(
+                       ashdesk::SettingsSyncCodec::exportAdvancedJson(remoteOpts), srv.accountId,
+                       ashdesk::SettingsCategory::Advanced, kCfg, 1, 1),
+                   {}};
+
+    ashdesk::DesktopOptions localInit;
+    localInit.accountServer = srv.baseUrl();
+    localInit.save(settings);
+
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath(QStringLiteral("data")));
+    window.show();
+    auto *ap = ashdesk::MainWindowTestAccess::accountPage(window);
+    ashdesk::MainWindowTestAccess::accountClient(window).setTokens(QStringLiteral("acc"), QStringLiteral("ref"));
+
+    ashdesk::AccountSessionData sess;
+    sess.accountId = srv.accountId;
+    sess.email = srv.email;
+    sess.cachedCfgKey = kCfg;
+    sess.cfgWrapKey = wrapKey;
+    sess.cfgKeyEnvelope = srv.cfgKeyEnvelope;
+    sess.cfgKeyEpoch = 1;
+    ap->setSignedInSession(sess, false);
+
+    // 1. Default local settings silently adopt cloud settings without conflict dialog
+    auto *conflictDlg = window.findChild<ashdesk::SyncConflictDialog *>();
+    auto &setSync = ashdesk::MainWindowTestAccess::settingsSync(window);
+    setSync.setSessionContext(&sess, true, true, false);
+    setSync.syncNow();
+    ASSERT_TRUE(waitUntil([&] {
+        return control<QComboBox>(window, "theme")->currentIndex() == 2 &&
+               control<QLineEdit>(window, "rendezvous")->text() == QStringLiteral("cloud-sig.example.com:44200");
+    }));
+    if (conflictDlg) { EXPECT_FALSE(conflictDlg->isVisible()); }
+
+    // 2. Inject Basic ciphertext into Advanced slot -> AAD category mismatch fails closed!
+    srv.advSlot.version = 2;
+    srv.advSlot.ciphertext = srv.basicSlot.ciphertext;
+    setSync.syncNow();
+    ASSERT_TRUE(waitUntil([&] {
+        return control<QLabel>(window, "accountSyncErrorLabel")->text() == QStringLiteral("云端设置校验失败，未修改本机设置");
+    }));
+    EXPECT_EQ(control<QLineEdit>(window, "rendezvous")->text(), QStringLiteral("cloud-sig.example.com:44200"));
+
+    // 3. Higher schema_version = 2 fails closed with read-only upgrade prompt
+    srv.advSlot.version = 3;
+    srv.advSlot.schemaVersion = 2;
+    setSync.syncNow();
+    ASSERT_TRUE(waitUntil([&] {
+        return control<QLabel>(window, "accountSyncWarningLabel")->text() ==
+               QStringLiteral("云端设置由更新版本的 AshDesk 保存，升级后再同步");
+    }));
+    window.close();
+}
+
+TEST(DesktopSettingsSync, SameKeyConflictShowsReadableDiffAndProxyPreflightRespectsAuthAndReachability) {
+    FakeCores cores;
+    QTemporaryDir home;
+    QSettings settings(home.filePath(QStringLiteral("ui.ini")), QSettings::IniFormat);
+    const ScopedKeystoreFactory memKs(std::make_shared<SharedMemoryKeystore::Backing>());
+    const ScopedVaultKeystoreFactory vaultKs(std::make_shared<SharedMemoryVaultKeystore::Backing>());
+
+    MockX03SyncServer srv;
+    const QByteArray kCfg(32, '\x31');
+    const QByteArray wrapKey(32, '\x32');
+    srv.cfgKeyEnvelope = ashdesk::aeadSeal(wrapKey, kCfg, ashdesk::buildCfgKeyAad(srv.accountId, 1));
+
+    ashdesk::DesktopOptions baseOpts;
+    srv.basicSlot = {1, 1, 1, 1000, QStringLiteral("dev-r"), QStringLiteral("MacBook-Pro"),
+                     ashdesk::SettingsSyncCodec::sealPayload(
+                         ashdesk::SettingsSyncCodec::exportBasicJson(baseOpts), srv.accountId,
+                         ashdesk::SettingsCategory::Basic, kCfg, 1, 1),
+                     {}};
+    srv.advSlot = {1, 1, 1, 1000, QStringLiteral("dev-r"), QStringLiteral("MacBook-Pro"),
+                   ashdesk::SettingsSyncCodec::sealPayload(
+                       ashdesk::SettingsSyncCodec::exportAdvancedJson(baseOpts), srv.accountId,
+                       ashdesk::SettingsCategory::Advanced, kCfg, 1, 1),
+                   {}};
+
+    ashdesk::DesktopOptions localInit;
+    localInit.accountServer = srv.baseUrl();
+    localInit.save(settings);
+
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath(QStringLiteral("data")));
+    window.show();
+    auto *ap = ashdesk::MainWindowTestAccess::accountPage(window);
+    ashdesk::MainWindowTestAccess::accountClient(window).setTokens(QStringLiteral("acc"), QStringLiteral("ref"));
+    ashdesk::AccountSessionData sess;
+    sess.accountId = srv.accountId;
+    sess.email = srv.email;
+    sess.cachedCfgKey = kCfg;
+    sess.cfgWrapKey = wrapKey;
+    sess.cfgKeyEnvelope = srv.cfgKeyEnvelope;
+    sess.cfgKeyEpoch = 1;
+    ap->setSignedInSession(sess, false);
+
+    auto &setSync = ashdesk::MainWindowTestAccess::settingsSync(window);
+    setSync.setSessionContext(&sess, true, true, false);
+    setSync.syncNow();
+    ASSERT_TRUE(waitUntil([&] { return setSync.syncedVersion(ashdesk::SettingsCategory::Basic) == 1; }));
+
+    // 1. Both sides edit fps (local 90 vs remote 120) -> conflict dialog pops
+    control<QPushButton>(window, "fpsCustom")->click();
+    control<QLineEdit>(window, "fpsCustomInput")->setText(QStringLiteral("90"));
+    setSync.notifyLocalOptionsChanged();
+
+    ashdesk::DesktopOptions remBasicOpts;
+    remBasicOpts.fps = 120;
+    srv.basicSlot.version = 2;
+    srv.basicSlot.ciphertext = ashdesk::SettingsSyncCodec::sealPayload(
+        ashdesk::SettingsSyncCodec::exportBasicJson(remBasicOpts), srv.accountId,
+        ashdesk::SettingsCategory::Basic, kCfg, 1, 2);
+
+    setSync.syncNow();
+    auto *conflictDlg = window.findChild<ashdesk::SyncConflictDialog *>();
+    ASSERT_NE(conflictDlg, nullptr);
+    ASSERT_TRUE(waitUntil([&] { return conflictDlg->isVisible(); }));
+    const QString allTxt = screenTexts(*conflictDlg).join(u'\n');
+    EXPECT_TRUE(allTxt.contains(QStringLiteral("两台设备的设置不一样")));
+    EXPECT_TRUE(allTxt.contains(QStringLiteral("帧率上限")));
+    EXPECT_TRUE(allTxt.contains(QStringLiteral("120 FPS")));
+    conflictDlg->useRemoteButton()->click();
+    ASSERT_TRUE(waitUntil([&] { return !conflictDlg->isVisible() && control<QPushButton>(window, "fps120")->isChecked(); }));
+
+    // 2. Sync proxy requiring password while secrets is NOT unlocked -> held back + amber hint
+    ashdesk::DesktopOptions authProxyOpts;
+    authProxyOpts.proxyType = 2;
+    authProxyOpts.proxyAddress = QStringLiteral("127.0.0.1:8080");
+    authProxyOpts.proxyUsername = QStringLiteral("alice");
+    srv.advSlot.version = 2;
+    srv.advSlot.ciphertext = ashdesk::SettingsSyncCodec::sealPayload(
+        ashdesk::SettingsSyncCodec::exportAdvancedJson(authProxyOpts), srv.accountId,
+        ashdesk::SettingsCategory::Advanced, kCfg, 1, 2);
+    setSync.syncNow();
+    ASSERT_TRUE(waitUntil([&] {
+        return control<QLabel>(window, "accountSyncWarningLabel")
+            ->text()
+            .contains(QStringLiteral("需要密码，解锁「密码与密钥」后再启用"));
+    }));
+    EXPECT_TRUE(control<QLineEdit>(window, "proxyAddress")->text().isEmpty());
+
+    // 3. Sync unreachable proxy 127.0.0.1:1 -> 3s preflight rejects applying proxy + shows unreachable warning
+    ashdesk::DesktopOptions badProxyOpts;
+    badProxyOpts.proxyType = 2;
+    badProxyOpts.proxyAddress = QStringLiteral("127.0.0.1:1");
+    srv.advSlot.version = 3;
+    srv.advSlot.ciphertext = ashdesk::SettingsSyncCodec::sealPayload(
+        ashdesk::SettingsSyncCodec::exportAdvancedJson(badProxyOpts), srv.accountId,
+        ashdesk::SettingsCategory::Advanced, kCfg, 1, 3);
+    setSync.syncNow();
+    ASSERT_TRUE(waitUntil([&] {
+        return control<QLabel>(window, "accountSyncWarningLabel")
+            ->text()
+            .contains(QStringLiteral("连不上账号服务器，已暂不启用"));
+    }));
+    EXPECT_TRUE(control<QLineEdit>(window, "proxyAddress")->text().isEmpty());
+    window.close();
+}
+
+TEST(DesktopSettingsSync, RemovingDeviceSyncsFirstRotatesCfgKeyPreservesOfflineDirtyEditsAndKeepsRecoveryCode) {
+    FakeCores coresA, coresC;
+    QTemporaryDir homeA, homeC;
+    QSettings settingsA(homeA.filePath(QStringLiteral("uiA.ini")), QSettings::IniFormat);
+    QSettings settingsC(homeC.filePath(QStringLiteral("uiC.ini")), QSettings::IniFormat);
+    const ScopedKeystoreFactory memKs(std::make_shared<SharedMemoryKeystore::Backing>());
+
+    MockX03SyncServer srv;
+    const QByteArray kCfg1(32, '\x41');
+    const QByteArray wrapKey(32, '\x42');
+    srv.cfgKeyEnvelope = ashdesk::aeadSeal(wrapKey, kCfg1, ashdesk::buildCfgKeyAad(srv.accountId, 1));
+
+    // Also prepare D1-03 secrets recovery envelope to prove recovery code keeps working after K_cfg rotation!
+    const QByteArray kSec(32, '\x73');
+    const QString recCode = ashdesk::generateRecoveryCode();
+    const auto recEntropy = ashdesk::normalizeRecoveryCode(recCode);
+    ASSERT_TRUE(recEntropy.has_value());
+    ashdesk::PreloginKdfParams kdf;
+    kdf.alg = ashdesk::KdfAlgorithm::Argon2id;
+    kdf.salt = QByteArray(16, '\x51');
+    kdf.memoryKib = 65536;
+    kdf.iterations = 3;
+    kdf.parallelism = 1;
+    const QByteArray secRecEnv = ashdesk::sealSecretsEnvelope(
+        *recEntropy, kdf, kSec, srv.accountId, 1, ashdesk::kSecEnvelopeSlotRecovery);
+
+    ashdesk::DesktopOptions baseOpts;
+    baseOpts.accountServer = srv.baseUrl();
+    baseOpts.save(settingsA);
+    baseOpts.save(settingsC);
+
+    srv.basicSlot = {1, 1, 1, 1000, QStringLiteral("dev-A"), QStringLiteral("DevA"),
+                     ashdesk::SettingsSyncCodec::sealPayload(
+                         ashdesk::SettingsSyncCodec::exportBasicJson(baseOpts), srv.accountId,
+                         ashdesk::SettingsCategory::Basic, kCfg1, 1, 1),
+                     {}};
+    srv.advSlot = {1, 1, 1, 1000, QStringLiteral("dev-A"), QStringLiteral("DevA"),
+                   ashdesk::SettingsSyncCodec::sealPayload(
+                       ashdesk::SettingsSyncCodec::exportAdvancedJson(baseOpts), srv.accountId,
+                       ashdesk::SettingsCategory::Advanced, kCfg1, 1, 1),
+                   {}};
+    srv.accountDevices = {
+        {QStringLiteral("dev-A"), QStringLiteral("DevA"), QStringLiteral("111222333"), QStringLiteral("windows"), 1000, true},
+        {QStringLiteral("dev-B"), QStringLiteral("LostLaptop"), QStringLiteral("444555666"), QStringLiteral("macos"), 900, false},
+    };
+
+    ashdesk::MainWindow winA(settingsA, coresA.directory.path(), coresA.directory.filePath(QStringLiteral("data")));
+    ashdesk::MainWindow winC(settingsC, coresC.directory.path(), coresC.directory.filePath(QStringLiteral("data")));
+    winA.show();
+    winC.show();
+
+    ashdesk::AccountSessionData sess;
+    sess.accountId = srv.accountId;
+    sess.email = srv.email;
+    sess.cachedCfgKey = kCfg1;
+    sess.cfgWrapKey = wrapKey;
+    sess.cfgKeyEnvelope = srv.cfgKeyEnvelope;
+    sess.cfgKeyEpoch = 1;
+
+    ashdesk::MainWindowTestAccess::accountClient(winA).setTokens(QStringLiteral("accA"), QStringLiteral("refA"));
+    ashdesk::MainWindowTestAccess::accountClient(winC).setTokens(QStringLiteral("accC"), QStringLiteral("refC"));
+    ashdesk::MainWindowTestAccess::accountPage(winA)->setSignedInSession(sess, false);
+    ashdesk::MainWindowTestAccess::accountPage(winC)->setSignedInSession(sess, false);
+    ashdesk::MainWindowTestAccess::deviceSync(winA).setSessionContext(&sess, true);
+    ashdesk::MainWindowTestAccess::deviceSync(winC).setSessionContext(&sess, true);
+    ashdesk::MainWindowTestAccess::settingsSync(winA).setSessionContext(&sess, true, true, false);
+    ashdesk::MainWindowTestAccess::settingsSync(winC).setSessionContext(&sess, true, true, false);
+    // Simulate winA also had secrets sync enabled so DS-X03-01 banner triggers on device removal
+    ashdesk::MainWindowTestAccess::secretsSync(winA).setSessionContext(&sess, true, false);
+    ashdesk::MainWindowTestAccess::secretsSync(winA).setUnlockedKey(kSec, 1, true);
+
+    // Sync baseline on both winA & winC
+    ashdesk::MainWindowTestAccess::deviceSync(winA).syncNow();
+    ashdesk::MainWindowTestAccess::settingsSync(winA).syncNow();
+    ashdesk::MainWindowTestAccess::deviceSync(winC).syncNow();
+    ashdesk::MainWindowTestAccess::settingsSync(winC).syncNow();
+    ASSERT_TRUE(waitUntil([&] {
+        return ashdesk::MainWindowTestAccess::settingsSync(winC).syncedVersion(ashdesk::SettingsCategory::Basic) == 1 &&
+               !ashdesk::MainWindowTestAccess::settingsSync(winC).isSyncing() &&
+               !ashdesk::MainWindowTestAccess::deviceSync(winC).isSyncing() &&
+               ashdesk::MainWindowTestAccess::settingsSync(winA).syncedVersion(ashdesk::SettingsCategory::Basic) == 1 &&
+               !ashdesk::MainWindowTestAccess::settingsSync(winA).isSyncing() &&
+               !ashdesk::MainWindowTestAccess::deviceSync(winA).isSyncing();
+    }));
+
+    // Device C goes offline and modifies theme=2 + adds a device group
+    control<QComboBox>(winC, "theme")->setCurrentIndex(2);
+    ashdesk::MainWindowTestAccess::deviceBook(winC).addGroup(QStringLiteral("OfflineGroup"));
+    ashdesk::MainWindowTestAccess::settingsSync(winC).notifyLocalOptionsChanged();
+
+    // Device A removes LostLaptop (dev-B), hitting one 409 stale_cursor before atomic rotate-cfg-key succeeds at epoch=2
+    control<QPushButton>(winA, "nav4")->click();
+    ashdesk::MainWindowTestAccess::accountPage(winA)->refreshSignedInDevices();
+    ASSERT_TRUE(waitUntil([&] {
+        for (auto *btn : winA.findChildren<QPushButton *>()) {
+            if (btn->text() == QStringLiteral("移除")) return true;
+        }
+        return false;
+    }));
+    srv.forceStaleCursorOnce = true;
+    srv.callLog.clear();
+    for (auto *btn : winA.findChildren<QPushButton *>()) {
+        if (btn->text() == QStringLiteral("移除")) {
+            btn->click();
+            break;
+        }
+    }
+    ASSERT_TRUE(waitUntil([&] {
+        return srv.cfgKeyEpoch == 2 && srv.rotateCalls >= 2 &&
+               ashdesk::MainWindowTestAccess::accountPage(winA)->currentSession()->cfgKeyEpoch == 2;
+    }));
+
+    // Verify M1: syncFull (since_seq=0) + settings GET ran BEFORE rotate-cfg-key!
+    const qsizetype rotIdx = srv.callLog.indexOf(QStringLiteral("POST /api/v1/sync/rotate-cfg-key"));
+    const qsizetype devFullIdx = srv.callLog.indexOf(QStringLiteral("GET /api/v1/sync/devices?since_seq=0&limit=256"));
+    EXPECT_GE(devFullIdx, 0);
+    EXPECT_GT(rotIdx, devFullIdx);
+
+    // Verify DS-X03-01 banner displayed on Device A & old K_cfg (epoch=1) cannot decrypt new epoch=2 ciphertext!
+    EXPECT_TRUE(control<QFrame>(winA, "accountRemovedSecretsHintBanner")->isVisible());
+    EXPECT_TRUE(control<QLabel>(winA, "accountRemovedSecretsHintText")->text().contains(QStringLiteral("LostLaptop")));
+    QJsonObject oldDecode;
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::openPayload(srv.basicSlot.ciphertext, srv.accountId,
+                                                      ashdesk::SettingsCategory::Basic, kCfg1, 2, 1, oldDecode),
+              ashdesk::SettingsParseStatus::DecryptFailed);
+
+    // Verify Device B's revoked token gets 401
+    {
+        ashdesk::AccountClient revokedClient;
+        revokedClient.setBaseUrl(srv.baseUrl());
+        revokedClient.setTokens(srv.revokedToken, QStringLiteral("refB"));
+        ashdesk::AccountApiStatus revStatus;
+        bool doneRev = false;
+        revokedClient.getSyncSettings(ashdesk::SettingsCategory::Basic,
+                                      [&](const ashdesk::SyncSettingResult &r) {
+                                          revStatus = r.status;
+                                          doneRev = true;
+                                      });
+        ASSERT_TRUE(waitUntil([&] { return doneRev; }));
+        EXPECT_EQ(revStatus.httpStatus, 401);
+        EXPECT_EQ(revStatus.errorCode, QStringLiteral("device_revoked"));
+    }
+
+    // Device C reconnects: unwraps epoch=2 via cfgWrapKey, keeps theme=2 + OfflineGroup via cross-epoch merge!
+    ashdesk::MainWindowTestAccess::deviceSync(winC).syncNow();
+    ashdesk::MainWindowTestAccess::settingsSync(winC).syncNow();
+    ASSERT_TRUE(waitUntil([&] {
+        return srv.basicSlot.version == 2 &&
+               ashdesk::MainWindowTestAccess::deviceBook(winC).groups().contains(QStringLiteral("OfflineGroup"));
+    }));
+    EXPECT_EQ(control<QComboBox>(winC, "theme")->currentIndex(), 2);
+
+    // D1-03 original 16-char recovery code STILL unlocks K_sec!
+    const auto openedSec =
+        ashdesk::openSecretsEnvelope(*recEntropy, secRecEnv, srv.accountId, 1, ashdesk::kSecEnvelopeSlotRecovery);
+    ASSERT_TRUE(openedSec.has_value());
+    EXPECT_EQ(*openedSec, kSec);
+
+    winA.close();
+    winC.close();
 }
 
 int main(int argc, char **argv) {

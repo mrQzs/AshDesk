@@ -89,7 +89,7 @@ public:
     explicit DeviceRowMenu(QWidget *parent = nullptr);
 
     void openForRecord(const DeviceRecord &record, bool showPermissions, QWidget *anchorButton,
-                       QWidget *viewportWidget = nullptr);
+                       QWidget *viewportWidget = nullptr, bool hasSavedPassword = false);
     bool isFlippedUp() const { return flippedUp_; }
 
 signals:
@@ -97,6 +97,7 @@ signals:
     void renameRequested(const QString &key);
     void permissionsRequested(const QString &key);
     void trustPeriodRequested(const QString &key);
+    void clearSavedPasswordRequested(const QString &key);
     void unpairRequested(const QString &key);
     void removeRequested(const QString &key);
 

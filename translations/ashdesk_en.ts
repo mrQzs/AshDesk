@@ -1197,6 +1197,282 @@
         <source>在新窗口中连接</source>
         <translation>Connect in new window</translation>
     </message>
+    <message>
+        <source>账号服务器必须使用 https://</source>
+        <translation>The account server must use https://</translation>
+    </message>
+    <message>
+        <source>连不上账号服务器，检查网络后再试</source>
+        <translation>Can&apos;t reach the account server. Check your network and try again.</translation>
+    </message>
+    <message>
+        <source>邮箱或密码不对</source>
+        <translation>Wrong email or password</translation>
+    </message>
+    <message>
+        <source>当前密码不对</source>
+        <translation>Wrong current password</translation>
+    </message>
+    <message>
+        <source>这个邮箱已经注册过了，请直接登录</source>
+        <translation>This email is already registered. Sign in instead.</translation>
+    </message>
+    <message>
+        <source>验证码不对或已过期，还能试 %1 次</source>
+        <translation>Wrong or expired code. %1 tries left.</translation>
+    </message>
+    <message>
+        <source>验证码已失效，请重新获取</source>
+        <translation>Code expired. Get a new one.</translation>
+    </message>
+    <message>
+        <source>账号服务器安全参数异常，已停止登录</source>
+        <translation>Unsafe server security parameters. Sign-in stopped.</translation>
+    </message>
+    <message>
+        <source>账号服务器暂时没法发送验证码邮件，请联系服务器管理员</source>
+        <translation>The account server can&apos;t send verification emails right now. Contact the server admin.</translation>
+    </message>
+    <message>
+        <source>密码已更改，请重新登录</source>
+        <translation>Password changed. Sign in again.</translation>
+    </message>
+    <message>
+        <source>这台设备的登录已被移除，请重新登录</source>
+        <translation>This device was signed out remotely. Sign in again.</translation>
+    </message>
+    <message>
+        <source>旧同步密钥校验未通过，请确认原口令或恢复码后重试</source>
+        <translation>Old sync key verification failed. Check your previous passphrase or recovery code and try again.</translation>
+    </message>
+    <message>
+        <source>云端同步密钥版本已更新，请重新获取后再试</source>
+        <translation>Cloud sync key version changed. Refresh and try again.</translation>
+    </message>
+    <message>
+        <source>尝试太频繁，请 %1 分钟后再试</source>
+        <translation>Too many tries. Try again in %1 min.</translation>
+    </message>
+    <message>
+        <source>尝试太频繁，请 %1 秒后再试</source>
+        <translation>Too many tries. Try again in %1 s.</translation>
+    </message>
+    <message>
+        <source>账号服务器返回的数据无效</source>
+        <translation>Invalid response from the account server.</translation>
+    </message>
+    <message>
+        <source>清除已保存的密码</source>
+        <translation>Clear saved password</translation>
+    </message>
+    <message>
+        <source>账号密码不对</source>
+        <translation>Wrong account password</translation>
+    </message>
+    <message>
+        <source>账号服务器安全参数异常，已停止同步</source>
+        <translation>Account server security parameters look invalid. Sync stopped.</translation>
+    </message>
+    <message>
+        <source>开启</source>
+        <translation>On</translation>
+    </message>
+    <message>
+        <source>已自定义 %1 项</source>
+        <translation>%1 customized</translation>
+    </message>
+    <message>
+        <source>外观</source>
+        <translation>Appearance</translation>
+    </message>
+    <message>
+        <source>玻璃材质</source>
+        <translation>Glass material</translation>
+    </message>
+    <message>
+        <source>降低透明度</source>
+        <translation>Reduce transparency</translation>
+    </message>
+    <message>
+        <source>降低动效</source>
+        <translation>Reduce motion</translation>
+    </message>
+    <message>
+        <source>语言</source>
+        <translation>Language</translation>
+    </message>
+    <message>
+        <source>设备视图</source>
+        <translation>Device view</translation>
+    </message>
+    <message>
+        <source>帧率上限</source>
+        <translation>Max frame rate</translation>
+    </message>
+    <message>
+        <source>码率上限</source>
+        <translation>Max bitrate</translation>
+    </message>
+    <message>
+        <source>画质预设</source>
+        <translation>Quality preset</translation>
+    </message>
+    <message>
+        <source>文字清晰增强</source>
+        <translation>Sharper text</translation>
+    </message>
+    <message>
+        <source>全彩 4:4:4</source>
+        <translation>Full color 4:4:4</translation>
+    </message>
+    <message>
+        <source>省流模式</source>
+        <translation>Data saver</translation>
+    </message>
+    <message>
+        <source>同步播放声音</source>
+        <translation>Play remote audio</translation>
+    </message>
+    <message>
+        <source>同步麦克风</source>
+        <translation>Share microphone</translation>
+    </message>
+    <message>
+        <source>系统快捷键</source>
+        <translation>System shortcuts</translation>
+    </message>
+    <message>
+        <source>键盘映射</source>
+        <translation>Keyboard mapping</translation>
+    </message>
+    <message>
+        <source>输入法联动</source>
+        <translation>Input method sync</translation>
+    </message>
+    <message>
+        <source>自动检查更新</source>
+        <translation>Check for updates automatically</translation>
+    </message>
+    <message>
+        <source>会话结束后自动更新</source>
+        <translation>Update automatically after session ends</translation>
+    </message>
+    <message>
+        <source>快捷键</source>
+        <translation>Shortcuts</translation>
+    </message>
+    <message>
+        <source>联网代理类型</source>
+        <translation>Proxy type</translation>
+    </message>
+    <message>
+        <source>代理地址</source>
+        <translation>Proxy address</translation>
+    </message>
+    <message>
+        <source>代理用户名</source>
+        <translation>Proxy username</translation>
+    </message>
+    <message>
+        <source>使用 WebSocket</source>
+        <translation>Use WebSocket</translation>
+    </message>
+    <message>
+        <source>禁用 UDP</source>
+        <translation>Disable UDP</translation>
+    </message>
+    <message>
+        <source>局域网发现</source>
+        <translation>LAN discovery</translation>
+    </message>
+    <message>
+        <source>浅色</source>
+        <translation>Light</translation>
+    </message>
+    <message>
+        <source>深色</source>
+        <translation>Dark</translation>
+    </message>
+    <message>
+        <source>跟随系统</source>
+        <translation>Follow system</translation>
+    </message>
+    <message>
+        <source>液态</source>
+        <translation>Liquid</translation>
+    </message>
+    <message>
+        <source>液态玻璃</source>
+        <translation>Liquid glass</translation>
+    </message>
+    <message>
+        <source>色散</source>
+        <translation>Dispersion</translation>
+    </message>
+    <message>
+        <source>磨砂</source>
+        <translation>Frost</translation>
+    </message>
+    <message>
+        <source>实色</source>
+        <translation>Solid</translation>
+    </message>
+    <message>
+        <source>简体中文</source>
+        <translation>Simplified Chinese</translation>
+    </message>
+    <message>
+        <source>清晰</source>
+        <translation>Clear</translation>
+    </message>
+    <message>
+        <source>流畅</source>
+        <translation>Smooth</translation>
+    </message>
+    <message>
+        <source>均衡</source>
+        <translation>Balanced</translation>
+    </message>
+    <message>
+        <source>不使用</source>
+        <translation>Off</translation>
+    </message>
+    <message>
+        <source>另一台设备</source>
+        <translation>Another device</translation>
+    </message>
+    <message>
+        <source>这台电脑：%1 · %2：%3</source>
+        <translation>This computer: %1 · %2: %3</translation>
+    </message>
+    <message>
+        <source>按字符</source>
+        <translation>By character</translation>
+    </message>
+    <message>
+        <source>按键位</source>
+        <translation>By key position</translation>
+    </message>
+    <message>
+        <source>仅全屏时给对方</source>
+        <translation>Remote only in fullscreen</translation>
+    </message>
+    <message>
+        <source>对方</source>
+        <translation>Remote</translation>
+    </message>
+    <message>
+        <source>本机</source>
+        <translation>Local</translation>
+    </message>
+    <message>
+        <source>列表</source>
+        <translation>List</translation>
+    </message>
+    <message>
+        <source>卡片</source>
+        <translation>Cards</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::CodeInput</name>
@@ -2097,14 +2373,6 @@
     <message>
         <source>日志里的密钥和 IP 地址已去掉；崩溃转储、主机名和设备名仍在，不要公开发布</source>
         <translation>Keys and IP addresses are removed from logs; crash dumps, host names and device names remain — do not post publicly.</translation>
-    </message>
-    <message>
-        <source>登录后在多台设备间同步设备列表和设置</source>
-        <translation>Sign in to sync your device list and settings across devices</translation>
-    </message>
-    <message>
-        <source>账号与同步服务尚未开放。</source>
-        <translation>Account and sync services are not available yet.</translation>
     </message>
     <message>
         <source>临时密码或固定密码</source>
@@ -3920,6 +4188,102 @@ Log file: %3</translation>
         <source>在新窗口中连接</source>
         <translation>Connect in new window</translation>
     </message>
+    <message>
+        <source>账号：已登录 %1</source>
+        <translation>Account: signed in as %1</translation>
+    </message>
+    <message>
+        <source>密码已更改，请重新登录</source>
+        <translation>Password changed. Sign in again.</translation>
+    </message>
+    <message>
+        <source>这台设备的登录已被移除，请重新登录</source>
+        <translation>This device was signed out remotely. Sign in again.</translation>
+    </message>
+    <message>
+        <source>登录已过期，请重新登录</source>
+        <translation>Session expired. Sign in again.</translation>
+    </message>
+    <message>
+        <source>更换账号服务器？</source>
+        <translation>Change account server?</translation>
+    </message>
+    <message>
+        <source>当前已登录，更换账号服务器会退出当前账号并停止同步。</source>
+        <translation>You are currently signed in. Changing the account server will sign you out and stop syncing.</translation>
+    </message>
+    <message>
+        <source>退出并更换</source>
+        <translation>Sign out and change</translation>
+    </message>
+    <message>
+        <source>诊断包包含崩溃转储</source>
+        <translation>Diagnostics include crash dumps</translation>
+    </message>
+    <message>
+        <source>当前已登录账号，且存在崩溃转储（*-crash-*.dmp）。崩溃转储可能残留账号会话信息，建议先退出登录或谨慎分享。</source>
+        <translation>You are signed in and crash dumps (*-crash-*.dmp) exist. Crash dumps may contain account session data; sign out first or share carefully.</translation>
+    </message>
+    <message>
+        <source>先退出登录并继续</source>
+        <translation>Sign out and continue</translation>
+    </message>
+    <message>
+        <source>仍然打包</source>
+        <translation>Export anyway</translation>
+    </message>
+    <message>
+        <source>已退出登录</source>
+        <translation>Signed out</translation>
+    </message>
+    <message>
+        <source>已登录 %1</source>
+        <translation>Signed in as %1</translation>
+    </message>
+    <message>
+        <source>已清除保存的密码</source>
+        <translation>Saved password cleared</translation>
+    </message>
+    <message>
+        <source>记住固定密码</source>
+        <translation>Remember fixed password</translation>
+    </message>
+    <message>
+        <source>保存的固定密码已不对，请重新输入</source>
+        <translation>The saved fixed password no longer works. Enter it again.</translation>
+    </message>
+    <message>
+        <source>临时密码用过会换，只能记住固定密码</source>
+        <translation>One-time passwords change after use. Only fixed passwords can be saved.</translation>
+    </message>
+    <message>
+        <source>当前系统钥匙串不可用，无法在本地保存密码</source>
+        <translation>System keychain is unavailable. Passwords cannot be saved on this computer.</translation>
+    </message>
+    <message>
+        <source>另一台设备刚启用了同步，请输入同步口令解锁</source>
+        <translation>Another device just enabled sync. Enter your sync passphrase to unlock.</translation>
+    </message>
+    <message>
+        <source>已重设同步口令并更新恢复码</source>
+        <translation>Sync passphrase reset and recovery code updated</translation>
+    </message>
+    <message>
+        <source>已清空云端的密码与密钥</source>
+        <translation>Cleared cloud passwords and keys</translation>
+    </message>
+    <message>
+        <source>两台设备的设置不一样</source>
+        <translation>Settings differ between two devices</translation>
+    </message>
+    <message>
+        <source>没有自动覆盖，等你选</source>
+        <translation>Nothing was overwritten. Choose which to keep.</translation>
+    </message>
+    <message>
+        <source>已移除设备，网络恢复后完成云端加密密钥更新</source>
+        <translation>Device removed. Cloud encryption key will finish updating once back online.</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::PairingDialog</name>
@@ -4227,6 +4591,946 @@ Log file: %3</translation>
     <message>
         <source>有新版本：%1</source>
         <translation>Update available: %1</translation>
+    </message>
+</context>
+<context>
+    <name>ashdesk::AccountPage</name>
+    <message>
+        <source>%1 分钟内有效</source>
+        <translation>Valid for %1 min</translation>
+    </message>
+    <message>
+        <source>%1 台</source>
+        <translation>%1 devices</translation>
+    </message>
+    <message>
+        <source>%1 天前</source>
+        <translation>%1 days ago</translation>
+    </message>
+    <message>
+        <source>%1 小时前</source>
+        <translation>%1 hr ago</translation>
+    </message>
+    <message>
+        <source>%1 秒后重发</source>
+        <translation>Resend in %1 s</translation>
+    </message>
+    <message>
+        <source>10 分钟内有效</source>
+        <translation>Valid for 10 min</translation>
+    </message>
+    <message>
+        <source>上次同步</source>
+        <translation>Last synced</translation>
+    </message>
+    <message>
+        <source>上次同步：%1</source>
+        <translation>Last synced: %1</translation>
+    </message>
+    <message>
+        <source>下一步</source>
+        <translation>Next</translation>
+    </message>
+    <message>
+        <source>两次输入的新密码不一致</source>
+        <translation>New passwords do not match</translation>
+    </message>
+    <message>
+        <source>保持登录</source>
+        <translation>Stay signed in</translation>
+    </message>
+    <message>
+        <source>再次输入新密码</source>
+        <translation>Confirm new password</translation>
+    </message>
+    <message>
+        <source>刚刚</source>
+        <translation>Just now</translation>
+    </message>
+    <message>
+        <source>刷新</source>
+        <translation>Refresh</translation>
+    </message>
+    <message>
+        <source>去设置</source>
+        <translation>Go to settings</translation>
+    </message>
+    <message>
+        <source>同意用户协议和隐私政策</source>
+        <translation>Agree to Terms of Use and Privacy Policy</translation>
+    </message>
+    <message>
+        <source>同步中…</source>
+        <translation>Syncing...</translation>
+    </message>
+    <message>
+        <source>同步内容</source>
+        <translation>What to sync</translation>
+    </message>
+    <message>
+        <source>和</source>
+        <translation>and</translation>
+    </message>
+    <message>
+        <source>基础设置</source>
+        <translation>Basic settings</translation>
+    </message>
+    <message>
+        <source>密码</source>
+        <translation>Password</translation>
+    </message>
+    <message>
+        <source>密码与密钥</source>
+        <translation>Passwords and keys</translation>
+    </message>
+    <message>
+        <source>密码处理失败，请重试</source>
+        <translation>Password processing failed. Try again.</translation>
+    </message>
+    <message>
+        <source>密码最多 128 位</source>
+        <translation>Use at most 128 characters</translation>
+    </message>
+    <message>
+        <source>密码至少 8 位</source>
+        <translation>Use at least 8 characters</translation>
+    </message>
+    <message>
+        <source>已向 %1 发送 6 位验证码（%2 分钟内有效）</source>
+        <translation>Sent a 6-digit code to %1 (valid for %2 min)</translation>
+    </message>
+    <message>
+        <source>已登录的设备</source>
+        <translation>Signed-in devices</translation>
+    </message>
+    <message>
+        <source>已移除设备「%1」</source>
+        <translation>Removed device "%1"</translation>
+    </message>
+    <message>
+        <source>当前系统钥匙串不可用，本次登录仅在程序运行期间有效</source>
+        <translation>System keychain is unavailable. Sign-in stays active only while the app is open.</translation>
+    </message>
+    <message>
+        <source>忘记密码？</source>
+        <translation>Forgot password?</translation>
+    </message>
+    <message>
+        <source>我已阅读并同意</source>
+        <translation>I have read and agree to the</translation>
+    </message>
+    <message>
+        <source>找回密码</source>
+        <translation>Reset password</translation>
+    </message>
+    <message>
+        <source>找回验证码</source>
+        <translation>Reset verification code</translation>
+    </message>
+    <message>
+        <source>改好后，其他设备要重新登录</source>
+        <translation>After changing, other devices must sign in again</translation>
+    </message>
+    <message>
+        <source>新密码</source>
+        <translation>New password</translation>
+    </message>
+    <message>
+        <source>旧密码加密的云端设备列表和设置将被清空，之后由重新登录的电脑重新加密上传；各电脑本机数据和「密码与密钥」不受影响。</source>
+        <translation>Cloud device lists and settings encrypted with the old password will be cleared and re-uploaded when your devices sign in again. Local data and Passwords &amp; keys are unaffected.</translation>
+    </message>
+    <message>
+        <source>昨天</source>
+        <translation>Yesterday</translation>
+    </message>
+    <message>
+        <source>显示密码</source>
+        <translation>Show password</translation>
+    </message>
+    <message>
+        <source>暂无已登录设备记录</source>
+        <translation>No signed-in devices yet</translation>
+    </message>
+    <message>
+        <source>更改密码</source>
+        <translation>Change password</translation>
+    </message>
+    <message>
+        <source>服务器：%1</source>
+        <translation>Server: %1</translation>
+    </message>
+    <message>
+        <source>本机</source>
+        <translation>This device</translation>
+    </message>
+    <message>
+        <source>注册</source>
+        <translation>Sign up</translation>
+    </message>
+    <message>
+        <source>注册中…</source>
+        <translation>Signing up...</translation>
+    </message>
+    <message>
+        <source>注册并登录</source>
+        <translation>Sign up and sign in</translation>
+    </message>
+    <message>
+        <source>注册邮箱</source>
+        <translation>Account email</translation>
+    </message>
+    <message>
+        <source>注册验证码</source>
+        <translation>Registration verification code</translation>
+    </message>
+    <message>
+        <source>现在</source>
+        <translation>Now</translation>
+    </message>
+    <message>
+        <source>用户协议</source>
+        <translation>Terms of Use</translation>
+    </message>
+    <message>
+        <source>登录</source>
+        <translation>Sign in</translation>
+    </message>
+    <message>
+        <source>登录中…</source>
+        <translation>Signing in...</translation>
+    </message>
+    <message>
+        <source>登录后在多台设备间同步设备列表和设置</source>
+        <translation>Sign in to sync your device list and settings across devices</translation>
+    </message>
+    <message>
+        <source>确认新密码</source>
+        <translation>Confirm new password</translation>
+    </message>
+    <message>
+        <source>移除</source>
+        <translation>Remove</translation>
+    </message>
+    <message>
+        <source>立即同步</source>
+        <translation>Sync now</translation>
+    </message>
+    <message>
+        <source>端到端加密后上传，服务器无法读取</source>
+        <translation>End-to-end encrypted before upload. The server can&apos;t read it.</translation>
+    </message>
+    <message>
+        <source>自动同步</source>
+        <translation>Sync automatically</translation>
+    </message>
+    <message>
+        <source>至少 8 位</source>
+        <translation>At least 8 characters</translation>
+    </message>
+    <message>
+        <source>获取验证码</source>
+        <translation>Get code</translation>
+    </message>
+    <message>
+        <source>解密同步密钥失败，请检查账号密码</source>
+        <translation>Failed to decrypt sync key. Check your account password.</translation>
+    </message>
+    <message>
+        <source>设备列表与收藏</source>
+        <translation>Device list and favorites</translation>
+    </message>
+    <message>
+        <source>请先勾选用户协议和隐私政策</source>
+        <translation>Please agree to the Terms of Use and Privacy Policy first</translation>
+    </message>
+    <message>
+        <source>请输入 6 位验证码</source>
+        <translation>Enter the 6-digit verification code</translation>
+    </message>
+    <message>
+        <source>请输入正确的邮箱地址</source>
+        <translation>Enter a valid email address</translation>
+    </message>
+    <message>
+        <source>账号</source>
+        <translation>Account</translation>
+    </message>
+    <message>
+        <source>账号服务器设置</source>
+        <translation>Account server settings</translation>
+    </message>
+    <message>
+        <source>返回登录</source>
+        <translation>Back to sign in</translation>
+    </message>
+    <message>
+        <source>这里列的是已登录你账号的设备，和「设备列表」里的远程受控设备不是一回事</source>
+        <translation>These are devices signed into your account, not your remote control device list</translation>
+    </message>
+    <message>
+        <source>退出登录</source>
+        <translation>Sign out</translation>
+    </message>
+    <message>
+        <source>邮箱</source>
+        <translation>Email</translation>
+    </message>
+    <message>
+        <source>配置同步</source>
+        <translation>Settings sync</translation>
+    </message>
+    <message>
+        <source>重新发送</source>
+        <translation>Resend</translation>
+    </message>
+    <message>
+        <source>重置密码并登录</source>
+        <translation>Reset password and sign in</translation>
+    </message>
+    <message>
+        <source>链接地址无效，无法打开</source>
+        <translation>Invalid link address. Cannot open.</translation>
+    </message>
+    <message>
+        <source>隐私政策</source>
+        <translation>Privacy Policy</translation>
+    </message>
+    <message>
+        <source>验证码</source>
+        <translation>Verification code</translation>
+    </message>
+    <message>
+        <source>高级设置（服务器、代理、传输）</source>
+        <translation>Advanced settings (servers, proxy, transport)</translation>
+    </message>
+    <message>
+        <source>默认</source>
+        <translation>Default</translation>
+    </message>
+    <message>
+        <source>处理…</source>
+        <translation>Resolve...</translation>
+    </message>
+    <message>
+        <source>有 %1 项同步冲突等你处理</source>
+        <translation>%1 sync conflicts need your choice</translation>
+    </message>
+    <message>
+        <source>更换同步口令…</source>
+        <translation>Change passphrase…</translation>
+    </message>
+    <message>
+        <source>关闭提示</source>
+        <translation>Dismiss notice</translation>
+    </message>
+    <message>
+        <source>该设备</source>
+        <translation>this device</translation>
+    </message>
+    <message>
+        <source>已移除「%1」。如果那台设备丢了，建议更换同步口令并保存新恢复码</source>
+        <translation>Removed "%1". If that device was lost, change your sync passphrase and save a new recovery code.</translation>
+    </message>
+</context>
+<context>
+    <name>ashdesk::AccountChangePasswordDialog</name>
+    <message>
+        <source>两次输入的新密码不一致</source>
+        <translation>New passwords do not match</translation>
+    </message>
+    <message>
+        <source>取消</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>处理中…</source>
+        <translation>Processing...</translation>
+    </message>
+    <message>
+        <source>密码处理失败，请重试</source>
+        <translation>Password processing failed. Try again.</translation>
+    </message>
+    <message>
+        <source>密码已修改</source>
+        <translation>Password changed</translation>
+    </message>
+    <message>
+        <source>密码最多 128 位</source>
+        <translation>Use at most 128 characters</translation>
+    </message>
+    <message>
+        <source>密码至少 8 位</source>
+        <translation>Use at least 8 characters</translation>
+    </message>
+    <message>
+        <source>当前会话密钥不可用，请重新登录</source>
+        <translation>Current session key unavailable. Sign in again.</translation>
+    </message>
+    <message>
+        <source>当前密码</source>
+        <translation>Current password</translation>
+    </message>
+    <message>
+        <source>当前密码不对</source>
+        <translation>Wrong current password</translation>
+    </message>
+    <message>
+        <source>改好后，其他设备要重新登录</source>
+        <translation>After changing, other devices must sign in again</translation>
+    </message>
+    <message>
+        <source>新密码</source>
+        <translation>New password</translation>
+    </message>
+    <message>
+        <source>新密码不能和当前密码一样</source>
+        <translation>New password must be different from the current one</translation>
+    </message>
+    <message>
+        <source>更改密码</source>
+        <translation>Change password</translation>
+    </message>
+    <message>
+        <source>确认新密码</source>
+        <translation>Confirm new password</translation>
+    </message>
+    <message>
+        <source>至少 8 位</source>
+        <translation>At least 8 characters</translation>
+    </message>
+    <message>
+        <source>请输入当前密码</source>
+        <translation>Enter current password</translation>
+    </message>
+</context>
+<context>
+    <name>ashdesk::AccountLogoutDialog</name>
+    <message>
+        <source>取消</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>同时清除同步到本地的凭据缓存</source>
+        <translation>Also clear locally synced credential cache</translation>
+    </message>
+    <message>
+        <source>退出后将停止云端配置同步，本机已保存的设备列表和设置保留不变。</source>
+        <translation>Cloud settings sync will stop after signing out. Your local device list and settings will stay unchanged.</translation>
+    </message>
+    <message>
+        <source>退出登录</source>
+        <translation>Sign out</translation>
+    </message>
+    <message>
+        <source>退出登录？</source>
+        <translation>Sign out?</translation>
+    </message>
+    <message>
+        <source>已导入到核心的共享密钥会留在本机</source>
+        <translation>Shared keys imported into the core stay on this computer</translation>
+    </message>
+</context>
+<context>
+    <name>ashdesk::DeviceSyncEngine</name>
+    <message>
+        <source>云端同步的设备数量已达上限（512 台）</source>
+        <translation>Reached the 512-device sync limit</translation>
+    </message>
+    <message>
+        <source>云端设备数据校验失败，未覆盖本机列表</source>
+        <translation>Couldn&apos;t verify synced device data. Kept local list.</translation>
+    </message>
+    <message>
+        <source>另一台设备</source>
+        <translation>Another device</translation>
+    </message>
+    <message>
+        <source>同步校验异常，正在重新对齐列表</source>
+        <translation>Sync check mismatch. Realigning device list...</translation>
+    </message>
+    <message>
+        <source>已合并两台电脑对「%1」的不同修改</source>
+        <translation>Merged non-overlapping changes to "%1" from both computers</translation>
+    </message>
+    <message>
+        <source>有新版本 AshDesk 同步的设备记录，升级客户端后才能编辑</source>
+        <translation>Some device records were synced by a newer AshDesk. Update to edit them.</translation>
+    </message>
+</context>
+<context>
+    <name>ashdesk::SyncConflictDialog</name>
+    <message>
+        <source>%1 · 已同步到云端</source>
+        <translation>%1 · Synced to cloud</translation>
+    </message>
+    <message>
+        <source>两台电脑上的设备列表不一样</source>
+        <translation>Device lists differ between two computers</translation>
+    </message>
+    <message>
+        <source>保留此设备</source>
+        <translation>Keep this device</translation>
+    </message>
+    <message>
+        <source>分组：%1 · %2：%3</source>
+        <translation>Group: %1 · %2: %3</translation>
+    </message>
+    <message>
+        <source>另一台设备</source>
+        <translation>Another device</translation>
+    </message>
+    <message>
+        <source>名称：%1 · %2：%3</source>
+        <translation>Name: %1 · %2: %3</translation>
+    </message>
+    <message>
+        <source>已同步到云端</source>
+        <translation>Synced to cloud</translation>
+    </message>
+    <message>
+        <source>已收藏</source>
+        <translation>Favorited</translation>
+    </message>
+    <message>
+        <source>已改名为「%1」</source>
+        <translation>Renamed to "%1"</translation>
+    </message>
+    <message>
+        <source>收藏：%1 · %2：%3</source>
+        <translation>Favorite: %1 · %2: %3</translation>
+    </message>
+    <message>
+        <source>改名为「%1」</source>
+        <translation>Renamed to "%1"</translation>
+    </message>
+    <message>
+        <source>未分组</source>
+        <translation>Ungrouped</translation>
+    </message>
+    <message>
+        <source>未收藏</source>
+        <translation>Not favorited</translation>
+    </message>
+    <message>
+        <source>本地有未同步修改</source>
+        <translation>Unsynced local changes</translation>
+    </message>
+    <message>
+        <source>没有自动覆盖，等你选</source>
+        <translation>Nothing was overwritten. Choose which to keep.</translation>
+    </message>
+    <message>
+        <source>用 %1 的</source>
+        <translation>Use %1&apos;s</translation>
+    </message>
+    <message>
+        <source>用这台的</source>
+        <translation>Use this one&apos;s</translation>
+    </message>
+    <message>
+        <source>稍后再说</source>
+        <translation>Later</translation>
+    </message>
+    <message>
+        <source>网络唤醒设置不同</source>
+        <translation>Wake-on-LAN settings differ</translation>
+    </message>
+    <message>
+        <source>设备属性存在冲突</source>
+        <translation>Device properties conflict</translation>
+    </message>
+    <message>
+        <source>这台电脑</source>
+        <translation>This computer</translation>
+    </message>
+    <message>
+        <source>这台电脑：%1 · %2：已从列表移除</source>
+        <translation>This computer: %1 · %2: Removed from list</translation>
+    </message>
+    <message>
+        <source>这台电脑：已从列表移除 · %1：%2</source>
+        <translation>This computer: Removed from list · %1: %2</translation>
+    </message>
+</context>
+<context>
+    <name>ashdesk::SecretsSyncEngine</name>
+    <message>
+        <source>云端凭据库已被清空，已关闭本机的密码与密钥同步</source>
+        <translation>Cloud credential vault was cleared. Turned off password and key sync on this computer.</translation>
+    </message>
+    <message>
+        <source>检测到异常加密凭据条目，已拒绝并忽略</source>
+        <translation>Rejected an invalid encrypted credential item</translation>
+    </message>
+</context>
+<context>
+    <name>ashdesk::SecretsSetupDialog</name>
+    <message>
+        <source>设置密码与密钥的同步口令</source>
+        <translation>Set Sync Passphrase for Passwords &amp; Keys</translation>
+    </message>
+    <message>
+        <source>同步口令只留在本机和您的脑海里，AshDesk 服务器和客服永远无法找回。</source>
+        <translation>Your sync passphrase stays only on this computer and with you. AshDesk servers and support can never recover it.</translation>
+    </message>
+    <message>
+        <source>口令长度 10–128 位，且不能和账号登录密码相同。</source>
+        <translation>Use 10–128 characters, different from your account password.</translation>
+    </message>
+    <message>
+        <source>输入同步口令（10–128 位）</source>
+        <translation>Enter sync passphrase (10–128 characters)</translation>
+    </message>
+    <message>
+        <source>显示或隐藏同步口令</source>
+        <translation>Show or hide sync passphrase</translation>
+    </message>
+    <message>
+        <source>再次输入同步口令</source>
+        <translation>Confirm sync passphrase</translation>
+    </message>
+    <message>
+        <source>取消</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>下一步</source>
+        <translation>Next</translation>
+    </message>
+    <message>
+        <source>保存你的 16 位恢复码</source>
+        <translation>Save Your 16-Character Recovery Code</translation>
+    </message>
+    <message>
+        <source>如果以后忘了同步口令，只能靠这组 16 位恢复码重设。请现在保存好。</source>
+        <translation>If you forget your sync passphrase, only this 16-character recovery code can reset it. Save it now.</translation>
+    </message>
+    <message>
+        <source>复制恢复码</source>
+        <translation>Copy Recovery Code</translation>
+    </message>
+    <message>
+        <source>存成文本文件…</source>
+        <translation>Save as Text File...</translation>
+    </message>
+    <message>
+        <source>恢复码以明文保存在文件里，请存放到安全的位置，用完后可删除。</source>
+        <translation>The recovery code is saved in plain text. Store it somewhere safe and delete the file when done.</translation>
+    </message>
+    <message>
+        <source>我已经存好了，知道忘了口令又没恢复码时无法找回</source>
+        <translation>I saved it and understand there is no recovery without the passphrase or this code</translation>
+    </message>
+    <message>
+        <source>上一步</source>
+        <translation>Back</translation>
+    </message>
+    <message>
+        <source>完成并启用同步</source>
+        <translation>Finish and Enable Sync</translation>
+    </message>
+    <message>
+        <source>已复制恢复码（60 秒后自动清空剪贴板）</source>
+        <translation>Recovery code copied (clipboard clears in 60 seconds)</translation>
+    </message>
+    <message>
+        <source>同步口令至少需要 10 位</source>
+        <translation>Sync passphrase must be at least 10 characters</translation>
+    </message>
+    <message>
+        <source>同步口令不能超过 128 位</source>
+        <translation>Sync passphrase cannot exceed 128 characters</translation>
+    </message>
+    <message>
+        <source>两次输入的同步口令不一致</source>
+        <translation>Sync passphrases do not match</translation>
+    </message>
+    <message>
+        <source>同步口令不能和账号密码相同</source>
+        <translation>Sync passphrase cannot match your account password</translation>
+    </message>
+    <message>
+        <source>保存恢复码</source>
+        <translation>Save Recovery Code</translation>
+    </message>
+    <message>
+        <source>文本文件 (*.txt);;所有文件 (*)</source>
+        <translation>Text Files (*.txt);;All Files (*)</translation>
+    </message>
+    <message>
+        <source>无法写入恢复码文件</source>
+        <translation>Could not write recovery code file</translation>
+    </message>
+    <message>
+        <source>AshDesk 同步恢复码（明文保存，请妥善保管，用完后可删除）
+账号：%1
+恢复码：%2
+</source>
+        <translation>AshDesk Sync Recovery Code (saved in plain text; keep safe and delete when done)
+Account: %1
+Recovery Code: %2
+</translation>
+    </message>
+    <message>
+        <source>已保存恢复码文件</source>
+        <translation>Saved recovery code file</translation>
+    </message>
+    <message>
+        <source>恢复码无效，请返回重试</source>
+        <translation>Invalid recovery code. Go back and try again.</translation>
+    </message>
+</context>
+<context>
+    <name>ashdesk::SecretsUnlockDialog</name>
+    <message>
+        <source>解锁密码与密钥同步</source>
+        <translation>Unlock Password &amp; Key Sync</translation>
+    </message>
+    <message>
+        <source>输入同步口令</source>
+        <translation>Enter sync passphrase</translation>
+    </message>
+    <message>
+        <source>显示或隐藏同步口令</source>
+        <translation>Show or hide sync passphrase</translation>
+    </message>
+    <message>
+        <source>忘了口令？用恢复码重设</source>
+        <translation>Forgot passphrase? Reset with recovery code</translation>
+    </message>
+    <message>
+        <source>清空云端的密码与密钥</source>
+        <translation>Clear cloud passwords and keys</translation>
+    </message>
+    <message>
+        <source>跳过</source>
+        <translation>Skip</translation>
+    </message>
+    <message>
+        <source>解锁并同步</source>
+        <translation>Unlock and Sync</translation>
+    </message>
+    <message>
+        <source>另一台电脑更新了同步口令，请重新输入</source>
+        <translation>Another computer updated the sync passphrase. Enter it again.</translation>
+    </message>
+    <message>
+        <source>这台电脑第一次同步密码与密钥，请输入同步口令解锁</source>
+        <translation>First time syncing passwords and keys on this computer. Enter your sync passphrase to unlock.</translation>
+    </message>
+    <message>
+        <source>同步口令输错次数过多，请 %1 秒后再试</source>
+        <translation>Too many wrong attempts. Try again in %1 s.</translation>
+    </message>
+    <message>
+        <source>请输入同步口令</source>
+        <translation>Enter your sync passphrase</translation>
+    </message>
+    <message>
+        <source>同步口令不对</source>
+        <translation>Wrong sync passphrase</translation>
+    </message>
+</context>
+<context>
+    <name>ashdesk::SecretsRecoveryResetDialog</name>
+    <message>
+        <source>用恢复码重设同步口令</source>
+        <translation>Reset Sync Passphrase with Recovery Code</translation>
+    </message>
+    <message>
+        <source>输入 16 位恢复码（例如 XXXX-XXXX-XXXX-XXXX，大小写、连字符和空格均可）</source>
+        <translation>Enter your 16-character recovery code (e.g. XXXX-XXXX-XXXX-XXXX; case, hyphens, and spaces do not matter)</translation>
+    </message>
+    <message>
+        <source>取消</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>验证恢复码</source>
+        <translation>Verify Recovery Code</translation>
+    </message>
+    <message>
+        <source>设置新的同步口令</source>
+        <translation>Set New Sync Passphrase</translation>
+    </message>
+    <message>
+        <source>口令长度 10–128 位，且不能和账号登录密码相同。</source>
+        <translation>Use 10–128 characters, different from your account password.</translation>
+    </message>
+    <message>
+        <source>输入新的同步口令（10–128 位）</source>
+        <translation>Enter new sync passphrase (10–128 characters)</translation>
+    </message>
+    <message>
+        <source>再次输入新的同步口令</source>
+        <translation>Confirm new sync passphrase</translation>
+    </message>
+    <message>
+        <source>上一步</source>
+        <translation>Back</translation>
+    </message>
+    <message>
+        <source>下一步</source>
+        <translation>Next</translation>
+    </message>
+    <message>
+        <source>保存你的新 16 位恢复码</source>
+        <translation>Save Your New 16-Character Recovery Code</translation>
+    </message>
+    <message>
+        <source>旧恢复码在重设完成后会失效，请保存这组新恢复码。</source>
+        <translation>Your old recovery code will stop working after the reset. Save this new one.</translation>
+    </message>
+    <message>
+        <source>复制恢复码</source>
+        <translation>Copy Recovery Code</translation>
+    </message>
+    <message>
+        <source>存成文本文件…</source>
+        <translation>Save as Text File...</translation>
+    </message>
+    <message>
+        <source>我已经存好了，知道忘了口令又没恢复码时无法找回</source>
+        <translation>I saved it and understand there is no recovery without the passphrase or this code</translation>
+    </message>
+    <message>
+        <source>完成并更新同步</source>
+        <translation>Finish and Update Sync</translation>
+    </message>
+    <message>
+        <source>已复制恢复码（60 秒后自动清空剪贴板）</source>
+        <translation>Recovery code copied (clipboard clears in 60 seconds)</translation>
+    </message>
+    <message>
+        <source>恢复码格式不对，请输入 16 位字符</source>
+        <translation>Invalid recovery code format. Enter 16 characters.</translation>
+    </message>
+    <message>
+        <source>恢复码不对，请检查后重试</source>
+        <translation>Wrong recovery code. Check and try again.</translation>
+    </message>
+    <message>
+        <source>同步口令至少需要 10 位</source>
+        <translation>Sync passphrase must be at least 10 characters</translation>
+    </message>
+    <message>
+        <source>同步口令不能超过 128 位</source>
+        <translation>Sync passphrase cannot exceed 128 characters</translation>
+    </message>
+    <message>
+        <source>两次输入的同步口令不一致</source>
+        <translation>Sync passphrases do not match</translation>
+    </message>
+    <message>
+        <source>同步口令不能和账号密码相同</source>
+        <translation>Sync passphrase cannot match your account password</translation>
+    </message>
+    <message>
+        <source>保存恢复码</source>
+        <translation>Save Recovery Code</translation>
+    </message>
+    <message>
+        <source>文本文件 (*.txt);;所有文件 (*)</source>
+        <translation>Text Files (*.txt);;All Files (*)</translation>
+    </message>
+    <message>
+        <source>无法写入恢复码文件</source>
+        <translation>Could not write recovery code file</translation>
+    </message>
+    <message>
+        <source>AshDesk 同步恢复码（明文保存，请妥善保管，用完后可删除）
+账号：%1
+恢复码：%2
+</source>
+        <translation>AshDesk Sync Recovery Code (saved in plain text; keep safe and delete when done)
+Account: %1
+Recovery Code: %2
+</translation>
+    </message>
+    <message>
+        <source>已保存恢复码文件</source>
+        <translation>Saved recovery code file</translation>
+    </message>
+</context>
+<context>
+    <name>ashdesk::SecretsClearConfirmDialog</name>
+    <message>
+        <source>清空云端的密码与密钥</source>
+        <translation>Clear Cloud Passwords and Keys</translation>
+    </message>
+    <message>
+        <source>将永久删除云端保存的所有同步密码与共享密钥，其它设备也将停止同步凭据。本机已保存的数据不会被删除。</source>
+        <translation>This permanently deletes all synced passwords and shared keys from the cloud and stops credential sync on other devices. Local data on this computer stays untouched.</translation>
+    </message>
+    <message>
+        <source>输入账号密码以确认</source>
+        <translation>Enter account password to confirm</translation>
+    </message>
+    <message>
+        <source>取消</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>确认清空云端</source>
+        <translation>Confirm Clear Cloud</translation>
+    </message>
+    <message>
+        <source>请输入账号密码</source>
+        <translation>Enter account password</translation>
+    </message>
+    <message>
+        <source>账号密码不对</source>
+        <translation>Wrong account password</translation>
+    </message>
+</context>
+<context>
+    <name>ashdesk::SecretsPskConflictDialog</name>
+    <message>
+        <source>共享密钥冲突</source>
+        <translation>Shared Key Conflict</translation>
+    </message>
+    <message>
+        <source>本地已有一份共享密钥，云端也有一份。你想保留哪一份？</source>
+        <translation>This computer already has a shared key, and another one is in the cloud. Which one do you want to keep?</translation>
+    </message>
+    <message>
+        <source>取消</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>用云端的覆盖本地</source>
+        <translation>Overwrite Local with Cloud</translation>
+    </message>
+    <message>
+        <source>保留本地的，上传到云端</source>
+        <translation>Keep Local and Upload to Cloud</translation>
+    </message>
+</context>
+<context>
+    <name>ashdesk::SettingsSyncEngine</name>
+    <message>
+        <source>云端设置校验失败，未修改本机设置</source>
+        <translation>Couldn't verify synced settings. Kept local settings.</translation>
+    </message>
+    <message>
+        <source>云端设置由更新版本的 AshDesk 保存，升级后再同步</source>
+        <translation>Synced settings were saved by a newer version of AshDesk. Update to sync.</translation>
+    </message>
+    <message>
+        <source>另一台设备</source>
+        <translation>Another device</translation>
+    </message>
+    <message>
+        <source>同步来的联网代理（%1）需要密码，解锁「密码与密钥」后再启用</source>
+        <translation>The synced network proxy (%1) needs a password. Unlock "Passwords and keys" to turn it on.</translation>
+    </message>
+    <message>
+        <source>同步来的联网代理（%1）连不上账号服务器，已暂不启用</source>
+        <translation>The synced network proxy (%1) couldn't reach the account server, so it wasn't turned on.</translation>
+    </message>
+    <message>
+        <source>设置同步包超过大小限制</source>
+        <translation>Synced settings payload exceeds size limit</translation>
     </message>
 </context>
 </TS>

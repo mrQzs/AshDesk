@@ -40,6 +40,7 @@ void appendUiLog(QStringList &lines, QStringView output);
 QString coreLogFile(const QString &directory, const QString &name);
 // 写 zip 用的 bsdtar：Windows 10 1803 起自带的那个（PATH 里 Git 带的 GNU tar 写不了 zip，所以写全路径），macOS 自带的 tar 本身就是 bsdtar
 QString zipTool();
+bool hasCrashDumps(const QStringList &folders);
 // folders 是“条目前缀 → 目录”，从中收最新的崩溃 dump、*.log 和 caps.json（符号链接不跟）；texts 是“条目名 → 文本”。
 // 设备表、密钥等 *.dpapi 一律不收。文本都脱敏；有文件读不出来、脱敏后复查还有秘密时整个不打。
 // 成功返回空串，否则返回给用户看的原因。

@@ -1,18 +1,28 @@
 #pragma once
 
+#include "account_client.h"
+#include "account_page.h"
+#include "account_session_store.h"
 #include "audio_devices.h"
 #include "config_import_dialog.h"
 #include "connection_history.h"
 #include "controls.h"
 #include "core_process.h"
+#include "credential_vault.h"
 #include "desktop_options.h"
 #include "device_book.h"
 #include "device_collection_view.h"
 #include "device_dialogs.h"
+#include "device_sync.h"
 #include "driver_install.h"
 #include "lan_discovery_controller.h"
 #include "manage_groups_dialog.h"
 #include "probe_controller.h"
+#include "secrets_passphrase_dialogs.h"
+#include "secrets_sync.h"
+#include "settings_sync.h"
+#include "sync_conflict_dialog.h"
+#include "sync_coordinator.h"
 #include "update_controller.h"
 #include "wake_controller.h"
 #include <QDateTime>
@@ -25,6 +35,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <functional>
+#include <memory>
 #include <optional>
 
 class QAbstractButton;
@@ -467,11 +478,81 @@ private:
     void updateRouteLockState();
     void refreshProxySecretStatus();
     void commitProxyPassword(const QString &secret);
+    void buildAccountSheets();
+    void restoreAccountSession();
+    void updateAccountRailBadge();
+    void updateRememberPasswordState();
+    void openAccountServerSettings();
+    void openAccountChangePassword();
+    void openAccountLogout();
+    void performAccountLogout(bool clearSyncedSecrets, std::function<void()> onLocalCleared = {});
+    void applyCloudProxySecretToCore(const QByteArray &secretUtf8, bool clearing);
+    void applyCloudPskToCore(const QByteArray &pskRaw);
+    void syncLocalPskFromCore(std::function<void()> onDone = {});
+    void openSecretsSetupDialog(uint32_t currentEpoch = 0);
+    void openSecretsUnlockDialog(const SecretsEnvelopeResponse &envelope, bool epochChanged,
+                                 const QString &overrideNotice = {});
+    void openSecretsRecoveryResetDialog();
+    void openSecretsClearConfirmDialog();
+    void openSecretsPskConflictDialog(const QByteArray &localPskRaw, const QByteArray &cloudPskRaw,
+                                      uint64_t remoteVersion);
+    void onAccountSessionEstablished(const AccountSessionData &session, bool keepSignedIn);
+    void onAccountSessionCleared();
+    void onAccountSyncOptionChanged(const QString &category, bool enabled);
+    void openDeviceSyncConflictDialog();
+    void openActiveSyncConflictDialog();
+    void applySyncedDesktopOptions(const DesktopOptions &next);
+    void applyCfgKeyUpgrade(const QByteArray &newKCfg, const QByteArray &newEnvelope, uint32_t newEpoch);
+    void startKeyRotationTransaction(const QString &removedDeviceName, int attempt = 0);
+    void pickAndExportDiagnostics();
 
     QSettings &settings_;
     DesktopOptions options_;
     QString coreDirectory_;
     QString dataDirectory_;
+    QString committedAccountServer_;
+    std::unique_ptr<AccountSessionStore> accountSessionStore_;
+    std::unique_ptr<CredentialVault> credentialVault_;
+    AccountClient accountClient_;
+    AccountPage *accountPage_ = nullptr;
+    GlassPanel *accountChangePasswordSheet_ = nullptr;
+    AccountChangePasswordDialog *accountChangePasswordDialog_ = nullptr;
+    GlassPanel *accountLogoutSheet_ = nullptr;
+    AccountLogoutDialog *accountLogoutDialog_ = nullptr;
+    GlassPanel *accountServerChangeSheet_ = nullptr;
+    QLabel *accountServerChangeBody_ = nullptr;
+    QPushButton *accountServerChangeCancel_ = nullptr;
+    QPushButton *accountServerChangeConfirm_ = nullptr;
+    QString pendingAccountServer_;
+    GlassPanel *diagnosticsDumpSheet_ = nullptr;
+    QPushButton *diagDumpCancel_ = nullptr;
+    QPushButton *diagDumpLogout_ = nullptr;
+    QPushButton *diagDumpContinue_ = nullptr;
+    GlassPanel *syncConflictSheet_ = nullptr;
+    SyncConflictDialog *syncConflictDialog_ = nullptr;
+    GlassPanel *secretsSetupSheet_ = nullptr;
+    SecretsSetupDialog *secretsSetupDialog_ = nullptr;
+    GlassPanel *secretsUnlockSheet_ = nullptr;
+    SecretsUnlockDialog *secretsUnlockDialog_ = nullptr;
+    GlassPanel *secretsRecoverySheet_ = nullptr;
+    SecretsRecoveryResetDialog *secretsRecoveryDialog_ = nullptr;
+    GlassPanel *secretsClearSheet_ = nullptr;
+    SecretsClearConfirmDialog *secretsClearDialog_ = nullptr;
+    GlassPanel *secretsPskConflictSheet_ = nullptr;
+    SecretsPskConflictDialog *secretsPskConflictDialog_ = nullptr;
+    bool pendingEnableSecretsAfterUnlock_ = false;
+    bool deviceConflictsDeferred_ = false;
+    bool settingsConflictsDeferred_ = false;
+    bool deferredHostSettingsSync_ = false;
+    bool keyRotationInFlight_ = false;
+    QString pendingRemovedDeviceName_;
+    enum class ConflictDialogSource { None, Devices, Settings };
+    ConflictDialogSource activeConflictSource_ = ConflictDialogSource::None;
+    std::function<QString(const QString &suggestedName)> diagnosticsFilePicker_;
+#ifdef ASHDESK_BUILD_TESTS
+    inline static std::function<std::unique_ptr<ISessionKeystore>()> testKeystoreFactory_{};
+    inline static std::function<std::unique_ptr<IVaultKeystore>()> testVaultKeystoreFactory_{};
+#endif
     QString pendingAddress_;
     // 这次是按号码连的：号码（9 位数字）；按地址连时为空
     QString pendingNumber_;
@@ -492,6 +573,11 @@ private:
     QString lastPassword_, lastCode_;
     // 这次连接报过 stream（第一帧上了屏）：那以后核心退出不算没连上，不弹浮层（一次性密码断了线的 25 除外）
     bool streamed_ = false;
+    bool inPasswordRetryFlow_ = false;
+    bool autoTriedSavedPassword_ = false;
+    bool savedPasswordRejected_ = false;
+    bool pendingRememberFixedPassword_ = false;
+    QString pendingRememberTargetKey_;
     // 按号码连、没带密码的那次试连：核心报了阶段（对方认得这台设备）才算真的在连，那时才记进“最近”、在状态栏报阶段
     bool numberTrial_ = false;
     // 这次连接要不要只看画面（--no-input）：主页、“最近”列表发起时取卡片上的「仅查看」，设备列表发起时取设置里的
@@ -548,6 +634,10 @@ private:
     QString pairedSucceeded_;
     QString pairedFailed_;
     DeviceBook deviceBook_;
+    DeviceSyncEngine deviceSync_;
+    SecretsSyncEngine secretsSync_;
+    SettingsSyncEngine settingsSync_;
+    std::unique_ptr<ISyncCoordinator> syncCoordinator_;
     PairedRevokeGuard *revokeGuard_ = nullptr;
     QSet<QString> revokingKeys_;
     ProbeController probeController_;
@@ -897,6 +987,7 @@ private:
     QWidget *passwordField_ = nullptr;
     QLineEdit *passwordEdit_ = nullptr;
     QPushButton *revealPassword_ = nullptr;
+    QCheckBox *rememberPasswordCheck_ = nullptr;
     QWidget *codeField_ = nullptr;
     CodeInput *codeInput_ = nullptr;
     QPushButton *submitPassword_ = nullptr;

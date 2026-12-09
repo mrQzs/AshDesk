@@ -38,6 +38,7 @@
 #include <QNetworkInterface>
 #include <QPainter>
 #include <QProcess>
+#include <QUuid>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -388,7 +389,7 @@ constexpr int kButtonIcon = 18;               // 图标按钮里图标的边长
 constexpr int kForwardPortWidth = 96;         // 端口转发本机端口与 SOCKS5 输入框宽度（glass.css .field.port）
 constexpr int kRailWidth = 80;
 constexpr int kSubnavWidth = 172;             // 设置页左边的子导航
-constexpr int kAccountCardWidth = 400;
+constexpr int kAccountNarrowWidth = 820;      // 窗口窄于它时账号已登录页改为单栏上下排（DS-UI53-02）
 constexpr int kHomeNarrowWidth = 960;         // 窗口窄于它时主页的两张卡片上下排（设计稿的注释）
 constexpr int kSettingsNarrowWidth = 760;     // 窗口窄于它时设置页子导航折叠、设备列表隐藏缩略图与权限列
 constexpr int kHistoryLimit = 5;              // 地址栏的历史列最近几台（设计稿注释 n-input）；“最近”列表照旧
@@ -770,6 +771,21 @@ QLabel[role=goodNote] { color: @goodText; font-size: 13px; font-weight: 600; }
 QFrame#crossServerConfirmBanner { background: @warnNote; border: 1px solid @warnLine; border-radius: 10px; }
 QLabel#crossServerConfirmWarningText { color: @warnText; font-size: 13px; font-weight: 500; }
 QLineEdit#homeSearch, QLineEdit#devSearch { min-height: 32px; max-height: 32px; border-radius: 10px; min-width: 120px; }
+QFrame#accountAuthErrorBanner[tone=err], QFrame#accountForgotErrorBanner[tone=err] { background: @dangerSoft; border: 1px solid @dangerLine; border-radius: 10px; }
+QLabel#accountAuthErrorLabel[tone=err], QLabel#accountForgotErrorLabel[tone=err] { color: @dangerText; font-size: 13px; font-weight: 500; }
+QFrame#accountResetWarnBanner { background: @warnNote; border: 1px solid @warnLine; border-radius: 10px; }
+QLabel#accountResetWarnBannerText { color: @warnText; font-size: 13px; font-weight: 500; }
+QFrame#accountSyncConflictBanner[tone=warn] { background: @warnNote; border: 1px solid @warnLine; border-radius: 10px; }
+QLabel#accountSyncConflictLabel[tone=warn] { color: @warnText; font-size: 13px; font-weight: 500; }
+QFrame#syncConflictCmp { background: @hover; border-radius: 10px; }
+QFrame#accountE2eeNote { background: @accentSoft; border: 1px solid @infoLine; border-radius: 10px; }
+QLabel#accountE2eeNoteText { color: @accentText; font-size: 13px; font-weight: 500; }
+QLabel#accountAvatarBadge { background: @accent; color: #FFFFFF; border-radius: 22px; font-size: 18px; font-weight: 600; }
+QLabel#accountCurrentDeviceChip { background: @accentSoft; color: @accentText; border-radius: 7px; padding: 2px 7px; font-size: 12px; font-weight: 600; }
+QFrame#accountDeviceRow { border: 0; border-bottom: 1px solid @line; }
+QFrame#accountDeviceRow[last=true] { border-bottom: 0; }
+QFrame#accountForgotStepBar0, QFrame#accountForgotStepBar1, QFrame#accountForgotStepBar2 { background: @strong; border-radius: 2px; }
+QFrame#accountForgotStepBar0[active=true], QFrame#accountForgotStepBar1[active=true], QFrame#accountForgotStepBar2[active=true] { background: @accent; }
 QToolTip { background: @field; color: @text; border: 1px solid @strong; padding: 4px 6px; }
 QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
 QScrollBar:horizontal { background: transparent; height: 10px; margin: 2px; }
@@ -803,8 +819,33 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     : QMainWindow(parent), settings_(settings), options_(DesktopOptions::load(settings)),
       coreDirectory_(coreDirectory.isEmpty() ? defaultCoreDirectory() : coreDirectory),
       dataDirectory_(dataDirectory.isEmpty() ? defaultDataDirectory() : dataDirectory),
-      sessionViewOnly_(options_.viewOnly), client_(this), host_(this),
+      committedAccountServer_(options_.accountServer),
+      accountSessionStore_(std::make_unique<AccountSessionStore>(
+          dataDirectory_,
+#ifdef ASHDESK_BUILD_TESTS
+          testKeystoreFactory_ ? testKeystoreFactory_() : createPlatformSessionKeystore()
+#else
+          createPlatformSessionKeystore()
+#endif
+              )),
+      credentialVault_(std::make_unique<CredentialVault>(
+          dataDirectory_,
+#ifdef ASHDESK_BUILD_TESTS
+          testVaultKeystoreFactory_ ? testVaultKeystoreFactory_() : createPlatformVaultKeystore()
+#else
+          createPlatformVaultKeystore()
+#endif
+          ,
+          this)),
+      accountClient_(this),
+      sessionViewOnly_(options_.viewOnly),
+      deviceSync_(deviceBook_, accountClient_, this),
+      secretsSync_(*credentialVault_, accountClient_, this),
+      settingsSync_(accountClient_, this),
+      client_(this), host_(this),
       lastSyncedBitrate_(options_.bitrate) {
+    accountClient_.applyNetworkOptions(options_);
+    if (credentialVault_) credentialVault_->load();
     setWindowTitle(tr("AshDesk · 极帧"));
     setObjectName("desktopWindow");
     client_.setObjectName("clientCore");
@@ -888,6 +929,7 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     buildPasswordSheet();
     buildFailureSheet();
     buildSecuritySheets();
+    buildAccountSheets();
     totpCopyTimer_.setSingleShot(true);
     totpCopyTimer_.setInterval(2000);
     connect(&totpCopyTimer_, &QTimer::timeout, this, [this] { copyTotp_->setText(tr("复制密钥")); });
@@ -1207,6 +1249,7 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     refreshDeviceViews();
     syncProbeTargets(false);
     updateProcesses();
+    restoreAccountSession();
     showPage(kHomePage);
     updatePresencePolling();
     restoreGeometry(settings_.value("window/geometry").toByteArray());
@@ -1704,6 +1747,11 @@ QWidget *MainWindow::buildDevices() {
         const DeviceRecord *rec = deviceBook_.findByKey(key);
         if (!rec || !rec->paired || rec->paired->temp) return;
         openTrustPeriodDialog(rec->paired->id, rec->displayName(), rec->paired->expiresUnix, rec->paired->skipTotp);
+    });
+    connect(deviceRowMenu_, &DeviceRowMenu::clearSavedPasswordRequested, this, [this](const QString &key) {
+        if (credentialVault_ && credentialVault_->removeFixedPassword(key)) {
+            message(tr("已清除保存的密码"));
+        }
     });
     connect(deviceRowMenu_, &DeviceRowMenu::unpairRequested, this, &MainWindow::promptUnpairDevice);
     connect(deviceRowMenu_, &DeviceRowMenu::removeRequested, this, &MainWindow::promptRemoveDevice);
@@ -2787,27 +2835,297 @@ QWidget *MainWindow::buildAdvancedSettings() {
     return page;
 }
 
-// 账号与同步还没有（批次 15）：只说它以后做什么，不摆填了也交不出去的输入框
 QWidget *MainWindow::buildAccount() {
     auto *page = new QWidget;
-    auto *layout = pageLayout(page, tr("账号"));
-    auto *row = new QHBoxLayout;
-    row->addStretch();
-    auto *card = new GlassPanel(GlassRole::Action, 22);
-    card->setObjectName("accountCard");
-    card->setMaximumWidth(kAccountCardWidth + card->contentsMargins().left() + card->contentsMargins().right());
-    auto *text = new QVBoxLayout(card);
-    text->setContentsMargins(24, 20, 24, 22);
-    text->setSpacing(14);
-    for (QLabel *line : {label(tr("登录后在多台设备间同步设备列表和设置")), label(tr("账号与同步服务尚未开放。"), "muted")}) {
-        line->setAlignment(Qt::AlignCenter);
-        text->addWidget(line);
-    }
-    row->addWidget(card, 1);
-    row->addStretch();
-    layout->addStretch();
-    layout->addLayout(row);
-    layout->addStretch();
+    auto *layout = pageLayout(page, {});
+    accountPage_ = new AccountPage(accountClient_, *accountSessionStore_, page);
+    accountPage_->setOptions(options_);
+    accountPage_->setCurrentDeviceCode(hostNumber_);
+    accountPage_->setNarrowMode(width() < kAccountNarrowWidth);
+    layout->addWidget(accountPage_, 1);
+
+    struct WindowSyncCoordinator final : public ISyncCoordinator {
+        MainWindow &win;
+        explicit WindowSyncCoordinator(MainWindow &w) : win(w) {}
+        void onSyncNowRequested() override {
+            win.deviceConflictsDeferred_ = false;
+            win.settingsConflictsDeferred_ = false;
+            if (win.settingsSync_.hasPendingKeyRotation()) {
+                win.startKeyRotationTransaction(win.pendingRemovedDeviceName_, 0);
+                return;
+            }
+            if (win.options_.syncDevices) win.deviceSync_.syncNow();
+            if (win.options_.syncBasic || win.options_.syncAdvanced) win.settingsSync_.syncNow();
+            if (win.options_.syncSecrets) win.secretsSync_.syncNow();
+        }
+        void onSyncToggleChanged(const QString &category, bool enabled) override {
+            const auto sess = win.accountPage_ ? win.accountPage_->currentSession()
+                                               : std::optional<AccountSessionData>{};
+            if (category == QLatin1String("auto")) {
+                win.secretsSync_.setAutoSyncEnabled(enabled);
+                win.settingsSync_.setAutoSyncEnabled(enabled);
+                return;
+            }
+            if (category == QLatin1String("devices")) {
+                win.deviceSync_.setSessionContext(sess ? &*sess : nullptr, enabled);
+                if (enabled && sess) win.deviceSync_.syncNow();
+            } else if (category == QLatin1String("basic") || category == QLatin1String("advanced")) {
+                const bool syncBasic = (category == QLatin1String("basic")) ? enabled : win.options_.syncBasic;
+                const bool syncAdv = (category == QLatin1String("advanced")) ? enabled : win.options_.syncAdvanced;
+                win.settingsSync_.setSessionContext(sess ? &*sess : nullptr, syncBasic, syncAdv,
+                                                    win.options_.accountAutoSync);
+                if (enabled && sess) win.settingsSync_.syncNow();
+            } else if (category == QLatin1String("secrets")) {
+                if (enabled) {
+                    if (!sess) return;
+                    if (win.secretsSync_.isUnlocked()) {
+                        win.onAccountSyncOptionChanged(QStringLiteral("secrets"), true);
+                        win.secretsSync_.setSessionContext(&*sess, true, win.options_.accountAutoSync);
+                        win.secretsSync_.syncNow();
+                    } else {
+                        if (win.accountPage_) win.accountPage_->setSyncSecretsChecked(false);
+                        win.pendingEnableSecretsAfterUnlock_ = true;
+                        win.secretsSync_.beginInteractiveEnable();
+                    }
+                } else {
+                    win.pendingEnableSecretsAfterUnlock_ = false;
+                    win.secretsSync_.setSessionContext(sess ? &*sess : nullptr, false, win.options_.accountAutoSync);
+                }
+            }
+        }
+        void onRemoteDeviceRemoved(const QString &) override {
+            const QString removedName = win.accountPage_ ? win.accountPage_->lastRemovedDeviceName() : QString();
+            win.pendingRemovedDeviceName_ = removedName;
+            win.startKeyRotationTransaction(removedName, 0);
+        }
+        void onLogoutCleanup(bool clearSyncedSecrets) override {
+            win.pendingEnableSecretsAfterUnlock_ = false;
+            win.keyRotationInFlight_ = false;
+            win.pendingRemovedDeviceName_.clear();
+            win.deviceSync_.clearSessionContext();
+            win.settingsSync_.clearSessionContext();
+            win.secretsSync_.clearSessionContext(clearSyncedSecrets);
+        }
+    };
+    syncCoordinator_ = std::make_unique<WindowSyncCoordinator>(*this);
+    accountPage_->setSyncCoordinator(syncCoordinator_.get());
+
+    deviceSync_.setSettings(&settings_);
+    deviceSync_.setLocalDeviceMeta(accountSessionStore_->deviceId(), QHostInfo::localHostName());
+    connect(&deviceSync_, &DeviceSyncEngine::syncStarted, this, [this] {
+        if (accountPage_) accountPage_->setSyncBusy(true);
+    });
+    connect(&deviceSync_, &DeviceSyncEngine::syncFinished, this, [this](bool clean) {
+        if (accountPage_) {
+            accountPage_->setSyncBusy(false);
+            if (clean) {
+                accountPage_->setLastSyncText(QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss")));
+            }
+        }
+        refreshDeviceViews();
+        updateGroupFilterButton();
+    });
+    connect(&deviceSync_, &DeviceSyncEngine::syncError, this, [this](const QString &text) {
+        if (accountPage_) {
+            accountPage_->setSyncBusy(false);
+            accountPage_->showSyncError(text);
+        }
+        message(text);
+    });
+    connect(&deviceSync_, &DeviceSyncEngine::syncStatusNotice, this, &MainWindow::message);
+    connect(&deviceSync_, &DeviceSyncEngine::autoMergedNotice, this, &MainWindow::message);
+    connect(&deviceSync_, &DeviceSyncEngine::conflictsChanged, this, [this] {
+        const int devCount = static_cast<int>(deviceSync_.conflicts().size());
+        const int setCount = settingsSync_.hasPendingConflict() ? 1 : 0;
+        if (accountPage_) accountPage_->setPendingSyncConflicts(devCount + setCount);
+        if (devCount > 0 && !deviceConflictsDeferred_ && !closing_) {
+            openActiveSyncConflictDialog();
+        }
+    });
+    connect(&deviceSync_, &DeviceSyncEngine::epochMismatchWithEnvelopeDetected, this,
+            [this](uint32_t newEpoch, const QByteArray &envelope) {
+                if (!accountPage_ || !accountPage_->currentSession().has_value()) return;
+                const AccountSessionData sess = *accountPage_->currentSession();
+                if (sess.cfgWrapKey.size() != kAccountKeyBytes || envelope.isEmpty()) return;
+                const std::optional<QByteArray> unwrapped =
+                    aeadOpen(sess.cfgWrapKey, envelope, buildCfgKeyAad(sess.accountId, newEpoch));
+                if (unwrapped.has_value() && unwrapped->size() == kAccountKeyBytes) {
+                    applyCfgKeyUpgrade(*unwrapped, envelope, newEpoch);
+                    if (options_.syncDevices) deviceSync_.syncNow();
+                    if (options_.syncBasic || options_.syncAdvanced) settingsSync_.syncNow();
+                }
+            });
+
+    settingsSync_.setSettings(&settings_);
+    settingsSync_.setOptionsAccessors([this] { return options_; },
+                                      [this](const DesktopOptions &next) { applySyncedDesktopOptions(next); });
+    settingsSync_.setProxyPasswordAvailabilityCheck([this] {
+        if (options_.proxyPasswordSaved) return true;
+        if (credentialVault_) {
+            if (const SecretEntry *e = credentialVault_->findEntry(CredentialVault::itemKeyForProxy())) {
+                return !e->secretValue.isEmpty();
+            }
+        }
+        return false;
+    });
+    connect(&settingsSync_, &SettingsSyncEngine::syncStarted, this, [this] {
+        if (accountPage_) accountPage_->setSyncBusy(true);
+    });
+    connect(&settingsSync_, &SettingsSyncEngine::syncFinished, this, [this](bool clean) {
+        if (accountPage_) {
+            accountPage_->setSyncBusy(false);
+            if (clean) {
+                accountPage_->setLastSyncText(QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss")));
+            }
+        }
+    });
+    connect(&settingsSync_, &SettingsSyncEngine::syncError, this, [this](const QString &text) {
+        if (accountPage_) {
+            accountPage_->setSyncBusy(false);
+            accountPage_->showSyncError(text);
+        }
+        message(text);
+    });
+    connect(&settingsSync_, &SettingsSyncEngine::syncWarningNotice, this, [this](const QString &text) {
+        if (accountPage_) accountPage_->showSyncWarning(text);
+        message(text);
+    });
+    connect(&settingsSync_, &SettingsSyncEngine::syncStatusNotice, this, &MainWindow::message);
+    connect(&settingsSync_, &SettingsSyncEngine::conflictsChanged, this, [this] {
+        const int devCount = static_cast<int>(deviceSync_.conflicts().size());
+        const int setCount = settingsSync_.hasPendingConflict() ? 1 : 0;
+        if (accountPage_) accountPage_->setPendingSyncConflicts(devCount + setCount);
+        if (setCount > 0 && !settingsConflictsDeferred_ && !closing_) {
+            openActiveSyncConflictDialog();
+        }
+    });
+    connect(&settingsSync_, &SettingsSyncEngine::sessionCfgKeyUpdated, this,
+            [this](const QByteArray &newKCfg, const QByteArray &newEnvelope, uint32_t newEpoch) {
+                applyCfgKeyUpgrade(newKCfg, newEnvelope, newEpoch);
+                if (options_.syncDevices) deviceSync_.syncNow();
+            });
+
+    secretsSync_.setLocalPskFetcher(
+        [this](std::function<void(bool hasDiskPsk, std::optional<QByteArray> pskRaw)> done) {
+            if (!QFileInfo::exists(QDir(dataDirectory_).filePath(QStringLiteral("psk.dpapi")))) {
+                if (done) done(false, std::nullopt);
+                return;
+            }
+            if (credentialVault_) {
+                if (const SecretEntry *entry = credentialVault_->findEntry(CredentialVault::itemKeyForPsk())) {
+                    if (!entry->secretValue.isEmpty() && !entry->fromCloudSync) {
+                        if (done) done(true, entry->secretValue);
+                        return;
+                    }
+                }
+            }
+            const QString clientProg = coreProgram(false);
+            if (!QFileInfo(clientProg).isExecutable()) {
+                if (done) done(true, std::nullopt);
+                return;
+            }
+            auto *tool = new CoreProcess(this);
+            auto keyHex = std::make_shared<QString>();
+            connect(tool, &CoreProcess::message, this, [keyHex](const CoreMessage &msg) {
+                if (msg.topic == "psk" && !msg.value("key").trimmed().isEmpty()) {
+                    *keyHex = msg.value("key").trimmed();
+                }
+            });
+            connect(tool, &CoreProcess::finished, this,
+                    [tool, keyHex, done = std::move(done)](int code) {
+                        tool->deleteLater();
+                        if (code == 0 && !keyHex->isEmpty()) {
+                            const QByteArray raw = QByteArray::fromHex(keyHex->toLatin1());
+                            if (!raw.isEmpty()) {
+                                if (done) done(true, raw);
+                                return;
+                            }
+                        }
+                        if (done) done(true, std::nullopt);
+                    });
+            if (!tool->start(clientProg, {QStringLiteral("--psk-show"), QDir::toNativeSeparators(dataDirectory_),
+                                          QStringLiteral("--ui-control")})) {
+                tool->deleteLater();
+                if (done) done(true, std::nullopt);
+            }
+        });
+    connect(&secretsSync_, &SecretsSyncEngine::syncStarted, this, [this] {
+        if (accountPage_) accountPage_->setSyncBusy(true);
+    });
+    connect(&secretsSync_, &SecretsSyncEngine::syncFinished, this, [this](bool clean) {
+        if (accountPage_) {
+            accountPage_->setSyncBusy(false);
+            if (clean) {
+                accountPage_->setLastSyncText(QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss")));
+            }
+        }
+        if (clean) settingsSync_.retryPendingProxyPreflight();
+    });
+    connect(&secretsSync_, &SecretsSyncEngine::syncError, this, [this](const QString &text) {
+        if (accountPage_) {
+            accountPage_->setSyncBusy(false);
+            accountPage_->showSyncError(text);
+        }
+        message(text);
+    });
+    connect(&secretsSync_, &SecretsSyncEngine::syncStatusNotice, this, &MainWindow::message);
+    connect(&secretsSync_, &SecretsSyncEngine::interactiveEnableReady, this, [this] {
+        pendingEnableSecretsAfterUnlock_ = false;
+        onAccountSyncOptionChanged(QStringLiteral("secrets"), true);
+        if (accountPage_) {
+            accountPage_->setSyncSecretsChecked(true);
+            if (const auto sess = accountPage_->currentSession()) {
+                secretsSync_.setSessionContext(&*sess, true, options_.accountAutoSync);
+                secretsSync_.syncNow();
+            }
+        }
+    });
+    connect(&secretsSync_, &SecretsSyncEngine::setupPassphraseRequired, this, &MainWindow::openSecretsSetupDialog);
+    connect(&secretsSync_, &SecretsSyncEngine::unlockPassphraseRequired, this,
+            [this](const SecretsEnvelopeResponse &env, bool epochChanged) {
+                openSecretsUnlockDialog(env, epochChanged);
+            });
+    connect(&secretsSync_, &SecretsSyncEngine::cloudSecretsClearedRemote, this, [this] {
+        pendingEnableSecretsAfterUnlock_ = false;
+        onAccountSyncOptionChanged(QStringLiteral("secrets"), false);
+        if (accountPage_) accountPage_->setSyncSecretsChecked(false);
+    });
+    connect(&secretsSync_, &SecretsSyncEngine::cloudProxyPasswordReceived, this,
+            [this](const QByteArray &secretUtf8) { applyCloudProxySecretToCore(secretUtf8, false); });
+    connect(&secretsSync_, &SecretsSyncEngine::cloudProxyPasswordDeleted, this,
+            [this] { applyCloudProxySecretToCore({}, true); });
+    connect(&secretsSync_, &SecretsSyncEngine::cloudPskReceived, this, &MainWindow::applyCloudPskToCore);
+    connect(&secretsSync_, &SecretsSyncEngine::pskConflictDetected, this, &MainWindow::openSecretsPskConflictDialog);
+
+    connect(accountPage_, &AccountPage::sessionEstablished, this, &MainWindow::onAccountSessionEstablished);
+    connect(accountPage_, &AccountPage::sessionCleared, this, &MainWindow::onAccountSessionCleared);
+    connect(accountPage_, &AccountPage::openAccountServerSettingsRequested, this, &MainWindow::openAccountServerSettings);
+    connect(accountPage_, &AccountPage::openExternalLinkRequested, this, &MainWindow::openExternalUrl);
+    connect(accountPage_, &AccountPage::changePasswordRequested, this, &MainWindow::openAccountChangePassword);
+    connect(accountPage_, &AccountPage::logoutRequested, this, &MainWindow::openAccountLogout);
+    connect(accountPage_, &AccountPage::syncOptionChanged, this, &MainWindow::onAccountSyncOptionChanged);
+    connect(accountPage_, &AccountPage::resolveSyncConflictsRequested, this, [this] {
+        deviceConflictsDeferred_ = false;
+        settingsConflictsDeferred_ = false;
+        openActiveSyncConflictDialog();
+    });
+    connect(accountPage_, &AccountPage::changeSecretsPassphraseRequested, this,
+            &MainWindow::openSecretsRecoveryResetDialog);
+    connect(accountPage_, &AccountPage::statusMessageRequested, this, &MainWindow::message);
+
+    connect(&accountClient_, &AccountClient::tokensUpdated, this, [this](const QString &, const QString &refreshToken) {
+        if (accountSessionStore_) accountSessionStore_->updateRefreshToken(refreshToken);
+    });
+    connect(&accountClient_, &AccountClient::sessionInvalidated, this, [this](const QString &reasonCode) {
+        onAccountSessionCleared();
+        if (reasonCode == QLatin1String("password_changed")) {
+            message(tr("密码已更改，请重新登录"));
+        } else if (reasonCode == QLatin1String("device_revoked")) {
+            message(tr("这台设备的登录已被移除，请重新登录"));
+        } else {
+            message(tr("登录已过期，请重新登录"));
+        }
+    });
     return page;
 }
 
@@ -3021,7 +3339,20 @@ void MainWindow::bindSettings() {
         });
     }
     if (accountServer_) {
-        connect(accountServer_, &QLineEdit::textChanged, this, [this] { saveOptions(); });
+        connect(accountServer_, &QLineEdit::textChanged, this, [this] {
+            if (!accountPage_ || !accountPage_->isSignedIn()) {
+                committedAccountServer_ = accountServer_->text().trimmed();
+                saveOptions();
+            }
+        });
+        connect(accountServer_, &QLineEdit::editingFinished, this, [this] {
+            if (!accountPage_ || !accountPage_->isSignedIn()) return;
+            const QString candidate = accountServer_->text().trimmed();
+            if (candidate == committedAccountServer_) return;
+            pendingAccountServer_ = candidate;
+            showSheet(accountServerChangeSheet_);
+            if (accountServerChangeCancel_) accountServerChangeCancel_->setFocus(Qt::OtherFocusReason);
+        });
     }
     if (proxyTypeGroup_) {
         connect(proxyTypeGroup_, &QButtonGroup::idClicked, this, [this](int id) {
@@ -3937,7 +4268,10 @@ void MainWindow::saveOptions() {
     if (serverKey_ && serverKey_->isEnabled() && !isBuiltInServer(options_.rendezvous)) {
         options_.serverKey = serverKey_->text().trimmed();
     }
-    if (accountServer_) options_.accountServer = accountServer_->text().trimmed();
+    if (accountServer_) {
+        options_.accountServer =
+            (accountPage_ && accountPage_->isSignedIn()) ? committedAccountServer_ : accountServer_->text().trimmed();
+    }
     if (proxyTypeGroup_ && proxyTypeGroup_->checkedId() >= 0) {
         options_.proxyType = std::clamp(proxyTypeGroup_->checkedId(), 0, 3);
     }
@@ -3953,6 +4287,8 @@ void MainWindow::saveOptions() {
     if (autoCheckUpdateToggle_) options_.autoCheckUpdate = autoCheckUpdateToggle_->isChecked();
     if (autoAfterSessionToggle_) options_.autoUpdateAfterSession = autoAfterSessionToggle_->isChecked();
     options_.save(settings_);
+    accountClient_.applyNetworkOptions(options_);
+    if (accountPage_) accountPage_->setOptions(options_);
     updateTransportNotes();
     updateRouteLockState();
     updateLanDiscoveryState();
@@ -3971,6 +4307,7 @@ void MainWindow::saveOptions() {
     if (settings_.status() != QSettings::NoError) message(tr("设置保存失败，请检查配置目录权限"));
     else if (languageChanged) message(tr("重新打开 AshDesk 后切换语言"));
     else message(tr("设置已保存"));
+    settingsSync_.notifyLocalOptionsChanged();
 }
 
 void MainWindow::updateSaveDirLabels() {
@@ -4275,6 +4612,13 @@ void MainWindow::applyTheme() {
     if (addDeviceDialog_) addDeviceDialog_->setColors(dangerText, warnText);
     if (importConfigDialog_) importConfigDialog_->setColors(dangerText, goodText, muted);
     if (crossServerConfirmDialog_) crossServerConfirmDialog_->setColors(warnText);
+    if (accountPage_) accountPage_->applyTheme(text, muted, accentText, dangerText, warnText, goodText, line);
+    if (accountChangePasswordDialog_) accountChangePasswordDialog_->applyTheme(dangerText, muted);
+    if (secretsSetupDialog_) secretsSetupDialog_->applyTheme(text, muted, dangerText, goodText);
+    if (secretsUnlockDialog_) secretsUnlockDialog_->applyTheme(dangerText, muted);
+    if (secretsRecoveryDialog_) secretsRecoveryDialog_->applyTheme(dangerText, muted, goodText);
+    if (secretsClearDialog_) secretsClearDialog_->applyTheme(dangerText, muted);
+    if (syncConflictDialog_) syncConflictDialog_->setIcon(warnIcon_);
     setProperty("darkTheme", dark);
 }
 
@@ -4411,6 +4755,7 @@ void MainWindow::setNarrowMode(bool narrow) {
     const bool deviceNarrow = width() < kDeviceNarrowBreakpointPx;
     if (homeDevicesView_) homeDevicesView_->setNarrowMode(deviceNarrow);
     if (devicesView_) devicesView_->setNarrowMode(deviceNarrow);
+    if (accountPage_) accountPage_->setNarrowMode(width() < kAccountNarrowWidth);
 }
 
 void MainWindow::clampModalSheets() {
@@ -4510,7 +4855,29 @@ void MainWindow::keyPressEvent(QKeyEvent *event) {
         } else if (updateVerifySheet_ && !updateVerifySheet_->isHidden()) {
             closeOverlay();
             updateController_.resetAfterVerifyDismiss();
+        } else if (accountServerChangeSheet_ && !accountServerChangeSheet_->isHidden()) {
+            if (accountServer_) {
+                const QSignalBlocker blocker(accountServer_);
+                accountServer_->setText(committedAccountServer_);
+            }
+            closeOverlay();
+        } else if (syncConflictSheet_ && !syncConflictSheet_->isHidden()) {
+            if (activeConflictSource_ == ConflictDialogSource::Settings) {
+                settingsConflictsDeferred_ = true;
+                settingsSync_.deferConflict();
+            } else {
+                deviceConflictsDeferred_ = true;
+                deviceSync_.deferConflicts();
+            }
+            activeConflictSource_ = ConflictDialogSource::None;
+            closeOverlay();
+        } else if (secretsPskConflictSheet_ && !secretsPskConflictSheet_->isHidden()) {
+            closeOverlay();
+        } else if (secretsUnlockSheet_ && !secretsUnlockSheet_->isHidden()) {
+            pendingEnableSecretsAfterUnlock_ = false;
+            closeOverlay();
         } else {
+            pendingEnableSecretsAfterUnlock_ = false;
             closeOverlay();
         }
         return;
@@ -5039,6 +5406,7 @@ void MainWindow::connectDirect(const Endpoint &endpoint, const QString &password
 }
 
 void MainWindow::connectAgain(const QString &password, const QString &totp) {
+    inPasswordRetryFlow_ = true;
     if (!pendingCrossTarget_.server.isEmpty()) {
         NumberTarget retryTarget = pendingCrossTarget_;
         retryTarget.password = password;
@@ -5050,6 +5418,7 @@ void MainWindow::connectAgain(const QString &password, const QString &totp) {
     } else {
         connectToAddress(pendingAddress_, totp, true);
     }
+    inPasswordRetryFlow_ = false;
 }
 
 bool MainWindow::canReplaceEndedClient() const {
@@ -5110,6 +5479,12 @@ void MainWindow::launchClientWithMeta(QStringList arguments, const ClientLaunchM
         appendOpenInWindowOption(arguments, true);
     }
     if (!client_.busy() || canReplaceEndedClient()) {
+        if (!inPasswordRetryFlow_ && meta.password.isEmpty() && meta.totp.isEmpty()) {
+            autoTriedSavedPassword_ = false;
+            savedPasswordRejected_ = false;
+            pendingRememberFixedPassword_ = false;
+            pendingRememberTargetKey_.clear();
+        }
         pendingCrossTarget_ = meta.crossTarget;
         pendingAddress_ = meta.address;
         pendingNumber_ = meta.number;
@@ -5405,6 +5780,10 @@ void MainWindow::cancelConnecting() {
         return;
     }
     forgetCredentials();
+    autoTriedSavedPassword_ = false;
+    savedPasswordRejected_ = false;
+    pendingRememberFixedPassword_ = false;
+    pendingRememberTargetKey_.clear();
     showPage(kHomePage);
     connectingRecordKey_.clear();
     refreshDeviceViews();
@@ -5469,6 +5848,9 @@ void MainWindow::buildPasswordSheet() {
     inside->addWidget(revealPassword_);
     field->addWidget(caption);
     field->addWidget(passwordEdit_);
+    rememberPasswordCheck_ = new QCheckBox(tr("记住固定密码"));
+    rememberPasswordCheck_->setObjectName(QStringLiteral("rememberPassword"));
+    field->addWidget(rememberPasswordCheck_);
     layout->addWidget(passwordField_);
     // 动态码（.otp6）：标签、6 格、下面一行说明
     codeField_ = new QWidget;
@@ -5519,11 +5901,19 @@ void MainWindow::askPassword(PasswordReason reason) {
     passwordSheet_->setAccessibleName(passwordTitle_->text());
     const auto *note = std::find_if(std::begin(kPasswordNotes), std::end(kPasswordNotes),
                                     [reason](const auto &entry) { return entry.first == reason; });
-    const bool noted = note != std::end(kPasswordNotes);
-    passwordNoteText_->setText(noted ? QCoreApplication::translate("ashdesk", note->second) : QString());
+    bool noted = note != std::end(kPasswordNotes);
+    QString noteText = noted ? QCoreApplication::translate("ashdesk", note->second) : QString();
+    if (savedPasswordRejected_ &&
+        (reason == PasswordReason::Wrong || reason == PasswordReason::KindOff || reason == PasswordReason::Format ||
+         reason == PasswordReason::Needed)) {
+        noteText = tr("保存的固定密码已不对，请重新输入");
+        noted = true;
+    }
+    passwordNoteText_->setText(noteText);
     passwordNote_->setVisible(noted);
     passwordField_->setVisible(password);
     passwordEdit_->setText(code ? lastPassword_ : QString());
+    rememberPasswordCheck_->setChecked(false);
     setStyleFlag(passwordEdit_, "invalid", reason == PasswordReason::Wrong || reason == PasswordReason::Format);
     revealPassword_->setChecked(false);
     codeField_->setVisible(code);
@@ -5542,7 +5932,24 @@ void MainWindow::askPassword(PasswordReason reason) {
     }
 }
 
+void MainWindow::updateRememberPasswordState() {
+    if (!rememberPasswordCheck_ || !passwordEdit_) return;
+    const bool persistent = credentialVault_ && credentialVault_->isPersistentAvailable();
+    const QString parsed = parsePassword(passwordEdit_->text());
+    const bool canRemember = persistent && validFixedPassword(parsed);
+    rememberPasswordCheck_->setEnabled(canRemember);
+    if (!canRemember) {
+        rememberPasswordCheck_->setChecked(false);
+        rememberPasswordCheck_->setToolTip(persistent
+                                               ? tr("临时密码用过会换，只能记住固定密码")
+                                               : tr("当前系统钥匙串不可用，无法在本地保存密码"));
+    } else {
+        rememberPasswordCheck_->setToolTip({});
+    }
+}
+
 void MainWindow::updatePasswordReady() {
+    updateRememberPasswordState();
     submitPassword_->setEnabled((passwordField_->isHidden() || !parsePassword(passwordEdit_->text()).isEmpty()) &&
                                 (codeField_->isHidden() || !codeInput_->code().isEmpty()));
 }
@@ -5551,6 +5958,13 @@ void MainWindow::submitPassword() {
     if (!submitPassword_->isEnabled()) return;
     const QString password = passwordField_->isHidden() ? QString() : parsePassword(passwordEdit_->text());
     const QString code = codeField_->isHidden() ? QString() : codeInput_->code();
+    const QString targetKey = !pendingAddress_.isEmpty() ? canonicalTargetKey(pendingAddress_) : pendingNumber_;
+    pendingRememberFixedPassword_ = !passwordField_->isHidden() && rememberPasswordCheck_ &&
+                                    rememberPasswordCheck_->isEnabled() && rememberPasswordCheck_->isChecked() &&
+                                    validFixedPassword(password);
+    pendingRememberTargetKey_ = pendingRememberFixedPassword_ ? targetKey : QString();
+    savedPasswordRejected_ = false;
+    autoTriedSavedPassword_ = false;
     closeOverlay();
     connectAgain(password, code);
 }
@@ -7120,6 +7534,12 @@ void MainWindow::clientMessage(const CoreMessage &message) {
         if (!modalOverlay_->isHidden() && !connectingSlot_) showConnectingPhase();
         if (clientPhase_ == QLatin1String("stream")) {
             streamed_ = true;
+            if (pendingRememberFixedPassword_ && !lastPassword_.isEmpty() && !pendingRememberTargetKey_.isEmpty() &&
+                credentialVault_) {
+                credentialVault_->setFixedPassword(pendingRememberTargetKey_, lastPassword_.toUtf8(), false);
+                pendingRememberFixedPassword_ = false;
+                pendingRememberTargetKey_.clear();
+            }
             updateConnectState();
             if (!activePeerKey_.isEmpty()) {
                 if (deviceBook_.updateOnlineState(activePeerKey_, true, QString(),
@@ -7669,6 +8089,7 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         }
     } else if (message.topic == "number") {
         hostNumber_ = message.value("id");
+        if (accountPage_) accountPage_->setCurrentDeviceCode(hostNumber_);
         lanDiscovery_.setLocalIdentity(hostNumber_, options_.port);
         if (!hostAcceptSupported_ && !hostAcceptCapabilityTimedOut_ && !acceptProbeTimer_.isActive() &&
             !(host_.attached() && serviceAgent_ == QLatin1String("0"))) {
@@ -7692,6 +8113,7 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         clearHostSession();
         resetAcceptCapability();
         hostNumber_.clear();
+        if (accountPage_) accountPage_->setCurrentDeviceCode(hostNumber_);
         lanDiscovery_.setLocalIdentity(hostNumber_, options_.port);
         hostPassword_.clear();
         hostOnline_.reset();
@@ -8570,13 +8992,27 @@ void MainWindow::clientFinished(int code) {
     showStatus();
     checkDeferredUpdateOnSessionEnd();
     if (const auto *asked = std::get_if<PasswordReason>(&failure)) {
-        // 密码不对这一类，刚才的密码作废；要动态码时密码已经对了，留着
-        if (*asked != PasswordReason::CodeNeeded && *asked != PasswordReason::CodeWrong) wipe(lastPassword_);
         if (*asked == PasswordReason::Untrusted && pendingNumber_.isEmpty() && pendingDirect_.host.isEmpty()) {
-            // 按地址用共享密钥连、对方不再信任这台设备：问到密码以后按号码认（--by-number）再连
+            // 按地址用共享密钥连、对方不再信任这台设备：问到密码或用已存固定密码前按号码认（--by-number）再连
             QString error;
             parseEndpoint(pendingAddress_, options_.port, pendingDirect_, error);
         }
+        const QString targetKey = !pendingAddress_.isEmpty() ? canonicalTargetKey(pendingAddress_) : pendingNumber_;
+        if ((*asked == PasswordReason::Needed || *asked == PasswordReason::Untrusted) && !autoTriedSavedPassword_ &&
+            credentialVault_) {
+            if (const std::optional<QByteArray> saved = credentialVault_->fixedPassword(targetKey);
+                saved.has_value() && !saved->isEmpty()) {
+                autoTriedSavedPassword_ = true;
+                const QString savedPass = QString::fromUtf8(*saved);
+                connectAgain(savedPass, {});
+                return;
+            }
+        } else if (autoTriedSavedPassword_) {
+            savedPasswordRejected_ = true;
+            pendingRememberFixedPassword_ = false;
+        }
+        // 密码不对这一类，刚才的密码作废；要动态码时密码已经对了，留着
+        if (*asked != PasswordReason::CodeNeeded && *asked != PasswordReason::CodeWrong) wipe(lastPassword_);
         askPassword(*asked);
         return;
     }
@@ -8875,6 +9311,9 @@ void MainWindow::clearHostSession() {
     whitelistQueryPending_ = false;
     whitelistQueried_.clear();
     hostWhitelistSynced_ = false;
+    if (std::exchange(deferredHostSettingsSync_, false)) {
+        syncHostSettings();
+    }
 }
 
 void MainWindow::runHostTool(const QStringList &arguments, const std::function<void(const CoreMessage &)> &report,
@@ -10445,6 +10884,12 @@ void MainWindow::applyImportedServerConfig(const ServerConfigPatch &patch, bool 
         if (serverKey_) serverKey_->setText(isBuiltInServer(options_.rendezvous) ? QString() : options_.serverKey);
         if (accountServer_) accountServer_->setText(options_.accountServer);
     }
+    if (committedAccountServer_ != options_.accountServer && accountPage_ && accountPage_->isSignedIn()) {
+        performAccountLogout(false);
+    }
+    committedAccountServer_ = options_.accountServer;
+    accountClient_.applyNetworkOptions(options_);
+    if (accountPage_) accountPage_->setOptions(options_);
     probeController_.setCustomRendezvousServer(!isBuiltInServer(options_.rendezvous));
     options_.save(settings_);
     if (!presetDigest.isEmpty()) {
@@ -10613,7 +11058,7 @@ void MainWindow::commitProxyPassword(const QString &secret) {
         *errState = msg.value("error");
     });
     connect(tool, &CoreProcess::launched, tool, [tool, secret] { tool->send(secret); });
-    connect(tool, &CoreProcess::finished, this, [self, tool, clearing, errState, setState](int code) {
+    connect(tool, &CoreProcess::finished, this, [self, tool, clearing, secret, errState, setState](int code) {
         tool->deleteLater();
         if (!self) return;
         if (code == 0 && setState->has_value()) {
@@ -10621,6 +11066,29 @@ void MainWindow::commitProxyPassword(const QString &secret) {
             self->options_.save(self->settings_);
             self->updateProxyUiState();
             self->syncHostSettings();
+            if (self->credentialVault_) {
+                if (clearing || !**setState) {
+                    self->credentialVault_->removeEntry(CredentialVault::itemKeyForProxy(), true);
+                    self->credentialVault_->save();
+                } else {
+                    SecretEntry entry;
+                    if (const SecretEntry *existing = self->credentialVault_->findEntry(CredentialVault::itemKeyForProxy())) {
+                        entry = *existing;
+                    }
+                    entry.itemKey = CredentialVault::itemKeyForProxy();
+                    entry.secretValue = secret.toUtf8();
+                    entry.fromCloudSync = false;
+                    entry.updatedAt = QDateTime::currentMSecsSinceEpoch();
+                    entry.dirty = true;
+                    if (entry.pendingMutationId.isEmpty()) {
+                        entry.pendingMutationId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+                    }
+                    self->credentialVault_->removePendingTombstoneKey(entry.itemKey);
+                    self->credentialVault_->upsertEntry(entry, true);
+                    entry.wipe();
+                    self->credentialVault_->save();
+                }
+            }
             if (clearing) self->message(tr("已清除代理密码"));
             else self->message(tr("设置已保存"));
         } else {
@@ -10899,7 +11367,8 @@ void MainWindow::openRowMoreMenu(const QString &key, const QPoint &, QWidget *an
     const bool showPermissions = inDevices && devicesView_->isNarrowMode();
     QWidget *viewport = inDevices ? devicesView_->scrollArea()->viewport()
                                   : (homeDevicesView_ ? homeDevicesView_->scrollArea()->viewport() : nullptr);
-    deviceRowMenu_->openForRecord(*rec, showPermissions, anchorButton, viewport);
+    const bool hasSaved = credentialVault_ && credentialVault_->hasFixedPassword(rec->key);
+    deviceRowMenu_->openForRecord(*rec, showPermissions, anchorButton, viewport, hasSaved);
 }
 
 void MainWindow::promptRenameAndGroup(const QString &key) {
@@ -10996,10 +11465,28 @@ void MainWindow::promptRemoveDevice(const QString &key) {
 }
 
 void MainWindow::exportDiagnostics() {
+    if (accountPage_ && accountPage_->isSignedIn() &&
+        hasCrashDumps({coreDirectory_, dataDirectory_, QDir(dataDirectory_).filePath(QStringLiteral("logs"))})) {
+        showSheet(diagnosticsDumpSheet_);
+        if (diagDumpCancel_) diagDumpCancel_->setFocus(Qt::OtherFocusReason);
+        return;
+    }
+    pickAndExportDiagnostics();
+}
+
+void MainWindow::pickAndExportDiagnostics() {
     const QString stamp = QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss");
     const QString suggested = QDir(QStandardPaths::writableLocation(QStandardPaths::DesktopLocation))
                                   .filePath(QStringLiteral("AshDesk-diagnostics-%1.zip").arg(stamp));
-    const QString target = QFileDialog::getSaveFileName(this, tr("打包诊断"), suggested, tr("Zip 压缩包 (*.zip)"));
+    QString target;
+#ifdef ASHDESK_BUILD_TESTS
+    if (diagnosticsFilePicker_) {
+        target = diagnosticsFilePicker_(suggested);
+    } else
+#endif
+    {
+        target = QFileDialog::getSaveFileName(this, tr("打包诊断"), suggested, tr("Zip 压缩包 (*.zip)"));
+    }
     if (target.isEmpty()) return;
     exportDiagnosticsTo(target);
 }
@@ -11250,6 +11737,862 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     event->accept();
     if (wasHidden && qApp) {
         QMetaObject::invokeMethod(qApp, &QCoreApplication::quit, Qt::QueuedConnection);
+    }
+}
+
+void MainWindow::buildAccountSheets() {
+    accountChangePasswordSheet_ = addSheet(modalOverlay_, "accountChangePasswordSheet", 420);
+    allSheets_.append(accountChangePasswordSheet_);
+    {
+        auto *layout = sheetLayout(accountChangePasswordSheet_);
+        accountChangePasswordDialog_ = new AccountChangePasswordDialog(accountClient_, *accountSessionStore_);
+        layout->addWidget(accountChangePasswordDialog_);
+        connect(accountChangePasswordDialog_, &AccountChangePasswordDialog::canceled, this, &MainWindow::closeOverlay);
+        connect(accountChangePasswordDialog_, &AccountChangePasswordDialog::passwordChanged, this,
+                [this](const QByteArray &wrapKey, const QByteArray &envelope, uint32_t epoch) {
+                    if (accountPage_ && accountPage_->currentSession().has_value()) {
+                        AccountSessionData updated = *accountPage_->currentSession();
+                        updated.cfgWrapKey = wrapKey;
+                        updated.cfgKeyEnvelope = envelope;
+                        updated.cfgKeyEpoch = epoch;
+                        accountPage_->setSignedInSession(updated, false);
+                        updated.wipe();
+                    }
+                    closeOverlay();
+                });
+        connect(accountChangePasswordDialog_, &AccountChangePasswordDialog::statusMessageRequested, this,
+                &MainWindow::message);
+    }
+
+    accountLogoutSheet_ = addSheet(modalOverlay_, "accountLogoutSheet", 420);
+    allSheets_.append(accountLogoutSheet_);
+    {
+        auto *layout = sheetLayout(accountLogoutSheet_);
+        accountLogoutDialog_ = new AccountLogoutDialog;
+        layout->addWidget(accountLogoutDialog_);
+        connect(accountLogoutDialog_, &AccountLogoutDialog::canceled, this, &MainWindow::closeOverlay);
+        connect(accountLogoutDialog_, &AccountLogoutDialog::confirmed, this, [this](bool clearSyncedSecrets) {
+            closeOverlay();
+            performAccountLogout(clearSyncedSecrets);
+        });
+    }
+
+    accountServerChangeSheet_ = addSheet(modalOverlay_, "accountServerChangeSheet", 420);
+    allSheets_.append(accountServerChangeSheet_);
+    {
+        auto *layout = sheetLayout(accountServerChangeSheet_);
+        auto *title = label(tr("更换账号服务器？"), "accountServerChangeTitle");
+        title->setProperty("role", "sheetTitle");
+        layout->addWidget(title);
+
+        accountServerChangeBody_ =
+            label(tr("当前已登录，更换账号服务器会退出当前账号并停止同步。"), "accountServerChangeBody");
+        accountServerChangeBody_->setProperty("role", "sheetBody");
+        layout->addWidget(accountServerChangeBody_);
+
+        auto *actions = new QHBoxLayout;
+        actions->setSpacing(8);
+        actions->addStretch(1);
+        accountServerChangeCancel_ = button(tr("取消"), "accountServerChangeCancel");
+        accountServerChangeConfirm_ = button(tr("退出并更换"), "accountServerChangeConfirm", "danger");
+        actions->addWidget(accountServerChangeCancel_);
+        actions->addWidget(accountServerChangeConfirm_);
+        layout->addLayout(actions);
+
+        connect(accountServerChangeCancel_, &QPushButton::clicked, this, [this] {
+            if (accountServer_) {
+                const QSignalBlocker blocker(accountServer_);
+                accountServer_->setText(committedAccountServer_);
+            }
+            closeOverlay();
+        });
+        connect(accountServerChangeConfirm_, &QPushButton::clicked, this, [this] {
+            const QString nextServer = pendingAccountServer_;
+            closeOverlay();
+            performAccountLogout(false, [this, nextServer] {
+                committedAccountServer_ = nextServer;
+                options_.accountServer = nextServer;
+                if (accountServer_) {
+                    const QSignalBlocker blocker(accountServer_);
+                    accountServer_->setText(nextServer);
+                }
+                options_.save(settings_);
+                accountClient_.applyNetworkOptions(options_);
+                if (accountPage_) accountPage_->setOptions(options_);
+            });
+        });
+    }
+
+    diagnosticsDumpSheet_ = addSheet(modalOverlay_, "diagnosticsDumpSheet", 440);
+    allSheets_.append(diagnosticsDumpSheet_);
+    {
+        auto *layout = sheetLayout(diagnosticsDumpSheet_);
+        auto *title = label(tr("诊断包包含崩溃转储"), "diagDumpTitle");
+        title->setProperty("role", "sheetTitle");
+        layout->addWidget(title);
+
+        auto *body = label(
+            tr("当前已登录账号，且存在崩溃转储（*-crash-*.dmp）。崩溃转储可能残留账号会话信息，建议先退出登录或谨慎分享。"),
+            "diagDumpBody");
+        body->setProperty("role", "sheetBody");
+        layout->addWidget(body);
+
+        auto *actions = new QHBoxLayout;
+        actions->setSpacing(8);
+        actions->addStretch(1);
+        diagDumpCancel_ = button(tr("取消"), "diagDumpCancel");
+        diagDumpLogout_ = button(tr("先退出登录并继续"), "diagDumpLogout");
+        diagDumpContinue_ = button(tr("仍然打包"), "diagDumpContinue", "primary");
+        actions->addWidget(diagDumpCancel_);
+        actions->addWidget(diagDumpLogout_);
+        actions->addWidget(diagDumpContinue_);
+        layout->addLayout(actions);
+
+        connect(diagDumpCancel_, &QPushButton::clicked, this, &MainWindow::closeOverlay);
+        connect(diagDumpLogout_, &QPushButton::clicked, this, [this] {
+            closeOverlay();
+            performAccountLogout(false, [this] { pickAndExportDiagnostics(); });
+        });
+        connect(diagDumpContinue_, &QPushButton::clicked, this, [this] {
+            closeOverlay();
+            pickAndExportDiagnostics();
+        });
+    }
+
+    syncConflictSheet_ = addSheet(modalOverlay_, "syncConflictSheet", 520);
+    allSheets_.append(syncConflictSheet_);
+    {
+        auto *layout = sheetLayout(syncConflictSheet_);
+        syncConflictDialog_ = new SyncConflictDialog;
+        layout->addWidget(syncConflictDialog_);
+        connect(syncConflictDialog_, &SyncConflictDialog::deferred, this, [this] {
+            if (activeConflictSource_ == ConflictDialogSource::Settings) {
+                settingsConflictsDeferred_ = true;
+                settingsSync_.deferConflict();
+            } else {
+                deviceConflictsDeferred_ = true;
+                deviceSync_.deferConflicts();
+            }
+            activeConflictSource_ = ConflictDialogSource::None;
+            closeOverlay();
+        });
+        connect(syncConflictDialog_, &SyncConflictDialog::useRemoteChosen, this, [this](const QStringList &keys) {
+            const ConflictDialogSource src = activeConflictSource_;
+            activeConflictSource_ = ConflictDialogSource::None;
+            closeOverlay();
+            if (src == ConflictDialogSource::Settings) {
+                settingsConflictsDeferred_ = false;
+                settingsSync_.resolveConflictUseRemote();
+            } else {
+                deviceConflictsDeferred_ = false;
+                deviceSync_.resolveConflictsUseRemote(keys);
+                refreshDeviceViews();
+                updateGroupFilterButton();
+            }
+            if ((deviceSync_.conflicts().size() > 0 && !deviceConflictsDeferred_) ||
+                (settingsSync_.hasPendingConflict() && !settingsConflictsDeferred_)) {
+                openActiveSyncConflictDialog();
+            }
+        });
+        connect(syncConflictDialog_, &SyncConflictDialog::useLocalChosen, this, [this](const QStringList &keys) {
+            const ConflictDialogSource src = activeConflictSource_;
+            activeConflictSource_ = ConflictDialogSource::None;
+            closeOverlay();
+            if (src == ConflictDialogSource::Settings) {
+                settingsConflictsDeferred_ = false;
+                settingsSync_.resolveConflictUseLocal();
+            } else {
+                deviceConflictsDeferred_ = false;
+                deviceSync_.resolveConflictsUseLocal(keys);
+                refreshDeviceViews();
+                updateGroupFilterButton();
+            }
+            if ((deviceSync_.conflicts().size() > 0 && !deviceConflictsDeferred_) ||
+                (settingsSync_.hasPendingConflict() && !settingsConflictsDeferred_)) {
+                openActiveSyncConflictDialog();
+            }
+        });
+    }
+
+    secretsSetupSheet_ = addSheet(modalOverlay_, "secretsSetupSheet", 460);
+    allSheets_.append(secretsSetupSheet_);
+    {
+        auto *layout = sheetLayout(secretsSetupSheet_);
+        secretsSetupDialog_ = new SecretsSetupDialog(accountClient_, secretsSync_);
+        layout->addWidget(secretsSetupDialog_);
+        connect(secretsSetupDialog_, &SecretsSetupDialog::canceled, this, [this] {
+            pendingEnableSecretsAfterUnlock_ = false;
+            closeOverlay();
+        });
+        connect(secretsSetupDialog_, &SecretsSetupDialog::statusMessageRequested, this, &MainWindow::message);
+        connect(secretsSetupDialog_, &SecretsSetupDialog::setupCompleted, this,
+                [this](const QByteArray &secKey, uint32_t epoch) {
+                    pendingEnableSecretsAfterUnlock_ = false;
+                    closeOverlay();
+                    onAccountSyncOptionChanged(QStringLiteral("secrets"), true);
+                    if (accountPage_) {
+                        accountPage_->setSyncSecretsChecked(true);
+                        if (const auto sess = accountPage_->currentSession()) {
+                            secretsSync_.setSessionContext(&*sess, true, options_.accountAutoSync);
+                        }
+                    }
+                    secretsSync_.setUnlockedKey(secKey, epoch, true);
+                    syncLocalPskFromCore([this] { secretsSync_.syncNow(); });
+                });
+        connect(secretsSetupDialog_, &SecretsSetupDialog::concurrentSetupDetected, this, [this](uint32_t) {
+            closeOverlay();
+            QPointer<MainWindow> self(this);
+            accountClient_.getSecretsEnvelope([this, self](const SecretsEnvelopeResponse &env) {
+                if (!self || !env.status.ok || !env.configured) return;
+                openSecretsUnlockDialog(env, false, tr("另一台设备刚启用了同步，请输入同步口令解锁"));
+            });
+        });
+    }
+
+    secretsUnlockSheet_ = addSheet(modalOverlay_, "secretsUnlockSheet", 440);
+    allSheets_.append(secretsUnlockSheet_);
+    {
+        auto *layout = sheetLayout(secretsUnlockSheet_);
+        secretsUnlockDialog_ = new SecretsUnlockDialog;
+        layout->addWidget(secretsUnlockDialog_);
+        connect(secretsUnlockDialog_, &SecretsUnlockDialog::skipped, this, [this] {
+            pendingEnableSecretsAfterUnlock_ = false;
+            closeOverlay();
+        });
+        connect(secretsUnlockDialog_, &SecretsUnlockDialog::unlocked, this,
+                [this](const QByteArray &secKey, uint32_t epoch) {
+                    const bool enableNow = pendingEnableSecretsAfterUnlock_ || options_.syncSecrets;
+                    pendingEnableSecretsAfterUnlock_ = false;
+                    closeOverlay();
+                    if (enableNow) {
+                        onAccountSyncOptionChanged(QStringLiteral("secrets"), true);
+                        if (accountPage_) {
+                            accountPage_->setSyncSecretsChecked(true);
+                            if (const auto sess = accountPage_->currentSession()) {
+                                secretsSync_.setSessionContext(&*sess, true, options_.accountAutoSync);
+                            }
+                        }
+                    }
+                    secretsSync_.setUnlockedKey(secKey, epoch, true);
+                    secretsSync_.syncNow();
+                });
+        connect(secretsUnlockDialog_, &SecretsUnlockDialog::useRecoveryRequested, this, [this] {
+            closeOverlay();
+            openSecretsRecoveryResetDialog();
+        });
+        connect(secretsUnlockDialog_, &SecretsUnlockDialog::clearCloudRequested, this, [this] {
+            closeOverlay();
+            openSecretsClearConfirmDialog();
+        });
+    }
+
+    secretsRecoverySheet_ = addSheet(modalOverlay_, "secretsRecoverySheet", 460);
+    allSheets_.append(secretsRecoverySheet_);
+    {
+        auto *layout = sheetLayout(secretsRecoverySheet_);
+        secretsRecoveryDialog_ = new SecretsRecoveryResetDialog(accountClient_, secretsSync_);
+        layout->addWidget(secretsRecoveryDialog_);
+        connect(secretsRecoveryDialog_, &SecretsRecoveryResetDialog::canceled, this, [this] {
+            pendingEnableSecretsAfterUnlock_ = false;
+            closeOverlay();
+        });
+        connect(secretsRecoveryDialog_, &SecretsRecoveryResetDialog::statusMessageRequested, this, &MainWindow::message);
+        connect(secretsRecoveryDialog_, &SecretsRecoveryResetDialog::recoveryResetCompleted, this,
+                [this](const QByteArray &newSecKey, uint32_t newEpoch) {
+                    const bool enableNow = pendingEnableSecretsAfterUnlock_ || options_.syncSecrets;
+                    pendingEnableSecretsAfterUnlock_ = false;
+                    closeOverlay();
+                    if (enableNow) {
+                        onAccountSyncOptionChanged(QStringLiteral("secrets"), true);
+                        if (accountPage_) {
+                            accountPage_->setSyncSecretsChecked(true);
+                            if (const auto sess = accountPage_->currentSession()) {
+                                secretsSync_.setSessionContext(&*sess, true, options_.accountAutoSync);
+                            }
+                        }
+                    }
+                    secretsSync_.setUnlockedKey(newSecKey, newEpoch, true);
+                    secretsSync_.syncNow();
+                    message(tr("已重设同步口令并更新恢复码"));
+                });
+    }
+
+    secretsClearSheet_ = addSheet(modalOverlay_, "secretsClearSheet", 440);
+    allSheets_.append(secretsClearSheet_);
+    {
+        auto *layout = sheetLayout(secretsClearSheet_);
+        secretsClearDialog_ = new SecretsClearConfirmDialog(accountClient_);
+        layout->addWidget(secretsClearDialog_);
+        connect(secretsClearDialog_, &SecretsClearConfirmDialog::canceled, this, [this] {
+            pendingEnableSecretsAfterUnlock_ = false;
+            closeOverlay();
+        });
+        connect(secretsClearDialog_, &SecretsClearConfirmDialog::cloudCleared, this, [this] {
+            pendingEnableSecretsAfterUnlock_ = false;
+            closeOverlay();
+            secretsSync_.applyCloudSecretsCleared();
+            onAccountSyncOptionChanged(QStringLiteral("secrets"), false);
+            if (accountPage_) accountPage_->setSyncSecretsChecked(false);
+            message(tr("已清空云端的密码与密钥"));
+        });
+    }
+
+    secretsPskConflictSheet_ = addSheet(modalOverlay_, "secretsPskConflictSheet", 460);
+    allSheets_.append(secretsPskConflictSheet_);
+    {
+        auto *layout = sheetLayout(secretsPskConflictSheet_);
+        secretsPskConflictDialog_ = new SecretsPskConflictDialog;
+        layout->addWidget(secretsPskConflictDialog_);
+        connect(secretsPskConflictDialog_, &SecretsPskConflictDialog::deferred, this, &MainWindow::closeOverlay);
+        connect(secretsPskConflictDialog_, &SecretsPskConflictDialog::keepLocalChosen, this,
+                [this](const QByteArray &localPskRaw, uint64_t remoteVer) {
+                    closeOverlay();
+                    secretsSync_.resolvePskConflictKeepLocal(localPskRaw, remoteVer);
+                });
+        connect(secretsPskConflictDialog_, &SecretsPskConflictDialog::useCloudChosen, this,
+                [this](const QByteArray &cloudPskRaw, uint64_t remoteVer) {
+                    closeOverlay();
+                    secretsSync_.resolvePskConflictUseCloud(cloudPskRaw, remoteVer);
+                });
+    }
+}
+
+void MainWindow::restoreAccountSession() {
+    if (!accountSessionStore_ || !accountPage_) return;
+    const std::optional<AccountSessionData> loaded = accountSessionStore_->loadSession();
+    if (!loaded.has_value()) {
+        updateAccountRailBadge();
+        return;
+    }
+    accountClient_.setTokens({}, loaded->refreshToken);
+    accountPage_->setSignedInSession(*loaded, false);
+    deviceSync_.setSessionContext(&*loaded, options_.syncDevices);
+    settingsSync_.setSessionContext(&*loaded, options_.syncBasic, options_.syncAdvanced, options_.accountAutoSync);
+    secretsSync_.setSessionContext(&*loaded, options_.syncSecrets, options_.accountAutoSync);
+    updateAccountRailBadge();
+
+    QPointer<MainWindow> self(this);
+    accountClient_.refreshTokens([this, self](const AccountApiStatus &st) {
+        if (!self || !self->accountPage_) return;
+        if (st.ok && self->accountPage_->isSignedIn()) {
+            self->accountPage_->refreshSignedInDevices();
+            if (self->settingsSync_.hasPendingKeyRotation()) {
+                self->startKeyRotationTransaction(self->pendingRemovedDeviceName_, 0);
+                return;
+            }
+            if (self->options_.accountAutoSync && self->options_.syncDevices) {
+                self->deviceSync_.syncNow();
+            }
+            if (self->options_.accountAutoSync && (self->options_.syncBasic || self->options_.syncAdvanced)) {
+                self->settingsSync_.syncNow();
+            }
+            if (self->options_.accountAutoSync && self->options_.syncSecrets) {
+                self->secretsSync_.syncNow();
+            }
+        }
+    });
+}
+
+void MainWindow::updateAccountRailBadge() {
+    if (navigation_.size() <= kAccountPage) return;
+    NavButton *btn = navigation_[kAccountPage];
+    if (accountPage_ && accountPage_->isSignedIn() && accountPage_->currentSession().has_value()) {
+        const QString email = accountPage_->currentSession()->email;
+        const QString initial = AccountPage::displayNameFromEmail(email).trimmed().left(1).toUpper();
+        btn->setAvatarInitial(initial.isEmpty() ? QStringLiteral("A") : initial);
+        btn->setAccessibleName(tr("账号：已登录 %1").arg(email));
+    } else {
+        btn->setAvatarInitial({});
+        btn->setAccessibleName(tr("账号"));
+    }
+}
+
+void MainWindow::openAccountServerSettings() {
+    openAdvancedSection(AdvancedSection::Network);
+    if (accountServer_) {
+        accountServer_->setFocus(Qt::OtherFocusReason);
+        accountServer_->selectAll();
+    }
+}
+
+void MainWindow::openAccountChangePassword() {
+    if (!accountPage_ || !accountPage_->currentSession().has_value() || !accountChangePasswordDialog_) return;
+    accountChangePasswordDialog_->reset(*accountPage_->currentSession());
+    showSheet(accountChangePasswordSheet_);
+}
+
+void MainWindow::openAccountLogout() {
+    if (!accountPage_ || !accountPage_->isSignedIn() || !accountLogoutDialog_) return;
+    const bool showClearSecrets = (accountPage_->syncCoordinator() != nullptr) || options_.syncSecrets;
+    const bool showPskRetained = credentialVault_ && credentialVault_->pskImportedFromCloud();
+    accountLogoutDialog_->reset(showClearSecrets, showPskRetained);
+    showSheet(accountLogoutSheet_);
+    if (accountLogoutDialog_->cancelButton()) {
+        accountLogoutDialog_->cancelButton()->setFocus(Qt::OtherFocusReason);
+    }
+}
+
+void MainWindow::performAccountLogout(bool clearSyncedSecrets, std::function<void()> onLocalCleared) {
+    if (accountPage_) {
+        accountPage_->notifyLogoutCleanup(clearSyncedSecrets);
+    }
+    if (!accountClient_.accessToken().isEmpty() || !accountClient_.refreshToken().isEmpty()) {
+        accountClient_.logout([](const AccountApiStatus &) {});
+    }
+    accountClient_.clearTokens();
+    onAccountSessionCleared();
+    message(tr("已退出登录"));
+    if (onLocalCleared) onLocalCleared();
+}
+
+void MainWindow::onAccountSessionEstablished(const AccountSessionData &session, bool) {
+    if (accountPage_ && !accountPage_->isSignedIn()) {
+        accountPage_->setSignedInSession(session, true);
+    }
+    deviceConflictsDeferred_ = false;
+    settingsConflictsDeferred_ = false;
+    deviceSync_.setSessionContext(&session, options_.syncDevices);
+    settingsSync_.setSessionContext(&session, options_.syncBasic, options_.syncAdvanced, options_.accountAutoSync);
+    secretsSync_.setSessionContext(&session, options_.syncSecrets, options_.accountAutoSync);
+    updateAccountRailBadge();
+    if (options_.accountAutoSync && options_.syncDevices) {
+        deviceSync_.syncNow();
+    }
+    if (options_.accountAutoSync && (options_.syncBasic || options_.syncAdvanced)) {
+        settingsSync_.syncNow();
+    }
+    message(tr("已登录 %1").arg(session.email));
+}
+
+void MainWindow::onAccountSessionCleared() {
+    pendingEnableSecretsAfterUnlock_ = false;
+    keyRotationInFlight_ = false;
+    pendingRemovedDeviceName_.clear();
+    deviceSync_.clearSessionContext();
+    settingsSync_.clearSessionContext();
+    secretsSync_.clearSessionContext(false);
+    deviceConflictsDeferred_ = false;
+    settingsConflictsDeferred_ = false;
+    if (accountSessionStore_) accountSessionStore_->clearSession();
+    accountClient_.clearTokens();
+    if (accountPage_) accountPage_->clearSignedInSession();
+    updateAccountRailBadge();
+}
+
+void MainWindow::onAccountSyncOptionChanged(const QString &category, bool enabled) {
+    if (category == QLatin1String("auto")) {
+        options_.accountAutoSync = enabled;
+    } else if (category == QLatin1String("devices")) {
+        options_.syncDevices = enabled;
+    } else if (category == QLatin1String("basic")) {
+        options_.syncBasic = enabled;
+    } else if (category == QLatin1String("advanced")) {
+        options_.syncAdvanced = enabled;
+    } else if (category == QLatin1String("secrets")) {
+        options_.syncSecrets = enabled;
+    }
+    options_.save(settings_);
+}
+
+void MainWindow::openDeviceSyncConflictDialog() {
+    openActiveSyncConflictDialog();
+}
+
+void MainWindow::openActiveSyncConflictDialog() {
+    if (!syncConflictDialog_ || !syncConflictSheet_) return;
+    if (!deviceSync_.conflicts().isEmpty() && !deviceConflictsDeferred_) {
+        activeConflictSource_ = ConflictDialogSource::Devices;
+        syncConflictDialog_->setDeviceConflicts(deviceSync_.conflicts());
+        syncConflictDialog_->setIcon(warnIcon_);
+        showSheet(syncConflictSheet_);
+        if (syncConflictDialog_->laterButton()) {
+            syncConflictDialog_->laterButton()->setFocus(Qt::OtherFocusReason);
+        }
+        return;
+    }
+    if (settingsSync_.hasPendingConflict() && !settingsConflictsDeferred_) {
+        activeConflictSource_ = ConflictDialogSource::Settings;
+        syncConflictDialog_->setGenericConflicts(tr("两台设备的设置不一样"), tr("没有自动覆盖，等你选"),
+                                                  settingsSync_.buildConflictDialogEntries());
+        syncConflictDialog_->setIcon(warnIcon_);
+        showSheet(syncConflictSheet_);
+        if (syncConflictDialog_->laterButton()) {
+            syncConflictDialog_->laterButton()->setFocus(Qt::OtherFocusReason);
+        }
+    }
+}
+
+void MainWindow::applySyncedDesktopOptions(const DesktopOptions &next) {
+    const QString prevHostArgs = host_.busy() ? hostArguments(options_, host_.attached() ? Pairing::None : hostPairing_, hostStore()).join('\n') : QString();
+    options_ = next;
+    options_.save(settings_);
+    {
+        const QSignalBlocker b1(theme_);
+        const QSignalBlocker b2(material_);
+        const QSignalBlocker b3(reduceTransparency_);
+        const QSignalBlocker b4(reduceMotion_);
+        const QSignalBlocker b5(language_);
+        const QSignalBlocker b6(bitrateSlider_);
+        const QSignalBlocker b7(audio_);
+        const QSignalBlocker b8(microphone_);
+        const QSignalBlocker b9(metered_);
+        const QSignalBlocker b10(textTiles_);
+        const QSignalBlocker b11(rendezvous_);
+        const QSignalBlocker b12(relayServer_);
+        const QSignalBlocker b13(serverKey_);
+        const QSignalBlocker b14(proxyAddressEdit_);
+        const QSignalBlocker b15(proxyUserEdit_);
+        const QSignalBlocker b16(wsSwitch_);
+        const QSignalBlocker b17(disableUdpSwitch_);
+        const QSignalBlocker b18(lanDiscSwitch_);
+        const QSignalBlocker b19(autoCheckUpdateToggle_);
+        const QSignalBlocker b20(autoAfterSessionToggle_);
+        if (theme_) theme_->setCurrentIndex(std::clamp(options_.theme, 0, 2));
+        if (material_) material_->setCurrentIndex(std::clamp(options_.material, 0, 3));
+        if (reduceTransparency_) reduceTransparency_->setChecked(options_.reduceTransparency);
+        if (reduceMotion_) reduceMotion_->setChecked(options_.reduceMotion);
+        if (language_) language_->setCurrentIndex(std::clamp(options_.language, 0, 2));
+        if (bitrateSlider_) bitrateSlider_->setValue(std::clamp(options_.bitrate, 5, 100));
+        if (fpsGroup_) {
+            if (QAbstractButton *fpsBtn = fpsGroup_->button(options_.fps)) {
+                fpsBtn->setChecked(true);
+            } else if (QAbstractButton *cust = fpsGroup_->button(0)) {
+                cust->setChecked(true);
+                if (fpsCustomInput_) fpsCustomInput_->setText(QString::number(options_.fps));
+            }
+        }
+        if (qualityPresetGroup_) {
+            if (QAbstractButton *pBtn = qualityPresetGroup_->button(options_.qualityPreset)) pBtn->setChecked(true);
+        }
+        if (audio_) audio_->setChecked(options_.audio);
+        if (microphone_) microphone_->setChecked(options_.microphone);
+        if (metered_) metered_->setChecked(options_.metered);
+        if (textTiles_) textTiles_->setChecked(options_.textTiles);
+        if (rendezvous_) rendezvous_->setText(options_.rendezvous);
+        if (relayServer_) relayServer_->setText(options_.relayServer);
+        if (serverKey_) serverKey_->setText(options_.serverKey);
+        if (proxyTypeGroup_) {
+            if (QAbstractButton *ptBtn = proxyTypeGroup_->button(std::clamp(options_.proxyType, 0, 3))) {
+                ptBtn->setChecked(true);
+            }
+        }
+        if (proxyAddressEdit_) proxyAddressEdit_->setText(options_.proxyAddress);
+        if (proxyUserEdit_) proxyUserEdit_->setText(options_.proxyUsername);
+        if (wsSwitch_) wsSwitch_->setChecked(options_.useWebSocket);
+        if (disableUdpSwitch_) disableUdpSwitch_->setChecked(options_.disableUdp);
+        if (lanDiscSwitch_) lanDiscSwitch_->setChecked(options_.lanDiscovery);
+        if (autoCheckUpdateToggle_) autoCheckUpdateToggle_->setChecked(options_.autoCheckUpdate);
+        if (autoAfterSessionToggle_) autoAfterSessionToggle_->setChecked(options_.autoUpdateAfterSession);
+    }
+    setDeviceViewMode(options_.deviceView);
+    refreshShortcutsUi();
+    applyTheme();
+    accountClient_.applyNetworkOptions(options_);
+    if (accountPage_) accountPage_->setOptions(options_);
+    probeController_.setCustomRendezvousServer(!isBuiltInServer(options_.rendezvous));
+    updateServerKeyState();
+    updateProxyUiState();
+    updateTransportNotes();
+    updateRouteLockState();
+    updateLanDiscoveryState();
+
+    if (host_.busy() && !host_.attached()) {
+        const QString nextHostArgs =
+            hostArguments(options_, hostPairing_, hostStore()).join('\n');
+        if (nextHostArgs != prevHostArgs) {
+            if (hostPhase_ == QLatin1String("stream") || !hostPeer_.isEmpty()) {
+                deferredHostSettingsSync_ = true;
+            } else {
+                syncHostSettings();
+            }
+        }
+    }
+}
+
+void MainWindow::applyCfgKeyUpgrade(const QByteArray &newKCfg, const QByteArray &newEnvelope, uint32_t newEpoch) {
+    if (!accountPage_ || !accountPage_->currentSession().has_value() || newKCfg.size() != kAccountKeyBytes ||
+        newEpoch == 0) {
+        return;
+    }
+    AccountSessionData updated = *accountPage_->currentSession();
+    updated.cachedCfgKey = newKCfg;
+    updated.cfgKeyEnvelope = newEnvelope;
+    updated.cfgKeyEpoch = newEpoch;
+    if (accountSessionStore_) {
+        accountSessionStore_->updateConfigKeyState(newKCfg, updated.cfgWrapKey, newEnvelope, newEpoch);
+    }
+    accountPage_->setSignedInSession(updated, false);
+    deviceSync_.setSessionContext(&updated, options_.syncDevices);
+    settingsSync_.setSessionContext(&updated, options_.syncBasic, options_.syncAdvanced, options_.accountAutoSync);
+    updated.wipe();
+}
+
+void MainWindow::startKeyRotationTransaction(const QString &removedDeviceName, int attempt) {
+    if (!accountPage_ || !accountPage_->currentSession().has_value()) return;
+    const AccountSessionData sess = *accountPage_->currentSession();
+    if (sess.cfgWrapKey.size() != kAccountKeyBytes || sess.cachedCfgKey.size() != kAccountKeyBytes) return;
+    if (keyRotationInFlight_) return;
+    keyRotationInFlight_ = true;
+
+    QPointer<MainWindow> self(this);
+    deviceSync_.syncFullForRotation(sess, [this, self, removedDeviceName, attempt](bool okDev) {
+        if (!self) return;
+        if (!okDev) {
+            keyRotationInFlight_ = false;
+            settingsSync_.setPendingKeyRotation(true);
+            message(tr("已移除设备，网络恢复后完成云端加密密钥更新"));
+            return;
+        }
+        settingsSync_.syncOnceForRotation([this, self, removedDeviceName, attempt](bool okSet) {
+            if (!self) return;
+            if (!okSet || !accountPage_ || !accountPage_->currentSession().has_value()) {
+                keyRotationInFlight_ = false;
+                settingsSync_.setPendingKeyRotation(true);
+                message(tr("已移除设备，网络恢复后完成云端加密密钥更新"));
+                return;
+            }
+            const AccountSessionData curSess = *accountPage_->currentSession();
+            if (curSess.cfgWrapKey.size() != kAccountKeyBytes) {
+                keyRotationInFlight_ = false;
+                return;
+            }
+            const uint32_t baseEpoch = curSess.cfgKeyEpoch;
+            const uint32_t newEpoch = baseEpoch + 1;
+            QByteArray newKCfg = randomBytes(kAccountKeyBytes);
+            const QByteArray newEnv =
+                aeadSeal(curSess.cfgWrapKey, newKCfg, buildCfgKeyAad(curSess.accountId, newEpoch));
+            const std::optional<DeviceRotationBundle> devBundle =
+                deviceSync_.reencryptAllForKeyRotation(newKCfg, newEpoch);
+
+            RotateCfgKeyRequest req;
+            req.baseCfgEpoch = baseEpoch;
+            req.baseDevSyncSeq = devBundle ? devBundle->baseDevSyncSeq : deviceBook_.localDeviceSyncSeq();
+            req.baseBasicVersion = settingsSync_.syncedVersion(SettingsCategory::Basic);
+            req.baseAdvancedVersion = settingsSync_.syncedVersion(SettingsCategory::Advanced);
+            req.newCfgKeyEnvelope = newEnv;
+            req.basicCiphertext = settingsSync_.encryptForRotation(SettingsCategory::Basic, newKCfg, newEpoch);
+            req.advancedCiphertext = settingsSync_.encryptForRotation(SettingsCategory::Advanced, newKCfg, newEpoch);
+
+            QList<RotatedDeviceSlot> leftoverSlots;
+            if (devBundle.has_value()) {
+                const qsizetype limit = std::min<qsizetype>(200, devBundle->entries.size());
+                req.devices.reserve(limit);
+                for (qsizetype i = 0; i < limit; ++i) {
+                    const RotatedDeviceSlot &slot = devBundle->entries[i];
+                    req.devices.append({slot.recordIdHex, slot.deleted, slot.ciphertext});
+                }
+                for (qsizetype i = limit; i < devBundle->entries.size(); ++i) {
+                    leftoverSlots.append(devBundle->entries[i]);
+                }
+            }
+
+            accountClient_.rotateCfgKey(
+                req, [this, self, newKCfg, newEnv, newEpoch, removedDeviceName, attempt,
+                      leftoverSlots](const RotateCfgKeyResult &res) mutable {
+                    if (!self) {
+                        secureWipe(newKCfg);
+                        return;
+                    }
+                    keyRotationInFlight_ = false;
+                    if (!res.status.ok) {
+                        secureWipe(newKCfg);
+                        if (res.staleCursor && attempt < 3) {
+                            startKeyRotationTransaction(removedDeviceName, attempt + 1);
+                            return;
+                        }
+                        settingsSync_.setPendingKeyRotation(true);
+                        message(tr("已移除设备，网络恢复后完成云端加密密钥更新"));
+                        return;
+                    }
+                    const uint32_t finalEpoch = res.cfgKeyEpoch > 0 ? res.cfgKeyEpoch : newEpoch;
+                    settingsSync_.commitKeyRotation(newKCfg, finalEpoch);
+                    applyCfgKeyUpgrade(newKCfg, newEnv, finalEpoch);
+                    secureWipe(newKCfg);
+                    pendingRemovedDeviceName_.clear();
+                    if (leftoverSlots.isEmpty()) {
+                        if (options_.syncDevices) deviceSync_.syncNow();
+                    } else {
+                        auto remaining = std::make_shared<qsizetype>(leftoverSlots.size());
+                        for (const RotatedDeviceSlot &extra : leftoverSlots) {
+                            SyncDevicePutRequest putExtra;
+                            putExtra.recordIdHex = extra.recordIdHex;
+                            putExtra.baseVersion = 0;
+                            putExtra.clientMutationId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+                            putExtra.keyEpoch = finalEpoch;
+                            putExtra.deleted = extra.deleted;
+                            putExtra.ciphertext = extra.ciphertext;
+                            accountClient_.putSyncDevice(putExtra, [self, remaining](const SyncDevicePutResult &) {
+                                if (!self) return;
+                                if (--(*remaining) == 0 && self->options_.syncDevices) {
+                                    self->deviceSync_.syncNow();
+                                }
+                            });
+                        }
+                    }
+                    if (accountPage_ && (options_.syncSecrets || secretsSync_.secKeyEpoch() > 0)) {
+                        accountPage_->showDeviceRemovedPassphraseHint(removedDeviceName);
+                    }
+                });
+        });
+    });
+}
+
+void MainWindow::applyCloudProxySecretToCore(const QByteArray &secretUtf8, bool clearing) {
+    const QString clientProg = coreProgram(false);
+    if (!QFileInfo(clientProg).isExecutable()) return;
+    const QPointer<MainWindow> self(this);
+    auto *tool = new CoreProcess(this);
+    auto setState = std::make_shared<std::optional<bool>>();
+    connect(tool, &CoreProcess::message, this, [setState](const CoreMessage &msg) {
+        if (msg.topic == "proxy-secret") {
+            *setState = (msg.value("set") == QLatin1String("1"));
+        }
+    });
+    const QString secretStr = clearing ? QString() : QString::fromUtf8(secretUtf8);
+    connect(tool, &CoreProcess::launched, tool, [tool, secretStr] { tool->send(secretStr); });
+    connect(tool, &CoreProcess::finished, this, [self, tool, setState](int code) {
+        tool->deleteLater();
+        if (!self || code != 0 || !setState->has_value()) return;
+        if (self->options_.proxyPasswordSaved != **setState) {
+            self->options_.proxyPasswordSaved = **setState;
+            self->options_.save(self->settings_);
+        }
+        self->updateProxyUiState();
+        self->syncHostSettings();
+    });
+    if (!tool->start(clientProg, {QStringLiteral("--proxy-secret-set"), QDir::toNativeSeparators(dataDirectory_),
+                                  QStringLiteral("--ui-control")})) {
+        tool->deleteLater();
+    }
+}
+
+void MainWindow::applyCloudPskToCore(const QByteArray &pskRaw) {
+    if (pskRaw.isEmpty()) return;
+    const QString clientProg = coreProgram(false);
+    if (!QFileInfo(clientProg).isExecutable()) return;
+    auto *tool = new CoreProcess(this);
+    const QString pskHex = QString::fromLatin1(pskRaw.toHex());
+    connect(tool, &CoreProcess::launched, tool, [tool, pskHex] { tool->send(pskHex); });
+    connect(tool, &CoreProcess::finished, tool, &QObject::deleteLater);
+    if (!tool->start(clientProg, {QStringLiteral("--psk-import"), QDir::toNativeSeparators(dataDirectory_),
+                                  QStringLiteral("-"), QStringLiteral("--ui-control")})) {
+        tool->deleteLater();
+    }
+}
+
+void MainWindow::syncLocalPskFromCore(std::function<void()> onDone) {
+    if (!QFileInfo::exists(QDir(dataDirectory_).filePath(QStringLiteral("psk.dpapi")))) {
+        if (onDone) onDone();
+        return;
+    }
+    const QString clientProg = coreProgram(false);
+    if (!QFileInfo(clientProg).isExecutable()) {
+        if (onDone) onDone();
+        return;
+    }
+    const QPointer<MainWindow> self(this);
+    auto *tool = new CoreProcess(this);
+    auto keyHex = std::make_shared<QString>();
+    connect(tool, &CoreProcess::message, this, [keyHex](const CoreMessage &msg) {
+        if (msg.topic == "psk" && !msg.value("key").trimmed().isEmpty()) {
+            *keyHex = msg.value("key").trimmed();
+        }
+    });
+    connect(tool, &CoreProcess::finished, this, [self, tool, keyHex, onDone](int code) {
+        tool->deleteLater();
+        if (!self) return;
+        if (code == 0 && !keyHex->isEmpty() && self->credentialVault_) {
+            const QByteArray raw = QByteArray::fromHex(keyHex->toLatin1());
+            if (!raw.isEmpty()) {
+                SecretEntry entry;
+                if (const SecretEntry *existing = self->credentialVault_->findEntry(CredentialVault::itemKeyForPsk())) {
+                    entry = *existing;
+                }
+                entry.itemKey = CredentialVault::itemKeyForPsk();
+                entry.secretValue = raw;
+                entry.fromCloudSync = false;
+                entry.updatedAt = QDateTime::currentMSecsSinceEpoch();
+                entry.dirty = true;
+                if (entry.pendingMutationId.isEmpty()) {
+                    entry.pendingMutationId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+                }
+                self->credentialVault_->removePendingTombstoneKey(entry.itemKey);
+                self->credentialVault_->upsertEntry(entry, false);
+                entry.wipe();
+                self->credentialVault_->save();
+            }
+        }
+        if (onDone) onDone();
+    });
+    if (!tool->start(clientProg, {QStringLiteral("--psk-show"), QDir::toNativeSeparators(dataDirectory_),
+                                  QStringLiteral("--ui-control")})) {
+        tool->deleteLater();
+        if (onDone) onDone();
+    }
+}
+
+void MainWindow::openSecretsSetupDialog(uint32_t currentEpoch) {
+    if (!accountPage_ || !accountPage_->currentSession().has_value() || !secretsSetupDialog_ || !secretsSetupSheet_) {
+        return;
+    }
+    secretsSetupDialog_->reset(*accountPage_->currentSession(), currentEpoch);
+    showSheet(secretsSetupSheet_);
+    if (secretsSetupDialog_->cancelButton()) {
+        secretsSetupDialog_->cancelButton()->setFocus(Qt::OtherFocusReason);
+    }
+}
+
+void MainWindow::openSecretsUnlockDialog(const SecretsEnvelopeResponse &envelope, bool epochChanged,
+                                         const QString &overrideNotice) {
+    if (!accountPage_ || !accountPage_->currentSession().has_value() || !secretsUnlockDialog_ || !secretsUnlockSheet_) {
+        return;
+    }
+    secretsUnlockDialog_->reset(*accountPage_->currentSession(), envelope, epochChanged, overrideNotice);
+    showSheet(secretsUnlockSheet_);
+    if (secretsUnlockDialog_->skipButton()) {
+        secretsUnlockDialog_->skipButton()->setFocus(Qt::OtherFocusReason);
+    }
+}
+
+void MainWindow::openSecretsRecoveryResetDialog() {
+    if (!accountPage_ || !accountPage_->currentSession().has_value() || !secretsRecoveryDialog_ ||
+        !secretsRecoverySheet_) {
+        return;
+    }
+    const QPointer<MainWindow> self(this);
+    accountClient_.getSecretsEnvelope([this, self](const SecretsEnvelopeResponse &env) {
+        if (!self || !self->accountPage_ || !self->accountPage_->currentSession().has_value()) return;
+        if (!env.status.ok) {
+            self->message(AccountClient::localizedErrorMessage(env.status));
+            return;
+        }
+        if (!env.configured) {
+            self->openSecretsSetupDialog(env.secKeyEpoch);
+            return;
+        }
+        self->secretsRecoveryDialog_->reset(*self->accountPage_->currentSession(), env);
+        self->showSheet(self->secretsRecoverySheet_);
+    });
+}
+
+void MainWindow::openSecretsClearConfirmDialog() {
+    if (!accountPage_ || !accountPage_->currentSession().has_value() || !secretsClearDialog_ || !secretsClearSheet_) {
+        return;
+    }
+    secretsClearDialog_->reset(*accountPage_->currentSession());
+    showSheet(secretsClearSheet_);
+    if (secretsClearDialog_->cancelButton()) {
+        secretsClearDialog_->cancelButton()->setFocus(Qt::OtherFocusReason);
+    }
+}
+
+void MainWindow::openSecretsPskConflictDialog(const QByteArray &localPskRaw, const QByteArray &cloudPskRaw,
+                                              uint64_t remoteVersion) {
+    if (!secretsPskConflictDialog_ || !secretsPskConflictSheet_) return;
+    secretsPskConflictDialog_->reset(localPskRaw, cloudPskRaw, remoteVersion);
+    showSheet(secretsPskConflictSheet_);
+    if (secretsPskConflictDialog_->laterButton()) {
+        secretsPskConflictDialog_->laterButton()->setFocus(Qt::OtherFocusReason);
     }
 }
 
