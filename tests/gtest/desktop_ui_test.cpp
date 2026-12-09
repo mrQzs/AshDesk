@@ -732,6 +732,9 @@ TEST(DesktopArguments, LocalHostAndSwitchSidesPipeBridging) {
     // Trailing \n after parseCoreMessage unescaping must be rejected by \A...\z regex
     client->consume(QStringLiteral("@ui switch-prepare id=%1\\n key=%2 name=Bad\\sId\n").arg(id, key).toUtf8());
     client->consume(QStringLiteral("@ui switch-prepare id=%1 key=%2\\n name=Bad\\sKey\n").arg(otherId, key).toUtf8());
+    ASSERT_TRUE(waitUntil([&] {
+        return clientOutput.text().contains(QStringLiteral("command switch-prepared %1 0").arg(otherId));
+    }));
     QTest::qWait(30);
     EXPECT_FALSE(hostOutput.text().contains(QStringLiteral("Bad")));
 
@@ -763,7 +766,7 @@ TEST(DesktopArguments, LocalHostAndSwitchSidesPipeBridging) {
     host->consume(QStringLiteral("@ui switch-prepared id=%1 ok=1\n").arg(otherId).toUtf8());
     QTest::qWait(30);
     EXPECT_FALSE(hostOutput.text().contains(QStringLiteral("command switch-commit %1").arg(id)));
-    EXPECT_FALSE(clientOutput.text().contains(QStringLiteral("command switch-prepared %1").arg(otherId)));
+    EXPECT_FALSE(clientOutput.text().contains(QStringLiteral("command switch-prepared %1 1").arg(otherId)));
 
     // Matching switch-prepared unlocks switch-commit once and consumes pendingSwitchId_
     host->consume(QStringLiteral("@ui switch-prepared id=%1 ok=1\n").arg(id).toUtf8());
