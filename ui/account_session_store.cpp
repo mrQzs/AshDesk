@@ -30,15 +30,15 @@ namespace {
 
 constexpr int kSessionRecordVersion = 1;
 
-QString dpapiSessionPath(const QString &dataDirectory) {
-    return QDir(dataDirectory).filePath(QStringLiteral("account_session.dpapi"));
-}
-
 QString deviceIdPath(const QString &dataDirectory) {
     return QDir(dataDirectory).filePath(QStringLiteral("account_device_id"));
 }
 
 #ifdef Q_OS_WIN
+QString dpapiSessionPath(const QString &dataDirectory) {
+    return QDir(dataDirectory).filePath(QStringLiteral("account_session.dpapi"));
+}
+
 class WinDpapiSessionKeystore final : public ISessionKeystore {
 public:
     bool isPersistentAvailable() const override { return true; }
