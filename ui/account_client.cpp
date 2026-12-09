@@ -145,6 +145,12 @@ QString AccountClient::localizedErrorMessage(const AccountApiStatus &status) {
     if (status.errorCode == QLatin1String("device_revoked")) {
         return QCoreApplication::translate("ashdesk", "这台设备的登录已被移除，请重新登录");
     }
+    if (status.errorCode == QLatin1String("proof_invalid")) {
+        return QCoreApplication::translate("ashdesk", "旧同步密钥校验未通过，请确认原口令或恢复码后重试");
+    }
+    if (status.errorCode == QLatin1String("epoch_mismatch")) {
+        return QCoreApplication::translate("ashdesk", "云端同步密钥版本已更新，请重新获取后再试");
+    }
     if (status.kind == AccountErrorKind::RateLimited || status.httpStatus == 429) {
         const int wait = std::max(1, status.retryAfterSec);
         if (wait > 120) {
@@ -764,6 +770,7 @@ void AccountClient::getSecretsEnvelope(std::function<void(const SecretsEnvelopeR
                             res.status.ok = true;
                             res.status.kind = AccountErrorKind::None;
                             res.configured = false;
+                            res.secKeyEpoch = clampUint32(obj.value(QStringLiteral("current_sec_key_epoch")).toInteger());
                             if (done) done(res);
                             return;
                         }
@@ -814,6 +821,8 @@ void AccountClient::putSecretsEnvelope(const SecretsEnvelopePutRequest &req,
     body.insert(QStringLiteral("new_sec_proof_verifier"), QString::fromLatin1(req.newSecProofVerifier.toBase64()));
     if (req.expectedOldEpoch > 0) {
         body.insert(QStringLiteral("expected_epoch"), static_cast<qint64>(req.expectedOldEpoch));
+    }
+    if (!req.oldSecProofKey.isEmpty() && !req.secProofHmac.isEmpty()) {
         body.insert(QStringLiteral("old_sec_proof_key"), QString::fromLatin1(req.oldSecProofKey.toBase64()));
         body.insert(QStringLiteral("sec_proof_hmac"), QString::fromLatin1(req.secProofHmac.toBase64()));
         QJsonArray itemsArr;

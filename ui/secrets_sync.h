@@ -89,7 +89,7 @@ signals:
     void syncStatusNotice(const QString &text);
 
     void interactiveEnableReady();
-    void setupPassphraseRequired();
+    void setupPassphraseRequired(uint32_t currentEpoch);
     void unlockPassphraseRequired(const SecretsEnvelopeResponse &envelope, bool epochChanged);
     void cloudSecretsClearedRemote();
 
@@ -131,6 +131,8 @@ private:
     QList<PendingPushOp> pushQueue_;
     QTimer autoSyncDebounceTimer_;
     LocalPskFetcher localPskFetcher_;
+    uint64_t sessionGeneration_ = 0;
+    uint64_t syncGeneration_ = 0;
 };
 
 } // namespace ashdesk

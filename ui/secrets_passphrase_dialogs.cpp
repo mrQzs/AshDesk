@@ -241,9 +241,10 @@ SecretsSetupDialog::~SecretsSetupDialog() {
     session_.wipe();
 }
 
-void SecretsSetupDialog::reset(const AccountSessionData &session) {
+void SecretsSetupDialog::reset(const AccountSessionData &session, uint32_t priorClearedEpoch) {
     clearRecoveryState();
     session_ = session;
+    priorClearedEpoch_ = priorClearedEpoch;
     setBusy(false);
     steps_->setCurrentIndex(0);
     passInput_->clear();
@@ -315,7 +316,7 @@ void SecretsSetupDialog::advanceFromStep1() {
     }
 
     setBusy(true);
-    const QByteArray passBytes = p1.toUtf8();
+    QByteArray passBytes = p1.toUtf8();
     const QByteArray cfgEnv = session_.cfgKeyEnvelope;
     const QString acctId = session_.accountId;
     const uint32_t cfgEpoch = session_.cfgKeyEpoch;
@@ -380,18 +381,21 @@ void SecretsSetupDialog::submitStep2() {
     }
 
     setBusy(true);
-    const QByteArray passBytes = makeEntropyOrPassBytes(passInput_->text());
-    const QByteArray recBytes = *recEntropy;
+    QByteArray passBytes = makeEntropyOrPassBytes(passInput_->text());
+    QByteArray recBytes = *recEntropy;
     const QString acctId = session_.accountId;
 
+    const uint32_t expectedOldEpoch = priorClearedEpoch_;
+    const uint32_t targetEpoch = expectedOldEpoch + 1u;
+
     QPointer<SecretsSetupDialog> self(this);
-    QThreadPool::globalInstance()->start([this, self, passBytes, recBytes, acctId]() mutable {
+    QThreadPool::globalInstance()->start([this, self, passBytes, recBytes, acctId, expectedOldEpoch, targetEpoch]() mutable {
         const PreloginKdfParams kdf = makeDefaultSecretsKdf();
         QByteArray secKey = random32Bytes();
         const QByteArray passEnv =
-            sealSecretsEnvelope(passBytes, kdf, secKey, acctId, 1, kSecEnvelopeSlotPassphrase);
+            sealSecretsEnvelope(passBytes, kdf, secKey, acctId, targetEpoch, kSecEnvelopeSlotPassphrase);
         const QByteArray recEnv =
-            sealSecretsEnvelope(recBytes, kdf, secKey, acctId, 1, kSecEnvelopeSlotRecovery);
+            sealSecretsEnvelope(recBytes, kdf, secKey, acctId, targetEpoch, kSecEnvelopeSlotRecovery);
         const QByteArray verifier = computeSecProofVerifier(secKey);
 
         secureWipe(passBytes);
@@ -399,19 +403,20 @@ void SecretsSetupDialog::submitStep2() {
 
         QMetaObject::invokeMethod(
             self,
-            [this, self, kdf, secKey, passEnv, recEnv, verifier]() mutable {
+            [this, self, kdf, secKey, passEnv, recEnv, verifier, expectedOldEpoch, targetEpoch]() mutable {
                 if (!self) {
                     secureWipe(secKey);
                     return;
                 }
                 SecretsEnvelopePutRequest req;
-                req.secKeyEpoch = 1;
+                req.secKeyEpoch = targetEpoch;
+                req.expectedOldEpoch = expectedOldEpoch;
                 req.kdf = kdf;
                 req.passphraseEnvelope = passEnv;
                 req.recoveryEnvelope = recEnv;
                 req.newSecProofVerifier = verifier;
 
-                client_.putSecretsEnvelope(req, [this, self, secKey](const SecretsEnvelopePutResult &res) mutable {
+                client_.putSecretsEnvelope(req, [this, self, secKey, targetEpoch](const SecretsEnvelopePutResult &res) mutable {
                     if (!self) {
                         secureWipe(secKey);
                         return;
@@ -430,7 +435,7 @@ void SecretsSetupDialog::submitStep2() {
                         showError(step2ErrorLabel_, AccountClient::localizedErrorMessage(res.status));
                         return;
                     }
-                    const uint32_t finalEpoch = res.secKeyEpoch > 0 ? res.secKeyEpoch : 1;
+                    const uint32_t finalEpoch = res.secKeyEpoch > 0 ? res.secKeyEpoch : targetEpoch;
                     clearRecoveryState();
                     passInput_->clear();
                     confirmInput_->clear();
@@ -589,7 +594,7 @@ void SecretsUnlockDialog::submit() {
     errorLabel_->hide();
     setBusy(true);
 
-    const QByteArray passBytes = pass.toUtf8();
+    QByteArray passBytes = pass.toUtf8();
     const QByteArray envBytes = envelope_.passphraseEnvelope;
     const QString acctId = session_.accountId;
     const uint32_t epoch = envelope_.secKeyEpoch;
@@ -878,7 +883,7 @@ void SecretsRecoveryResetDialog::verifyRecoveryCodeStep1() {
     }
 
     setBusy(true);
-    const QByteArray recBytes = *entropy;
+    QByteArray recBytes = *entropy;
     const QByteArray recEnv = envelope_.recoveryEnvelope;
     const QString acctId = session_.accountId;
     const uint32_t epoch = envelope_.secKeyEpoch;
@@ -935,7 +940,7 @@ void SecretsRecoveryResetDialog::advanceFromStep2() {
     }
 
     setBusy(true);
-    const QByteArray passBytes = p1.toUtf8();
+    QByteArray passBytes = p1.toUtf8();
     const QByteArray cfgEnv = session_.cfgKeyEnvelope;
     const QString acctId = session_.accountId;
     const uint32_t cfgEpoch = session_.cfgKeyEpoch;
@@ -999,8 +1004,8 @@ void SecretsRecoveryResetDialog::submitStep3() {
 
     setBusy(true);
     const uint32_t nextEpoch = oldEpoch_ + 1;
-    const QByteArray passBytes = newPassInput_->text().toUtf8();
-    const QByteArray recBytes = *recEntropy;
+    QByteArray passBytes = newPassInput_->text().toUtf8();
+    QByteArray recBytes = *recEntropy;
     const QString acctId = session_.accountId;
     const QByteArray oldProofKey = deriveSecProofKey(oldSecKey_);
     const QByteArray proofHmac = computeSecProofHmac(oldSecKey_, nextEpoch);
@@ -1153,7 +1158,7 @@ void SecretsClearConfirmDialog::submit() {
     errorLabel_->hide();
     setBusy(true);
 
-    const QByteArray passBytes = pwd.toUtf8();
+    QByteArray passBytes = pwd.toUtf8();
     const QString email = session_.email;
     QPointer<SecretsClearConfirmDialog> self(this);
     client_.prelogin(email, [this, self, passBytes](const AccountPreloginResult &pre) mutable {
@@ -1178,7 +1183,8 @@ void SecretsClearConfirmDialog::submit() {
                         derived.wipe();
                         return;
                     }
-                    const QByteArray verifier = derived.authVerifier;
+                    const QByteArray verifier(reinterpret_cast<const char *>(derived.authVerifier.data()),
+                                              static_cast<qsizetype>(derived.authVerifier.size()));
                     derived.wipe();
                     client_.clearCloudSecrets(verifier, [this, self](const AccountApiStatus &st) {
                         if (!self) return;

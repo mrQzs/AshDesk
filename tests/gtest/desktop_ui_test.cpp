@@ -17850,6 +17850,10 @@ struct MockSecretsSyncServer {
     bool envelopeConfigured = false;
     bool forceNextSetupEpochMismatch = false;
     bool rejectClearPassword = false;
+    bool lastPutHadExpectedEpoch = false;
+    uint32_t lastPutExpectedEpoch = 0;
+    uint32_t lastPutNewEpoch = 0;
+    bool lastPutHadOldProofKeys = false;
     uint32_t secKeyEpoch = 0;
     QJsonObject kdfObj;
     QByteArray passphraseEnvelope;
@@ -17908,7 +17912,11 @@ struct MockSecretsSyncServer {
                     } else if (method == "GET" && fullPath == "/api/v1/sync/secrets/envelope") {
                         if (!envelopeConfigured) {
                             code = 404;
-                            json = R"({"error":"not_configured","configured":false})";
+                            QJsonObject err{{"error", "not_configured"}, {"configured", false}};
+                            if (secKeyEpoch > 0) {
+                                err.insert("current_sec_key_epoch", static_cast<qint64>(secKeyEpoch));
+                            }
+                            json = QJsonDocument(err).toJson(QJsonDocument::Compact);
                         } else {
                             QJsonObject resp;
                             resp.insert("configured", true);
@@ -17920,18 +17928,37 @@ struct MockSecretsSyncServer {
                         }
                     } else if (method == "PUT" && fullPath == "/api/v1/sync/secrets/envelope") {
                         const uint32_t newEpoch = static_cast<uint32_t>(reqObj.value("sec_key_epoch").toInteger());
+                        lastPutNewEpoch = newEpoch;
+                        lastPutHadExpectedEpoch = reqObj.contains("expected_epoch");
+                        lastPutExpectedEpoch = lastPutHadExpectedEpoch
+                            ? static_cast<uint32_t>(reqObj.value("expected_epoch").toInteger())
+                            : 0;
+                        lastPutHadOldProofKeys =
+                            reqObj.contains("old_sec_proof_key") || reqObj.contains("sec_proof_hmac");
+                        const QByteArray optOldKey =
+                            QByteArray::fromBase64(reqObj.value("old_sec_proof_key").toString().toLatin1());
+                        const QByteArray optHmac =
+                            QByteArray::fromBase64(reqObj.value("sec_proof_hmac").toString().toLatin1());
                         if (forceNextSetupEpochMismatch) {
                             forceNextSetupEpochMismatch = false;
                             code = 409;
                             QJsonObject err{{"error", "epoch_mismatch"},
                                             {"current_sec_key_epoch", static_cast<qint64>(secKeyEpoch > 0 ? secKeyEpoch : 1)}};
                             json = QJsonDocument(err).toJson(QJsonDocument::Compact);
+                        } else if (lastPutHadOldProofKeys && (optOldKey.size() != 32 || optHmac.size() != 32)) {
+                            code = 401;
+                            json = R"({"error":"proof_invalid"})";
+                        } else if (secKeyEpoch > 0 &&
+                                   (!lastPutHadExpectedEpoch || lastPutExpectedEpoch != secKeyEpoch ||
+                                    newEpoch != secKeyEpoch + 1)) {
+                            code = 409;
+                            QJsonObject err{{"error", "epoch_mismatch"},
+                                            {"current_sec_key_epoch", static_cast<qint64>(secKeyEpoch)}};
+                            json = QJsonDocument(err).toJson(QJsonDocument::Compact);
                         } else {
-                            if (reqObj.contains("expected_epoch")) {
-                                lastOldSecProofKey =
-                                    QByteArray::fromBase64(reqObj.value("old_sec_proof_key").toString().toLatin1());
-                                lastSecProofHmac =
-                                    QByteArray::fromBase64(reqObj.value("sec_proof_hmac").toString().toLatin1());
+                            if (lastPutHadExpectedEpoch) {
+                                lastOldSecProofKey = optOldKey;
+                                lastSecProofHmac = optHmac;
                                 lastRotatedItems = reqObj.value("items").toArray();
                             }
                             lastNewSecProofVerifier =
@@ -18017,7 +18044,6 @@ struct MockSecretsSyncServer {
                             json = R"({"error":"wrong_password"})";
                         } else {
                             envelopeConfigured = false;
-                            secKeyEpoch = 0;
                             passphraseEnvelope.clear();
                             recoveryEnvelope.clear();
                             items.clear();
@@ -18049,8 +18075,8 @@ TEST(DesktopSecretsUi, SetupWizardHandlesConcurrentRaceRecoveryProofAndAuthentic
     FakeCores cores;
     QTemporaryDir home;
     QSettings settings(home.filePath(QStringLiteral("ui.ini")), QSettings::IniFormat);
-    ScopedKeystoreFactory memKs;
-    ScopedVaultKeystoreFactory vaultKs;
+    const ScopedKeystoreFactory memKs(std::make_shared<SharedMemoryKeystore::Backing>());
+    const ScopedVaultKeystoreFactory vaultKs(std::make_shared<SharedMemoryVaultKeystore::Backing>());
 
     MockSecretsSyncServer srv;
     ashdesk::PreloginKdfParams acctKdf;
@@ -18061,17 +18087,21 @@ TEST(DesktopSecretsUi, SetupWizardHandlesConcurrentRaceRecoveryProofAndAuthentic
     acctKdf.parallelism = 1;
     const ashdesk::DerivedAccountKeys acctKeys =
         ashdesk::deriveAccountKeys(QByteArrayLiteral("AccountPass123!"), acctKdf);
-    srv.expectedAccountAuthVerifier = acctKeys.authVerifier;
+    const QByteArray wrapKey(reinterpret_cast<const char *>(acctKeys.cfgWrapKey.data()),
+                             static_cast<qsizetype>(acctKeys.cfgWrapKey.size()));
+    srv.expectedAccountAuthVerifier = QByteArray(reinterpret_cast<const char *>(acctKeys.authVerifier.data()),
+                                                 static_cast<qsizetype>(acctKeys.authVerifier.size()));
 
     const QByteArray kCfg(32, '\x44');
-    const QByteArray cfgEnv = ashdesk::aeadSeal(acctKeys.cfgWrapKey, kCfg,
-                                                ashdesk::buildCfgKeyAad(srv.accountId, 1));
+    const QByteArray cfgEnv = ashdesk::aeadSeal(wrapKey, kCfg,
+                                                ashdesk::buildCfgKeyAad(srv.accountId, 1), acctKdf);
 
     ashdesk::DesktopOptions opts;
     opts.accountServer = srv.baseUrl();
     opts.save(settings);
 
-    MainWindow window(settings, cores.directory.path(), cores.directory.filePath(QStringLiteral("data")));
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath(QStringLiteral("data")));
+    window.show();
     auto *ap = ashdesk::MainWindowTestAccess::accountPage(window);
     ASSERT_NE(ap, nullptr);
     ashdesk::MainWindowTestAccess::accountClient(window).setTokens(QStringLiteral("acc"), QStringLiteral("ref"));
@@ -18081,10 +18111,10 @@ TEST(DesktopSecretsUi, SetupWizardHandlesConcurrentRaceRecoveryProofAndAuthentic
     sess.email = srv.email;
     sess.cfgKeyEpoch = 1;
     sess.cfgKeyEnvelope = cfgEnv;
-    sess.cfgWrapKey = acctKeys.cfgWrapKey;
-    sess.accessToken = QStringLiteral("acc");
+    sess.cfgWrapKey = wrapKey;
     sess.refreshToken = QStringLiteral("ref");
     ap->setSignedInSession(sess, false);
+    ashdesk::MainWindowTestAccess::secretsSync(window).setSessionContext(&sess, false, true);
 
     // 1. Concurrent setup race (409 epoch_mismatch): simulate another device already configuring epoch 1
     srv.forceNextSetupEpochMismatch = true;
@@ -18158,13 +18188,15 @@ TEST(DesktopSecretsUi, SetupWizardHandlesConcurrentRaceRecoveryProofAndAuthentic
     for (int i = 0; i < 5; ++i) {
         control<QLineEdit>(window, "secUnlockPass")->setText(QStringLiteral("WrongPassphrase1!"));
         control<QPushButton>(window, "secUnlockSubmit")->click();
-        ASSERT_TRUE(waitUntil([&] { return control<QPushButton>(window, "secUnlockSubmit")->isEnabled() || i == 4; }));
         if (i < 4) {
+            ASSERT_TRUE(waitUntil([&] { return control<QPushButton>(window, "secUnlockSubmit")->isEnabled(); }));
             EXPECT_EQ(control<QLabel>(window, "secUnlockError")->text(), QStringLiteral("同步口令不对"));
         }
     }
+    ASSERT_TRUE(waitUntil([&] {
+        return control<QLabel>(window, "secUnlockError")->text().contains(QStringLiteral("秒后再试"));
+    }));
     EXPECT_FALSE(control<QPushButton>(window, "secUnlockSubmit")->isEnabled());
-    EXPECT_TRUE(control<QLabel>(window, "secUnlockError")->text().contains(QStringLiteral("秒后再试")));
 
     // 3. Recovery Reset wizard (normalized recovery code with lowercase/spaces -> epoch 2 proof HMAC + rotated items)
     auto *vault = ashdesk::MainWindowTestAccess::credentialVault(window);
@@ -18227,8 +18259,8 @@ TEST(DesktopSecretsUi, RejectsSwappedTargetKeyPreservesLocalEntryAndHonorsLogout
     cores.storeKey();
     QTemporaryDir home;
     QSettings settings(home.filePath(QStringLiteral("ui.ini")), QSettings::IniFormat);
-    ScopedKeystoreFactory memKs;
-    ScopedVaultKeystoreFactory vaultKs;
+    const ScopedKeystoreFactory memKs(std::make_shared<SharedMemoryKeystore::Backing>());
+    const ScopedVaultKeystoreFactory vaultKs(std::make_shared<SharedMemoryVaultKeystore::Backing>());
 
     MockSecretsSyncServer srv;
     srv.envelopeConfigured = true;
@@ -18304,7 +18336,8 @@ TEST(DesktopSecretsUi, RejectsSwappedTargetKeyPreservesLocalEntryAndHonorsLogout
     opts.syncSecrets = true;
     opts.save(settings);
 
-    MainWindow window(settings, cores.directory.path(), cores.directory.filePath(QStringLiteral("data")));
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath(QStringLiteral("data")));
+    window.show();
     auto *vault = ashdesk::MainWindowTestAccess::credentialVault(window);
     ASSERT_NE(vault, nullptr);
     {
@@ -18402,6 +18435,119 @@ TEST(DesktopSecretsUi, RejectsSwappedTargetKeyPreservesLocalEntryAndHonorsLogout
         ASSERT_TRUE(f.open(QIODevice::ReadOnly));
         EXPECT_EQ(f.readAll(), QByteArray("ADPSK1:" + localSurvivorRaw.toHex()));
     }
+    window.close();
+}
+
+TEST(DesktopSecretsUi, ResetupAfterAuthenticatedClearPreservesEpochAndLocalizedErrors) {
+    {
+        ashdesk::AccountApiStatus proofSt;
+        proofSt.errorCode = QStringLiteral("proof_invalid");
+        const QString proofMsg = ashdesk::AccountClient::localizedErrorMessage(proofSt);
+        EXPECT_FALSE(proofMsg.isEmpty());
+        EXPECT_NE(proofMsg, QCoreApplication::translate("ashdesk", "连不上账号服务器，检查网络后再试"));
+
+        ashdesk::AccountApiStatus epochSt;
+        epochSt.errorCode = QStringLiteral("epoch_mismatch");
+        const QString epochMsg = ashdesk::AccountClient::localizedErrorMessage(epochSt);
+        EXPECT_FALSE(epochMsg.isEmpty());
+        EXPECT_NE(epochMsg, proofMsg);
+        EXPECT_NE(epochMsg, QCoreApplication::translate("ashdesk", "连不上账号服务器，检查网络后再试"));
+    }
+
+    FakeCores cores;
+    QTemporaryDir home;
+    QSettings settings(home.filePath(QStringLiteral("ui.ini")), QSettings::IniFormat);
+    const ScopedKeystoreFactory memKs(std::make_shared<SharedMemoryKeystore::Backing>());
+    const ScopedVaultKeystoreFactory vaultKs(std::make_shared<SharedMemoryVaultKeystore::Backing>());
+
+    MockSecretsSyncServer srv;
+    ashdesk::PreloginKdfParams acctKdf;
+    acctKdf.alg = ashdesk::KdfAlgorithm::Argon2id;
+    acctKdf.salt = srv.accountAuthSalt;
+    acctKdf.memoryKib = 65536;
+    acctKdf.iterations = 3;
+    acctKdf.parallelism = 1;
+    const ashdesk::DerivedAccountKeys acctKeys =
+        ashdesk::deriveAccountKeys(QByteArrayLiteral("AccountPass123!"), acctKdf);
+    const QByteArray wrapKey(reinterpret_cast<const char *>(acctKeys.cfgWrapKey.data()),
+                             static_cast<qsizetype>(acctKeys.cfgWrapKey.size()));
+    srv.expectedAccountAuthVerifier = QByteArray(reinterpret_cast<const char *>(acctKeys.authVerifier.data()),
+                                                 static_cast<qsizetype>(acctKeys.authVerifier.size()));
+
+    const QByteArray kCfg(32, '\x44');
+    const QByteArray cfgEnv = ashdesk::aeadSeal(wrapKey, kCfg,
+                                                ashdesk::buildCfgKeyAad(srv.accountId, 1), acctKdf);
+
+    // Seed configured secrets at epoch 2, then clear via DELETE /api/v1/sync/secrets before re-setup
+    const QByteArray oldSecKey(32, '\x61');
+    srv.envelopeConfigured = true;
+    srv.secKeyEpoch = 2;
+    srv.kdfObj = QJsonObject{{"alg", "argon2id"},
+                             {"salt", QString::fromLatin1(acctKdf.salt.toBase64())},
+                             {"m", 65536},
+                             {"t", 3},
+                             {"p", 1}};
+    srv.passphraseEnvelope = ashdesk::sealSecretsEnvelope(
+        QByteArrayLiteral("OldPassEpoch2!"), acctKdf, oldSecKey, srv.accountId, 2, ashdesk::kSecEnvelopeSlotPassphrase);
+    srv.recoveryEnvelope = ashdesk::sealSecretsEnvelope(
+        QByteArray(10, '\x2c'), acctKdf, oldSecKey, srv.accountId, 2, ashdesk::kSecEnvelopeSlotRecovery);
+
+    ashdesk::DesktopOptions opts;
+    opts.accountServer = srv.baseUrl();
+    opts.save(settings);
+
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath(QStringLiteral("data")));
+    window.show();
+    auto *ap = ashdesk::MainWindowTestAccess::accountPage(window);
+    ASSERT_NE(ap, nullptr);
+    ashdesk::MainWindowTestAccess::accountClient(window).setTokens(QStringLiteral("acc"), QStringLiteral("ref"));
+
+    ashdesk::AccountSessionData sess;
+    sess.accountId = srv.accountId;
+    sess.email = srv.email;
+    sess.cfgKeyEpoch = 1;
+    sess.cfgKeyEnvelope = cfgEnv;
+    sess.cfgWrapKey = wrapKey;
+    sess.refreshToken = QStringLiteral("ref");
+    ap->setSignedInSession(sess, false);
+    ashdesk::MainWindowTestAccess::secretsSync(window).setSessionContext(&sess, false, true);
+
+    auto *secToggle = control<ashdesk::ToggleSwitch>(window, "accountSyncSecrets");
+    secToggle->setChecked(true);
+    auto *unlockDlg = ashdesk::MainWindowTestAccess::secretsUnlockDialog(window);
+    ASSERT_TRUE(waitUntil([&] { return unlockDlg->isVisible(); }));
+
+    control<QPushButton>(window, "secUnlockClearCloud")->click();
+    auto *clearDlg = ashdesk::MainWindowTestAccess::secretsClearDialog(window);
+    ASSERT_TRUE(waitUntil([&] { return clearDlg->isVisible(); }));
+    control<QLineEdit>(window, "secClearAccountPass")->setText(QStringLiteral("AccountPass123!"));
+    control<QPushButton>(window, "secClearConfirm")->click();
+    ASSERT_TRUE(waitUntil([&] { return !srv.envelopeConfigured && !clearDlg->isVisible() && !secToggle->isChecked(); }));
+    EXPECT_EQ(srv.secKeyEpoch, 2u);
+
+    // Re-enabling after authenticated clear must carry current_sec_key_epoch=2 -> expected_epoch=2, sec_key_epoch=3, no proof keys
+    secToggle->setChecked(true);
+    auto *setupDlg = ashdesk::MainWindowTestAccess::secretsSetupDialog(window);
+    ASSERT_NE(setupDlg, nullptr);
+    ASSERT_TRUE(waitUntil([&] { return setupDlg->isVisible(); }));
+
+    control<QLineEdit>(window, "secSetupPass")->setText(QStringLiteral("FreshSyncPass3!"));
+    control<QLineEdit>(window, "secSetupConfirm")->setText(QStringLiteral("FreshSyncPass3!"));
+    control<QPushButton>(window, "secSetupNext")->click();
+    ASSERT_TRUE(waitUntil([&] { return !control<QLabel>(window, "secSetupRecoveryCode")->text().isEmpty(); }));
+
+    control<QCheckBox>(window, "secSetupSavedCheck")->setChecked(true);
+    control<QPushButton>(window, "secSetupFinish")->click();
+    ASSERT_TRUE(waitUntil([&] {
+        return srv.envelopeConfigured && srv.secKeyEpoch == 3u &&
+               ashdesk::MainWindowTestAccess::secretsSync(window).isUnlocked();
+    }));
+
+    EXPECT_TRUE(srv.lastPutHadExpectedEpoch);
+    EXPECT_EQ(srv.lastPutExpectedEpoch, 2u);
+    EXPECT_EQ(srv.lastPutNewEpoch, 3u);
+    EXPECT_FALSE(srv.lastPutHadOldProofKeys);
+    EXPECT_EQ(ashdesk::MainWindowTestAccess::credentialVault(window)->localSecEpoch(), 3u);
     window.close();
 }
 

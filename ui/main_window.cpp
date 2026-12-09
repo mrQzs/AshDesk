@@ -10962,7 +10962,7 @@ void MainWindow::commitProxyPassword(const QString &secret) {
         *errState = msg.value("error");
     });
     connect(tool, &CoreProcess::launched, tool, [tool, secret] { tool->send(secret); });
-    connect(tool, &CoreProcess::finished, this, [self, tool, clearing, errState, setState](int code) {
+    connect(tool, &CoreProcess::finished, this, [self, tool, clearing, secret, errState, setState](int code) {
         tool->deleteLater();
         if (!self) return;
         if (code == 0 && setState->has_value()) {
@@ -12154,11 +12154,11 @@ void MainWindow::syncLocalPskFromCore(std::function<void()> onDone) {
     }
 }
 
-void MainWindow::openSecretsSetupDialog() {
+void MainWindow::openSecretsSetupDialog(uint32_t currentEpoch) {
     if (!accountPage_ || !accountPage_->currentSession().has_value() || !secretsSetupDialog_ || !secretsSetupSheet_) {
         return;
     }
-    secretsSetupDialog_->reset(*accountPage_->currentSession());
+    secretsSetupDialog_->reset(*accountPage_->currentSession(), currentEpoch);
     showSheet(secretsSetupSheet_);
     if (secretsSetupDialog_->cancelButton()) {
         secretsSetupDialog_->cancelButton()->setFocus(Qt::OtherFocusReason);
@@ -12190,7 +12190,7 @@ void MainWindow::openSecretsRecoveryResetDialog() {
             return;
         }
         if (!env.configured) {
-            self->openSecretsSetupDialog();
+            self->openSecretsSetupDialog(env.secKeyEpoch);
             return;
         }
         self->secretsRecoveryDialog_->reset(*self->accountPage_->currentSession(), env);

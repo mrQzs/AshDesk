@@ -76,6 +76,8 @@ void SecretsSyncEngine::setSessionContext(const AccountSessionData *session, boo
                                           bool autoSyncEnabled) {
     autoSyncEnabled_ = autoSyncEnabled;
     if (!session) {
+        ++sessionGeneration_;
+        ++syncGeneration_;
         clearRuntimeKey();
         session_.reset();
         syncEnabled_ = false;
@@ -93,6 +95,8 @@ void SecretsSyncEngine::setSessionContext(const AccountSessionData *session, boo
     syncEnabled_ = syncSecretsEnabled;
 
     if (accountChanged) {
+        ++sessionGeneration_;
+        ++syncGeneration_;
         clearRuntimeKey();
         syncInFlight_ = false;
         syncPendingAgain_ = false;
@@ -102,6 +106,7 @@ void SecretsSyncEngine::setSessionContext(const AccountSessionData *session, boo
     }
 
     if (!syncEnabled_) {
+        ++syncGeneration_;
         clearRuntimeKey();
         autoSyncDebounceTimer_.stop();
         return;
@@ -126,6 +131,8 @@ void SecretsSyncEngine::setAutoSyncEnabled(bool autoSyncEnabled) {
 }
 
 void SecretsSyncEngine::clearSessionContext(bool purgeCloudSyncedEntries) {
+    ++sessionGeneration_;
+    ++syncGeneration_;
     clearRuntimeKey();
     session_.reset();
     syncEnabled_ = false;
@@ -171,6 +178,8 @@ void SecretsSyncEngine::clearRuntimeKey() {
 }
 
 void SecretsSyncEngine::applyCloudSecretsCleared() {
+    ++sessionGeneration_;
+    ++syncGeneration_;
     clearRuntimeKey();
     syncEnabled_ = false;
     syncInFlight_ = false;
@@ -197,9 +206,11 @@ void SecretsSyncEngine::beginInteractiveEnable() {
     if (!session_.has_value() || enableCheckInFlight_) return;
     enableCheckInFlight_ = true;
     const QString expectedAccountId = session_->accountId;
+    const uint64_t expectedSessionGen = sessionGeneration_;
     QPointer<SecretsSyncEngine> self(this);
-    client_.getSecretsEnvelope([this, self, expectedAccountId](const SecretsEnvelopeResponse &env) {
+    client_.getSecretsEnvelope([this, self, expectedAccountId, expectedSessionGen](const SecretsEnvelopeResponse &env) {
         if (!self) return;
+        if (sessionGeneration_ != expectedSessionGen) return;
         enableCheckInFlight_ = false;
         if (!session_.has_value() || session_->accountId != expectedAccountId) return;
 
@@ -210,7 +221,7 @@ void SecretsSyncEngine::beginInteractiveEnable() {
         if (!env.configured) {
             clearRuntimeKey();
             vault_.clearCachedSecKey();
-            emit setupPassphraseRequired();
+            emit setupPassphraseRequired(env.secKeyEpoch);
             return;
         }
         if (isUnlocked() && secKeyEpoch_ == env.secKeyEpoch) {
@@ -234,18 +245,19 @@ void SecretsSyncEngine::syncNow() {
     syncPendingAgain_ = false;
     diskHasPsk_ = false;
     diskPskRaw_.reset();
+    const uint64_t expectedSyncGen = ++syncGeneration_;
     emit syncStarted();
 
     const QString expectedAccountId = session_->accountId;
     QPointer<SecretsSyncEngine> self(this);
-    const auto startEnvelopeStep = [this, self, expectedAccountId]() {
-        if (!self) return;
+    const auto startEnvelopeStep = [this, self, expectedAccountId, expectedSyncGen]() {
+        if (!self || syncGeneration_ != expectedSyncGen) return;
         if (!session_.has_value() || !syncEnabled_ || session_->accountId != expectedAccountId) {
             finishSyncCycle(false);
             return;
         }
-        client_.getSecretsEnvelope([this, self, expectedAccountId](const SecretsEnvelopeResponse &env) {
-            if (!self) return;
+        client_.getSecretsEnvelope([this, self, expectedAccountId, expectedSyncGen](const SecretsEnvelopeResponse &env) {
+            if (!self || syncGeneration_ != expectedSyncGen) return;
             if (!session_.has_value() || !syncEnabled_ || session_->accountId != expectedAccountId) {
                 finishSyncCycle(false);
                 return;
@@ -264,7 +276,7 @@ void SecretsSyncEngine::syncNow() {
                     clearRuntimeKey();
                     vault_.clearCachedSecKey();
                     finishSyncCycle(false);
-                    emit setupPassphraseRequired();
+                    emit setupPassphraseRequired(env.secKeyEpoch);
                 }
                 return;
             }
@@ -283,8 +295,8 @@ void SecretsSyncEngine::syncNow() {
     };
 
     if (localPskFetcher_) {
-        localPskFetcher_([this, self, startEnvelopeStep](bool hasDiskPsk, std::optional<QByteArray> pskRaw) {
-            if (!self) return;
+        localPskFetcher_([this, self, startEnvelopeStep, expectedSyncGen](bool hasDiskPsk, std::optional<QByteArray> pskRaw) {
+            if (!self || syncGeneration_ != expectedSyncGen) return;
             diskHasPsk_ = hasDiskPsk;
             diskPskRaw_ = std::move(pskRaw);
             startEnvelopeStep();
@@ -307,10 +319,11 @@ void SecretsSyncEngine::runPullPage(uint64_t sinceSeq) {
     }
     const QString expectedAccountId = session_->accountId;
     const uint32_t expectedEpoch = secKeyEpoch_;
+    const uint64_t expectedSyncGen = syncGeneration_;
     QPointer<SecretsSyncEngine> self(this);
     client_.pullSyncSecrets(sinceSeq, kSecretsPullPageLimit,
-                            [this, self, expectedAccountId, expectedEpoch](const SecretsPullResult &res) {
-                                if (!self) return;
+                            [this, self, expectedAccountId, expectedEpoch, expectedSyncGen](const SecretsPullResult &res) {
+                                if (!self || syncGeneration_ != expectedSyncGen) return;
                                 if (!session_.has_value() || !syncEnabled_ ||
                                     session_->accountId != expectedAccountId || secKeyEpoch_ != expectedEpoch) {
                                     finishSyncCycle(false);
@@ -503,9 +516,10 @@ void SecretsSyncEngine::pushNextOp() {
     req.deleted = op.deleted;
     req.ciphertext = sealSecretEntryCiphertext(op.entry, op.deleted, expectedAccountId, secKey_, epoch, targetVer);
 
+    const uint64_t expectedSyncGen = syncGeneration_;
     QPointer<SecretsSyncEngine> self(this);
-    client_.putSyncSecret(req, [this, self, op, expectedAccountId, epoch](const SyncSecretPutResult &res) mutable {
-        if (!self) return;
+    client_.putSyncSecret(req, [this, self, op, expectedAccountId, epoch, expectedSyncGen](const SyncSecretPutResult &res) mutable {
+        if (!self || syncGeneration_ != expectedSyncGen) return;
         if (!session_.has_value() || !syncEnabled_ || session_->accountId != expectedAccountId ||
             secKeyEpoch_ != epoch) {
             pushQueue_.clear();

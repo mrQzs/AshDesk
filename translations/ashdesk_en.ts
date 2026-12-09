@@ -1242,6 +1242,14 @@
         <translation>This device was signed out remotely. Sign in again.</translation>
     </message>
     <message>
+        <source>旧同步密钥校验未通过，请确认原口令或恢复码后重试</source>
+        <translation>Old sync key verification failed. Check your previous passphrase or recovery code and try again.</translation>
+    </message>
+    <message>
+        <source>云端同步密钥版本已更新，请重新获取后再试</source>
+        <translation>Cloud sync key version changed. Refresh and try again.</translation>
+    </message>
+    <message>
         <source>尝试太频繁，请 %1 分钟后再试</source>
         <translation>Too many tries. Try again in %1 min.</translation>
     </message>

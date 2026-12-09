@@ -26,7 +26,7 @@ public:
     explicit SecretsSetupDialog(AccountClient &client, SecretsSyncEngine &syncEngine, QWidget *parent = nullptr);
     ~SecretsSetupDialog() override;
 
-    void reset(const AccountSessionData &session);
+    void reset(const AccountSessionData &session, uint32_t priorClearedEpoch = 0);
     void applyTheme(const QColor &text, const QColor &muted, const QColor &dangerText, const QColor &goodText);
     void setSaveFilePicker(std::function<QString(const QString &suggestedName)> picker);
     void setClipboardClearDelayMs(int ms);
@@ -49,6 +49,7 @@ private:
     AccountClient &client_;
     SecretsSyncEngine &syncEngine_;
     AccountSessionData session_;
+    uint32_t priorClearedEpoch_ = 0;
     bool busy_ = false;
     QString recoveryCode_;
     int clipboardClearDelayMs_ = 60000;
@@ -198,6 +199,7 @@ private:
 
     AccountClient &client_;
     AccountSessionData session_;
+    uint32_t priorClearedEpoch_ = 0;
     bool busy_ = false;
 
     QLineEdit *passwordInput_ = nullptr;
