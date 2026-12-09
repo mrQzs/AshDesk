@@ -1227,6 +1227,11 @@ MainWindow::~MainWindow() {
     }
     if (!totpPendingPath_.isEmpty()) QFile::remove(totpPendingPath_);
     wipe(totpRawSecret_);
+    for (ClientSlot *slot : std::as_const(extraClients_)) {
+        if (slot && slot->process) slot->process->disconnect(this);
+    }
+    qDeleteAll(extraClients_);
+    extraClients_.clear();
 }
 
 QPushButton *MainWindow::iconButton(const QString &text, const QString &name, const char *role, const QString &symbol) {
@@ -1684,6 +1689,10 @@ QWidget *MainWindow::buildDevices() {
     connect(devicesView_->scrollArea()->verticalScrollBar(), &QScrollBar::valueChanged, this, [this] {
         if (deviceRowMenu_) deviceRowMenu_->hide();
     });
+    connect(deviceRowMenu_, &DeviceRowMenu::openInNewWindowRequested, this, [this](const QString &key) {
+        const bool inHome = pages_ && pages_->currentIndex() == kHomePage;
+        connectToRecordKey(key, inHome, true);
+    });
     connect(deviceRowMenu_, &DeviceRowMenu::renameRequested, this, &MainWindow::promptRenameAndGroup);
     connect(deviceRowMenu_, &DeviceRowMenu::permissionsRequested, this, [this](const QString &key) {
         const DeviceRecord *rec = deviceBook_.findByKey(key);
@@ -1739,23 +1748,24 @@ QWidget *MainWindow::buildDevices() {
         if (devTab_ == 3) {
             if (const LanDevice *lan = findLanDeviceByKey(key)) {
                 if (lan->closed) return;
-                if (client_.busy() && !canReplaceEndedClient()) return;
+                if (hasConnectingClient()) return;
+                const QString epAddr = lan->endpointAddress();
+                if (focusExistingClient(epAddr.toLower())) return;
                 if (const QString blocked = directIpBlockedMessage(lan->ip); !blocked.isEmpty()) {
                     message(blocked);
                     return;
                 }
                 if (lan->busy) {
                     const Endpoint ep{lan->ip, lan->port};
-                    const QString epAddr = lan->endpointAddress();
                     confirmConnectIfBusy(lan->displayName(), {}, [this, ep, epAddr]() {
-                        if (client_.busy() && !canReplaceEndedClient()) return;
+                        if (hasConnectingClient()) return;
                         address_->setText(epAddr);
                         sessionViewOnly_ = options_.viewOnly;
                         connectDirect(ep, {});
                     }, true);
                     return;
                 }
-                address_->setText(lan->endpointAddress());
+                address_->setText(epAddr);
                 sessionViewOnly_ = options_.viewOnly;
                 connectDirect({lan->ip, lan->port}, {});
                 return;
@@ -2943,7 +2953,7 @@ void MainWindow::buildTray() {
         trustPeer();
     });
     connect(quit, &QAction::triggered, this, [this] {
-        if (client_.busy() || (host_.busy() && !host_.attached())) {
+        if (activeClientCount() > 0 || (host_.busy() && !host_.attached())) {
             restoreFromTray();
         }
         exiting_ = true;
@@ -4272,7 +4282,7 @@ void MainWindow::showPage(int index) {
     closeHistoryPopup();
     if (deviceRowMenu_) deviceRowMenu_->hide();
     // 每次回到主页，「仅查看」照设置里的「默认仅查看」摆（正在连的那次不动）。先拨再切页：开关看不见时不滑
-    if (index == kHomePage && pages_->currentIndex() != kHomePage && !client_.busy()) {
+    if (index == kHomePage && pages_->currentIndex() != kHomePage && activeClientCount() == 0) {
         connectViewOnly_->setChecked(options_.viewOnly);
     }
     pages_->setCurrentIndex(index);
@@ -4483,6 +4493,7 @@ void MainWindow::keyPressEvent(QKeyEvent *event) {
         } else if (crossServerConfirmSheet_ && !crossServerConfirmSheet_->isHidden()) {
             pendingCrossConfirmTarget_ = {};
             pendingCrossConfirmTotp_.clear();
+            pendingCrossConfirmOpenWindow_ = false;
             closeOverlay();
         } else if (busyConfirmSheet_ && !busyConfirmSheet_->isHidden()) {
             pendingBusyAction_ = nullptr;
@@ -4621,7 +4632,7 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
 }
 
 void MainWindow::updateConnectState() {
-    connect_->setEnabled(QFileInfo(coreProgram(false)).isExecutable() && (!client_.busy() || canReplaceEndedClient()) &&
+    connect_->setEnabled(QFileInfo(coreProgram(false)).isExecutable() && !hasConnectingClient() &&
                          !address_->text().trimmed().isEmpty() && !addressErrorShown_);
 }
 
@@ -4721,12 +4732,24 @@ void MainWindow::openHistoryPopup() {
         for (QWidget *part : row->findChildren<QWidget *>()) part->setAttribute(Qt::WA_TransparentForMouseEvents);
         historyPopup_->layout()->addWidget(row);
         names.append({name, title});
-        connect(row, &QPushButton::clicked, this,
-                [this, fill = entry.connectTarget.contains(u'@') ? entry.connectTarget : targetText] {
-                    address_->setText(fill);
-                    closeHistoryPopup();
-                    address_->setFocus();
-                });
+        const QString fill = entry.connectTarget.contains(u'@') ? entry.connectTarget : targetText;
+        connect(row, &QPushButton::clicked, this, [this, fill] {
+            address_->setText(fill);
+            closeHistoryPopup();
+            address_->setFocus();
+        });
+        row->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(row, &QWidget::customContextMenuRequested, this, [this, row, fill](const QPoint &pos) {
+            QMenu menu(this);
+            QAction *openWindow = menu.addAction(tr("在新窗口中连接"));
+            openWindow->setObjectName(QStringLiteral("historyConnectNewWindow"));
+            if (menu.exec(row->mapToGlobal(pos)) == openWindow) {
+                closeHistoryPopup();
+                address_->setText(fill);
+                sessionViewOnly_ = connectViewOnly_ ? connectViewOnly_->isChecked() : options_.viewOnly;
+                connectToAddress(fill, {}, false, true);
+            }
+        });
     }
     if (names.isEmpty()) return;
     historyPopup_->show();
@@ -4848,31 +4871,40 @@ bool MainWindow::confirmConnectIfBusy(const QString &displayTarget, const QStrin
     return false;
 }
 
-void MainWindow::connectToAddress(const QString &address, const QString &totp, bool skipBusyConfirm) {
+void MainWindow::connectToAddress(const QString &address, const QString &totp, bool skipBusyConfirm,
+                                  bool openInNewWindow) {
     NumberTarget target;
     if (parseNumberTarget(address, target)) {
+        if (!openInNewWindow && focusExistingClient(target.number)) return;
         // 对方复制过来的“号码 + 密码”：直接连，地址栏里只留号码，密码不留在屏幕上
         const QString probeKey = target.number + u'@' + signalServer(options_);
         const DeviceRecord *rec = deviceBook_.findByKey(target.number);
         const QString display = rec ? rec->displayName() : groupDigits(target.number);
         if (!skipBusyConfirm &&
-            !confirmConnectIfBusy(display, probeKey, [this, address, totp]() { connectToAddress(address, totp, true); })) {
+            !confirmConnectIfBusy(display, probeKey,
+                                  [this, address, totp, openInNewWindow]() {
+                                      connectToAddress(address, totp, true, openInNewWindow);
+                                  })) {
             return;
         }
         address_->setText(groupDigits(target.number));
-        connectToNumber(target, totp);
+        connectToNumber(target, totp, openInNewWindow);
         return;
     }
     const int numbered = parseNumber(address, target.number);
     if (numbered > 0) {
+        if (!openInNewWindow && focusExistingClient(target.number)) return;
         const QString probeKey = target.number + u'@' + signalServer(options_);
         const DeviceRecord *rec = deviceBook_.findByKey(target.number);
         const QString display = rec ? rec->displayName() : groupDigits(target.number);
         if (!skipBusyConfirm &&
-            !confirmConnectIfBusy(display, probeKey, [this, address, totp]() { connectToAddress(address, totp, true); })) {
+            !confirmConnectIfBusy(display, probeKey,
+                                  [this, address, totp, openInNewWindow]() {
+                                      connectToAddress(address, totp, true, openInNewWindow);
+                                  })) {
             return;
         }
-        connectToNumber(target, totp);
+        connectToNumber(target, totp, openInNewWindow);
         return;
     }
     if (address.contains(u'@')) {
@@ -4882,13 +4914,17 @@ void MainWindow::connectToAddress(const QString &address, const QString &totp, b
             return;
         }
         const QString canonical = canonicalCrossServerTarget(target);
+        if (!openInNewWindow && focusExistingClient(canonical.toLower())) return;
         const DeviceRecord *rec = deviceBook_.findByKey(canonicalTargetKey(canonical));
         const QString display = rec ? rec->displayName() : canonical;
         if (!skipBusyConfirm &&
-            !confirmConnectIfBusy(display, canonical, [this, address, totp]() { connectToAddress(address, totp, true); })) {
+            !confirmConnectIfBusy(display, canonical,
+                                  [this, address, totp, openInNewWindow]() {
+                                      connectToAddress(address, totp, true, openInNewWindow);
+                                  })) {
             return;
         }
-        connectToCrossServer(target, totp, false);
+        connectToCrossServer(target, totp, false, openInNewWindow);
         return;
     }
     // 主页地址栏里的先校验过了，走到这里还认不出的是“最近”、设备列表里手改过配置的地址。
@@ -4899,39 +4935,47 @@ void MainWindow::connectToAddress(const QString &address, const QString &totp, b
         message(validateConnectInput(address, options_.port));
         return;
     }
-    if (!authenticationReady() || (client_.busy() && !canReplaceEndedClient())) return;
+    if (!authenticationReady() || hasConnectingClient()) return;
+    const QString epAddr = endpoint.address();
+    if (!openInNewWindow && focusExistingClient(epAddr.toLower())) return;
     if (const QString blocked = directIpBlockedMessage(endpoint.host); !blocked.isEmpty()) {
         message(blocked);
         return;
     }
-    const QString epAddr = endpoint.address();
     const DeviceRecord *rec = deviceBook_.findByKey(canonicalTargetKey(epAddr));
     const QString display = rec ? rec->displayName() : epAddr;
     if (!skipBusyConfirm &&
-        !confirmConnectIfBusy(display, epAddr, [this, address, totp]() { connectToAddress(address, totp, true); })) {
+        !confirmConnectIfBusy(display, epAddr,
+                              [this, address, totp, openInNewWindow]() {
+                                  connectToAddress(address, totp, true, openInNewWindow);
+                              })) {
         return;
     }
     // 没存过共享密钥、也没选密钥文件：按号码认，号码从对方的发现应答拿，要密码就问（docs/CrossDesk借鉴设计.md CD10）
     if (options_.authentication != 1 && !QFileInfo::exists(QDir(dataDirectory_).filePath("psk.dpapi"))) {
-        connectDirect(endpoint, {}, totp);
+        connectDirect(endpoint, {}, totp, openInNewWindow);
         return;
     }
-    pendingCrossTarget_ = {};
-    pendingAddress_ = endpoint.address();
-    pendingNumber_.clear();
-    pendingDirect_ = {};
-    activePeerKey_ = normalizePeerKey(endpoint.address());
-    wipe(lastPassword_);
-    lastCode_ = totp;
-    launchClient(withLocalHostOptions(clientArguments(endpoint, effectiveClientOptions(), totp, effectiveLocalNumber()),
-                                      false));
+    ClientLaunchMeta meta;
+    meta.targetKey = epAddr.toLower();
+    meta.peerKey = normalizePeerKey(epAddr);
+    meta.address = epAddr;
+    meta.totp = totp;
+    meta.openInNewWindow = openInNewWindow;
+    launchClientWithMeta(
+        withLocalHostOptions(clientArguments(endpoint, effectiveClientOptions(), totp, effectiveLocalNumber()), false),
+        meta);
 }
 
-void MainWindow::connectToCrossServer(const NumberTarget &target, const QString &totp, bool allowUnkeyed) {
+void MainWindow::connectToCrossServer(const NumberTarget &target, const QString &totp, bool allowUnkeyed,
+                                      bool openInNewWindow) {
+    const QString canonical = canonicalCrossServerTarget(target);
+    if (!openInNewWindow && focusExistingClient(canonical.toLower())) return;
     if (!allowUnkeyed && crossServerNeedsKeyWarning(target, options_)) {
         if (closing_ || !crossServerConfirmSheet_ || !crossServerConfirmDialog_) return;
         pendingCrossConfirmTarget_ = target;
         pendingCrossConfirmTotp_ = totp;
+        pendingCrossConfirmOpenWindow_ = openInNewWindow;
         crossServerConfirmDialog_->setTarget(target.number + u'@' + target.server);
         crossServerConfirmSheet_->setAccessibleName(tr("不校验服务器身份继续连接？"));
         showSheet(crossServerConfirmSheet_);
@@ -4940,58 +4984,58 @@ void MainWindow::connectToCrossServer(const NumberTarget &target, const QString 
         }
         return;
     }
-    if (client_.busy() && !canReplaceEndedClient()) {
-        return;
-    }
-    pendingCrossTarget_ = target;
-    pendingAddress_ = canonicalCrossServerTarget(target);
-    pendingNumber_ = target.number;
-    pendingDirect_ = {};
-    activePeerKey_ = normalizePeerKey(target.number);
-    pendingPassword_ = target.password;
-    lastPassword_ = target.password;
-    lastCode_ = totp;
-    numberTrial_ = target.password.isEmpty();
-    launchClient(withLocalHostOptions(
-        numberArguments(target, effectiveClientOptions(), totp, effectiveLocalNumber(), activeRoute_), true));
+    if (hasConnectingClient()) return;
+    ClientLaunchMeta meta;
+    meta.targetKey = canonical.toLower();
+    meta.peerKey = normalizePeerKey(target.number);
+    meta.address = canonical;
+    meta.number = target.number;
+    meta.crossTarget = target;
+    meta.password = target.password;
+    meta.totp = totp;
+    meta.numberTrial = target.password.isEmpty();
+    meta.openInNewWindow = openInNewWindow;
+    launchClientWithMeta(withLocalHostOptions(
+        numberArguments(target, effectiveClientOptions(), totp, effectiveLocalNumber(), activeRoute_), true), meta);
 }
 
-void MainWindow::connectToNumber(const NumberTarget &target, const QString &totp) {
-    if (client_.busy() && !canReplaceEndedClient()) {
-        return;
-    }
-    pendingCrossTarget_ = {};
-    pendingAddress_ = groupDigits(target.number);
-    pendingNumber_ = target.number;
-    pendingDirect_ = {};
-    activePeerKey_ = normalizePeerKey(target.number);
-    pendingPassword_ = target.password;
-    lastPassword_ = target.password;
-    lastCode_ = totp;
-    numberTrial_ = target.password.isEmpty();
-    launchClient(withLocalHostOptions(
-        numberArguments(target, effectiveClientOptions(), totp, effectiveLocalNumber(), activeRoute_), true));
+void MainWindow::connectToNumber(const NumberTarget &target, const QString &totp, bool openInNewWindow) {
+    if (!openInNewWindow && focusExistingClient(target.number)) return;
+    if (hasConnectingClient()) return;
+    ClientLaunchMeta meta;
+    meta.targetKey = target.number;
+    meta.peerKey = normalizePeerKey(target.number);
+    meta.address = groupDigits(target.number);
+    meta.number = target.number;
+    meta.password = target.password;
+    meta.totp = totp;
+    meta.numberTrial = target.password.isEmpty();
+    meta.openInNewWindow = openInNewWindow;
+    launchClientWithMeta(withLocalHostOptions(
+        numberArguments(target, effectiveClientOptions(), totp, effectiveLocalNumber(), activeRoute_), true), meta);
 }
 
-void MainWindow::connectDirect(const Endpoint &endpoint, const QString &password, const QString &totp) {
+void MainWindow::connectDirect(const Endpoint &endpoint, const QString &password, const QString &totp,
+                               bool openInNewWindow) {
+    const QString epAddr = endpoint.address();
+    if (!openInNewWindow && focusExistingClient(epAddr.toLower())) return;
     if (const QString blocked = directIpBlockedMessage(endpoint.host); !blocked.isEmpty()) {
         message(blocked);
         return;
     }
-    if (client_.busy() && !canReplaceEndedClient()) {
-        return;
-    }
-    pendingCrossTarget_ = {};
-    pendingAddress_ = endpoint.address();
-    pendingNumber_.clear();
-    pendingDirect_ = endpoint;
-    activePeerKey_ = normalizePeerKey(endpoint.address());
-    pendingPassword_ = password;
-    lastPassword_ = password;
-    lastCode_ = totp;
-    numberTrial_ = password.isEmpty();
-    launchClient(withLocalHostOptions(
-        directArguments(endpoint, !password.isEmpty(), effectiveClientOptions(), totp, effectiveLocalNumber()), false));
+    if (hasConnectingClient()) return;
+    ClientLaunchMeta meta;
+    meta.targetKey = epAddr.toLower();
+    meta.peerKey = normalizePeerKey(epAddr);
+    meta.address = epAddr;
+    meta.directEndpoint = endpoint;
+    meta.password = password;
+    meta.totp = totp;
+    meta.numberTrial = password.isEmpty();
+    meta.openInNewWindow = openInNewWindow;
+    launchClientWithMeta(withLocalHostOptions(
+        directArguments(endpoint, !password.isEmpty(), effectiveClientOptions(), totp, effectiveLocalNumber()), false),
+        meta);
 }
 
 void MainWindow::connectAgain(const QString &password, const QString &totp) {
@@ -5012,12 +5056,142 @@ bool MainWindow::canReplaceEndedClient() const {
     return clientErrorCode_ == kSessionEnded && !pendingClientLaunch_.has_value();
 }
 
+bool MainWindow::hasConnectingClient() const {
+    if (client_.busy() && !streamed_ && !canReplaceEndedClient()) return true;
+    for (const ClientSlot *slot : extraClients_) {
+        if (slot && slot->process && slot->process->busy() && !slot->streamed) return true;
+    }
+    return false;
+}
+
+int MainWindow::activeClientCount() const {
+    int count = client_.busy() ? 1 : 0;
+    for (const ClientSlot *slot : extraClients_) {
+        if (slot && slot->process && slot->process->busy()) ++count;
+    }
+    return count;
+}
+
+QString MainWindow::canonicalSessionTargetKey(const QString &raw) const {
+    NumberTarget nt;
+    if (parseNumberTarget(raw, nt) || parseNumber(raw, nt.number) > 0) {
+        return nt.number;
+    }
+    QString err;
+    if (raw.contains(u'@') && parseCrossServerTarget(raw, nt, err)) {
+        return canonicalCrossServerTarget(nt).toLower();
+    }
+    Endpoint ep;
+    if (parseEndpoint(raw, options_.port, ep, err)) {
+        return ep.address().toLower();
+    }
+    return canonicalTargetKey(raw).toLower();
+}
+
+bool MainWindow::focusExistingClient(const QString &targetKey) {
+    if (targetKey.isEmpty()) return false;
+    if (client_.busy() && streamed_ && primaryClientTargetKey_ == targetKey) {
+        client_.send(QStringLiteral("focus"));
+        client_.allowForeground();
+        return true;
+    }
+    for (ClientSlot *slot : extraClients_) {
+        if (slot && slot->process && slot->process->busy() && slot->streamed && slot->targetKey == targetKey) {
+            slot->process->send(QStringLiteral("focus"));
+            slot->process->allowForeground();
+            return true;
+        }
+    }
+    return false;
+}
+
+void MainWindow::launchClientWithMeta(QStringList arguments, const ClientLaunchMeta &meta) {
+    if (meta.openInNewWindow) {
+        appendOpenInWindowOption(arguments, true);
+    }
+    if (!client_.busy() || canReplaceEndedClient()) {
+        pendingCrossTarget_ = meta.crossTarget;
+        pendingAddress_ = meta.address;
+        pendingNumber_ = meta.number;
+        pendingDirect_ = meta.directEndpoint;
+        activePeerKey_ = meta.peerKey;
+        pendingPassword_ = meta.password;
+        lastPassword_ = meta.password;
+        lastCode_ = meta.totp;
+        numberTrial_ = meta.numberTrial;
+        primaryClientTargetKey_ = meta.targetKey;
+        launchClient(arguments);
+        return;
+    }
+
+    auto *slot = new ClientSlot;
+    slot->process = new CoreProcess(this);
+    slot->process->setObjectName(QStringLiteral("extraClientCore_%1").arg(++nextExtraClientId_));
+    slot->targetKey = meta.targetKey;
+    slot->peerKey = meta.peerKey;
+    slot->address = meta.address;
+    slot->number = meta.number;
+    slot->password = meta.password;
+    slot->lastCode = meta.totp;
+    slot->numberTrial = meta.numberTrial;
+    slot->outgoingStartUtc = QDateTime::currentSecsSinceEpoch();
+    extraClients_.append(slot);
+
+    connect(slot->process, &CoreProcess::changed, this, &MainWindow::updateProcesses);
+    connect(slot->process, &CoreProcess::output, this, [this, slot](const QString &text) {
+        appendUiLog(slot->logLines, text);
+    });
+    connect(slot->process, &CoreProcess::message, this, [this, slot](const CoreMessage &msg) {
+        extraClientMessage(slot, msg);
+    });
+    connect(slot->process, &CoreProcess::finished, this, [this, slot](int code) {
+        extraClientFinished(slot, code);
+    });
+    connect(slot->process, &CoreProcess::launched, this, [this, slot] {
+        if (!slot->password.isEmpty()) {
+            slot->process->send(std::exchange(slot->password, {}));
+        }
+        if (!slot->numberTrial && !slot->address.isEmpty()) {
+            deviceBook_.rememberConnect(slot->address, options_.port);
+            deviceBook_.save(settings_);
+            refreshDeviceViews();
+        }
+        slot->process->allowForeground();
+    });
+
+    connectingSlot_ = slot;
+    const QPointer<CoreProcess> proc = slot->process;
+    if (!slot->process->start(coreProgram(false), arguments + QStringList{"--log", coreLog("client")})) {
+        if (extraClients_.contains(slot)) {
+            const QString err = proc ? proc->status() : QString();
+            if (connectingSlot_ == slot) connectingSlot_ = nullptr;
+            extraClients_.removeOne(slot);
+            if (proc) {
+                proc->disconnect(this);
+                proc->deleteLater();
+            }
+            delete slot;
+            updateConnectState();
+            message(err);
+        }
+        return;
+    }
+    updateConnectState();
+    message({});
+    if (proc && proc->busy() && connectingSlot_ == slot) openConnecting();
+}
+
 void MainWindow::launchClient(const QStringList &arguments) {
-    pendingSwitchId_.clear();
-    switchPrepared_ = false;
+    connectingSlot_ = nullptr;
+    if (pendingSwitchClient_ == &client_ || !pendingSwitchClient_) {
+        pendingSwitchId_.clear();
+        switchPrepared_ = false;
+        pendingSwitchClient_.clear();
+    }
     if (client_.busy() && canReplaceEndedClient()) {
         pendingClientLaunch_ = arguments;
         pendingClientPassword_ = pendingPassword_;
+        pendingClientTargetKey_ = primaryClientTargetKey_;
         wipe(pendingPassword_);
         client_.stop();
         updateProcesses();
@@ -5165,8 +5339,18 @@ void MainWindow::buildConnecting() {
 
 void MainWindow::openConnecting() {
     // 标题是“最近”里起的别名、设备列表里收藏时起的名字，下面一行写地址；都没有就只写地址
-    const QString name = pendingName();
-    const QString displayTarget = formatConnectTargetDisplay(pendingAddress_);
+    const QString targetRaw = connectingSlot_ ? connectingSlot_->address : pendingAddress_;
+    QString name;
+    if (connectingSlot_) {
+        if (const DeviceRecord *rec = deviceBook_.findByKey(canonicalTargetKey(targetRaw))) {
+            if (!rec->customName.isEmpty()) name = rec->customName;
+            else if (!rec->remoteName.isEmpty()) name = rec->remoteName;
+            else if (rec->paired && !rec->paired->engineName.isEmpty()) name = rec->paired->engineName;
+        }
+    } else {
+        name = pendingName();
+    }
+    const QString displayTarget = formatConnectTargetDisplay(targetRaw);
     connectingTitle_->setText(name.isEmpty() ? displayTarget : name);
     connectingTarget_->setText(displayTarget);
     connectingTarget_->setVisible(!name.isEmpty());
@@ -5180,8 +5364,11 @@ void MainWindow::openConnecting() {
 }
 
 void MainWindow::showConnectingPhase() {
-    const auto *reported = std::find(std::begin(kConnectPhases), std::end(kConnectPhases), clientPhase_);
-    if (reported == std::end(kConnectPhases) && !clientPhase_.isEmpty()) return;
+    const QString phase = connectingSlot_ ? connectingSlot_->phase : clientPhase_;
+    const QString path = connectingSlot_ ? connectingSlot_->path : clientPath_;
+    const bool ws = connectingSlot_ ? connectingSlot_->ws : clientWs_;
+    const auto *reported = std::find(std::begin(kConnectPhases), std::end(kConnectPhases), phase);
+    if (reported == std::end(kConnectPhases) && !phase.isEmpty()) return;
     const qsizetype at = reported == std::end(kConnectPhases) ? 0 : reported - std::begin(kConnectPhases);
     const bool connected = kConnectPhases[at] == QLatin1String("stream");
     for (qsizetype i = 0; i < connectSteps_.size(); ++i) {
@@ -5199,12 +5386,24 @@ void MainWindow::showConnectingPhase() {
         text->style()->polish(text);
         if (auto *note = row->findChild<QLabel *>("stepNote")) note->setVisible(active);
     }
-    connectSteps_.constLast()->findChild<QLabel *>("stepText")->setText(connected ? clientPhaseText(clientPhase_, clientPath_, clientWs_)
+    connectSteps_.constLast()->findChild<QLabel *>("stepText")->setText(connected ? clientPhaseText(phase, path, ws)
                                                                                   : tr("已连接"));
 }
 
 void MainWindow::cancelConnecting() {
     closeOverlay();
+    if (connectingSlot_) {
+        ClientSlot *slot = connectingSlot_;
+        connectingSlot_ = nullptr;
+        slot->userCancelled = true;
+        slot->phase.clear();
+        slot->ws = false;
+        if (slot->process && slot->process->busy()) {
+            slot->process->stopWithin(kCancelGrace);
+        }
+        updateConnectState();
+        return;
+    }
     forgetCredentials();
     showPage(kHomePage);
     connectingRecordKey_.clear();
@@ -6128,16 +6327,19 @@ void MainWindow::buildSecuritySheets() {
         connect(crossServerConfirmDialog_, &CrossServerConfirmDialog::canceled, this, [this] {
             pendingCrossConfirmTarget_ = {};
             pendingCrossConfirmTotp_.clear();
+            pendingCrossConfirmOpenWindow_ = false;
             closeOverlay();
         });
         connect(crossServerConfirmDialog_, &CrossServerConfirmDialog::confirmed, this, [this] {
             const NumberTarget target = pendingCrossConfirmTarget_;
             const QString totp = pendingCrossConfirmTotp_;
+            const bool openWindow = pendingCrossConfirmOpenWindow_;
             pendingCrossConfirmTarget_ = {};
             pendingCrossConfirmTotp_.clear();
+            pendingCrossConfirmOpenWindow_ = false;
             closeOverlay();
             if (!target.number.isEmpty() && !target.server.isEmpty()) {
-                connectToCrossServer(target, totp, true);
+                connectToCrossServer(target, totp, true, openWindow);
             }
         });
     }
@@ -6605,10 +6807,16 @@ void MainWindow::attemptShortcutUpdate(const QString &id, const QString &spec) {
 void MainWindow::applyShortcutChange(bool clientChanged, bool hostChanged) {
     saveOptions();
     refreshShortcutsUi();
-    if (clientChanged && client_.busy()) {
+    if (clientChanged) {
         const ShortcutPlatform platform = currentShortcutPlatform();
         const QString spec = serializeHotkeysArg(options_.shortcuts(platform), platform, false);
-        client_.send(QStringLiteral("hotkeys ") + (spec.isEmpty() ? QStringLiteral("default") : spec));
+        const QString cmd = QStringLiteral("hotkeys ") + (spec.isEmpty() ? QStringLiteral("default") : spec);
+        if (client_.busy()) client_.send(cmd);
+        for (const ClientSlot *slot : std::as_const(extraClients_)) {
+            if (slot && slot->process && slot->process->busy()) {
+                slot->process->send(cmd);
+            }
+        }
     }
     if (hostChanged && host_.busy()) {
         const QString full = serializeHotkeysArg(options_.shortcutsWin, ShortcutPlatform::Windows, true, true);
@@ -6909,9 +7117,10 @@ void MainWindow::clientMessage(const CoreMessage &message) {
             // 没带密码的试连过了核心那一关：对方认得这台设备，这才是真的在连
             rememberPending();
         }
-        if (!modalOverlay_->isHidden()) showConnectingPhase();
+        if (!modalOverlay_->isHidden() && !connectingSlot_) showConnectingPhase();
         if (clientPhase_ == QLatin1String("stream")) {
             streamed_ = true;
+            updateConnectState();
             if (!activePeerKey_.isEmpty()) {
                 if (deviceBook_.updateOnlineState(activePeerKey_, true, QString(),
                                                   QDateTime::currentSecsSinceEpoch())) {
@@ -6985,54 +7194,11 @@ void MainWindow::clientMessage(const CoreMessage &message) {
         const int port = message.value("port").toInt();
         this->message(port > 0 ? tr("本机转发端口 %1 已被占用，本次会话未开启端口转发").arg(port)
                                : tr("本机端口转发启动失败，本次会话未开启端口转发"));
-    } else if (message.topic == "open" && message.value("page") == "shortcuts") {
-        restoreFromTray();
-        openBasicSection(BasicSection::Shortcuts);
-        raise();
-        activateWindow();
+    } else if (message.topic == "open") {
+        handleOpenPageRequest(message.value("page"));
         return;
     } else if (message.topic == "pref") {
-        // 仅保存客户端输入偏好到配置，不调用 syncHostSettings()，避免误重启或误提示重装系统服务
-        if (message.values.contains("grab_keys")) {
-            const QString mode = message.value("grab_keys");
-            if (mode == QLatin1String("always")) options_.grabKeys = 1;
-            else if (mode == QLatin1String("off")) options_.grabKeys = 2;
-            else if (mode == QLatin1String("fullscreen")) options_.grabKeys = 0;
-            options_.save(settings_);
-    updateLanDiscoveryState();
-        }
-        if (message.values.contains("swap_ctrl_cmd") && !activePeerKey_.isEmpty()) {
-            const QString val = message.value("swap_ctrl_cmd");
-            if (val == QLatin1String("on") || val == QLatin1String("off")) {
-                options_.setSwapCtrlCmdForPeer(activePeerKey_, val == QLatin1String("on"));
-                options_.save(settings_);
-    updateLanDiscoveryState();
-            }
-        }
-        if (message.values.contains("kbd_mode")) {
-            const QString mode = message.value("kbd_mode");
-            if (mode == QLatin1String("key")) {
-                options_.kbdMode = 0;
-                options_.localIme = false;
-            } else if (mode == QLatin1String("char")) {
-                options_.kbdMode = 1;
-                options_.localIme = true;
-            }
-            options_.save(settings_);
-    updateLanDiscoveryState();
-        }
-        if (message.values.contains("local_ime")) {
-            const QString val = message.value("local_ime");
-            if (val == QLatin1String("1") || val == QLatin1String("true") || val == QLatin1String("on")) {
-                options_.localIme = true;
-                options_.kbdMode = 1;
-            } else if (val == QLatin1String("0") || val == QLatin1String("false") || val == QLatin1String("off")) {
-                options_.localIme = false;
-                options_.kbdMode = 0;
-            }
-            options_.save(settings_);
-    updateLanDiscoveryState();
-        }
+        handleClientPrefMessage(message, activePeerKey_);
         return;
     } else if (message.topic == "wol-info") {
         if (!activePeerKey_.isEmpty()) {
@@ -7047,12 +7213,78 @@ void MainWindow::clientMessage(const CoreMessage &message) {
             }
         }
         return;
-    } else if (message.topic == "switch-prepare") {
+    } else if (handleClientSwitchMessage(&client_, message)) {
+        return;
+    }
+    showStatus();
+}
+
+void MainWindow::handleOpenPageRequest(const QString &page) {
+    if (page == QLatin1String("shortcuts")) {
+        restoreFromTray();
+        openBasicSection(BasicSection::Shortcuts);
+        raise();
+        activateWindow();
+    } else if (page == QLatin1String("home")) {
+        restoreFromTray();
+        showPage(kHomePage);
+        raise();
+        activateWindow();
+        if (address_) address_->setFocus(Qt::OtherFocusReason);
+    }
+}
+
+void MainWindow::handleClientPrefMessage(const CoreMessage &message, const QString &peerKey) {
+    // 仅保存客户端输入偏好到配置，不调用 syncHostSettings()，避免误重启或误提示重装系统服务
+    if (message.values.contains("grab_keys")) {
+        const QString mode = message.value("grab_keys");
+        if (mode == QLatin1String("always")) options_.grabKeys = 1;
+        else if (mode == QLatin1String("off")) options_.grabKeys = 2;
+        else if (mode == QLatin1String("fullscreen")) options_.grabKeys = 0;
+        options_.save(settings_);
+        updateLanDiscoveryState();
+    }
+    if (message.values.contains("swap_ctrl_cmd") && !peerKey.isEmpty()) {
+        const QString val = message.value("swap_ctrl_cmd");
+        if (val == QLatin1String("on") || val == QLatin1String("off")) {
+            options_.setSwapCtrlCmdForPeer(peerKey, val == QLatin1String("on"));
+            options_.save(settings_);
+            updateLanDiscoveryState();
+        }
+    }
+    if (message.values.contains("kbd_mode")) {
+        const QString mode = message.value("kbd_mode");
+        if (mode == QLatin1String("key")) {
+            options_.kbdMode = 0;
+            options_.localIme = false;
+        } else if (mode == QLatin1String("char")) {
+            options_.kbdMode = 1;
+            options_.localIme = true;
+        }
+        options_.save(settings_);
+        updateLanDiscoveryState();
+    }
+    if (message.values.contains("local_ime")) {
+        const QString val = message.value("local_ime");
+        if (val == QLatin1String("1") || val == QLatin1String("true") || val == QLatin1String("on")) {
+            options_.localIme = true;
+            options_.kbdMode = 1;
+        } else if (val == QLatin1String("0") || val == QLatin1String("false") || val == QLatin1String("off")) {
+            options_.localIme = false;
+            options_.kbdMode = 0;
+        }
+        options_.save(settings_);
+        updateLanDiscoveryState();
+    }
+}
+
+bool MainWindow::handleClientSwitchMessage(CoreProcess *sourceClient, const CoreMessage &message) {
+    if (message.topic == "switch-prepare") {
         static const QRegularExpression kHex32(QStringLiteral("\\A[0-9A-Fa-f]{32}\\z"));
         static const QRegularExpression kHex64(QStringLiteral("\\A[0-9A-Fa-f]{64}\\z"));
         const QString id = message.value("id");
         const QString key = message.value("key");
-        if (!kHex32.match(id).hasMatch()) return;
+        if (!kHex32.match(id).hasMatch()) return true;
         const bool serviceStarting = host_.attached() && serviceAgent_ == QLatin1String("0");
         if (kHex64.match(key).hasMatch() && host_.busy() && !serviceStarting && hostAccepting_) {
             QByteArray safeName;
@@ -7082,43 +7314,143 @@ void MainWindow::clientMessage(const CoreMessage &message) {
             }
             if (safeName.isEmpty()) safeName = QByteArrayLiteral("Peer");
             pendingSwitchId_ = id;
+            pendingSwitchClient_ = sourceClient;
             switchPrepared_ = false;
             host_.send(QStringLiteral("switch-grant %1 %2 %3").arg(id, key, QString::fromLatin1(safeName)));
         } else {
-            if (pendingSwitchId_ == id) {
+            if (pendingSwitchId_ == id && pendingSwitchClient_ == sourceClient) {
                 pendingSwitchId_.clear();
+                pendingSwitchClient_.clear();
                 switchPrepared_ = false;
             }
-            if (client_.busy()) {
-                client_.send(QStringLiteral("switch-prepared %1 0").arg(id));
+            if (sourceClient && sourceClient->busy()) {
+                sourceClient->send(QStringLiteral("switch-prepared %1 0").arg(id));
             }
         }
-        return;
+        return true;
     } else if (message.topic == "switch-commit") {
         static const QRegularExpression kHex32(QStringLiteral("\\A[0-9A-Fa-f]{32}\\z"));
         const QString id = message.value("id");
         const bool serviceStarting = host_.attached() && serviceAgent_ == QLatin1String("0");
-        if (kHex32.match(id).hasMatch() && id == pendingSwitchId_ && switchPrepared_ && host_.busy() &&
-            !serviceStarting) {
+        if (kHex32.match(id).hasMatch() && id == pendingSwitchId_ && pendingSwitchClient_ == sourceClient &&
+            switchPrepared_ && host_.busy() && !serviceStarting) {
             pendingSwitchId_.clear();
+            pendingSwitchClient_.clear();
             switchPrepared_ = false;
             host_.send(QStringLiteral("switch-commit ") + id);
         }
-        return;
+        return true;
     } else if (message.topic == "switch-cancel") {
         static const QRegularExpression kHex32(QStringLiteral("\\A[0-9A-Fa-f]{32}\\z"));
         const QString id = message.value("id");
-        if (kHex32.match(id).hasMatch() && id == pendingSwitchId_) {
+        if (kHex32.match(id).hasMatch() && id == pendingSwitchId_ && pendingSwitchClient_ == sourceClient) {
             pendingSwitchId_.clear();
+            pendingSwitchClient_.clear();
             switchPrepared_ = false;
             const bool serviceStarting = host_.attached() && serviceAgent_ == QLatin1String("0");
             if (host_.busy() && !serviceStarting) {
                 host_.send(QStringLiteral("switch-revoke ") + id);
             }
         }
-        return;
+        return true;
     }
-    showStatus();
+    return false;
+}
+
+void MainWindow::extraClientMessage(ClientSlot *slot, const CoreMessage &message) {
+    if (!slot || slot->userCancelled) return;
+    if (message.topic == "phase") {
+        slot->phase = message.value("phase");
+        slot->path = message.value("path");
+        slot->ws = (message.value("ws") == QLatin1String("1") || slot->path == QLatin1String("ws"));
+        slot->error.clear();
+        slot->errorCode = 0;
+        if (std::exchange(slot->numberTrial, false) && !slot->address.isEmpty()) {
+            deviceBook_.rememberConnect(slot->address, options_.port);
+            deviceBook_.save(settings_);
+            refreshDeviceViews();
+        }
+        if (!modalOverlay_->isHidden() && connectingSlot_ == slot) showConnectingPhase();
+        if (slot->phase == QLatin1String("stream")) {
+            slot->streamed = true;
+            if (!slot->peerKey.isEmpty() &&
+                deviceBook_.updateOnlineState(slot->peerKey, true, QString(), QDateTime::currentSecsSinceEpoch())) {
+                lastSeenSaveDirty_ = true;
+                persistLastSeenIfNeeded(true);
+            }
+            if (!slot->outgoingRecorded) {
+                slot->outgoingRecorded = true;
+                slot->outgoingSeq = nextOutgoingSeq_++;
+                slot->outgoingStartUtc = QDateTime::currentSecsSinceEpoch();
+                ConnectionRecord rec;
+                rec.direction = HistoryDirection::Out;
+                rec.seq = slot->outgoingSeq;
+                rec.startUtc = slot->outgoingStartUtc;
+                rec.durationSec = -1;
+                const DeviceRecord *bookRec = deviceBook_.findByKey(canonicalTargetKey(slot->address));
+                const QString alias = bookRec ? bookRec->displayName() : QString();
+                const QString fallbackId = !slot->number.isEmpty() ? groupDigits(slot->number) : slot->address;
+                rec.deviceName = !alias.isEmpty() ? alias : fallbackId;
+                rec.deviceId = fallbackId;
+                rec.auth = slot->password.isEmpty() ? QStringLiteral("trusted-device") : QStringLiteral("password");
+                rec.mfa = slot->lastCode.isEmpty() ? QStringLiteral("none") : QStringLiteral("totp");
+                rec.result = HistoryResult::Accepted;
+                upsertHistoryRecord(outgoingHistory_, rec);
+                saveHistoryTsv(outgoingHistoryPath(), outgoingHistory_);
+                rebuildHistoryView(false);
+            }
+            wipe(slot->password);
+            wipe(slot->lastCode);
+            if (connectingSlot_ == slot) {
+                connectingSlot_ = nullptr;
+                if (isConnectionSheetVisible()) closeOverlay();
+            }
+            updateConnectState();
+        } else if (slot->process) {
+            slot->process->allowForeground();
+        }
+    } else if (message.topic == "error") {
+        slot->errorCode = message.value("error").toInt();
+        slot->error = message.value("text");
+        if (slot->errorCode == 37) {
+            proxyDownAddr_ = message.value("proxy").trimmed();
+            if (proxyDownAddr_.isEmpty()) proxyDownAddr_ = options_.proxyAddress.trimmed();
+            proxyAuthFailed_ = false;
+            updateProxyUiState();
+        } else if (slot->errorCode == 38) {
+            proxyAuthFailed_ = true;
+            proxyDownAddr_.clear();
+            updateProxyUiState();
+        }
+    } else if (message.topic == "remembered") {
+        this->message(message.value("remembered") == "1" ? tr("对方已信任这台设备，下次连接不用密码")
+                                                         : tr("对方已信任这台设备，但密钥没能存下来，下次连接还要密码"));
+    } else if (message.topic == "stats") {
+        slot->path = message.value("path");
+        if (message.value("ws") == QLatin1String("1") || slot->path == QLatin1String("ws")) slot->ws = true;
+    } else if (message.topic == "tls-fallback") {
+        if (message.value("used") == QLatin1String("1")) {
+            this->message(tr("证书校验未通过，本次连接已按设置回退"));
+        }
+    } else if (message.topic == "open") {
+        handleOpenPageRequest(message.value("page"));
+    } else if (message.topic == "pref") {
+        handleClientPrefMessage(message, slot->peerKey);
+    } else if (message.topic == "wol-info") {
+        if (!slot->peerKey.isEmpty()) {
+            const bool wakeAllowed = message.value("wake") == QLatin1String("1");
+            const QString mac = message.value("mac");
+            const QString ip = message.value("ip").trimmed();
+            const QString prefix = message.value("prefix").trimmed();
+            const QString sub = (!ip.isEmpty() && !prefix.isEmpty()) ? (ip + u'/' + prefix) : message.value("bcast");
+            if (deviceBook_.updateWakeInfo(slot->peerKey, wakeAllowed, mac, sub)) {
+                deviceBook_.save(settings_);
+                refreshDeviceViews();
+            }
+        }
+    } else {
+        handleClientSwitchMessage(slot->process, message);
+    }
 }
 
 void MainWindow::hostMessage(const CoreMessage &message) {
@@ -7322,15 +7654,18 @@ void MainWindow::hostMessage(const CoreMessage &message) {
     } else if (message.topic == "switch-prepared") {
         static const QRegularExpression kHex32(QStringLiteral("\\A[0-9A-Fa-f]{32}\\z"));
         const QString id = message.value("id");
-        if (kHex32.match(id).hasMatch() && client_.busy() && id == pendingSwitchId_) {
+        if (kHex32.match(id).hasMatch() && pendingSwitchClient_ && pendingSwitchClient_->busy() &&
+            id == pendingSwitchId_) {
             const bool ok = message.value("ok") == QLatin1String("1");
             if (ok) {
                 switchPrepared_ = true;
             } else {
                 pendingSwitchId_.clear();
+                pendingSwitchClient_.clear();
                 switchPrepared_ = false;
             }
-            client_.send(QStringLiteral("switch-prepared %1 %2").arg(id, ok ? QStringLiteral("1") : QStringLiteral("0")));
+            pendingSwitchClient_->send(
+                QStringLiteral("switch-prepared %1 %2").arg(id, ok ? QStringLiteral("1") : QStringLiteral("0")));
         }
     } else if (message.topic == "number") {
         hostNumber_ = message.value("id");
@@ -8117,8 +8452,12 @@ void MainWindow::showFixed() {
 }
 
 void MainWindow::clientFinished(int code) {
-    pendingSwitchId_.clear();
-    switchPrepared_ = false;
+    primaryClientTargetKey_.clear();
+    if (pendingSwitchClient_ == &client_ || !pendingSwitchClient_) {
+        pendingSwitchId_.clear();
+        pendingSwitchClient_.clear();
+        switchPrepared_ = false;
+    }
     activeClientForwardPorts_.clear();
     revalidateClientForwarding(false);
     const bool hadOutgoingAttempt = std::exchange(outgoingAttemptActive_, false);
@@ -8183,6 +8522,7 @@ void MainWindow::clientFinished(int code) {
     if (const std::optional<QStringList> nextLaunch = std::exchange(pendingClientLaunch_, std::nullopt);
         nextLaunch.has_value() && !closing_) {
         pendingPassword_ = pendingClientPassword_;
+        primaryClientTargetKey_ = std::exchange(pendingClientTargetKey_, {});
         wipe(pendingClientPassword_);
         userCancelled_ = false;
         clientPhase_.clear();
@@ -8190,6 +8530,7 @@ void MainWindow::clientFinished(int code) {
         launchClient(*nextLaunch);
         return;
     }
+    pendingClientTargetKey_.clear();
     wipe(pendingClientPassword_);
     activePeerKey_.clear();
     connectingRecordKey_.clear();
@@ -8247,6 +8588,58 @@ void MainWindow::clientFinished(int code) {
     passwordEdit_->setText({});
     codeInput_->clear();
     showFailure(reason);
+}
+
+void MainWindow::extraClientFinished(ClientSlot *slot, int code) {
+    if (!slot) return;
+    extraClients_.removeOne(slot);
+    if (connectingSlot_ == slot) {
+        connectingSlot_ = nullptr;
+        if (isConnectionSheetVisible()) closeOverlay();
+    }
+    if (pendingSwitchClient_ == slot->process) {
+        pendingSwitchId_.clear();
+        pendingSwitchClient_.clear();
+        switchPrepared_ = false;
+    }
+    if (!slot->logLines.isEmpty()) {
+        clientLogLines_.append(slot->logLines);
+        if (clientLogLines_.size() > kUiLogLines) {
+            clientLogLines_.erase(clientLogLines_.begin(), clientLogLines_.end() - kUiLogLines);
+        }
+    }
+    if (slot->outgoingRecorded && slot->outgoingSeq > 0) {
+        const qint64 dur = std::max<qint64>(0, QDateTime::currentSecsSinceEpoch() - slot->outgoingStartUtc);
+        for (ConnectionRecord &rec : outgoingHistory_) {
+            if (rec.seq == slot->outgoingSeq) {
+                rec.durationSec = dur;
+                rec.result = (code == 0 || slot->userCancelled || closing_ || slot->errorCode == kSessionEnded)
+                                 ? HistoryResult::Normal
+                                 : HistoryResult::NetDrop;
+                break;
+            }
+        }
+        saveHistoryTsv(outgoingHistoryPath(), outgoingHistory_);
+        rebuildHistoryView(false);
+    } else if (!slot->userCancelled && !closing_ && !slot->streamed) {
+        if (!slot->error.isEmpty()) {
+            message(slot->error);
+        } else if (code != 0) {
+            message(tr("连接失败"));
+        }
+    }
+    wipe(slot->password);
+    wipe(slot->lastCode);
+    if (slot->process) {
+        slot->process->disconnect(this);
+        slot->process->deleteLater();
+    }
+    delete slot;
+    updateConnectState();
+    checkDeferredUpdateOnSessionEnd();
+    if (closing_ && activeClientCount() == 0 && (!host_.busy() || host_.attached())) {
+        QTimer::singleShot(0, this, [this] { close(); });
+    }
 }
 
 void MainWindow::hostFinished() {
@@ -8453,6 +8846,7 @@ void MainWindow::confirmClearHistory() {
 
 void MainWindow::clearHostSession() {
     pendingSwitchId_.clear();
+    pendingSwitchClient_.clear();
     switchPrepared_ = false;
     hostPhase_.clear();
     hostSessionType_.clear();
@@ -9714,6 +10108,16 @@ QStringList MainWindow::activeUpdateSessions() const {
         if (target.isEmpty()) target = tr("远程设备");
         list << tr("%1（你在控制它）").arg(target);
     }
+    for (const ClientSlot *slot : extraClients_) {
+        if (!slot || !slot->process || !slot->process->busy()) continue;
+        const DeviceRecord *bookRec = deviceBook_.findByKey(canonicalTargetKey(slot->address));
+        QString target = bookRec ? bookRec->displayName() : QString();
+        if (target.isEmpty()) {
+            target = !slot->number.isEmpty() ? groupDigits(slot->number) : slot->address;
+        }
+        if (target.isEmpty()) target = tr("远程设备");
+        list << tr("%1（你在控制它）").arg(target);
+    }
     if (host_.busy() && (hostPhase_ == QLatin1String("stream") || hostPhase_ == QLatin1String("negotiate"))) {
         QString peer = !hostPeerName_.isEmpty() ? hostPeerName_ : hostPeer_;
         if (peer.isEmpty()) peer = tr("来访设备");
@@ -9824,6 +10228,9 @@ void MainWindow::triggerApplyUpdate(bool disconnectSessions) {
     }
     hostRestart_.reset();
     if (client_.busy()) client_.stop();
+    for (ClientSlot *slot : std::as_const(extraClients_)) {
+        if (slot && slot->process && slot->process->busy()) slot->process->stop();
+    }
     if (host_.busy() && !host_.attached()) host_.stop();
     exiting_ = true;
     closing_ = true;
@@ -9970,7 +10377,7 @@ void MainWindow::updateProcesses() {
     showTemp();
     showService();
     updateLanDiscoveryState();
-    if (closing_ && !client_.busy() && (!host_.busy() || host_.attached()))
+    if (closing_ && activeClientCount() == 0 && (!host_.busy() || host_.attached()))
         QTimer::singleShot(0, this, [this] { close(); });
 }
 
@@ -10232,17 +10639,18 @@ QString MainWindow::canonicalTargetKey(const QString &raw) const {
     return norm.valid ? norm.key : raw.trimmed();
 }
 
-void MainWindow::connectToRecordKey(const QString &key, bool fromHome) {
-    if (client_.busy() && !canReplaceEndedClient()) return;
+void MainWindow::connectToRecordKey(const QString &key, bool fromHome, bool openInNewWindow) {
+    if (hasConnectingClient()) return;
     const DeviceRecord *rec = deviceBook_.findByKey(key);
     if (!rec || rec->connectTarget.isEmpty()) return;
-    const auto proceed = [this, target = rec->connectTarget, fromHome]() {
-        if (client_.busy() && !canReplaceEndedClient()) return;
+    if (!openInNewWindow && focusExistingClient(canonicalSessionTargetKey(rec->connectTarget))) return;
+    const auto proceed = [this, target = rec->connectTarget, fromHome, openInNewWindow]() {
+        if (hasConnectingClient()) return;
         address_->setText(target);
         sessionViewOnly_ = fromHome ? connectViewOnly_->isChecked() : options_.viewOnly;
         const bool forcedRelay = isProxyActive(options_) || options_.useWebSocket || options_.disableUdp;
         activeRoute_ = (!forcedRelay && fromHome) ? sessionRoute_ : RouteMode::Auto;
-        connectToAddress(target, {}, true);
+        connectToAddress(target, {}, true, openInNewWindow);
     };
     if (!confirmConnectIfBusy(rec->displayName(), probeAddress(rec->connectTarget), proceed)) {
         return;
@@ -10608,10 +11016,14 @@ QString MainWindow::exportDiagnosticsTo(const QString &target) {
     }
     // 核心在自己的目录里写崩溃 dump；数据目录有审计日志和 caps.json，它的 logs 子目录是界面让核心落盘的日志
     QGuiApplication::setOverrideCursor(Qt::WaitCursor);
+    QStringList combinedClientLogs = clientLogLines_;
+    for (const ClientSlot *slot : std::as_const(extraClients_)) {
+        if (slot && !slot->logLines.isEmpty()) combinedClientLogs.append(slot->logLines);
+    }
     const QString error = packDiagnostics(
         target,
         {{"core", coreDirectory_}, {"data", dataDirectory_}, {"logs", QDir(dataDirectory_).filePath("logs")}},
-        {{"version.txt", version}, {"ui/client.txt", clientLogLines_.join(u'\n')}, {"ui/host.txt", hostLogLines_.join(u'\n')}});
+        {{"version.txt", version}, {"ui/client.txt", combinedClientLogs.join(u'\n')}, {"ui/host.txt", hostLogLines_.join(u'\n')}});
     QGuiApplication::restoreOverrideCursor();
     // 日志脱敏了，崩溃转储没有（可能带着会话临时密钥），主机名、设备名也留着：保存时就说，免得直接贴到公开的地方
     message(error.isEmpty() ? tr("诊断包已保存到 %1。崩溃转储原样放在里面，主机名、设备名也在，分享前先看一眼")
@@ -10791,14 +11203,18 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         updatePresencePolling();
         return;
     }
-    if (client_.busy() || (host_.busy() && !host_.attached())) {
+    if (activeClientCount() > 0 || (host_.busy() && !host_.attached())) {
         event->ignore();
         if (!closing_ && confirm(this, tr("退出 AshDesk"), tr("停止本窗口启动的核心进程并退出？"))) {
             closing_ = true;
             lanDiscovery_.stopImmediately();
             pendingClientLaunch_.reset();
+            pendingClientTargetKey_.clear();
             wipe(pendingClientPassword_);
             client_.stop();
+            for (ClientSlot *slot : std::as_const(extraClients_)) {
+                if (slot && slot->process && slot->process->busy()) slot->process->stop();
+            }
             host_.stop();
             message(tr("等待核心正常清理；不会强制终止进程。"));
         }

@@ -79,6 +79,7 @@ public:
     void offerService();
     bool offerConfigPatch(const ServerConfigPatch &patch, bool fromServicePreset = false);
     void setRemoteControlAllowed(bool allowed);
+    int activeClientCount() const;
 public slots:
     void restoreFromTray();
 
@@ -189,17 +190,23 @@ private:
     QString effectiveLocalNumber() const;
     QString directIpBlockedMessage(const QString &host) const;
     // totp：主机要二次验证时用户填的动态码，空 = 不带
-    void connectToAddress(const QString &address, const QString &totp = {}, bool skipBusyConfirm = false);
+    void connectToAddress(const QString &address, const QString &totp = {}, bool skipBusyConfirm = false,
+                          bool openInNewWindow = false);
     bool confirmConnectIfBusy(const QString &displayTarget, const QString &probeKey,
                               std::function<void()> onConfirmed, bool forceBusy = false);
-    void connectToCrossServer(const NumberTarget &target, const QString &totp = {}, bool allowUnkeyed = false);
+    void connectToCrossServer(const NumberTarget &target, const QString &totp = {}, bool allowUnkeyed = false,
+                              bool openInNewWindow = false);
     // 按号码连（号码连接设计 N3 / N4）。target 里没有密码：先不带密码试一次，对方信任过这台设备就直接连上；
     // 核心说要密码（error=30）或对方不再信任这台设备（29），clientFinished 里问到密码再带着它来一次
-    void connectToNumber(const NumberTarget &target, const QString &totp = {});
-    void connectDirect(const Endpoint &endpoint, const QString &password, const QString &totp = {});
+    void connectToNumber(const NumberTarget &target, const QString &totp = {}, bool openInNewWindow = false);
+    void connectDirect(const Endpoint &endpoint, const QString &password, const QString &totp = {},
+                       bool openInNewWindow = false);
     // 照这次的连法（按号码、按地址按号码认、按地址用共享密钥）再连同一个目标：问到了密码、动态码，或点了「重试」
     void connectAgain(const QString &password, const QString &totp);
     bool canReplaceEndedClient() const;
+    bool hasConnectingClient() const;
+    QString canonicalSessionTargetKey(const QString &raw) const;
+    bool focusExistingClient(const QString &targetKey);
     QStringList withLocalHostOptions(QStringList arguments, bool numberConnection) const;
     void launchClient(const QStringList &arguments);
     // 遮罩里一次只露一张：连接中、输入密码、连接失败。遮罩没开就打开，记下焦点在哪
@@ -247,9 +254,48 @@ private:
     void showStatus();
     // 侧栏最下面的连接状态该是哪一种
     RailStatus::State railState() const;
+    struct ClientSlot {
+        CoreProcess *process = nullptr;
+        QStringList logLines;
+        QString targetKey;
+        QString peerKey;
+        QString address;
+        QString number;
+        QString password;
+        QString lastCode;
+        QString phase;
+        QString path;
+        QString error;
+        int errorCode = 0;
+        bool numberTrial = false;
+        bool streamed = false;
+        bool ws = false;
+        bool userCancelled = false;
+        bool outgoingRecorded = false;
+        quint64 outgoingSeq = 0;
+        qint64 outgoingStartUtc = 0;
+    };
+    struct ClientLaunchMeta {
+        QString targetKey;
+        QString peerKey;
+        QString address;
+        QString number;
+        Endpoint directEndpoint;
+        NumberTarget crossTarget;
+        QString password;
+        QString totp;
+        bool numberTrial = false;
+        bool openInNewWindow = false;
+    };
+    void launchClientWithMeta(QStringList arguments, const ClientLaunchMeta &meta);
+    void handleOpenPageRequest(const QString &page);
+    void handleClientPrefMessage(const CoreMessage &message, const QString &peerKey);
+    bool handleClientSwitchMessage(CoreProcess *sourceClient, const CoreMessage &message);
     void clientMessage(const CoreMessage &message);
+    void extraClientMessage(ClientSlot *slot, const CoreMessage &message);
     void hostMessage(const CoreMessage &message);
     void clientFinished(int code);
+    void extraClientFinished(ClientSlot *slot, int code);
     void hostFinished();
     void clearHostSession();
     void offerDriver(const QString &driver);
@@ -355,7 +401,7 @@ private:
     void promptRenameAndGroup(const QString &key);
     void promptUnpairDevice(const QString &key);
     void promptRemoveDevice(const QString &key);
-    void connectToRecordKey(const QString &key, bool fromHome);
+    void connectToRecordKey(const QString &key, bool fromHome, bool openInNewWindow = false);
     QString canonicalTargetKey(const QString &raw) const;
     void commitBitrateIfChanged();
     void updateQualityServiceNote();
@@ -432,6 +478,7 @@ private:
     NumberTarget pendingCrossTarget_;
     NumberTarget pendingCrossConfirmTarget_;
     QString pendingCrossConfirmTotp_;
+    bool pendingCrossConfirmOpenWindow_ = false;
     // 这次是按地址、按号码认连的（没存过共享密钥，CD10）：地址；别的连法时 host 为空
     Endpoint pendingDirect_;
     // 这次按号码连要给客户端核心的密码：核心起来以后写进它的 stdin（launched），随即清空
@@ -439,6 +486,7 @@ private:
     // 旧会话停在终态卡片（@ui error=14）时，主窗口点新连接先经 stop() 优雅退出旧客户端，再带着这里的参数与密码重拉
     std::optional<QStringList> pendingClientLaunch_;
     QString pendingClientPassword_;
+    QString pendingClientTargetKey_;
     // 这次连接带的密码（规整过的）、动态码。核心说要动态码时密码接着用，没连上点「重试」时密码也接着用；
     // 说密码不对、连上了、关掉浮层时清掉（forgetCredentials）
     QString lastPassword_, lastCode_;
@@ -516,6 +564,10 @@ private:
     QStringList whitelistQueried_;
     bool hostWhitelistSynced_ = false;
     CoreProcess client_, host_;
+    QList<ClientSlot *> extraClients_;
+    ClientSlot *connectingSlot_ = nullptr;
+    QString primaryClientTargetKey_;
+    quint64 nextExtraClientId_ = 0;
     // 两个核心最近的输出，打诊断包时用（appendUiLog）；核心重新启动时清空
     QStringList clientLogLines_, hostLogLines_;
     // 核心最近一次报来的状态（@ui 行）；对应的核心退出或重新启动时清空
@@ -527,6 +579,7 @@ private:
     int clientExit_ = 0;
     QString hostPhase_, hostPeer_, hostPeerName_, hostSessionType_;
     QString pendingSwitchId_;
+    QPointer<CoreProcess> pendingSwitchClient_;
     bool switchPrepared_ = false;
     bool hostPaused_ = false;
     quint64 hostDurationSec_ = 0;

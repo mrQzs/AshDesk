@@ -24,7 +24,7 @@ namespace ashdesk {
 namespace {
 
 constexpr int kSheetMaxWidthPx = 420;
-constexpr int kRowMenuWidthPx = 168;
+constexpr int kRowMenuWidthPx = 196;
 constexpr int kFlipMarginPx = 8;
 constexpr int kMaxDeviceAliasLen = 64;
 
@@ -359,6 +359,13 @@ void DeviceRowMenu::openForRecord(const DeviceRecord &record, bool showPermissio
     };
 
     const QString key = record.key;
+    addItem(QStringLiteral("rowMenuOpenWindowBtn"), QCoreApplication::translate("ashdesk", "在新窗口中连接"), false,
+            [this, key] { emit openInNewWindowRequested(key); });
+
+    auto *openSep = new QFrame;
+    openSep->setFrameShape(QFrame::HLine);
+    itemsLayout_->addWidget(openSep);
+
     addItem(QStringLiteral("rowMenuRenameBtn"), QCoreApplication::translate("ashdesk", "重命名与分组"), false,
             [this, key] { emit renameRequested(key); });
 

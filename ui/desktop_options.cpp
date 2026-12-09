@@ -351,7 +351,7 @@ void addSwapCtrlCmdOption(QStringList &arguments, const DesktopOptions &options,
 } // namespace
 
 QStringList clientArguments(const Endpoint &endpoint, const DesktopOptions &options, const QString &totp,
-                            const QString &myNumber) {
+                            const QString &myNumber, bool openInNewWindow) {
     QStringList arguments{"--host", endpoint.host, "--port", QString::number(endpoint.port), "--ui-control"};
     addAuthentication(arguments, options);
     if (!totp.isEmpty()) {
@@ -359,6 +359,7 @@ QStringList clientArguments(const Endpoint &endpoint, const DesktopOptions &opti
     }
     addClientOptions(arguments, options, myNumber);
     addSwapCtrlCmdOption(arguments, options, endpoint.address());
+    appendOpenInWindowOption(arguments, openInNewWindow);
     return arguments;
 }
 
@@ -463,7 +464,7 @@ QString validateConnectInput(const QString &text, int defaultPort) {
 }
 
 QStringList numberArguments(const NumberTarget &target, const DesktopOptions &options, const QString &totp,
-                            const QString &myNumber, RouteMode route) {
+                            const QString &myNumber, RouteMode route, bool openInNewWindow) {
     QStringList arguments;
     if (target.publicServer) {
         arguments << QStringLiteral("--connect") << target.number + QStringLiteral("@5.253.17.21:44200");
@@ -505,11 +506,12 @@ QStringList numberArguments(const NumberTarget &target, const DesktopOptions &op
         }
     }
     addSwapCtrlCmdOption(arguments, options, target.number);
+    appendOpenInWindowOption(arguments, openInNewWindow);
     return arguments;
 }
 
 QStringList directArguments(const Endpoint &endpoint, bool password, const DesktopOptions &options, const QString &totp,
-                            const QString &myNumber) {
+                            const QString &myNumber, bool openInNewWindow) {
     QStringList arguments{"--host", endpoint.host, "--port", QString::number(endpoint.port), "--by-number"};
     if (password) {
         arguments << "--password" << "-";
@@ -520,6 +522,7 @@ QStringList directArguments(const Endpoint &endpoint, bool password, const Deskt
     }
     addClientOptions(arguments, options, myNumber);
     addSwapCtrlCmdOption(arguments, options, endpoint.address());
+    appendOpenInWindowOption(arguments, openInNewWindow);
     return arguments;
 }
 
@@ -2375,6 +2378,12 @@ void appendLocalHostOptions(QStringList &arguments, const QString &localHost, co
     arguments << QStringLiteral("--local-host") << cleanHost;
     const QString cleanName = localName.trimmed().isEmpty() ? QStringLiteral("AshDesk") : localName.trimmed();
     arguments << QStringLiteral("--local-name") << cleanName;
+}
+
+void appendOpenInWindowOption(QStringList &arguments, bool openInNewWindow) {
+    if (openInNewWindow) {
+        arguments << QStringLiteral("--open-in") << QStringLiteral("window");
+    }
 }
 
 QString displaySaveDir(const QString &customDir, bool isVideo) {
