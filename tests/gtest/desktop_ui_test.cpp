@@ -15673,6 +15673,7 @@ TEST(DesktopArguments, PassesOpenInWindowFlagOnlyWhenRequested) {
 TEST(DesktopMultiSession, SecondConnectionStartsConcurrentlyOnceFirstStreamsAndDuplicateFocusesExisting) {
     const FakeCores cores;
     cores.write("known.txt", "trusted\n");
+    cores.write("hold.txt", "1");
     QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
     {
         ashdesk::DeviceBook seed;
@@ -15691,7 +15692,7 @@ TEST(DesktopMultiSession, SecondConnectionStartsConcurrentlyOnceFirstStreamsAndD
     // 1. Connect to first host (clientCore): connect stays disabled while pre-stream handshaking
     address->setText(QStringLiteral("482 113 905"));
     connectBtn->click();
-    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() == 1 && client1->busy(); }));
+    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() == 1 && client1->ready(); }));
     EXPECT_EQ(window.activeClientCount(), 1);
     EXPECT_FALSE(connectBtn->isEnabled());
     EXPECT_FALSE(cores.connections().last().contains(QStringLiteral("--open-in")));
@@ -15707,6 +15708,7 @@ TEST(DesktopMultiSession, SecondConnectionStartsConcurrentlyOnceFirstStreamsAndD
     auto *client2 = control<ashdesk::CoreProcess>(window, "extraClientCore_1");
     ASSERT_NE(client2, nullptr);
     const CoreOutput out2(client2);
+    ASSERT_TRUE(waitUntil([&] { return client2->ready(); }));
     EXPECT_TRUE(client1->busy());
     EXPECT_TRUE(client2->busy());
     client2->consume("@ui phase=stream path=direct\n");
@@ -15743,6 +15745,7 @@ TEST(DesktopMultiSession, SecondConnectionStartsConcurrentlyOnceFirstStreamsAndD
     EXPECT_TRUE(cores.connections().last().contains(QStringLiteral("--open-in window")));
     auto *client3 = control<ashdesk::CoreProcess>(window, "extraClientCore_2");
     ASSERT_NE(client3, nullptr);
+    ASSERT_TRUE(waitUntil([&] { return client3->ready(); }));
     client3->consume("@ui phase=stream path=direct\n");
     ASSERT_TRUE(waitUntil([&] { return connectBtn->isEnabled(); }));
 
@@ -15756,12 +15759,12 @@ TEST(DesktopMultiSession, SecondConnectionStartsConcurrentlyOnceFirstStreamsAndD
     // 7. canReplaceEndedClient() preserves primaryClientTargetKey_ for focusExistingClient() dedup
     address->setText(QStringLiteral("482 113 905"));
     connectBtn->click();
-    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() == 4 && client1->busy(); }));
+    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() == 4 && client1->ready(); }));
     client1->consume("@ui phase=stream path=direct\n@ui error=14 text=ended\n");
     ASSERT_TRUE(waitUntil([&] { return connectBtn->isEnabled(); }));
     address->setText(QStringLiteral("246 813 579"));
     connectBtn->click();
-    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() == 5 && client1->busy(); }));
+    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() == 5 && client1->ready(); }));
     client1->consume("@ui phase=stream path=direct\n");
     ASSERT_TRUE(waitUntil([&] { return connectBtn->isEnabled(); }));
     const qsizetype beforeFocus = cores.connections().size();

@@ -2631,6 +2631,10 @@
         <translation>Diagnostics did not finish</translation>
     </message>
     <message>
+        <source>连接失败</source>
+        <translation>Connection failed</translation>
+    </message>
+    <message>
         <source>连接失败：%1</source>
         <translation>Connection failed: %1</translation>
     </message>
