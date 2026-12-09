@@ -1185,6 +1185,14 @@
         <source>服务器提供的 TLS 证书无效或不受系统信任，已停止连接。核对服务器地址，或在高级设置里检查传输设置。</source>
         <translation>The server&apos;s TLS certificate isn&apos;t valid or trusted by this computer, so the connection stopped. Check the server address or review Transport settings.</translation>
     </message>
+    <message>
+        <source>图片/AshDesk</source>
+        <translation>Pictures/AshDesk</translation>
+    </message>
+    <message>
+        <source>视频/AshDesk</source>
+        <translation>Videos/AshDesk</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::CodeInput</name>
@@ -1565,8 +1573,8 @@
         <translation>View only by default</translation>
     </message>
     <message>
-        <source>同步文本剪贴板</source>
-        <translation>Sync text clipboard</translation>
+        <source>同步剪贴板</source>
+        <translation>Sync clipboard</translation>
     </message>
     <message>
         <source>允许文件复制粘贴</source>
@@ -3084,6 +3092,30 @@
     <message>
         <source>用手机热点时降低码率</source>
         <translation>Lowers bitrate on mobile hotspots</translation>
+    </message>
+    <message>
+        <source>截图保存到</source>
+        <translation>Save screenshots to</translation>
+    </message>
+    <message>
+        <source>录像保存到</source>
+        <translation>Save recordings to</translation>
+    </message>
+    <message>
+        <source>更改</source>
+        <translation>Change</translation>
+    </message>
+    <message>
+        <source>更改截图保存位置</source>
+        <translation>Choose screenshot folder</translation>
+    </message>
+    <message>
+        <source>更改录像保存位置</source>
+        <translation>Choose recording folder</translation>
+    </message>
+    <message>
+        <source>新开的会话生效</source>
+        <translation>Applies to new sessions</translation>
     </message>
     <message>
         <source>对方需要安装虚拟声卡驱动才能放出来</source>

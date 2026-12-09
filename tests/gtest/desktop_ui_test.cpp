@@ -43,6 +43,7 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QMenu>
+#include <QStandardPaths>
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QNetworkDatagram>
@@ -149,6 +150,9 @@ struct MainWindowTestAccess {
     }
     static void triggerDriverFailureForTest(MainWindow &w, const QString &driver, int code) {
         w.driverInstalled(driver, code);
+    }
+    static void setSaveDirPicker(MainWindow &w, std::function<QString(bool isVideo)> picker) {
+        w.saveDirPicker_ = std::move(picker);
     }
 };
 } // namespace ashdesk
@@ -690,6 +694,303 @@ TEST(DesktopArguments, PassesPrefsFlagToClient) {
     EXPECT_FALSE(svc->contains(QStringLiteral("--prefs")));
     EXPECT_FALSE(ashdesk::identityArguments(true, directory.filePath("id.bin"), directory.path())
                      .contains(QStringLiteral("--prefs")));
+}
+
+TEST(DesktopArguments, SaveDirectoriesPersistForwardCliAndLocalize) {
+    QTemporaryDir directory;
+    QSettings settings(directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::DesktopOptions options = ashdesk::DesktopOptions::load(settings);
+    EXPECT_TRUE(options.screenshotDir.isEmpty());
+    EXPECT_TRUE(options.recordDir.isEmpty());
+    EXPECT_EQ(ashdesk::displaySaveDir({}, false), QDir::toNativeSeparators(QStringLiteral("图片/AshDesk")));
+    EXPECT_EQ(ashdesk::displaySaveDir({}, true), QDir::toNativeSeparators(QStringLiteral("视频/AshDesk")));
+    const QString picsDefault = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
+    if (!picsDefault.isEmpty()) {
+        EXPECT_EQ(ashdesk::displaySaveDir(QDir(picsDefault).filePath(QStringLiteral("AshDesk")), false),
+                  QDir::toNativeSeparators(QStringLiteral("图片/AshDesk")));
+    }
+    const QString moviesDefault = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
+    if (!moviesDefault.isEmpty()) {
+        EXPECT_EQ(ashdesk::displaySaveDir(QDir(moviesDefault).filePath(QStringLiteral("AshDesk")), true),
+                  QDir::toNativeSeparators(QStringLiteral("视频/AshDesk")));
+    }
+    EXPECT_EQ(ashdesk::displaySaveDir(QStringLiteral("  /tmp/ash_shots  "), false),
+              QDir::toNativeSeparators(QStringLiteral("/tmp/ash_shots")));
+
+    const QStringList defaultClient = ashdesk::clientArguments({"192.0.2.1", 44201}, options);
+    EXPECT_FALSE(defaultClient.contains(QStringLiteral("--shot-dir")));
+    EXPECT_FALSE(defaultClient.contains(QStringLiteral("--record-dir")));
+    EXPECT_FALSE(ashdesk::numberArguments({QStringLiteral("123456789"), {}}, options).contains(QStringLiteral("--shot-dir")));
+    EXPECT_FALSE(ashdesk::directArguments({"192.0.2.1", 44100}, false, options).contains(QStringLiteral("--record-dir")));
+
+    const QString shotDir = directory.filePath(QStringLiteral("sub/shots"));
+    const QString recordDir = directory.filePath(QStringLiteral("sub/videos"));
+    options.screenshotDir = shotDir;
+    options.recordDir = recordDir;
+    options.save(settings);
+    const ashdesk::DesktopOptions reloaded = ashdesk::DesktopOptions::load(settings);
+    EXPECT_EQ(reloaded.screenshotDir, shotDir);
+    EXPECT_EQ(reloaded.recordDir, recordDir);
+
+    const auto checkClientArgs = [&](const QStringList &args) {
+        const qsizetype shotIdx = args.indexOf(QStringLiteral("--shot-dir"));
+        ASSERT_GE(shotIdx, 0);
+        ASSERT_LT(shotIdx + 1, args.size());
+        EXPECT_EQ(args[shotIdx + 1], QDir::toNativeSeparators(shotDir));
+        const qsizetype recIdx = args.indexOf(QStringLiteral("--record-dir"));
+        ASSERT_GE(recIdx, 0);
+        ASSERT_LT(recIdx + 1, args.size());
+        EXPECT_EQ(args[recIdx + 1], QDir::toNativeSeparators(recordDir));
+    };
+    checkClientArgs(ashdesk::clientArguments({"192.0.2.1", 44201}, reloaded));
+    checkClientArgs(ashdesk::numberArguments({QStringLiteral("123456789"), {}}, reloaded));
+    checkClientArgs(ashdesk::directArguments({"192.0.2.1", 44100}, false, reloaded));
+    EXPECT_FALSE(ashdesk::hostArguments(reloaded).contains(QStringLiteral("--shot-dir")));
+    EXPECT_FALSE(ashdesk::hostArguments(reloaded).contains(QStringLiteral("--record-dir")));
+    const auto svc = ashdesk::serviceHostArguments(reloaded, directory.path());
+    ASSERT_TRUE(svc.has_value());
+    EXPECT_FALSE(svc->contains(QStringLiteral("--shot-dir")));
+    EXPECT_FALSE(svc->contains(QStringLiteral("--record-dir")));
+
+    {
+        QSettings uiSettings(directory.filePath("ui.ini"), QSettings::IniFormat);
+        ashdesk::MainWindow window(uiSettings, directory.path(), directory.filePath("data"));
+        window.show();
+        control<QPushButton>(window, "nav2")->click();
+        control<QPushButton>(window, "basicNav0")->click();
+        auto *shotLabel = control<QLabel>(window, "screenshotDirLabel");
+        auto *recLabel = control<QLabel>(window, "recordDirLabel");
+        ASSERT_NE(shotLabel, nullptr);
+        ASSERT_NE(recLabel, nullptr);
+        EXPECT_EQ(shotLabel->text(), QDir::toNativeSeparators(QStringLiteral("图片/AshDesk")));
+        EXPECT_EQ(recLabel->text(), QDir::toNativeSeparators(QStringLiteral("视频/AshDesk")));
+
+        const QString pickedShot = directory.filePath(QStringLiteral("custom_shots"));
+        const QString pickedRec = directory.filePath(QStringLiteral("custom_recs"));
+        ashdesk::MainWindowTestAccess::setSaveDirPicker(window, [&](bool isVideo) {
+            return isVideo ? pickedRec : pickedShot;
+        });
+
+        control<QPushButton>(window, "changeScreenshotDir")->click();
+        EXPECT_EQ(shotLabel->text(), QDir::toNativeSeparators(pickedShot));
+        EXPECT_EQ(control<QLabel>(window, "message")->text(), QStringLiteral("新开的会话生效"));
+
+        control<QPushButton>(window, "changeRecordDir")->click();
+        EXPECT_EQ(recLabel->text(), QDir::toNativeSeparators(pickedRec));
+        EXPECT_EQ(control<QLabel>(window, "message")->text(), QStringLiteral("新开的会话生效"));
+
+        const ashdesk::DesktopOptions savedUi = ashdesk::DesktopOptions::load(uiSettings);
+        EXPECT_EQ(savedUi.screenshotDir, pickedShot);
+        EXPECT_EQ(savedUi.recordDir, pickedRec);
+        window.close();
+    }
+
+    const struct English {
+        English() { ashdesk::useLanguage(2); }
+        ~English() { ashdesk::useLanguage(1); }
+    } english;
+    EXPECT_EQ(ashdesk::displaySaveDir({}, false), QDir::toNativeSeparators(QStringLiteral("Pictures/AshDesk")));
+    EXPECT_EQ(ashdesk::displaySaveDir({}, true), QDir::toNativeSeparators(QStringLiteral("Videos/AshDesk")));
+    QSettings enSettings(directory.filePath("en.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow enWindow(enSettings, directory.path(), directory.filePath("en_data"));
+    enWindow.show();
+    control<QPushButton>(enWindow, "nav2")->click();
+    control<QPushButton>(enWindow, "basicNav0")->click();
+    EXPECT_EQ(control<QLabel>(enWindow, "screenshotDirLabel")->text(),
+              QDir::toNativeSeparators(QStringLiteral("Pictures/AshDesk")));
+    EXPECT_EQ(control<QLabel>(enWindow, "recordDirLabel")->text(),
+              QDir::toNativeSeparators(QStringLiteral("Videos/AshDesk")));
+    expectNoChinese(screenTexts(enWindow));
+    enWindow.close();
+}
+
+TEST(DesktopArguments, PassesClipboardAllModeToClientAndHost) {
+    QTemporaryDir directory;
+    const auto expectClipArg = [](const QStringList &args, const QString &expected) {
+        const qsizetype idx = args.indexOf(QStringLiteral("--clip"));
+        ASSERT_GE(idx, 0);
+        ASSERT_LT(idx + 1, args.size());
+        EXPECT_EQ(args[idx + 1], expected);
+    };
+
+    ashdesk::DesktopOptions options;
+    ASSERT_TRUE(options.clipboard);
+    expectClipArg(ashdesk::clientArguments({"192.0.2.1", 44201}, options), QStringLiteral("all"));
+    expectClipArg(ashdesk::numberArguments({QStringLiteral("123456789"), {}}, options), QStringLiteral("all"));
+    expectClipArg(ashdesk::directArguments({"192.0.2.1", 44100}, false, options), QStringLiteral("all"));
+    expectClipArg(ashdesk::hostArguments(options), QStringLiteral("all"));
+    const auto svcOn = ashdesk::serviceHostArguments(options, directory.path());
+    ASSERT_TRUE(svcOn.has_value());
+    expectClipArg(*svcOn, QStringLiteral("all"));
+
+    options.clipboard = false;
+    expectClipArg(ashdesk::clientArguments({"192.0.2.1", 44201}, options), QStringLiteral("off"));
+    expectClipArg(ashdesk::numberArguments({QStringLiteral("123456789"), {}}, options), QStringLiteral("off"));
+    expectClipArg(ashdesk::directArguments({"192.0.2.1", 44100}, false, options), QStringLiteral("off"));
+    expectClipArg(ashdesk::hostArguments(options), QStringLiteral("off"));
+    const auto svcOff = ashdesk::serviceHostArguments(options, directory.path());
+    ASSERT_TRUE(svcOff.has_value());
+    expectClipArg(*svcOff, QStringLiteral("off"));
+
+    QSettings uiSettings(directory.filePath("ui.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(uiSettings, directory.path(), directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav4")->click();
+    auto *clipToggle = control<QCheckBox>(window, "clipboard");
+    ASSERT_NE(clipToggle, nullptr);
+    EXPECT_EQ(clipToggle->text(), QStringLiteral("同步剪贴板"));
+    window.close();
+
+    const struct English {
+        English() { ashdesk::useLanguage(2); }
+        ~English() { ashdesk::useLanguage(1); }
+    } english;
+    QSettings enSettings(directory.filePath("en.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow enWindow(enSettings, directory.path(), directory.filePath("en_data"));
+    enWindow.show();
+    control<QPushButton>(enWindow, "nav3")->click();
+    control<QPushButton>(enWindow, "advNav4")->click();
+    EXPECT_EQ(control<QCheckBox>(enWindow, "clipboard")->text(), QStringLiteral("Sync clipboard"));
+    expectNoChinese(screenTexts(enWindow));
+    enWindow.close();
+}
+
+TEST(DesktopArguments, LocalHostAndSwitchSidesPipeBridging) {
+    const FakeCores cores;
+    cores.write("known.txt", "trusted\n");
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    const CoreOutput hostOutput(host);
+    const CoreOutput clientOutput(client);
+
+    // Host stopped: client launches WITHOUT --local-host
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("482 113 905"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return !cores.connections().isEmpty() && client->ready(); }));
+    EXPECT_FALSE(cores.connections().last().contains(QStringLiteral("--local-host")));
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+
+    // Host running + online + accept on: number connect gets --local-host <num>@<srv> --local-name;
+    // direct IP connect gets --local-host :<port> --local-name
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("主机运行中"); }));
+    host->consume("@ui number id=123456789 online=1\n");
+
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("482 113 905"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() >= 2 && host->ready() && client->ready(); }));
+    EXPECT_TRUE(cores.connections().last().contains(QStringLiteral("--local-host 123456789@")));
+    EXPECT_TRUE(cores.connections().last().contains(QStringLiteral("--local-name")));
+
+    // Bridge switch-prepare / switch-prepared / switch-commit & switch-cancel state machine
+    const QString id = QStringLiteral("0123456789abcdef0123456789abcdef");
+    const QString otherId = QStringLiteral("11111111111111111111111111111111");
+    const QString key = QStringLiteral("00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff");
+
+    // Trailing \n after parseCoreMessage unescaping must be rejected by \A...\z regex
+    client->consume(QStringLiteral("@ui switch-prepare id=%1\\n key=%2 name=Bad\\sId\n").arg(id, key).toUtf8());
+    client->consume(QStringLiteral("@ui switch-prepare id=%1 key=%2\\n name=Bad\\sKey\n").arg(otherId, key).toUtf8());
+    ASSERT_TRUE(waitUntil([&] {
+        return clientOutput.text().contains(QStringLiteral("command switch-prepared %1 0").arg(otherId));
+    }));
+    QTest::qWait(30);
+    EXPECT_FALSE(hostOutput.text().contains(QStringLiteral("Bad")));
+
+    // Non-ASCII + oversized name must be sanitized to printable ASCII (0x21..0x7E) <= 128 bytes
+    const QString longName = QStringLiteral("设计部-工作站 ") + QString(150, QLatin1Char('A'));
+    client->consume(QStringLiteral("@ui switch-prepare id=%1 key=%2 name=%3\n").arg(id, key, longName).toUtf8());
+    ASSERT_TRUE(waitUntil([&] {
+        return hostOutput.text().contains(QStringLiteral("command switch-grant %1 %2 ").arg(id, key));
+    }));
+    const QString grantPrefix = QStringLiteral("command switch-grant %1 %2 ").arg(id, key);
+    const QString hostOutText = hostOutput.text();
+    const qsizetype grantIdx = hostOutText.lastIndexOf(grantPrefix);
+    ASSERT_GE(grantIdx, 0);
+    const qsizetype grantLineEnd = hostOutText.indexOf(u'\n', grantIdx);
+    ASSERT_GT(grantLineEnd, grantIdx);
+    const QString emittedName = hostOutText.mid(grantIdx + grantPrefix.size(),
+                                                grantLineEnd - (grantIdx + grantPrefix.size())).trimmed();
+    EXPECT_LE(emittedName.toUtf8().size(), 128);
+    EXPECT_FALSE(emittedName.isEmpty());
+    const QByteArray emittedBytes = emittedName.toUtf8();
+    for (const char ch : emittedBytes) {
+        const int byteVal = static_cast<unsigned char>(ch);
+        EXPECT_GE(byteVal, 0x21);
+        EXPECT_LE(byteVal, 0x7E);
+    }
+
+    // switch-commit BEFORE switch-prepared and mismatched switch-prepared id must be ignored
+    client->consume(QStringLiteral("@ui switch-commit id=%1\n").arg(id).toUtf8());
+    host->consume(QStringLiteral("@ui switch-prepared id=%1 ok=1\n").arg(otherId).toUtf8());
+    QTest::qWait(30);
+    EXPECT_FALSE(hostOutput.text().contains(QStringLiteral("command switch-commit %1").arg(id)));
+    EXPECT_FALSE(clientOutput.text().contains(QStringLiteral("command switch-prepared %1 1").arg(otherId)));
+
+    // Matching switch-prepared unlocks switch-commit once and consumes pendingSwitchId_
+    host->consume(QStringLiteral("@ui switch-prepared id=%1 ok=1\n").arg(id).toUtf8());
+    ASSERT_TRUE(waitUntil([&] {
+        return clientOutput.text().contains(QStringLiteral("command switch-prepared %1 1").arg(id));
+    }));
+    client->consume(QStringLiteral("@ui switch-commit id=%1\n").arg(otherId).toUtf8());
+    QTest::qWait(30);
+    EXPECT_FALSE(hostOutput.text().contains(QStringLiteral("command switch-commit %1").arg(otherId)));
+
+    client->consume(QStringLiteral("@ui switch-commit id=%1\n").arg(id).toUtf8());
+    ASSERT_TRUE(waitUntil([&] {
+        return hostOutput.text().contains(QStringLiteral("command switch-commit %1").arg(id));
+    }));
+    client->consume(QStringLiteral("@ui switch-cancel id=%1\n").arg(id).toUtf8());
+    QTest::qWait(30);
+    EXPECT_FALSE(hostOutput.text().contains(QStringLiteral("command switch-revoke %1").arg(id)));
+
+    // switch-cancel on an active prepared/pending switch forwards switch-revoke once
+    client->consume(QStringLiteral("@ui switch-prepare id=%1 key=%2 name=Lab\\sPC\n").arg(otherId, key).toUtf8());
+    ASSERT_TRUE(waitUntil([&] {
+        return hostOutput.text().contains(QStringLiteral("command switch-grant %1 %2 Lab\\sPC").arg(otherId, key));
+    }));
+    client->consume(QStringLiteral("@ui switch-cancel id=%1\n").arg(otherId).toUtf8());
+    ASSERT_TRUE(waitUntil([&] {
+        return hostOutput.text().contains(QStringLiteral("command switch-revoke %1").arg(otherId));
+    }));
+
+    // When accept is off (hostAccepting_ == false), switch-prepare replies 0 directly without sending switch-grant
+    host->consume("@ui accept on=0\n");
+    const QString deniedId = QStringLiteral("fedcba9876543210fedcba9876543210");
+    client->consume(QStringLiteral("@ui switch-prepare id=%1 key=%2 name=Lab\\sPC\n").arg(deniedId, key).toUtf8());
+    ASSERT_TRUE(waitUntil([&] {
+        return clientOutput.text().contains(QStringLiteral("command switch-prepared %1 0").arg(deniedId));
+    }));
+    EXPECT_FALSE(hostOutput.text().contains(deniedId));
+
+    // Cross-server connection must advertise local signalServer(options_), NOT the peer's @server
+    host->consume("@ui accept on=1\n");
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("482113905@peer-sig.example:44200?key=%1").arg(key));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() >= 3 && client->ready(); }));
+    const QString expectedLocalSignal = ashdesk::signalServer(ashdesk::DesktopOptions::load(settings));
+    EXPECT_TRUE(cores.connections().last().contains(QStringLiteral("--local-host 123456789@%1").arg(expectedLocalSignal)));
+    EXPECT_FALSE(cores.connections().last().contains(QStringLiteral("--local-host 123456789@peer-sig.example")));
+
+    // Direct IP connection gets --local-host :<port> when accept is restored
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    control<QLineEdit>(window, "address")->setText(QStringLiteral("127.0.0.1:44100"));
+    control<QPushButton>(window, "connect")->click();
+    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() >= 4 && client->ready(); }));
+    EXPECT_TRUE(cores.connections().last().contains(QStringLiteral("--local-host :44100")));
+
+    client->stop();
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy() && !host->busy(); }));
+    window.close();
 }
 
 TEST(DesktopArguments, GrabKeysPersistenceAndUiControlSync) {
@@ -7081,6 +7382,45 @@ TEST(DesktopPaired, RunningHostOwnsTheDeviceTableAndAnswersThroughTheControlPipe
     EXPECT_TRUE(cores.calls().contains("--devices --ui-control"));
     ASSERT_TRUE(revoke("00112233", QStringLiteral("已撤销与「书房 笔记本」的配对")));
     EXPECT_TRUE(cores.calls().contains("--revoke 00112233445566778899aabbccddeeff --ui-control"));
+    window.close();
+}
+
+TEST(DesktopPaired, PermSavedMessageRefreshesOpenDevicesPageWithoutToast) {
+    const FakeCores cores;
+    cores.write("devices.txt",
+                "@ui device id=00112233445566778899aabbccddeeff name=Studio perms=control paired=1762000000 temp=0\n");
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    auto *devicesView = control<ashdesk::DeviceCollectionView>(window, "allDevices");
+    auto *message = control<QLabel>(window, "message");
+
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("主机运行中"); }));
+
+    control<QPushButton>(window, "nav1")->click();
+    control<QPushButton>(window, "devTabPaired")->click();
+    ASSERT_TRUE(waitUntil([&] {
+        auto *btn = findChildWithPrefix<QPushButton>(*devicesView, QStringLiteral("devicePerms-dev_00112233"));
+        return btn && btn->text() == QStringLiteral("控制");
+    }));
+
+    const QString prevMessage = message->text();
+    cores.write("devices.txt",
+                "@ui device id=00112233445566778899aabbccddeeff name=Studio perms=control,files paired=1762000000 temp=0\n");
+    host->consume("@ui perm-saved id=00112233 perms=control,files\n");
+    ASSERT_TRUE(waitUntil([&] {
+        auto *btn = findChildWithPrefix<QPushButton>(*devicesView, QStringLiteral("devicePerms-dev_00112233"));
+        return btn && btn->text() == QStringLiteral("控制 · 传文件") &&
+               btn->toolTip() == QStringLiteral("控制、传文件");
+    }));
+    EXPECT_EQ(devicesView->itemCount(), 1);
+    EXPECT_EQ(message->text(), prevMessage);
+
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
     window.close();
 }
 
@@ -13728,6 +14068,48 @@ TEST(DesktopTray, MidSessionPermissionGrantSyncsToTrayMenu) {
     ASSERT_TRUE(waitUntil([&] {
         return hostOutput.text().contains("command pause toggle") && hostOutput.text().contains("command hbar perms");
     }));
+
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
+TEST(DesktopTray, RevokedPermissionSurvivesMidSessionGrantViaGrantedField) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto *tray = window.findChild<QSystemTrayIcon *>("tray");
+    if (!tray) GTEST_SKIP() << "no tray on this platform";
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    const CoreOutput hostOutput(host);
+    auto *permissions = window.findChild<QMenu *>("trayPermissions");
+    ASSERT_NE(permissions, nullptr);
+
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("主机运行中"); }));
+
+    host->consume("@ui phase=stream peer=192.0.2.7:50000 name=Laptop perms=control,audio\n");
+    ASSERT_EQ(permissions->actions().size(), 2);
+    QAction *audioAct = permissions->actions()[1];
+    EXPECT_EQ(audioAct->text(), QStringLiteral("声音"));
+    EXPECT_TRUE(audioAct->isChecked());
+    audioAct->trigger();
+    ASSERT_TRUE(waitUntil([&] { return hostOutput.text().contains("command perm -audio"); }));
+    host->consume("@ui stats fps=60 mbps=10.0 rtt_ms=1.0 loss=0.0 path=direct enc=1 cap=1 perms=control\n");
+
+    // Re-emitting phase=stream with granted= retains revoked audio while exposing newly granted files
+    host->consume("@ui phase=stream peer=192.0.2.7:50000 name=Laptop perms=control,files granted=control,files,audio\n");
+    ASSERT_EQ(permissions->actions().size(), 3);
+    EXPECT_EQ(permissions->actions()[0]->text(), QStringLiteral("控制"));
+    EXPECT_TRUE(permissions->actions()[0]->isChecked());
+    EXPECT_EQ(permissions->actions()[1]->text(), QStringLiteral("传文件"));
+    EXPECT_TRUE(permissions->actions()[1]->isChecked());
+    EXPECT_EQ(permissions->actions()[2]->text(), QStringLiteral("声音"));
+    EXPECT_FALSE(permissions->actions()[2]->isChecked());
+    permissions->actions()[2]->trigger();
+    ASSERT_TRUE(waitUntil([&] { return hostOutput.text().contains("command perm +audio"); }));
 
     host->stop();
     ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));

@@ -2026,6 +2026,21 @@ QWidget *MainWindow::buildBasicSettings() {
     metered_ = toggleSwitch("metered", {}, options_.metered);
     clientGroup->addWidget(makeTwoLineSettingRow(tr("省流"), tr("用手机热点时降低码率"), metered_).row);
 
+    shotDirLabel_ = label({}, "screenshotDirLabel");
+    shotDirLabel_->setProperty("role", "subtitle");
+    changeShotDirBtn_ = button(tr("更改"), "changeScreenshotDir");
+    changeShotDirBtn_->setAccessibleName(tr("更改截图保存位置"));
+    settingsSubRow(clientGroup, tr("截图保存到"), shotDirLabel_, changeShotDirBtn_);
+    connect(changeShotDirBtn_, &QPushButton::clicked, this, [this] { chooseSaveDir(false); });
+
+    recordDirLabel_ = label({}, "recordDirLabel");
+    recordDirLabel_->setProperty("role", "subtitle");
+    changeRecordDirBtn_ = button(tr("更改"), "changeRecordDir");
+    changeRecordDirBtn_->setAccessibleName(tr("更改录像保存位置"));
+    settingsSubRow(clientGroup, tr("录像保存到"), recordDirLabel_, changeRecordDirBtn_);
+    connect(changeRecordDirBtn_, &QPushButton::clicked, this, [this] { chooseSaveDir(true); });
+    updateSaveDirLabels();
+
     QVBoxLayout *audio = sections[int(BasicSection::Audio)];
     audio->setSpacing(12);
     QVBoxLayout *audioHostGroup = settingsGroup(audio, "audioHostGroup", tr("被控时（别人连我）"), &audioHostGroup_);
@@ -2581,7 +2596,7 @@ QWidget *MainWindow::buildAdvancedSettings() {
     controlled->addWidget(defaultPermSub);
     controlled->addWidget(defaultPermsPicker_);
     numberHost_ = toggleSwitch("numberHost", tr("允许用设备代码连接"), options_.numberHost);
-    clipboard_ = toggleSwitch("clipboard", tr("同步文本剪贴板"), options_.clipboard);
+    clipboard_ = toggleSwitch("clipboard", tr("同步剪贴板"), options_.clipboard);
     files_ = toggleSwitch("files", tr("允许文件复制粘贴"), options_.files);
     allowCurtain_ = toggleSwitch("allowCurtain", tr("允许对方开隐私幕布"), options_.allowCurtain);
     lockAfterSession_ = toggleSwitch("lockAfterSession", tr("会话结束后锁定这台电脑"), options_.lockAfterSession);
@@ -3948,6 +3963,40 @@ void MainWindow::saveOptions() {
     else message(tr("设置已保存"));
 }
 
+void MainWindow::updateSaveDirLabels() {
+    if (shotDirLabel_) {
+        const QString text = displaySaveDir(options_.screenshotDir, false);
+        shotDirLabel_->setText(text);
+        shotDirLabel_->setToolTip(text);
+    }
+    if (recordDirLabel_) {
+        const QString text = displaySaveDir(options_.recordDir, true);
+        recordDirLabel_->setText(text);
+        recordDirLabel_->setToolTip(text);
+    }
+}
+
+void MainWindow::chooseSaveDir(bool isVideo) {
+    QString initialDir = isVideo ? options_.recordDir.trimmed() : options_.screenshotDir.trimmed();
+    if (initialDir.isEmpty()) {
+        initialDir = QStandardPaths::writableLocation(
+            isVideo ? QStandardPaths::MoviesLocation : QStandardPaths::PicturesLocation);
+    }
+    const QString picked = saveDirPicker_
+                               ? saveDirPicker_(isVideo)
+                               : QFileDialog::getExistingDirectory(
+                                     this, isVideo ? tr("更改录像保存位置") : tr("更改截图保存位置"), initialDir);
+    const QString clean = picked.trimmed();
+    if (clean.isEmpty()) return;
+    if (isVideo) options_.recordDir = clean;
+    else options_.screenshotDir = clean;
+    updateSaveDirLabels();
+    saveOptions();
+    if (settings_.status() == QSettings::NoError) {
+        message(tr("新开的会话生效"));
+    }
+}
+
 void MainWindow::commitBitrateIfChanged() {
     if (!bitrateSlider_) return;
     const int current = bitrateSlider_->value();
@@ -4761,6 +4810,26 @@ QString MainWindow::effectiveLocalNumber() const {
     return {};
 }
 
+QStringList MainWindow::withLocalHostOptions(QStringList arguments, bool numberConnection) const {
+    const bool serviceStarting = host_.attached() && serviceAgent_ == QLatin1String("0");
+    if (!host_.busy() || serviceStarting || !hostAccepting_) {
+        return arguments;
+    }
+    QString localHost;
+    if (numberConnection) {
+        QString cleanNumber;
+        if (!hostNumber_.isEmpty() && parseNumber(hostNumber_, cleanNumber) > 0 && hostOnline_ != false) {
+            localHost = cleanNumber + u'@' + signalServer(options_);
+        }
+    } else {
+        localHost = QStringLiteral(":%1").arg(options_.port);
+    }
+    if (!localHost.isEmpty()) {
+        appendLocalHostOptions(arguments, localHost, QHostInfo::localHostName());
+    }
+    return arguments;
+}
+
 bool MainWindow::confirmConnectIfBusy(const QString &displayTarget, const QString &probeKey,
                                       std::function<void()> onConfirmed, bool forceBusy) {
     if (closing_) return false;
@@ -4854,7 +4923,8 @@ void MainWindow::connectToAddress(const QString &address, const QString &totp, b
     activePeerKey_ = normalizePeerKey(endpoint.address());
     wipe(lastPassword_);
     lastCode_ = totp;
-    launchClient(clientArguments(endpoint, effectiveClientOptions(), totp, effectiveLocalNumber()));
+    launchClient(withLocalHostOptions(clientArguments(endpoint, effectiveClientOptions(), totp, effectiveLocalNumber()),
+                                      false));
 }
 
 void MainWindow::connectToCrossServer(const NumberTarget &target, const QString &totp, bool allowUnkeyed) {
@@ -4882,7 +4952,8 @@ void MainWindow::connectToCrossServer(const NumberTarget &target, const QString 
     lastPassword_ = target.password;
     lastCode_ = totp;
     numberTrial_ = target.password.isEmpty();
-    launchClient(numberArguments(target, effectiveClientOptions(), totp, effectiveLocalNumber(), activeRoute_));
+    launchClient(withLocalHostOptions(
+        numberArguments(target, effectiveClientOptions(), totp, effectiveLocalNumber(), activeRoute_), true));
 }
 
 void MainWindow::connectToNumber(const NumberTarget &target, const QString &totp) {
@@ -4898,7 +4969,8 @@ void MainWindow::connectToNumber(const NumberTarget &target, const QString &totp
     lastPassword_ = target.password;
     lastCode_ = totp;
     numberTrial_ = target.password.isEmpty();
-    launchClient(numberArguments(target, effectiveClientOptions(), totp, effectiveLocalNumber(), activeRoute_));
+    launchClient(withLocalHostOptions(
+        numberArguments(target, effectiveClientOptions(), totp, effectiveLocalNumber(), activeRoute_), true));
 }
 
 void MainWindow::connectDirect(const Endpoint &endpoint, const QString &password, const QString &totp) {
@@ -4918,7 +4990,8 @@ void MainWindow::connectDirect(const Endpoint &endpoint, const QString &password
     lastPassword_ = password;
     lastCode_ = totp;
     numberTrial_ = password.isEmpty();
-    launchClient(directArguments(endpoint, !password.isEmpty(), effectiveClientOptions(), totp, effectiveLocalNumber()));
+    launchClient(withLocalHostOptions(
+        directArguments(endpoint, !password.isEmpty(), effectiveClientOptions(), totp, effectiveLocalNumber()), false));
 }
 
 void MainWindow::connectAgain(const QString &password, const QString &totp) {
@@ -4940,6 +5013,8 @@ bool MainWindow::canReplaceEndedClient() const {
 }
 
 void MainWindow::launchClient(const QStringList &arguments) {
+    pendingSwitchId_.clear();
+    switchPrepared_ = false;
     if (client_.busy() && canReplaceEndedClient()) {
         pendingClientLaunch_ = arguments;
         pendingClientPassword_ = pendingPassword_;
@@ -6972,6 +7047,76 @@ void MainWindow::clientMessage(const CoreMessage &message) {
             }
         }
         return;
+    } else if (message.topic == "switch-prepare") {
+        static const QRegularExpression kHex32(QStringLiteral("\\A[0-9A-Fa-f]{32}\\z"));
+        static const QRegularExpression kHex64(QStringLiteral("\\A[0-9A-Fa-f]{64}\\z"));
+        const QString id = message.value("id");
+        const QString key = message.value("key");
+        if (!kHex32.match(id).hasMatch()) return;
+        const bool serviceStarting = host_.attached() && serviceAgent_ == QLatin1String("0");
+        if (kHex64.match(key).hasMatch() && host_.busy() && !serviceStarting && hostAccepting_) {
+            QByteArray safeName;
+            constexpr int kMaxSwitchGrantNameBytes = 128;
+            for (const char32_t cp : message.value("name").toUcs4()) {
+                QByteArray token;
+                if (cp == U'\t' || cp == U' ') {
+                    token = QByteArrayLiteral("\\s");
+                } else if (cp < 0x20 || cp == 0x7F) {
+                    continue;
+                } else if (cp == U'\\') {
+                    token = QByteArrayLiteral("\\\\");
+                } else if (cp < 0x7F) {
+                    token = QByteArray(1, static_cast<char>(cp));
+                } else {
+                    const QByteArray utf8 = QString::fromUcs4(&cp, 1).toUtf8();
+                    static constexpr char kHexDigits[] = "0123456789ABCDEF";
+                    for (const char ch : utf8) {
+                        const auto ub = static_cast<unsigned char>(ch);
+                        token.append('%');
+                        token.append(kHexDigits[(ub >> 4U) & 0xFU]);
+                        token.append(kHexDigits[ub & 0xFU]);
+                    }
+                }
+                if (safeName.size() + token.size() > kMaxSwitchGrantNameBytes) break;
+                safeName.append(token);
+            }
+            if (safeName.isEmpty()) safeName = QByteArrayLiteral("Peer");
+            pendingSwitchId_ = id;
+            switchPrepared_ = false;
+            host_.send(QStringLiteral("switch-grant %1 %2 %3").arg(id, key, QString::fromLatin1(safeName)));
+        } else {
+            if (pendingSwitchId_ == id) {
+                pendingSwitchId_.clear();
+                switchPrepared_ = false;
+            }
+            if (client_.busy()) {
+                client_.send(QStringLiteral("switch-prepared %1 0").arg(id));
+            }
+        }
+        return;
+    } else if (message.topic == "switch-commit") {
+        static const QRegularExpression kHex32(QStringLiteral("\\A[0-9A-Fa-f]{32}\\z"));
+        const QString id = message.value("id");
+        const bool serviceStarting = host_.attached() && serviceAgent_ == QLatin1String("0");
+        if (kHex32.match(id).hasMatch() && id == pendingSwitchId_ && switchPrepared_ && host_.busy() &&
+            !serviceStarting) {
+            pendingSwitchId_.clear();
+            switchPrepared_ = false;
+            host_.send(QStringLiteral("switch-commit ") + id);
+        }
+        return;
+    } else if (message.topic == "switch-cancel") {
+        static const QRegularExpression kHex32(QStringLiteral("\\A[0-9A-Fa-f]{32}\\z"));
+        const QString id = message.value("id");
+        if (kHex32.match(id).hasMatch() && id == pendingSwitchId_) {
+            pendingSwitchId_.clear();
+            switchPrepared_ = false;
+            const bool serviceStarting = host_.attached() && serviceAgent_ == QLatin1String("0");
+            if (host_.busy() && !serviceStarting) {
+                host_.send(QStringLiteral("switch-revoke ") + id);
+            }
+        }
+        return;
     }
     showStatus();
 }
@@ -6993,7 +7138,9 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         }
         hostPeer_ = message.value("peer");
         hostPeerName_ = message.value("name");
-        hostGranted_ = hostPerms_ = permissions(message.value("perms"));
+        hostPerms_ = permissions(message.value("perms"));
+        const QString granted = message.value("granted");
+        hostGranted_ = granted.isEmpty() ? hostPerms_ : permissions(granted);
         // 信任入口只给带着设备号的：确认以后要把这一台的设备号带回去（trust 设备号）。trust=1 却不带 dev 的是旧版主机，
         // 它不认带设备号的 trust，不给入口
         hostTrustDevice_ = message.value("trust") == "1" ? message.value("dev") : QString();
@@ -7104,6 +7251,10 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         }
     } else if (message.topic == "trusted") {
         showTrusted(message);
+    } else if (message.topic == "perm-saved") {
+        if (pages_->currentIndex() == kDevicesPage) {
+            refreshPaired();
+        }
     } else if (message.topic == "device") {
         pairedListing_.append(message);
     } else if (message.topic == "devices") {
@@ -7168,6 +7319,19 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         // C1-01 引擎原生弹窗接管来访询问期间的状态行；DS-28 未在主窗口卡片定义独立来访提示，仅识别忽略
     } else if (message.topic == "reconfirm") {
         // C2-02 引擎原生窗口接管临时密码定时再确认；界面不自创额外弹窗
+    } else if (message.topic == "switch-prepared") {
+        static const QRegularExpression kHex32(QStringLiteral("\\A[0-9A-Fa-f]{32}\\z"));
+        const QString id = message.value("id");
+        if (kHex32.match(id).hasMatch() && client_.busy() && id == pendingSwitchId_) {
+            const bool ok = message.value("ok") == QLatin1String("1");
+            if (ok) {
+                switchPrepared_ = true;
+            } else {
+                pendingSwitchId_.clear();
+                switchPrepared_ = false;
+            }
+            client_.send(QStringLiteral("switch-prepared %1 %2").arg(id, ok ? QStringLiteral("1") : QStringLiteral("0")));
+        }
     } else if (message.topic == "number") {
         hostNumber_ = message.value("id");
         lanDiscovery_.setLocalIdentity(hostNumber_, options_.port);
@@ -7953,6 +8117,8 @@ void MainWindow::showFixed() {
 }
 
 void MainWindow::clientFinished(int code) {
+    pendingSwitchId_.clear();
+    switchPrepared_ = false;
     activeClientForwardPorts_.clear();
     revalidateClientForwarding(false);
     const bool hadOutgoingAttempt = std::exchange(outgoingAttemptActive_, false);
@@ -8286,6 +8452,8 @@ void MainWindow::confirmClearHistory() {
 }
 
 void MainWindow::clearHostSession() {
+    pendingSwitchId_.clear();
+    switchPrepared_ = false;
     hostPhase_.clear();
     hostSessionType_.clear();
     hostPaused_ = false;
