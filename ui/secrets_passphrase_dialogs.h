@@ -199,7 +199,6 @@ private:
 
     AccountClient &client_;
     AccountSessionData session_;
-    uint32_t priorClearedEpoch_ = 0;
     bool busy_ = false;
 
     QLineEdit *passwordInput_ = nullptr;
