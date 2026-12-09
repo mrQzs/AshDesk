@@ -18562,7 +18562,7 @@ TEST(DesktopSettingsSyncCodec, EnforcesWhitelistExcludesHostPermsPreservesCrossO
     opts.totp = 2;
     opts.confirm = 2;
     opts.viewOnly = true;
-    opts.shortcutsWin.insert(QStringLiteral("full"), QStringLiteral("Ctrl+Alt+G"));
+    opts.shortcutsWin.insert(QStringLiteral("full"), QStringLiteral("CA+G"));
 
     const QJsonObject injectedBasic{
         {"schema_version", 1},
@@ -18582,7 +18582,7 @@ TEST(DesktopSettingsSyncCodec, EnforcesWhitelistExcludesHostPermsPreservesCrossO
         {"confirm", 0},
         {"viewOnly", false},
         {"futureFlag", 1},
-        {"shortcuts_mac", QJsonObject{{"full", "Meta+Alt+M"}}},
+        {"shortcuts_mac", QJsonObject{{"full", "AM+M"}}},
     };
     opts.keyFile = QStringLiteral("D:\\local.key");
     opts.screenshotDir = QStringLiteral("D:\\shots");
@@ -18607,8 +18607,8 @@ TEST(DesktopSettingsSyncCodec, EnforcesWhitelistExcludesHostPermsPreservesCrossO
     EXPECT_EQ(opts.confirm, 2);
     EXPECT_TRUE(opts.viewOnly);
     // Win shortcut untouched; Mac shortcut and unknown future field preserved losslessly on re-export
-    EXPECT_EQ(opts.shortcutsWin.value(QStringLiteral("full")), QStringLiteral("Ctrl+Alt+G"));
-    EXPECT_EQ(opts.shortcutsMac.value(QStringLiteral("full")), QStringLiteral("Meta+Alt+M"));
+    EXPECT_EQ(opts.shortcutsWin.value(QStringLiteral("full")), QStringLiteral("CA+G"));
+    EXPECT_EQ(opts.shortcutsMac.value(QStringLiteral("full")), QStringLiteral("AM+M"));
     EXPECT_EQ(unknownBasic.value(QStringLiteral("futureFlag")).toInt(), 1);
     EXPECT_FALSE(unknownBasic.contains(QStringLiteral("allowInsecureTls")));
     EXPECT_FALSE(unknownBasic.contains(QStringLiteral("allowForceVirtualDisplay")));
@@ -18617,9 +18617,9 @@ TEST(DesktopSettingsSyncCodec, EnforcesWhitelistExcludesHostPermsPreservesCrossO
     const QJsonObject reExportedBasic = ashdesk::SettingsSyncCodec::exportBasicJson(opts, unknownBasic);
     EXPECT_EQ(reExportedBasic.value(QStringLiteral("material")).toInt(), 3);
     EXPECT_EQ(reExportedBasic.value(QStringLiteral("shortcuts_win")).toObject().value(QStringLiteral("full")).toString(),
-              QStringLiteral("Ctrl+Alt+G"));
+              QStringLiteral("CA+G"));
     EXPECT_EQ(reExportedBasic.value(QStringLiteral("shortcuts_mac")).toObject().value(QStringLiteral("full")).toString(),
-              QStringLiteral("Meta+Alt+M"));
+              QStringLiteral("AM+M"));
     EXPECT_EQ(reExportedBasic.value(QStringLiteral("futureFlag")).toInt(), 1);
     EXPECT_FALSE(reExportedBasic.contains(QStringLiteral("allowInsecureTls")));
     EXPECT_FALSE(reExportedBasic.contains(QStringLiteral("viewOnly")));
