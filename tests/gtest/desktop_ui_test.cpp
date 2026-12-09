@@ -19068,7 +19068,7 @@ TEST(DesktopSettingsSync, FirstLoginAdoptsCloudSilentlyWhenDefaultAndRejectsCros
         return control<QComboBox>(window, "theme")->currentIndex() == 2 &&
                control<QLineEdit>(window, "rendezvous")->text() == QStringLiteral("cloud-sig.example.com:44200");
     }));
-    if (conflictDlg) EXPECT_FALSE(conflictDlg->isVisible());
+    if (conflictDlg) { EXPECT_FALSE(conflictDlg->isVisible()); }
 
     // 2. Inject Basic ciphertext into Advanced slot -> AAD category mismatch fails closed!
     srv.advSlot.version = 2;
