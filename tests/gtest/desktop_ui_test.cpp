@@ -18614,6 +18614,42 @@ TEST(DesktopSecretsUi, ResetupAfterAuthenticatedClearPreservesEpochAndLocalizedE
     window.close();
 }
 
+// 云端下发的 F 键写法不规范（F01 / F+1 / F 1 / F001）时和本地读 ini 一样被丢弃，不能写进本机选项和 --hotkeys，
+// 否则引擎以退出码 2 拒绝启动，同账号所有设备都起不来。
+TEST(DesktopSettingsSyncCodec, SyncedShortcutsWithNonCanonicalFKeysAreDroppedBeforeReachingLocalOptions) {
+    ashdesk::DesktopOptions opts;
+    const QJsonObject remote{
+        {"schema_version", 1},
+        {"shortcuts_win",
+         QJsonObject{{"full", "CA+G"}, {"bar", "CA+F9"}, {"stats", "CA+F01"}, {"kill", "CA+F+1"}, {"curtain", "CA+F 1"}}},
+        {"shortcuts_mac", QJsonObject{{"full", "CA+F10"}, {"saver", "CA+F001"}}},
+    };
+    ASSERT_TRUE(ashdesk::SettingsSyncCodec::applyBasicJson(remote, opts));
+
+    const QMap<QString, QString> expectWin{{"full", "CA+G"}, {"bar", "CA+F9"}};
+    const QMap<QString, QString> expectMac{{"full", "CA+F10"}};
+    EXPECT_EQ(opts.shortcutsWin, expectWin);
+    EXPECT_EQ(opts.shortcutsMac, expectMac);
+    EXPECT_EQ(ashdesk::serializeHotkeysArg(opts.shortcutsWin, ashdesk::ShortcutPlatform::Windows, false).toStdString(),
+              "full=CA+G,bar=CA+F9");
+    EXPECT_EQ(ashdesk::serializeHotkeysArg(opts.shortcutsWin, ashdesk::ShortcutPlatform::Windows, true).toStdString(), "");
+    EXPECT_EQ(ashdesk::serializeHotkeysArg(opts.shortcutsMac, ashdesk::ShortcutPlatform::Mac, false).toStdString(),
+              "full=CA+F10");
+#ifdef Q_OS_WIN
+    const QStringList cliArgs = ashdesk::clientArguments({"127.0.0.1", 44100}, opts);
+    const qsizetype cliIdx = cliArgs.indexOf("--hotkeys");
+    ASSERT_GE(cliIdx, 0);
+    EXPECT_EQ(cliArgs.value(cliIdx + 1).toStdString(), "full=CA+G,bar=CA+F9");
+    EXPECT_FALSE(ashdesk::hostArguments(opts).contains("--hotkeys"));
+#endif
+
+    // 坏值不再回流到本机，下一次上传也就不会把它重新带回云端
+    const QJsonObject reExported = ashdesk::SettingsSyncCodec::exportBasicJson(opts);
+    EXPECT_EQ(reExported.value(QStringLiteral("shortcuts_win")).toObject(),
+              (QJsonObject{{"full", "CA+G"}, {"bar", "CA+F9"}}));
+    EXPECT_EQ(reExported.value(QStringLiteral("shortcuts_mac")).toObject(), (QJsonObject{{"full", "CA+F10"}}));
+}
+
 TEST(DesktopSettingsSyncCodec, EnforcesWhitelistExcludesHostPermsPreservesCrossOsShortcutsAndUnknownFields) {
     ashdesk::DesktopOptions opts;
     opts.theme = 0;
