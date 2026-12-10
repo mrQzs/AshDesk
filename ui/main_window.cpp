@@ -6991,14 +6991,9 @@ void MainWindow::buildShortcutsSection(QVBoxLayout *shortcuts) {
         connect(resetBtn, &QPushButton::clicked, this, [this, rowId = row.id, platform] {
             attemptShortcutUpdate(rowId, shortcutDefaultSpec(rowId, platform));
         });
-        connect(clearBtn, &QPushButton::clicked, this, [this, rowIndex, platform] {
-            ShortcutUiRow &r = shortcutRows_[rowIndex];
-            if (r.keep) return;
-            for (ShortcutUiRow &other : shortcutRows_) {
-                other.errRow->hide();
-            }
-            options_.shortcutsRef(platform).insert(r.id, QStringLiteral("-"));
-            applyShortcutChange(!r.host, r.host);
+        connect(clearBtn, &QPushButton::clicked, this, [this, rowId = row.id, keep = row.keep] {
+            if (keep) return;
+            attemptShortcutUpdate(rowId, QStringLiteral("-"));
         });
         connect(takeBtn, &QPushButton::clicked, this, [this, rowIndex, platform] {
             ShortcutUiRow &r = shortcutRows_[rowIndex];

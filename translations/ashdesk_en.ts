@@ -535,6 +535,10 @@
         <translation>%1 is reserved by the system</translation>
     </message>
     <message>
+        <source>mouse 与 toggle 不可同时清空</source>
+        <translation>mouse and toggle cannot both be empty</translation>
+    </message>
+    <message>
         <source>Esc 不能用作快捷键</source>
         <translation>Esc can&apos;t be used as a shortcut</translation>
     </message>
