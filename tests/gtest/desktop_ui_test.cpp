@@ -18386,6 +18386,8 @@ struct MockSecretsSyncServer {
     QByteArray accountAuthSalt = QByteArray(16, '\x55');
     QByteArray expectedAccountAuthVerifier;
     uint64_t serverSeq = 0;
+    uint64_t minRetainedSeq = 0;
+    QList<uint64_t> pullSinceSeqs;
     QList<StoredSecretSlot> items;
     QSet<QString> conflictOnPutHexes;
     QHash<QString, uint64_t> lastPutBaseVersions;
@@ -18498,6 +18500,7 @@ struct MockSecretsSyncServer {
                         const QUrl u(QString::fromUtf8(fullPath));
                         const QUrlQuery q(u);
                         const uint64_t sinceSeq = q.queryItemValue(QStringLiteral("since_seq")).toULongLong();
+                        pullSinceSeqs.append(sinceSeq);
                         QJsonArray arr;
                         for (const StoredSecretSlot &s : std::as_const(items)) {
                             if (s.syncSeq > sinceSeq) {
@@ -18516,10 +18519,17 @@ struct MockSecretsSyncServer {
                         QJsonObject resp;
                         resp.insert("sec_key_epoch", static_cast<qint64>(secKeyEpoch));
                         resp.insert("server_seq", static_cast<qint64>(serverSeq));
-                        resp.insert("min_retained_seq", 0);
+                        resp.insert("min_retained_seq", static_cast<qint64>(minRetainedSeq));
                         resp.insert("has_more", false);
                         resp.insert("items", arr);
                         json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
+                        if (sinceSeq > 0 && sinceSeq < minRetainedSeq) {
+                            code = 410;
+                            json = QJsonDocument(QJsonObject{{"error", "cursor_expired"},
+                                                             {"message", "Sync cursor expired"},
+                                                             {"min_retained_seq", static_cast<qint64>(minRetainedSeq)}})
+                                       .toJson(QJsonDocument::Compact);
+                        }
                     } else if (method == "PUT" && fullPath.startsWith("/api/v1/sync/secrets/")) {
                         const QString hex = QString::fromUtf8(fullPath.mid(21));
                         const uint64_t baseVer = static_cast<uint64_t>(reqObj.value("base_version").toInteger());
@@ -18955,6 +18965,88 @@ TEST(DesktopSecretsUi, RejectsSwappedTargetKeyPreservesLocalEntryAndHonorsLogout
         ASSERT_TRUE(f.open(QIODevice::ReadOnly));
         EXPECT_EQ(f.readAll(), QByteArray("ADPSK1:" + localSurvivorRaw.toHex()));
     }
+    window.close();
+}
+
+TEST(DesktopSecretsUi, ExpiredPullCursorResetsAndFullyRepullsInsteadOfFailingForever) {
+    FakeCores cores;
+    QTemporaryDir home;
+    QSettings settings(home.filePath(QStringLiteral("ui.ini")), QSettings::IniFormat);
+    const ScopedKeystoreFactory memKs(std::make_shared<SharedMemoryKeystore::Backing>());
+    const ScopedVaultKeystoreFactory vaultKs(std::make_shared<SharedMemoryVaultKeystore::Backing>());
+
+    MockSecretsSyncServer srv;
+    srv.envelopeConfigured = true;
+    srv.secKeyEpoch = 1;
+    const QByteArray kSec(32, '\x91');
+    ashdesk::PreloginKdfParams kdf;
+    kdf.alg = ashdesk::KdfAlgorithm::Argon2id;
+    kdf.salt = QByteArray(16, '\x12');
+    kdf.memoryKib = 65536;
+    kdf.iterations = 3;
+    kdf.parallelism = 1;
+    srv.kdfObj = QJsonObject{{"alg", "argon2id"},
+                             {"salt", QString::fromLatin1(kdf.salt.toBase64())},
+                             {"m", 65536},
+                             {"t", 3},
+                             {"p", 1}};
+    srv.passphraseEnvelope = ashdesk::sealSecretsEnvelope(
+        QByteArrayLiteral("SyncPass999!"), kdf, kSec, srv.accountId, 1, ashdesk::kSecEnvelopeSlotPassphrase);
+    srv.recoveryEnvelope = ashdesk::sealSecretsEnvelope(
+        QByteArray(10, '\x5a'), kdf, kSec, srv.accountId, 1, ashdesk::kSecEnvelopeSlotRecovery);
+    ashdesk::SecretEntry cloudFpw;
+    cloudFpw.itemKey = ashdesk::CredentialVault::itemKeyForFixedPassword(QStringLiteral("222333444"));
+    cloudFpw.secretValue = QByteArrayLiteral("CloudPass222");
+    const QByteArray cloudFpwCt =
+        ashdesk::SecretsSyncEngine::sealSecretEntryCiphertext(cloudFpw, false, srv.accountId, kSec, 1, 1);
+    // Quota eviction moved the retained floor past this device's cursor (2).
+    srv.serverSeq = 10;
+    srv.minRetainedSeq = 5;
+    srv.items = {{ashdesk::SecretsSyncEngine::computeSecretIdRaw(kSec, cloudFpw.itemKey),
+                  ashdesk::SecretsSyncEngine::computeSecretIdHex(kSec, cloudFpw.itemKey), 1, 1, 7, false, 100,
+                  QStringLiteral("other"), cloudFpwCt}};
+
+    ashdesk::DesktopOptions opts;
+    opts.accountServer = srv.baseUrl();
+    opts.syncSecrets = true;
+    opts.save(settings);
+
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath(QStringLiteral("data")));
+    window.show();
+    auto *vault = ashdesk::MainWindowTestAccess::credentialVault(window);
+    ASSERT_NE(vault, nullptr);
+    vault->bindSyncedAccount(srv.accountId);
+    vault->setSyncCursor(2, 1);
+
+    ashdesk::MainWindowTestAccess::accountClient(window).setTokens(QStringLiteral("acc"), QStringLiteral("ref"));
+    ashdesk::AccountSessionData sess;
+    sess.accountId = srv.accountId;
+    sess.email = srv.email;
+    sess.cfgKeyEpoch = 1;
+    ashdesk::MainWindowTestAccess::accountPage(window)->setSignedInSession(sess, false);
+
+    auto &secSync = ashdesk::MainWindowTestAccess::secretsSync(window);
+    QStringList errors;
+    QObject::connect(&secSync, &ashdesk::SecretsSyncEngine::syncError, &secSync,
+                     [&](const QString &t) { errors << t; });
+    secSync.setSessionContext(&sess, true, false);
+    secSync.setUnlockedKey(kSec, 1, true);
+    secSync.syncNow();
+
+    ASSERT_TRUE(waitUntil([&] { return vault->findEntry(cloudFpw.itemKey) != nullptr; }));
+    EXPECT_EQ(vault->fixedPassword(QStringLiteral("222333444")), QByteArrayLiteral("CloudPass222"));
+    EXPECT_EQ(vault->localSecretsSyncSeq(), 10ULL);
+    EXPECT_TRUE(errors.isEmpty());
+    ASSERT_GE(srv.pullSinceSeqs.size(), 2);
+    EXPECT_EQ(srv.pullSinceSeqs.at(0), 2ULL);
+    EXPECT_EQ(srv.pullSinceSeqs.at(1), 0ULL);
+
+    // The fresh cursor is back inside the retained window: no further reset.
+    const qsizetype pullsAfterRecovery = srv.pullSinceSeqs.size();
+    secSync.syncNow();
+    ASSERT_TRUE(waitUntil([&] { return srv.pullSinceSeqs.size() > pullsAfterRecovery; }));
+    EXPECT_EQ(srv.pullSinceSeqs.last(), 10ULL);
+    EXPECT_TRUE(errors.isEmpty());
     window.close();
 }
 
