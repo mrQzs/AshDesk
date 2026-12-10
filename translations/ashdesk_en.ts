@@ -3803,8 +3803,8 @@
         <translation>Remove “%1” from the list?</translation>
     </message>
     <message>
-        <source>同时会撤销配对，对方再连接这台电脑需要输入密码。</source>
-        <translation>This also revokes the pairing, so they'll need a password to connect to this computer.</translation>
+        <source>同时会撤销配对，对方再连接这台电脑需要输入密码。若对方正连着，会立即断开。</source>
+        <translation>This also revokes the pairing, so they'll need a password to connect to this computer. If they're connected right now, they'll be disconnected immediately.</translation>
     </message>
     <message>
         <source>已撤销与「%1」的配对</source>
@@ -3819,8 +3819,8 @@
         <translation>Revoke pairing with “%1”?</translation>
     </message>
     <message>
-        <source>撤销后，对方再连接这台电脑需要输入密码，已设置的权限会清除。</source>
-        <translation>After revoking, they'll need a password to connect to this computer, and their permissions will be cleared.</translation>
+        <source>撤销后，对方再连接这台电脑需要输入密码，已设置的权限会清除。若对方正连着，会立即断开。</source>
+        <translation>After revoking, they'll need a password to connect to this computer, and their permissions will be cleared. If they're connected right now, they'll be disconnected immediately.</translation>
     </message>
     <message>
         <source>撤销配对</source>
