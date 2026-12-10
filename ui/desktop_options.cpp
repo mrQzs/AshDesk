@@ -9,6 +9,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHostAddress>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLibraryInfo>
@@ -1909,13 +1910,46 @@ QString abbreviateServerKey(const QString &key) {
 }
 
 QString encodeConfigPatch(const ServerConfigPatch &patch) {
-    QJsonObject obj;
-    if (patch.rendezvous.has_value()) obj.insert(QStringLiteral("rv"), patch.rendezvous->trimmed());
-    if (patch.relayServer.has_value()) obj.insert(QStringLiteral("relay"), patch.relayServer->trimmed());
-    if (patch.serverKey.has_value()) obj.insert(QStringLiteral("key"), patch.serverKey->trimmed());
-    if (patch.accountServer.has_value()) obj.insert(QStringLiteral("api"), patch.accountServer->trimmed());
-    if (obj.isEmpty()) obj.insert(QStringLiteral("rv"), QString());
-    const QByteArray compact = QJsonDocument(obj).toJson(QJsonDocument::Compact);
+    ServerConfigPatch normalized = patch;
+    if (!normalized.empty() && !finalizeServerConfigPatch(normalized)) return {};
+    if (normalized.serverKey.has_value() && !normalized.serverKey->isEmpty()) {
+        const QString key = normalized.serverKey->trimmed();
+        QByteArray keyBytes;
+        if (key.size() == 64) {
+            keyBytes = QByteArray::fromHex(key.toLatin1());
+        } else {
+            const QByteArray encodedKey = key.toLatin1();
+            const bool urlSafe = key.contains(u'-') || key.contains(u'_');
+            const auto options = (urlSafe ? QByteArray::Base64UrlEncoding : QByteArray::Base64Encoding) |
+                                 QByteArray::AbortOnBase64DecodingErrors;
+            const auto decoded = QByteArray::fromBase64Encoding(encodedKey, options);
+            if (decoded.decodingStatus != QByteArray::Base64DecodingStatus::Ok) return {};
+            keyBytes = decoded.decoded;
+        }
+        if (keyBytes.size() != 32) return {};
+        normalized.serverKey = QString::fromLatin1(
+            keyBytes.toBase64(QByteArray::Base64Encoding | QByteArray::OmitTrailingEquals));
+    }
+
+    QByteArray compact("{");
+    bool first = true;
+    auto append = [&compact, &first](const char *key, const std::optional<QString> &value) {
+        if (!value.has_value()) return;
+        if (!first) compact.append(',');
+        compact.append('"');
+        compact.append(key);
+        compact.append("\":");
+        const QJsonArray singleValue{value->trimmed()};
+        const QByteArray serialized = QJsonDocument(singleValue).toJson(QJsonDocument::Compact);
+        compact.append(serialized.mid(1, serialized.size() - 2));
+        first = false;
+    };
+    append("rv", normalized.rendezvous);
+    append("relay", normalized.relayServer);
+    append("key", normalized.serverKey);
+    append("api", normalized.accountServer);
+    if (first) compact.append("\"rv\":\"\"");
+    compact.append('}');
     const QByteArray b64 = compact.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
     return QStringLiteral("ashcfg1_") + QString::fromLatin1(b64);
 }

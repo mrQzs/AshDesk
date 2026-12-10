@@ -263,6 +263,7 @@ if(ASHDESK_HAVE_GTEST)
   find_package(Qt6 REQUIRED COMPONENTS Test)
   add_executable(ashdesk_ui_tests tests/gtest/desktop_ui_test.cpp tests/gtest/glass_benchmark_test.cpp)
   target_include_directories(ashdesk_ui_tests PRIVATE ${PROJECT_BINARY_DIR}/version)
+  target_compile_definitions(ashdesk_ui_tests PRIVATE "ASHCFG_GOLDEN_PATH=\"${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/ashcfg1.golden\"")
   target_link_libraries(ashdesk_ui_tests PRIVATE ashdesk_widgets GTest::gtest Qt6::Test)
   target_compile_options(ashdesk_ui_tests PRIVATE ${ASHDESK_WARN} $<$<CXX_COMPILER_ID:MSVC>:/bigobj>)
   # 假核心：界面测试把它复制成 adrd_host / adrd_client，由真实的 MainWindow 拉起（见 tests/gtest/fake_core.cpp）
