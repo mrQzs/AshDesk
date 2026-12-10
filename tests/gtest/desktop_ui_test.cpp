@@ -2704,6 +2704,14 @@ TEST(DesktopDiagnostics, RedactsProxyUrlsHeadersTotpAndCliCredentials) {
         {R"(proxy_password = "cut off in the log)", R"(proxy_password = <已隐藏>)", false},
         {"固定密码: abc def", "固定密码: <已隐藏>", false},
         {R"(连接密码："my pass word" 已保存)", "连接密码：<已隐藏> 已保存", false},
+        // 单引号里的 '' 是引号本身（PowerShell 的转义；shell 里是两段字符串接在一起），整段是同一个口令，不能在第一个 ' 处停下来剩个 's'
+        {"--password 'it''s'", "--password <已隐藏>", false},
+        {"--password='it''s a secret' --ui-control", "--password=<已隐藏> --ui-control", false},
+        {"--proxy-password 'a''b''c' --proxy-user alice", "--proxy-password <已隐藏> --proxy-user <已隐藏>", false},
+        {"--password 'cut ''off in the log", "--password <已隐藏>", false},
+        {"--password '' --ui-control", "--password <已隐藏> --ui-control", false},
+        {"proxy_password = 'it''s'; mode=1", "proxy_password = <已隐藏>; mode=1", false},
+        {"连接密码：'it''s' 已保存", "连接密码：<已隐藏> 已保存", false},
         {"--connect 482113905@5.253.17.21:44200", "--connect 482113905@<ipv4-public>:44200", false},
     };
     for (const Redaction &line : cases) {
@@ -2768,6 +2776,15 @@ TEST(DesktopDiagnostics, PathWithTensOfThousandsOfSpacedWordsOnOneLineIsStillRed
     EXPECT_TRUE(file.endsWith(QStringLiteral("b.txt")));
     const QString folder = ashdesk::redactSecrets(QStringLiteral(R"(D:\data\)") + words);
     EXPECT_TRUE(folder.startsWith(QStringLiteral("<path> a a"))) << folder.left(40).toStdString();
+}
+
+// 单引号口令里 '' 的转义写成“分组循环”时同样一个转义占一帧回溯栈：口令很长（几十万个转义）就会静默地不匹配，口令原样漏出去
+TEST(DesktopDiagnostics, SingleQuotedPasswordWithHundredsOfThousandsOfEscapesIsStillRedacted) {
+    const QString body = QStringLiteral("ab''").repeated(100000);
+    const QString closed = ashdesk::redactSecrets(QStringLiteral("--password '") + body + QStringLiteral("' --ui-control"));
+    EXPECT_TRUE(closed == QStringLiteral("--password <已隐藏> --ui-control")) << closed.left(60).toStdString();
+    const QString open = ashdesk::redactSecrets(QStringLiteral("--password '") + body);
+    EXPECT_TRUE(open == QStringLiteral("--password <已隐藏>")) << open.left(60).toStdString();
 }
 
 // 日志目录里的符号链接不跟：不然一个链接就能把目录外的文件带进包里。Windows 上要用 CreateSymbolicLinkW（QFile::link 建的是
