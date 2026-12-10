@@ -14849,7 +14849,7 @@ TEST(DesktopConfigImport, ParsesEncodedKeyValueJsonAndIniConfigsAndRejectsCorrup
     ASSERT_TRUE(ashdesk::parseConfigString(encoded, patch));
     EXPECT_EQ(patch.rendezvous, base.rendezvous);
     EXPECT_EQ(patch.relayServer, base.relayServer);
-    EXPECT_EQ(patch.serverKey, base.serverKey);
+    EXPECT_EQ(patch.serverKey, base.serverKey.left(43));
     EXPECT_EQ(patch.accountServer, base.accountServer);
     EXPECT_EQ(ashdesk::abbreviateServerKey(base.serverKey), QStringLiteral("AAAAAAAA…AAAA="));
 
@@ -14909,6 +14909,80 @@ TEST(DesktopConfigImport, ParsesEncodedKeyValueJsonAndIniConfigsAndRejectsCorrup
     EXPECT_FALSE(ashdesk::parseConfigString(QStringLiteral("{\"rv\":\"rv.example\",\"allow_insecure_tls\":\"1\"}"), patch));
     EXPECT_FALSE(ashdesk::parseConfigString(QStringLiteral("{\"rv\":\"rv.example:99999\"}"), patch));
     EXPECT_FALSE(ashdesk::parseConfigString(QStringLiteral("{\"rv\":\"rv.example\",\"key\":\"not-a-valid-key\"}"), patch));
+}
+
+TEST(DesktopConfigImport, Ashcfg1GoldenVectorsMatchServerAndEngine) {
+    QFile file(QString::fromUtf8(ASHCFG_GOLDEN_PATH));
+    ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+    int encCases = 0;
+    int noencCases = 0;
+    int nodecCases = 0;
+    int lineNumber = 0;
+    while (!file.atEnd()) {
+        QByteArray line = file.readLine();
+        ++lineNumber;
+        if (line.endsWith('\n')) line.chop(1);
+        if (line.endsWith('\r')) line.chop(1);
+        if (line.isEmpty() || line.startsWith('#')) continue;
+
+        const QList<QByteArray> columns = line.split('\t');
+        ASSERT_FALSE(columns.isEmpty()) << "golden line " << lineNumber;
+        if (columns[0] == "NODEC") {
+            ASSERT_EQ(columns.size(), 2) << "golden line " << lineNumber;
+            ashdesk::ServerConfigPatch parsed;
+            EXPECT_FALSE(ashdesk::parseConfigString(QString::fromUtf8(columns[1]), parsed))
+                << "golden line " << lineNumber;
+            ++nodecCases;
+            continue;
+        }
+
+        const bool encode = columns[0] == "ENC";
+        ASSERT_TRUE(encode || columns[0] == "NOENC") << "golden line " << lineNumber;
+        ASSERT_EQ(columns.size(), encode ? 6 : 5) << "golden line " << lineNumber;
+        auto value = [](const QByteArray &column) -> std::optional<QString> {
+            if (column == "~") return std::nullopt;
+            return QString::fromUtf8(column);
+        };
+        ashdesk::ServerConfigPatch patch;
+        patch.rendezvous = value(columns[1]);
+        patch.relayServer = value(columns[2]);
+        patch.serverKey = value(columns[3]);
+        patch.accountServer = value(columns[4]);
+
+        const QString encoded = ashdesk::encodeConfigPatch(patch);
+        if (!encode) {
+            ashdesk::ServerConfigPatch parsed;
+            EXPECT_TRUE(encoded.isEmpty()) << "golden line " << lineNumber;
+            EXPECT_FALSE(ashdesk::parseConfigString(encoded, parsed)) << "golden line " << lineNumber;
+            ++noencCases;
+            continue;
+        }
+
+        EXPECT_EQ(encoded.toUtf8(), columns[5]) << "golden line " << lineNumber;
+        EXPECT_FALSE(encoded.contains(u'+'));
+        EXPECT_FALSE(encoded.contains(u'/'));
+        EXPECT_FALSE(encoded.contains(u'='));
+        ashdesk::ServerConfigPatch parsed;
+        ASSERT_TRUE(ashdesk::parseConfigString(encoded, parsed)) << "golden line " << lineNumber;
+        ashdesk::ServerConfigPatch canonicalPatch = patch;
+        if (canonicalPatch.serverKey.has_value() && canonicalPatch.serverKey->endsWith(u'=')) {
+            canonicalPatch.serverKey->chop(1);
+        }
+        EXPECT_EQ(parsed, canonicalPatch) << "golden line " << lineNumber;
+        ++encCases;
+    }
+    EXPECT_EQ(encCases, 7);
+    EXPECT_EQ(noencCases, 5);
+    EXPECT_EQ(nodecCases, 4);
+
+    ashdesk::ServerConfigPatch hexKeyPatch;
+    hexKeyPatch.rendezvous = QStringLiteral("rv.example.com");
+    hexKeyPatch.serverKey = QString(64, u'0');
+    const QString hexKeyEncoded = ashdesk::encodeConfigPatch(hexKeyPatch);
+    ASSERT_FALSE(hexKeyEncoded.isEmpty());
+    ashdesk::ServerConfigPatch parsedHexKey;
+    ASSERT_TRUE(ashdesk::parseConfigString(hexKeyEncoded, parsedHexKey));
+    EXPECT_EQ(parsedHexKey.serverKey, QString(43, u'A'));
 }
 
 TEST(DesktopConfigImport, ExtractsConfigFromRenamedExecutableIgnoringBrowserDuplicateSuffixes) {
