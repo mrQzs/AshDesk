@@ -2757,6 +2757,23 @@ TEST(DesktopDiagnostics, RedactsProxyUrlsHeadersTotpAndCliCredentials) {
         {"proxy_user=alice; server_key = abc123", "proxy_user=<已隐藏>; server_key = <已隐藏>", false},
         {"临时密码：4829 1735", "临时密码：<已隐藏>", false},
         {"固定密码: MyFixed#2026", "固定密码: <已隐藏>", false},
+        // 口令里有空格：带引号的整段换掉，引号没闭合（行被截断）和标签后面没有引号的取到行尾（拿不准在哪儿结束，宁可多换）
+        {R"(--password "my pass word")", "--password <已隐藏>", false},
+        {"--password='my pass word' --ui-control", "--password=<已隐藏> --ui-control", false},
+        {R"(--password "cut off in the log)", "--password <已隐藏>", false},
+        {R"(--proxy-password "a b" --proxy-user alice)", "--proxy-password <已隐藏> --proxy-user <已隐藏>", false},
+        {R"(proxy_password = "my pass word"; mode=1)", R"(proxy_password = <已隐藏>; mode=1)", false},
+        {R"(proxy_password = "cut off in the log)", R"(proxy_password = <已隐藏>)", false},
+        {"固定密码: abc def", "固定密码: <已隐藏>", false},
+        {R"(连接密码："my pass word" 已保存)", "连接密码：<已隐藏> 已保存", false},
+        // 单引号里的 '' 是引号本身（PowerShell 的转义；shell 里是两段字符串接在一起），整段是同一个口令，不能在第一个 ' 处停下来剩个 's'
+        {"--password 'it''s'", "--password <已隐藏>", false},
+        {"--password='it''s a secret' --ui-control", "--password=<已隐藏> --ui-control", false},
+        {"--proxy-password 'a''b''c' --proxy-user alice", "--proxy-password <已隐藏> --proxy-user <已隐藏>", false},
+        {"--password 'cut ''off in the log", "--password <已隐藏>", false},
+        {"--password '' --ui-control", "--password <已隐藏> --ui-control", false},
+        {"proxy_password = 'it''s'; mode=1", "proxy_password = <已隐藏>; mode=1", false},
+        {"连接密码：'it''s' 已保存", "连接密码：<已隐藏> 已保存", false},
         {"--connect 482113905@5.253.17.21:44200", "--connect 482113905@<ipv4-public>:44200", false},
     };
     for (const Redaction &line : cases) {
@@ -2786,6 +2803,13 @@ TEST(DesktopDiagnostics, RedactsCrossPlatformPathsWhilePreservingSystemAndPipeNa
         {R"("C:\\tools\\ashdesk\\app.log")", R"("<path>\\app.log")", true},
         {R"(\\corp-nas\secret-share\keys\prod.psk)", R"(<unc-share>\keys\prod.psk)", true},
         {R"(--psk-file E:\客户密钥.key)", "--psk-file <path>", true},
+        // 目录名里有空格：只有最后一段不能有空格（拿不准它在哪儿结束），前面的目录和带扩展名的文件名可以有
+        {R"(D:\My Files\secret\x.log)", R"(<path>\x.log)", true},
+        {R"(D:\Projects\客户 A\合同.docx)", R"(<path>\合同.docx)", true},
+        {R"(D:\Docs\My Report.docx)", R"(<path>\My Report.docx)", true},
+        {R"(workingDir=D:\Projects\客户 A\data)", "workingDir=<path>", true},
+        {R"("D:\My Files\secret\x.log")", R"("<path>\x.log")", true},
+        {R"(copy D:\a.txt to E:\b.txt)", R"(copy <path>\a.txt to <path>\b.txt)", true},
         {R"(C:\Windows\System32\tar.exe)", R"(C:\Windows\System32\tar.exe)", false},
         {R"(C:\Program Files (x86)\Vendor\tool.exe)", R"(C:\Program Files (x86)\Vendor\tool.exe)", false},
         {R"(\\.\pipe\AshDeskSvc.ui)", R"(\\.\pipe\AshDeskSvc.ui)", false},
@@ -2804,6 +2828,25 @@ TEST(DesktopDiagnostics, RedactsCrossPlatformPathsWhilePreservingSystemAndPipeNa
     const QString longer = ashdesk::redactSecrets(QDir::toNativeSeparators(home + "2/x.log"));
     EXPECT_FALSE(longer.contains(QDir(home).dirName() + "2")) << longer.toStdString();
     EXPECT_FALSE(longer.startsWith("<user-home>2")) << longer.toStdString();
+}
+
+// 路径段里的空格不能写成“词、空格、词”的分组循环：一行里词一多，回溯栈就用完了，整条规则静默地不匹配，路径原样漏出去
+TEST(DesktopDiagnostics, PathWithTensOfThousandsOfSpacedWordsOnOneLineIsStillRedacted) {
+    const QString words = QStringLiteral("a ").repeated(50000);
+    const QString file = ashdesk::redactSecrets(QStringLiteral(R"(D:\data\)") + words + QStringLiteral("b.txt"));
+    EXPECT_TRUE(file.startsWith(QStringLiteral(R"(<path>\a a a)"))) << file.left(40).toStdString();
+    EXPECT_TRUE(file.endsWith(QStringLiteral("b.txt")));
+    const QString folder = ashdesk::redactSecrets(QStringLiteral(R"(D:\data\)") + words);
+    EXPECT_TRUE(folder.startsWith(QStringLiteral("<path> a a"))) << folder.left(40).toStdString();
+}
+
+// 单引号口令里 '' 的转义写成“分组循环”时同样一个转义占一帧回溯栈：口令很长（几十万个转义）就会静默地不匹配，口令原样漏出去
+TEST(DesktopDiagnostics, SingleQuotedPasswordWithHundredsOfThousandsOfEscapesIsStillRedacted) {
+    const QString body = QStringLiteral("ab''").repeated(100000);
+    const QString closed = ashdesk::redactSecrets(QStringLiteral("--password '") + body + QStringLiteral("' --ui-control"));
+    EXPECT_TRUE(closed == QStringLiteral("--password <已隐藏> --ui-control")) << closed.left(60).toStdString();
+    const QString open = ashdesk::redactSecrets(QStringLiteral("--password '") + body);
+    EXPECT_TRUE(open == QStringLiteral("--password <已隐藏>")) << open.left(60).toStdString();
 }
 
 // 日志目录里的符号链接不跟：不然一个链接就能把目录外的文件带进包里。Windows 上要用 CreateSymbolicLinkW（QFile::link 建的是

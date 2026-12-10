@@ -20,6 +20,14 @@ namespace {
 const QString kDrive = QStringLiteral(R"re((?<![A-Za-z0-9_])[A-Za-z]:)re");
 const QString kSeparator = QStringLiteral(R"re((?:\\\\|\\|/(?!/)))re");
 const QString kSegment = QStringLiteral(R"re([^\\/:*?"<>|\r\n\s'"])re");
+// 段里可以有空格（D:\My Files\、客户 A\）。写成一个字符类的重复；写成“词、空格、词”的分组循环的话每个词占一帧回溯栈，
+// 一行里有两万个词时回溯栈用完，整条规则静默地不匹配，路径就原样漏出去了。
+// 冒号不在字符类里，所以 "D:\a.txt to E:\b.txt" 里的 "to E" 接不到第二个盘符上
+const QString kSpaced = QStringLiteral(R"re([^\\/:*?"<>|\t\n\v\f\r'"])re");
+const QString kSpacedSegment = kSegment + kSpaced + QLatin1Char('*');
+// 口令的单引号写法：'' 是引号本身（PowerShell 的转义；shell 里是两段字符串接在一起），整段仍是同一个口令。
+// 占有量词：长口令里的每个转义不留回溯帧，不会把回溯栈用完而静默地不匹配
+const QString kSingleQuoted = QStringLiteral(R"re('[^'\r\n]*+(?:''[^'\r\n]*+)*+)re");
 // 系统目录不算：C:\Windows\System32\…、C:\Program Files\… 里没有个人的东西，留着好查问题
 const QString kNotSystem = QStringLiteral(R"re((?!(?:Windows|Program Files(?: \(x86\))?|ProgramData)(?:\\\\|[\\/]|[\s'"]|$)))re");
 // 前面连着主机名、端口或 IPv6 的 ] 时是 URL 里的路径（https://example.com/Users/…），不算
@@ -106,9 +114,10 @@ QString redactSecrets(QString text) {
         QStringLiteral(R"re(((?:Proxy-)?Authorization\s*:\s*(?:Basic|Bearer|Negotiate|NTLM)\s+)\S+)re"), caseless);
     // Digest 的参数带引号（username="…", response="…"），整行都换
     static const QRegularExpression digest(QStringLiteral(R"re(((?:Proxy-)?Authorization\s*:\s*Digest\s+)[^\r\n]+)re"), caseless);
-    // --password - 是从标准输入读，--pair --port 的 --port 是下一个选项，都不动
-    static const QRegularExpression option(QStringLiteral(
-        R"re((--(?:psk|pair|password|passwd|proxy-user|proxy-pass|proxy-password|proxy-auth|server-key)(?:\s+|=))(?!-(?:\s|$)|--)\S+)re"));
+    // --password - 是从标准输入读，--pair --port 的 --port 是下一个选项，都不动。口令可以带引号和空格；引号没闭合（行被截断）时取到行尾
+    static const QRegularExpression option(
+        QStringLiteral(R"re((--(?:psk|pair|password|passwd|proxy-user|proxy-pass|proxy-password|proxy-auth|server-key)(?:\s+|=))(?!-(?:\s|$)|--)(?:"[^"\r\n]*"?|)re") +
+        kSingleQuoted + QStringLiteral(R"re('?|\S+))re"));
     static const QRegularExpression keyFile(QStringLiteral(
         R"re((--(?:psk-file|key-file|identity-export|identity-import|identity-dir)(?:\s+|=))(?!-(?:\s|$)|--)(?:"[^"]+"|'[^']+'|\S+))re"));
     // 只换 6～8 位的码：--totp pair / session 是模式名
@@ -119,9 +128,13 @@ QString redactSecrets(QString text) {
             R"re(("(?:proxy_?(?:user(?:name)?|pass(?:word)?|auth)|password|passwd|secret|server_?key|access_?token|refresh_?token)"\s*:\s*")[^"]*")re"),
         caseless);
     static const QRegularExpression setting(
-        QStringLiteral(R"re((\b(?:proxy[_-]?(?:user(?:name)?|pass(?:word)?|auth)|server[_-]?key)\s*=\s*)(?!<已隐藏>)[^\s,;]+)re"), caseless);
+        QStringLiteral(R"re((\b(?:proxy[_-]?(?:user(?:name)?|pass(?:word)?|auth)|server[_-]?key)\s*=\s*)(?!<已隐藏>)(?:"[^"\r\n]*"?|)re") +
+            kSingleQuoted + QStringLiteral(R"re('?|[^\s,;]+))re"),
+        caseless);
+    // 固定密码可以带空格，没引号时只能取到行尾；临时密码是成组的数字（135 792）
     static const QRegularExpression code(
-        QStringLiteral(R"re(((?:配对码|临时密码|固定密码|连接密码)[：:]\s*)(?!<已隐藏>)(?:\d{3,5}(?:\s+\d{3,5})+|\S+))re"));
+        QStringLiteral(R"re(((?:配对码|临时密码|固定密码|连接密码)[：:]\s*)(?!<已隐藏>)(?:\d{3,5}(?:\s+\d{3,5})+|"[^"\r\n]*"|)re") +
+        kSingleQuoted + QStringLiteral(R"re('|\S[^\r\n]*))re"));
     static const QRegularExpression hex(QStringLiteral("[0-9A-Fa-f]{32,}"));
     // 用户主目录换成 <user-home>，后面的相对路径留着好查；名字里可以有空格（C:\Users\John Doe\…）
     static const QRegularExpression home = ownHome();
@@ -135,12 +148,13 @@ QString redactSecrets(QString text) {
     // 别的盘符路径：末段有扩展名（点不在头尾）的留文件名，如 <path>\adrd_host.exe；D:\dir.v2\logs、D:\x\.gitignore 整段换掉。
     // 末尾的前瞻把路径钉到尽头，免得停在 dir.v2 这样带点的目录上
     static const QRegularExpression file(kDrive + QStringLiteral("(?=") + kSeparator + kNotSystem + QStringLiteral(")(?:") + kSeparator +
-                                             kSegment + QStringLiteral("+)*(") + kSeparator +
-                                             QStringLiteral(R"re()([^.\\/:*?"<>|\r\n\s'"])re") + kSegment +
+                                             kSpacedSegment + QStringLiteral(")*(") + kSeparator +
+                                             QStringLiteral(R"re()([^.\\/:*?"<>|\r\n\s'"])re") + kSpaced +
                                              QStringLiteral(R"re(*\.[^.\\/:*?"<>|\r\n\s'"]+)(?=$|[:*?"<>|\r\n\s'"]))re"),
                                          caseless);
-    static const QRegularExpression folder(kDrive + kSeparator + kNotSystem + kSegment + QStringLiteral("+(?:") + kSeparator + kSegment +
-                                               QStringLiteral("+)*") + kSeparator + QLatin1Char('?'),
+    // 最后一段不吃空格：没有扩展名的目录名后面的空格分不出是名字的一部分还是下一个词，宁可剩一个词也不吞掉整句话
+    static const QRegularExpression folder(kDrive + kSeparator + kNotSystem + QStringLiteral("(?=") + kSegment + QStringLiteral(")(?:") +
+                                               kSpacedSegment + kSeparator + QStringLiteral(")*") + kSegment + QLatin1Char('*'),
                                            caseless);
     // IPv6 末尾可以嵌一段 IPv4（::ffff:192.0.2.1），所以先换 IPv6
     static const QRegularExpression ipv6(QStringLiteral(
