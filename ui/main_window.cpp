@@ -382,7 +382,6 @@ void wipe(QString &secret) {
 // 主导航的五页，侧栏上从上到下
 enum Page { kHomePage, kDevicesPage, kBasicSettingsPage, kAdvancedSettingsPage, kAccountPage };
 
-constexpr int kProbeLimit = 16;               // adrd_client --probe 一次最多问这么多个地址
 constexpr int kLocalNumberSpacing = 6;        // “本设备”卡片里号码、密码、按钮之间的间距
 constexpr int kPassphraseMin = 8;              // 身份导出的口令至少几个字节，同 proto/common/adp_identity.h 的 ADP_ID_PASS_MIN
 constexpr int kButtonIcon = 18;               // 图标按钮里图标的边长
@@ -5513,7 +5512,7 @@ void MainWindow::launchClientWithMeta(QStringList arguments, const ClientLaunchM
     extraClients_.append(slot);
 
     connect(slot->process, &CoreProcess::changed, this, &MainWindow::updateProcesses);
-    connect(slot->process, &CoreProcess::output, this, [this, slot](const QString &text) {
+    connect(slot->process, &CoreProcess::output, this, [slot](const QString &text) {
         appendUiLog(slot->logLines, text);
     });
     connect(slot->process, &CoreProcess::message, this, [this, slot](const CoreMessage &msg) {
@@ -12072,7 +12071,7 @@ void MainWindow::restoreAccountSession() {
     updateAccountRailBadge();
 
     QPointer<MainWindow> self(this);
-    accountClient_.refreshTokens([this, self](const AccountApiStatus &st) {
+    accountClient_.refreshTokens([self](const AccountApiStatus &st) {
         if (!self || !self->accountPage_) return;
         if (st.ok && self->accountPage_->isSignedIn()) {
             self->accountPage_->refreshSignedInDevices();
@@ -12560,7 +12559,7 @@ void MainWindow::openSecretsRecoveryResetDialog() {
         return;
     }
     const QPointer<MainWindow> self(this);
-    accountClient_.getSecretsEnvelope([this, self](const SecretsEnvelopeResponse &env) {
+    accountClient_.getSecretsEnvelope([self](const SecretsEnvelopeResponse &env) {
         if (!self || !self->accountPage_ || !self->accountPage_->currentSession().has_value()) return;
         if (!env.status.ok) {
             self->message(AccountClient::localizedErrorMessage(env.status));

@@ -2838,7 +2838,8 @@ TEST(DesktopDiagnostics, SettingsSayWhatThePackStillHoldsBeforePacking) {
         QSettings settings(directory.filePath("desktop.ini"), QSettings::IniFormat);
         ashdesk::MainWindow window(settings, directory.path());
         const QList<QLabel *> labels = window.findChildren<QLabel *>();
-        EXPECT_TRUE(std::any_of(labels.begin(), labels.end(), [&](const QLabel *label) { return label->text() == note; }))
+        const QString expected = note;
+        EXPECT_TRUE(std::any_of(labels.begin(), labels.end(), [&](const QLabel *label) { return label->text() == expected; }))
             << language;
         EXPECT_EQ(control<QPushButton>(window, "packDiagnostics")->accessibleDescription(), note);
     }
