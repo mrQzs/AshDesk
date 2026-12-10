@@ -11461,45 +11461,58 @@ void MainWindow::promptRemoveDevice(const QString &key) {
     if (!rec) return;
     const QString displayName = rec->displayName();
     const std::optional<PairedState> paired = rec->paired;
+    const QStringList forgetWakeArgs = wakeForgetArguments(rec->connectTarget, dataDirectory_);
     dangerConfirmDialog_->setPrompt(
         tr("从列表移除「%1」？").arg(displayName),
         paired ? tr("同时会撤销配对，对方再连接这台电脑需要输入密码。若对方正连着，会立即断开。")
                : tr("之后仍可用设备代码重新连接。"),
         tr("移除"));
-    pendingDangerAction_ = [this, key, displayName, paired] {
+    pendingDangerAction_ = [this, key, displayName, paired, forgetWakeArgs] {
         const DeviceRecord *targetRec = deviceBook_.findByKey(key);
         const QString targetAddr = (targetRec && !targetRec->connectTarget.isEmpty())
                                        ? probeAddress(targetRec->connectTarget)
                                        : QString();
-        if (!paired) {
-            if (!targetAddr.isEmpty()) probeController_.removeTarget(targetAddr);
-            wakeController_.clearSession(key);
-            deviceBook_.removeRecord(key);
-            deviceBook_.save(settings_);
-            refreshDeviceViews();
-            syncProbeTargets(false);
-            message(settings_.status() == QSettings::NoError ? tr("已移除「%1」").arg(displayName)
-                                                             : tr("设备保存失败"));
+        const QPointer<MainWindow> self(this);
+        if (paired) {
+            if (!revokeGuard_) return;
+            revokeGuard_->revokePairedAsync(
+                key, paired->id, true,
+                [self, key, displayName, targetAddr, forgetWakeArgs](bool ok, const QString &, const QString &msg) {
+                    if (!self) return;
+                    if (!ok) {
+                        self->message(msg.isEmpty() ? tr("撤销配对失败") : msg);
+                        self->refreshDeviceViews();
+                        return;
+                    }
+                    self->runCoreTool(self->coreProgram(false), forgetWakeArgs, {},
+                                      [self, key, displayName, targetAddr](int code) {
+                        if (!self) return;
+                        if (!targetAddr.isEmpty()) self->probeController_.removeTarget(targetAddr);
+                        self->wakeController_.clearSession(key);
+                        self->deviceBook_.save(self->settings_);
+                        self->refreshPaired();
+                        self->syncProbeTargets(false);
+                        self->message(code == 0 ? tr("已移除「%1」").arg(displayName)
+                                                : tr("设备已移除，但唤醒凭据清理失败"));
+                    });
+                });
             return;
         }
-        if (!revokeGuard_) return;
-        const QPointer<MainWindow> self(this);
-        revokeGuard_->revokePairedAsync(
-            key, paired->id, true, [self, key, displayName, targetAddr](bool ok, const QString &, const QString &msg) {
-                if (!self) return;
-                if (ok) {
-                    if (!targetAddr.isEmpty()) self->probeController_.removeTarget(targetAddr);
-                    self->wakeController_.clearSession(key);
-                    self->deviceBook_.save(self->settings_);
-                    self->refreshPaired();
-                    self->syncProbeTargets(false);
-                    self->message(tr("已移除「%1」").arg(displayName));
-                } else {
-                    // Fail-Closed：撤销失败（agent=0 / 超时 / error=store）时保留列表记录与配对状态，解锁该行
-                    self->message(msg.isEmpty() ? tr("撤销配对失败") : msg);
-                    self->refreshDeviceViews();
-                }
-            });
+        runCoreTool(coreProgram(false), forgetWakeArgs, {}, [self, key, displayName, paired, targetAddr](int code) {
+            if (!self) return;
+            if (code != 0) {
+                self->message(tr("唤醒凭据清理失败，设备仍保留"));
+                return;
+            }
+            if (!targetAddr.isEmpty()) self->probeController_.removeTarget(targetAddr);
+            self->wakeController_.clearSession(key);
+            self->deviceBook_.removeRecord(key);
+            self->deviceBook_.save(self->settings_);
+            self->refreshDeviceViews();
+            self->syncProbeTargets(false);
+            self->message(self->settings_.status() == QSettings::NoError ? tr("已移除「%1」").arg(displayName)
+                                                                         : tr("设备保存失败"));
+        });
     };
     showSheet(dangerConfirmSheet_);
     dangerConfirmDialog_->cancelButton()->setFocus(Qt::OtherFocusReason);

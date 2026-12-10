@@ -14004,6 +14004,51 @@ TEST(DesktopDeviceActions, UnpairKeepsBookEntryWhileRemovingPairedDeviceRevokesF
 #endif
 }
 
+TEST(DesktopDevices, RemovingDeviceForgetsSavedWakeCredential) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto &book = ashdesk::MainWindowTestAccess::deviceBook(window);
+    book.upsertManual(QStringLiteral("482113905"), 44100, QStringLiteral("OfficeNode"), {});
+    control<QPushButton>(window, "nav1")->click();
+    auto *all = control<ashdesk::DeviceCollectionView>(window, "allDevices");
+    ASSERT_TRUE(waitUntil([&] { return all->moreButton(QStringLiteral("482113905")) != nullptr; }));
+
+    ASSERT_TRUE(triggerRowMenuItem(window, all->moreButton(QStringLiteral("482113905")), "rowMenuRemoveBtn"));
+    control<ashdesk::ConfirmDangerSheet>(window, "deviceDangerSheet")->confirmButton()->click();
+
+    ASSERT_TRUE(waitUntil([&] { return !book.containsKey(QStringLiteral("482113905")); }));
+    EXPECT_TRUE(cores.calls().contains(
+        QStringLiteral("--wol-forget 482113905 --known-dir ") +
+        QDir::toNativeSeparators(cores.directory.filePath("data")) + QStringLiteral(" --ui-control")));
+    window.close();
+}
+
+TEST(DesktopDevices, FailedWakeCredentialCleanupKeepsUnpairedDevice) {
+    const FakeCores cores;
+    cores.write("wol-forget-fail.txt", "1");
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto &book = ashdesk::MainWindowTestAccess::deviceBook(window);
+    book.upsertManual(QStringLiteral("482113905"), 44100, QStringLiteral("OfficeNode"), {});
+    control<QPushButton>(window, "nav1")->click();
+    auto *all = control<ashdesk::DeviceCollectionView>(window, "allDevices");
+    ASSERT_TRUE(waitUntil([&] { return all->moreButton(QStringLiteral("482113905")) != nullptr; }));
+
+    ASSERT_TRUE(triggerRowMenuItem(window, all->moreButton(QStringLiteral("482113905")), "rowMenuRemoveBtn"));
+    control<ashdesk::ConfirmDangerSheet>(window, "deviceDangerSheet")->confirmButton()->click();
+
+    ASSERT_TRUE(waitUntil([&] {
+        return control<QLabel>(window, "message")->text() == QStringLiteral("唤醒凭据清理失败，设备仍保留");
+    }));
+    EXPECT_TRUE(book.containsKey(QStringLiteral("482113905")));
+    window.close();
+}
+
 TEST(DesktopLanDevices, ScansOnlyWhileLanTabIsActiveFiltersSelfAndAlignsAddButtonInSingleRow) {
     const FakeCores cores;
     cores.write("lan-list.txt",
@@ -14961,6 +15006,17 @@ TEST(DesktopPresence, ConnectButtonShowsSpinnerImmediatelyAndResetsOnCancelOrFin
     EXPECT_TRUE(restoredBtn->isEnabled());
     EXPECT_TRUE(ashdesk::MainWindowTestAccess::probeController(window).isPollingAllowed());
     window.close();
+}
+
+TEST(DesktopWakeOnLan, ForgetArgumentsUseTheStoredNumberOrDirectHostKey) {
+    const QString dataDir = QStringLiteral("C:/AshDesk/wol-data");
+    const QString nativeDataDir = QDir::toNativeSeparators(dataDir);
+    EXPECT_EQ(ashdesk::wakeForgetArguments(QStringLiteral("482113905@relay:44100"), dataDir),
+              (QStringList{QStringLiteral("--wol-forget"), QStringLiteral("482113905"),
+                           QStringLiteral("--known-dir"), nativeDataDir, QStringLiteral("--ui-control")}));
+    EXPECT_EQ(ashdesk::wakeForgetArguments(QStringLiteral("192.0.2.66:44100"), dataDir),
+              (QStringList{QStringLiteral("--wol-forget"), QStringLiteral("192.0.2.66"),
+                           QStringLiteral("--known-dir"), nativeDataDir, QStringLiteral("--ui-control")}));
 }
 
 TEST(DesktopWakeOnLan, WakeButtonAppearsOnlyWhenOfflineWithMacAndPeerAllowed) {

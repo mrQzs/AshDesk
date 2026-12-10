@@ -584,6 +584,14 @@ int run(int argc, char **argv) {
     if (has(argc, argv, "--probe")) {
         return probe(argc, argv);
     }
+    if (has(argc, argv, "--wol-forget")) {
+        if (std::filesystem::exists("wol-forget-fail.txt")) {
+            line("@ui wol-forget ok=0");
+            return 1;
+        }
+        line("@ui wol-forget ok=1");
+        return 0;
+    }
     if (has(argc, argv, "--wake")) {
         if (printLines("wake.txt", "@ui ") == 0) {
             line("@ui wol ok=1 local=1 relay=0 status=dispatched");
