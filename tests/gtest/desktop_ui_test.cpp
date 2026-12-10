@@ -9867,6 +9867,191 @@ TEST(DesktopWhitelist, ValidationMatchesEngineSampleTableAndNormalizesFullWidthD
     }
 }
 
+namespace {
+// 引擎解析器对同一输入的结论：ok / ipv4 / ipv6_prefix / syntax
+const char *whitelistVerdict(const QString &rule) {
+    const QString err = ashdesk::whitelistSourceError(rule);
+    if (err.isEmpty()) return "ok";
+    if (err == QStringLiteral("IP 地址每段 0～255，网段 /0～/32")) return "ipv4";
+    if (err == QStringLiteral("IPv6 网段 /0～/128")) return "ipv6_prefix";
+    if (err == QStringLiteral("写成 IP、网段（如 192.168.1.0/24）或设备代码（可以用 *）")) return "syntax";
+    return "unknown";
+}
+}  // namespace
+
+// 向量表：{输入, 引擎 adp_wl_parse_rule 的结论}。界面必须给出同样的结论；
+// 界面放行的规则引擎一定接受（引擎结论取自 Windows 上对引擎解析器的实测）。
+TEST(DesktopWhitelist, SourceVectorsGiveTheSameVerdictAsTheEngineParser) {
+    static const struct {
+        const char *input;
+        const char *engine;
+    } kVectors[] = {
+        // IPv4 单地址 / 网段
+        {"192.168.1.0/24", "ok"},
+        {"10.0.0.1", "ok"},
+        {"0.0.0.0/0", "ok"},
+        {"0.0.0.0", "ok"},
+        {"255.255.255.255/32", "ok"},
+        {"192.168.1.0/32", "ok"},
+        {"  10.0.0.1  ", "ok"},
+        {"256.1.1.1", "ipv4"},
+        {"10.0.0.300", "ipv4"},
+        {"192.168.1.0/33", "ipv4"},
+        {"010.0.0.1", "ipv4"},
+        {"1.2.3.04", "ipv4"},
+        {"192.168.1.0/01", "ipv4"},
+        {"192.168.1.0/00", "ipv4"},
+        {"192.168.1", "ipv4"},
+        {"1.2.3", "ipv4"},
+        {"1.2.3.4.5", "ipv4"},
+        {"1..3.4", "ipv4"},
+        {"1.2.3.4/", "ipv4"},
+        {"1.2.3.4/123", "ipv4"},
+        {"1.2.3.4/-1", "syntax"},
+        {"1.2.3.4/+1", "syntax"},
+        {"1.2.3.4/1a", "syntax"},
+        {"1.2.3.4//1", "syntax"},
+        {"/24", "syntax"},
+        {"1.2.3.4/ 24", "syntax"},
+        {"1 .2.3.4", "syntax"},
+        {"0x1.2.3.4", "syntax"},
+        {"1.2.3.4a", "syntax"},
+        {"example.com", "syntax"},
+        {"localhost", "syntax"},
+        // IPv6 单地址 / 网段
+        {"2001:db8::/32", "ok"},
+        {"::1", "ok"},
+        {"::", "ok"},
+        {"1::", "ok"},
+        {"FE80::1", "ok"},
+        {"1:2:3:4:5:6:7:8", "ok"},
+        {"1:2:3:4:5:6:7::", "ok"},
+        {"::2:3:4:5:6:7:8", "ok"},
+        {"::ffff:192.168.1.0/120", "ok"},
+        {"::ffff:1.2.3.4", "ok"},
+        {"::1.2.3.4", "ok"},
+        {"64:ff9b::1.2.3.4", "ok"},
+        {"::1/0", "ok"},
+        {"::1/128", "ok"},
+        {"ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255/1", "ok"},  // 正好 47 个字符
+        {"ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255/12", "syntax"},  // 48 个字符
+        {"2001:db8::/129", "ipv6_prefix"},
+        {"2001:db8::/", "ipv6_prefix"},
+        {"::1/01", "ipv6_prefix"},
+        {"::1/00", "ipv6_prefix"},
+        {"::1/1a", "ipv6_prefix"},
+        {"::1/-1", "ipv6_prefix"},
+        {"::1/+1", "ipv6_prefix"},
+        {"::1/999999999999", "ipv6_prefix"},
+        {":::::", "syntax"},
+        {":::", "syntax"},
+        {":1", "syntax"},
+        {"1:", "syntax"},
+        {"1::2::3", "syntax"},
+        {"::g", "syntax"},
+        {"12345::1", "syntax"},
+        {"1:2:3:4:5:6:7:8:9", "syntax"},
+        {"1:2:3:4:5:6:7:8::", "syntax"},
+        {"1:2:3:4:5:6:7:8::/64", "syntax"},
+        {"28:e3:f:c:781f:aa50:989:3:5::", "syntax"},
+        {"::2:3:4:5:6:7:8:9", "syntax"},
+        {"1::2:3:4:5:6:7:8", "syntax"},
+        {"[::1]", "syntax"},
+        {"[1.2.3.4]", "syntax"},
+        {"fe80::1%eth0", "syntax"},
+        {"::1 /1", "syntax"},
+        {"1: 2::", "syntax"},
+        {"::ffff:256.1.1.1", "syntax"},
+        {"::ffff:1.2.3", "syntax"},
+        {"::ffff:1.2.3.4.5", "syntax"},
+        {"1.2.3.4:5", "syntax"},
+        {"::1/2/3", "syntax"},
+        {"/::1", "syntax"},
+        {"::1//", "syntax"},
+        // 设备代码（9 位数字，* 通配）
+        {"482 113 905", "ok"},
+        {"482113905", "ok"},
+        {"4 8 2 1 1 3 9 0 5", "ok"},
+        {"482 113 *", "ok"},
+        {"* 905", "ok"},
+        {"482 * 05", "ok"},
+        {"*", "ok"},
+        {"**", "ok"},
+        {"* *", "ok"},
+        {"482*", "ok"},
+        {"12345678*", "ok"},
+        {"1*", "ok"},
+        {"*0", "ok"},
+        {"000 000 000", "syntax"},
+        {"012 345 678", "syntax"},
+        {"12345678", "syntax"},
+        {"1234567890", "syntax"},
+        {"123456789*", "syntax"},
+        {"0*", "syntax"},
+        {" ", "syntax"},
+        {"abc", "syntax"},
+        {"482-113-905", "syntax"},
+        {"482/113", "syntax"},
+        {"482 113 905/24", "syntax"},
+        {"4o2 113 905", "syntax"},
+        {"%", "syntax"},
+        {"482%", "syntax"},
+        {"[", "syntax"},
+        {"]", "syntax"},
+        {"1/2", "syntax"},
+        // 控制字符：首尾的空白被去掉，中间的不行
+        {"\t 482 113 905 \t", "ok"},
+        {"482\t113 905", "syntax"},
+        {"482 113 905\x7f", "syntax"},
+        {"1.2.3.4\x7f", "syntax"},
+        {"::1\t/1", "syntax"},
+    };
+    for (const auto &v : kVectors) {
+        EXPECT_STREQ(whitelistVerdict(QString::fromUtf8(v.input)), v.engine) << "输入: [" << v.input << "]";
+    }
+}
+
+// 这几条界面和引擎都拒绝，但归到不同的错误类（界面按“写成 IP/网段/设备代码”提示，引擎按先看到的 : 或 . 归类）；
+// 界面还比 Windows 上的引擎更严：引擎的 inet_pton 放过 ::ffff:01.2.3.4 这种带前导零的内嵌 IPv4。
+// 只要界面拒绝，规则就到不了引擎，所以这里只钉“界面一定拒绝”，不钉错误类的对应。
+TEST(DesktopWhitelist, InputsTheUiRejectsEvenWhenTheEngineWouldClassifyOrAcceptThemDifferently) {
+    static const struct {
+        const char *input;
+        const char *engine;
+    } kStricterOrReclassified[] = {
+        {"1.2.3.4/2:4", "ipv6_prefix"},
+        {"1/2.3.4.5", "ipv4"},
+        {"482/1.5", "ipv4"},
+        {"::ffff:01.2.3.4", "ok"},
+        {"::ffff:1.2.3.04", "ok"},
+    };
+    for (const auto &v : kStricterOrReclassified) {
+        EXPECT_STREQ(whitelistVerdict(QString::fromUtf8(v.input)), "syntax") << "输入: [" << v.input << "]（引擎: " << v.engine << "）";
+    }
+}
+
+// 界面先把全角数字换成半角、去掉 Unicode 空白再发给引擎，所以引擎收到的永远是 ASCII；向量表按这个规整后的文本对照
+TEST(DesktopWhitelist, NormalizedTextIsWhatTheEngineSeesAndGetsTheSameVerdict) {
+    static const struct {
+        const char *input;
+        const char *normalized;
+        const char *engine;
+    } kNormalized[] = {
+        {"４８２ １１３ ９０５", "482 113 905", "ok"},
+        {"\xE3\x80\x80" "482 113 905" "\xE3\x80\x80", "482 113 905", "ok"},  // 首尾的全角空格
+        {"１９２.１６８.１.１", "192.168.1.1", "ok"},
+        {"１９２.１６８.１.１/３３", "192.168.1.1/33", "ipv4"},
+        {"２００１:db8::/１２９", "2001:db8::/129", "ipv6_prefix"},
+        {"192.168.1.0\xEF\xBC\x8F" "24", "192.168.1.0\xEF\xBC\x8F" "24", "syntax"},  // 全角斜杠不转换
+        {"482\xC2\xA0" "113 905", "482\xC2\xA0" "113 905", "syntax"},  // 中间的不换行空格
+    };
+    for (const auto &v : kNormalized) {
+        const QString in = QString::fromUtf8(v.input);
+        EXPECT_EQ(ashdesk::normalizeWhitelistRule(in), QString::fromUtf8(v.normalized)) << "输入: [" << v.input << "]";
+        EXPECT_STREQ(whitelistVerdict(in), v.engine) << "输入: [" << v.input << "]";
+    }
+}
+
 TEST(DesktopWhitelist, SecuritySectionShowsEmptyWarningValidatesOnBlurSyncsHostAndKeepsRulesAcrossToggle) {
     const FakeCores cores;
     QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);

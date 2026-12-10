@@ -785,6 +785,14 @@ QString normalizeWhitelistRule(const QString &text) {
     return s;
 }
 
+// QHostAddress 放过 "1:2:3:4:5:6:7:8::" 这种 :: 前面已经写满 8 组的地址，引擎（inet_pton）不收：:: 至少要替掉一组
+static bool doubleColonReplacesAGroup(const QString &addr) {
+    if (!addr.contains(QLatin1String("::"))) return true;
+    qsizetype groups = 0;
+    for (const QString &part : addr.split(u':', Qt::SkipEmptyParts)) groups += part.contains(u'.') ? 2 : 1;
+    return groups <= 7;
+}
+
 QString whitelistSourceError(const QString &text) {
     const QString errIpv4 = QCoreApplication::translate("ashdesk", "IP 地址每段 0～255，网段 /0～/32");
     const QString errIpv6Prefix = QCoreApplication::translate("ashdesk", "IPv6 网段 /0～/128");
@@ -806,7 +814,7 @@ QString whitelistSourceError(const QString &text) {
     if (addrPart.contains(u':')) {
         if (addrPart.contains(u' ') || pfxPart.contains(u' ')) return errSyntax;
         QHostAddress ip;
-        if (!ip.setAddress(addrPart)) return errSyntax;
+        if (!ip.setAddress(addrPart) || !doubleColonReplacesAGroup(addrPart)) return errSyntax;
         if (hasSlash) {
             if (!allAsciiDigits(pfxPart)) return errIpv6Prefix;
             if (pfxPart.size() > 1 && pfxPart.front() == u'0') return errIpv6Prefix;
