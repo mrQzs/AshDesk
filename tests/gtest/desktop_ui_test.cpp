@@ -9883,6 +9883,98 @@ TEST(DesktopWhitelist, SecuritySectionShowsEmptyWarningValidatesOnBlurSyncsHostA
     window.close();
 }
 
+TEST(DesktopWhitelist, HostRejectingOneSourceSkipsApplyKeepsHostListAndEchoesIt) {
+    const FakeCores cores;
+    cores.write("whitelist-reject.txt", "10.0.0.9\n");
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "startHost")->click();
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    ASSERT_TRUE(waitUntil([&] { return host->busy() && control<QLabel>(window, "localCode")->text() == QStringLiteral("123 456 789"); }));
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav3")->click();
+    control<QCheckBox>(window, "whitelistToggle")->click();
+
+    const auto enter = [&](const char *name, const char *text) {
+        auto *edit = control<QLineEdit>(window, name);
+        edit->setText(text);
+        QTest::keyClick(edit, Qt::Key_Return);
+    };
+    const auto log = [&] { return ashdesk::MainWindowTestAccess::hostLogText(window); };
+
+    control<QPushButton>(window, "addWhitelistRule")->click();
+    enter("whitelistSource-0", "10.0.0.1");
+    control<QPushButton>(window, "addWhitelistRule")->click();
+    enter("whitelistSource-1", "10.0.0.2");
+    ASSERT_TRUE(waitUntil([&] { return log().contains("command whitelist add 10.0.0.2"); }));
+    ASSERT_TRUE(waitUntil([&] { return log().lastIndexOf("command whitelist apply on") > log().lastIndexOf("command whitelist add 10.0.0.2"); }));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).whitelist, (QStringList{"10.0.0.1", "10.0.0.2"}));
+
+    // 第二行改成界面认、主机不认的写法：这一轮同步里 add 被拒，不能再发 apply，界面要回到主机真正生效的两条
+    const qsizetype logLenBeforeReject = log().size();
+    enter("whitelistSource-1", "10.0.0.9");
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "message")->text() == QStringLiteral("访问白名单没能保存"); }));
+    QTest::qWait(200);
+    const QString tail = log().mid(logLenBeforeReject);
+    EXPECT_TRUE(tail.contains("command whitelist add 10.0.0.9")) << tail.toStdString();
+    EXPECT_FALSE(tail.contains("command whitelist apply")) << tail.toStdString();
+    EXPECT_TRUE(tail.contains("command whitelist query")) << tail.toStdString();
+    EXPECT_TRUE(waitUntil([&] { return control<QLineEdit>(window, "whitelistSource-1")->text() == QStringLiteral("10.0.0.2"); }));
+    EXPECT_EQ(control<QLineEdit>(window, "whitelistSource-0")->text(), QStringLiteral("10.0.0.1"));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).whitelist, (QStringList{"10.0.0.1", "10.0.0.2"}));
+    EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).whitelistOn);
+
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
+TEST(DesktopWhitelist, ValidRowSavesAndSyncsWhileAnotherRowShowsError) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "startHost")->click();
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    ASSERT_TRUE(waitUntil([&] { return host->busy() && control<QLabel>(window, "localCode")->text() == QStringLiteral("123 456 789"); }));
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav3")->click();
+    control<QCheckBox>(window, "whitelistToggle")->click();
+
+    const auto enter = [&](const char *name, const char *text) {
+        auto *edit = control<QLineEdit>(window, name);
+        edit->setText(text);
+        QTest::keyClick(edit, Qt::Key_Return);
+    };
+    const auto log = [&] { return ashdesk::MainWindowTestAccess::hostLogText(window); };
+
+    control<QPushButton>(window, "addWhitelistRule")->click();
+    enter("whitelistSource-0", "10.0.0.1");
+    ASSERT_TRUE(waitUntil([&] { return log().lastIndexOf("command whitelist apply on") > log().lastIndexOf("command whitelist add 10.0.0.1"); }));
+    control<QPushButton>(window, "addWhitelistRule")->click();
+    enter("whitelistSource-1", "10.0.0.300");
+    ASSERT_FALSE(control<QLabel>(window, "whitelistError-1")->isHidden());
+
+    // 第二行还是错的，第一行改成另一条合法写法：第一行要照常保存并同步，第二行只标红
+    const qsizetype logLenBeforeEdit = log().size();
+    enter("whitelistSource-0", "10.0.0.5");
+    ASSERT_TRUE(waitUntil([&] {
+        const QString tail = log().mid(logLenBeforeEdit);
+        const qsizetype added = tail.indexOf("command whitelist add 10.0.0.5");
+        return added >= 0 && tail.indexOf("command whitelist apply on", added) > added;
+    })) << log().mid(logLenBeforeEdit).toStdString();
+    EXPECT_FALSE(log().mid(logLenBeforeEdit).contains("10.0.0.300"));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).whitelist, (QStringList{"10.0.0.5"}));
+    EXPECT_FALSE(control<QLabel>(window, "whitelistError-1")->isHidden());
+    EXPECT_TRUE(control<QLineEdit>(window, "whitelistSource-1")->property("invalid").toBool());
+    EXPECT_FALSE(control<QLineEdit>(window, "whitelistSource-0")->property("invalid").toBool());
+
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
 TEST(DesktopWhitelist, MaxLimitDisablesAddButtonAndDeleteUpdatesEmptyState) {
     const FakeCores cores;
     QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
