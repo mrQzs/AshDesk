@@ -660,6 +660,12 @@ int run(int argc, char **argv) {
     }
     // 按地址连、按号码认（--host … --by-number）：真客户端拿到号码以后同按号码连，这里不分
     if (has(argc, argv, "--host") && has(argc, argv, "--by-number")) {
+        std::string resolvedHost, resolvedKey;
+        std::ifstream resolved("resolved-target.txt");
+        if (resolved >> resolvedHost >> resolvedKey && resolvedHost == valueOf(argc, argv, "--host")) {
+            line("@ui session-target key=" + resolvedKey);
+            return 0;
+        }
         return connectByNumber(argc, argv);
     }
     if (has(argc, argv, "--host")) {

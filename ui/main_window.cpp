@@ -5462,6 +5462,10 @@ int MainWindow::activeClientCount() const {
 }
 
 QString MainWindow::canonicalSessionTargetKey(const QString &raw) const {
+    const QString normalized = raw.trimmed().toLower();
+    if (normalized.startsWith(QStringLiteral("desktop:"))) {
+        return canonicalSessionTargetKey(normalized.mid(8));
+    }
     NumberTarget nt;
     if (parseNumberTarget(raw, nt) || parseNumber(raw, nt.number) > 0) {
         return nt.number;
@@ -5479,19 +5483,69 @@ QString MainWindow::canonicalSessionTargetKey(const QString &raw) const {
 
 bool MainWindow::focusExistingClient(const QString &targetKey) {
     if (targetKey.isEmpty()) return false;
-    if (client_.busy() && streamed_ && primaryClientTargetKey_ == targetKey) {
+    if (client_.busy() && streamed_ &&
+        (primaryClientTargetKey_ == targetKey || primaryClientTargetAliases_.contains(targetKey))) {
         client_.send(QStringLiteral("focus"));
         client_.allowForeground();
         return true;
     }
     for (ClientSlot *slot : extraClients_) {
-        if (slot && slot->process && slot->process->busy() && slot->streamed && slot->targetKey == targetKey) {
+        if (slot && slot->process && slot->process->busy() && slot->streamed &&
+            (slot->targetKey == targetKey || slot->targetAliases.contains(targetKey))) {
             slot->process->send(QStringLiteral("focus"));
             slot->process->allowForeground();
             return true;
         }
     }
     return false;
+}
+
+void MainWindow::registerSessionTarget(CoreProcess *source, const QString &resolvedTargetKey) {
+    const QString resolvedKey = canonicalSessionTargetKey(resolvedTargetKey);
+    if (!source || resolvedKey.isEmpty()) return;
+
+    QString sourceKey;
+    if (source == &client_) {
+        sourceKey = primaryClientTargetKey_;
+    } else {
+        for (const ClientSlot *slot : extraClients_) {
+            if (slot && slot->process == source) {
+                sourceKey = slot->targetKey;
+                break;
+            }
+        }
+    }
+
+    const auto matches = [&resolvedKey](const QString &targetKey, const QStringList &aliases) {
+        return targetKey == resolvedKey || aliases.contains(resolvedKey);
+    };
+    if (client_.busy() && streamed_ && source != &client_ &&
+        matches(primaryClientTargetKey_, primaryClientTargetAliases_)) {
+        if (!sourceKey.isEmpty() && !primaryClientTargetAliases_.contains(sourceKey)) {
+            primaryClientTargetAliases_.append(sourceKey);
+        }
+        return;
+    }
+    for (ClientSlot *slot : extraClients_) {
+        if (!slot || !slot->process || !slot->process->busy() || !slot->streamed || slot->process == source) continue;
+        if (matches(slot->targetKey, slot->targetAliases)) {
+            if (!sourceKey.isEmpty() && !slot->targetAliases.contains(sourceKey)) {
+                slot->targetAliases.append(sourceKey);
+            }
+            return;
+        }
+    }
+
+    if (source == &client_) {
+        if (!primaryClientTargetAliases_.contains(resolvedKey)) primaryClientTargetAliases_.append(resolvedKey);
+    } else {
+        for (ClientSlot *slot : extraClients_) {
+            if (slot && slot->process == source) {
+                if (!slot->targetAliases.contains(resolvedKey)) slot->targetAliases.append(resolvedKey);
+                return;
+            }
+        }
+    }
 }
 
 void MainWindow::launchClientWithMeta(QStringList arguments, const ClientLaunchMeta &meta) {
@@ -5516,6 +5570,7 @@ void MainWindow::launchClientWithMeta(QStringList arguments, const ClientLaunchM
         lastCode_ = meta.totp;
         numberTrial_ = meta.numberTrial;
         primaryClientTargetKey_ = meta.targetKey;
+        primaryClientTargetAliases_.clear();
         launchClient(arguments);
         return;
     }
@@ -5524,6 +5579,7 @@ void MainWindow::launchClientWithMeta(QStringList arguments, const ClientLaunchM
     slot->process = new CoreProcess(this);
     slot->process->setObjectName(QStringLiteral("extraClientCore_%1").arg(++nextExtraClientId_));
     slot->targetKey = meta.targetKey;
+    slot->targetAliases.clear();
     slot->peerKey = meta.peerKey;
     slot->address = meta.address;
     slot->number = meta.number;
@@ -7540,6 +7596,10 @@ QString MainWindow::coreLog(const QString &name) const {
 void MainWindow::clientMessage(const CoreMessage &message) {
     // 点了「取消」或正在停掉旧客户端换新连接：旧核心收尾期间再报什么都不算，以免吞掉新连接的 numberTrial_ 或清掉凭据
     if (userCancelled_ || pendingClientLaunch_.has_value()) return;
+    if (message.topic == "session-target") {
+        registerSessionTarget(&client_, message.value("key"));
+        return;
+    }
     if (message.topic == "phase") {
         const bool wasEnded = clientErrorCode_ == kSessionEnded;
         clientPhase_ = message.value("phase");
@@ -7801,6 +7861,10 @@ bool MainWindow::handleClientSwitchMessage(CoreProcess *sourceClient, const Core
 
 void MainWindow::extraClientMessage(ClientSlot *slot, const CoreMessage &message) {
     if (!slot || slot->userCancelled) return;
+    if (message.topic == "session-target") {
+        registerSessionTarget(slot->process, message.value("key"));
+        return;
+    }
     if (message.topic == "phase") {
         slot->phase = message.value("phase");
         slot->path = message.value("path");
