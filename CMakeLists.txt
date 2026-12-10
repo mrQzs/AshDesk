@@ -71,6 +71,11 @@ if(NOT WIN32)
 endif()
 target_compile_options(test_glass PRIVATE ${ASHDESK_WARN})
 add_test(NAME test_glass COMMAND test_glass)
+if(WIN32)
+  # 不要管理员权限：脚本用 PowerShell 的解析器把 install.ps1 里的 Write-AshPresetConfig 取出来跑（脚本本身带 #Requires -RunAsAdministrator）
+  add_test(NAME install_preset_acl COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass
+           -File ${CMAKE_SOURCE_DIR}/tests/install_preset_acl.ps1 -Install ${CMAKE_SOURCE_DIR}/packaging/windows/install.ps1)
+endif()
 
 # GoogleTest 1.18（BSD-3，third_party/googletest/README.AshDesk.md）：Windows 用 vcpkg 编出来放进 third_party/googletest，
 # 别的平台用系统的包
