@@ -10,7 +10,8 @@
 //         （带 --socks5 / --forward 时先照 fwd.txt 报本机转发入口开没开起来）；
 //         有 ended.txt 时接着照它报（会话中途结束的那一行 @ui error=14）、退出码 3，没有就等命令；
 //   客户端（带 --connect 按号码连，或 --host … --by-number 按地址连、按号码认），顺序照真客户端（proto/client/client_session.c 的 known_or_password）：
-//         --password -：先从 stdin 读一行当密码，记进工作目录的 stdin.txt；
+//         --totp -：先于密码从 stdin 读一行当动态码，记进工作目录的 totp-stdin.txt（--totp 码 直接取值，旧写法）；
+//         --password -：从 stdin 读一行当密码，记进工作目录的 stdin.txt；
 //         known.txt 说对方记不记得这台设备：没有这个文件 = 不记得，trusted = 记得，revoked = 记得过、已经吊销，offline = 记得、可是对方不在线，
 //         broken = 核心自己出了错，什么都不报、以 1 退出；
 //         没给密码、对方也不记得：真客户端这时先问信令服务（password_precheck），不报阶段，以退出码 3 结束。
@@ -321,8 +322,19 @@ int serve(Passwords passwords = {false, true, false}, bool isHost = true) {
     return 0;
 }
 
+// --totp CODE 直接取值；--totp - 像真客户端那样先从 stdin 读一行（先于密码），记进 totp-stdin.txt
+std::string totpArgument(int argc, char **argv) {
+    std::string value = valueOf(argc, argv, "--totp");
+    if (value == "-") {
+        std::getline(std::cin, value);
+        std::ofstream("totp-stdin.txt", std::ios::app) << value << '\n';
+    }
+    return value;
+}
+
 // 按号码连的客户端，见文件头
 int connectByNumber(int argc, char **argv) {
+    const std::string givenTotp = totpArgument(argc, argv);
     const bool typed = valueOf(argc, argv, "--password") == "-";
     std::string password;
     if (typed) {
@@ -356,7 +368,7 @@ int connectByNumber(int argc, char **argv) {
     }
     std::string code;
     std::ifstream("totp.txt") >> code;
-    if (!code.empty() && valueOf(argc, argv, "--totp") != code) {
+    if (!code.empty() && givenTotp != code) {
         line("@ui error=5 text=totp\\srequired");
         return 3;
     }
@@ -628,8 +640,9 @@ int run(int argc, char **argv) {
     if (has(argc, argv, "--host")) {
         std::string expected;
         std::ifstream("totp.txt") >> expected;
+        const std::string givenTotp = totpArgument(argc, argv);
         line("@ui phase=handshake path=direct secure=1 reconnects=0");
-        if (!expected.empty() && valueOf(argc, argv, "--totp") != expected) {
+        if (!expected.empty() && givenTotp != expected) {
             line("@ui error=5 text=totp\\srequired");
             return 3;
         }

@@ -252,6 +252,15 @@ struct FakeCores {
         return QString::fromLocal8Bit(file.readAll()).remove('\r').split('\n', Qt::SkipEmptyParts);
     }
 
+    // 假客户端按 --totp - 从 stdin 读到的动态码，一次一行（先于密码）
+    QStringList totps() const {
+        QFile file(directory.filePath("totp-stdin.txt"));
+        if (!file.open(QIODevice::ReadOnly)) {
+            return {};
+        }
+        return QString::fromLocal8Bit(file.readAll()).remove('\r').split('\n', Qt::SkipEmptyParts);
+    }
+
     QStringList invocations(bool probes) const {
         QFile file(directory.filePath("calls.txt"));
         if (!file.open(QIODevice::ReadOnly)) {
@@ -5214,7 +5223,8 @@ TEST(DesktopTotp, HostModeReachesTheCoreAndTheClientAsksForACodeUntilItIsAccepte
     EXPECT_EQ(host[host.indexOf("--totp") + 1], "session");
     EXPECT_FALSE(ashdesk::clientArguments({"192.0.2.9", 44100}, options).contains("--totp"));
     const QStringList withCode = ashdesk::clientArguments({"192.0.2.9", 44100}, options, "246810");
-    EXPECT_EQ(withCode[withCode.indexOf("--totp") + 1], "246810");
+    EXPECT_EQ(withCode[withCode.indexOf("--totp") + 1], "-");
+    EXPECT_FALSE(withCode.contains("246810"));
 
     const FakeCores cores;
     cores.write("totp.txt", "246810");
@@ -5270,8 +5280,12 @@ TEST(DesktopTotp, HostModeReachesTheCoreAndTheClientAsksForACodeUntilItIsAccepte
     const QStringList calls = cores.calls();
     ASSERT_EQ(calls.size(), 3);
     EXPECT_FALSE(calls[0].contains("--totp"));
-    EXPECT_TRUE(calls[1].contains("--totp 135790"));
-    EXPECT_TRUE(calls[2].contains("--totp 246810"));
+    EXPECT_TRUE(calls[1].contains("--totp -"));
+    EXPECT_TRUE(calls[2].contains("--totp -"));
+    for (const QString &call : calls) {
+        EXPECT_FALSE(call.contains("135790") || call.contains("246810")) << call.toStdString();
+    }
+    EXPECT_EQ(cores.totps(), (QStringList{"135790", "246810"}));
     EXPECT_TRUE(calls[2].contains("--host 192.0.2.9 --port 44100 --ui-control"));
     client->stop();
     ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
@@ -6498,19 +6512,20 @@ TEST(DesktopNumber, RememberedDeviceConnectsWithoutAPasswordAndTheReasonDecidesW
     window.close();
 }
 
-// 动态码按号码连、按地址连按号码认都能带：有才带 --totp，跟在 --ui-control 后面；密码照旧只说从 stdin 来
+// 动态码按号码连、按地址连按号码认都能带：有才带 --totp -，跟在 --ui-control 后面；码和密码一样只说从 stdin 来，不进命令行
 TEST(DesktopArguments, NumberAndDirectArgumentsCarryTheCodeOnlyWhenThereIsOne) {
     const ashdesk::DesktopOptions options;
     const ashdesk::NumberTarget target{"123456789", "12345678"};
     const ashdesk::Endpoint endpoint{"192.0.2.9", 44100};
     EXPECT_EQ(ashdesk::numberArguments(target, options, "135790").mid(0, 7),
               (QStringList{"--connect", "123456789@" + ashdesk::signalServer(options), "--password", "-", "--ui-control", "--totp",
-                           "135790"}));
+                           "-"}));
     EXPECT_EQ(ashdesk::directArguments(endpoint, true, options, "135790").mid(0, 10),
               (QStringList{"--host", "192.0.2.9", "--port", "44100", "--by-number", "--password", "-", "--ui-control", "--totp",
-                           "135790"}));
+                           "-"}));
     EXPECT_EQ(ashdesk::directArguments(endpoint, false, options, "135790").mid(0, 8),
-              (QStringList{"--host", "192.0.2.9", "--port", "44100", "--by-number", "--ui-control", "--totp", "135790"}));
+              (QStringList{"--host", "192.0.2.9", "--port", "44100", "--by-number", "--ui-control", "--totp", "-"}));
+    EXPECT_FALSE(ashdesk::numberArguments(target, options, "135790").contains("135790"));
     for (const QStringList &arguments : {ashdesk::numberArguments(target, options), ashdesk::numberArguments(target, options, {}),
                                          ashdesk::directArguments(endpoint, true, options),
                                          ashdesk::directArguments(endpoint, false, options, {})}) {
@@ -6657,8 +6672,7 @@ TEST(DesktopCodeInput, OneDigitPerBoxWithBackspaceArrowsAndPaste) {
 }
 
 // 输入密码浮层（设计稿 DS-04 MainPassword）上的二次验证。密码对了、对方还要动态码（error=5）：密码留在框里（遮着），
-// 下面展开 6 格，焦点在第一格。动态码不对：刚填的 6 位留着、描红边，改一格就消。动态码只在命令行上（--totp），
-// 密码照旧只写进 stdin。没带密码的连法（这里是共享密钥）只问动态码，标题是「二次验证」，密码那一行收起
+// 下面展开 6 格，焦点在第一格。动态码不对：刚填的 6 位留着、描红边，改一格就消。动态码和密码都只写进 stdin（--totp -、--password -），没带密码的连法（这里是共享密钥）只问动态码，标题是「二次验证」，密码那一行收起
 TEST(DesktopPassword, TwoStepCodeKeepsTheRightPasswordAndAWrongCodeStaysRed) {
     const FakeCores cores;
     cores.write("password.txt", "24681357");
@@ -6722,11 +6736,12 @@ TEST(DesktopPassword, TwoStepCodeKeepsTheRightPasswordAndAWrongCodeStaysRed) {
     EXPECT_TRUE(calls[0].startsWith(byNumber + " --ui-control")) << calls[0].toStdString();
     EXPECT_TRUE(calls[1].startsWith(byNumber + " --password - --ui-control")) << calls[1].toStdString();
     EXPECT_FALSE(calls[1].contains("--totp")) << calls[1].toStdString();
-    EXPECT_TRUE(calls[2].startsWith(byNumber + " --password - --ui-control --totp 135790")) << calls[2].toStdString();
-    EXPECT_TRUE(calls[3].startsWith(byNumber + " --password - --ui-control --totp 246810")) << calls[3].toStdString();
+    EXPECT_TRUE(calls[2].startsWith(byNumber + " --password - --ui-control --totp -")) << calls[2].toStdString();
+    EXPECT_TRUE(calls[3].startsWith(byNumber + " --password - --ui-control --totp -")) << calls[3].toStdString();
     EXPECT_EQ(cores.typed(), (QStringList{"24681357", "24681357", "24681357"}));
+    EXPECT_EQ(cores.totps(), (QStringList{"135790", "246810"}));
     for (const QString &call : calls) {
-        EXPECT_FALSE(call.contains("24681357")) << call.toStdString();
+        EXPECT_FALSE(call.contains("24681357") || call.contains("135790") || call.contains("246810")) << call.toStdString();
     }
     client->stop();
     ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
