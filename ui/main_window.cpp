@@ -4111,7 +4111,6 @@ void MainWindow::updateWhitelistState() {
 
 void MainWindow::revalidateWhitelist(bool syncHost) {
     QStringList validRules;
-    bool anyError = false;
     for (WhitelistRow &row : whitelistRows_) {
         const QString rule = normalizeWhitelistRule(row.source->text());
         QString err;
@@ -4122,16 +4121,12 @@ void MainWindow::revalidateWhitelist(bool syncHost) {
         row.error->setText(err);
         row.error->setVisible(!err.isEmpty());
         row.hasError = !err.isEmpty();
-        if (!err.isEmpty()) {
-            anyError = true;
-        } else if (!rule.isEmpty()) {
+        if (err.isEmpty() && !rule.isEmpty()) {
             validRules.append(rule);
         }
     }
     updateWhitelistState();
-    if (anyError) {
-        return;
-    }
+    // 出错的行只标红、不放行；其余合法行照常保存并同步到主机
     if (options_.whitelist != validRules) {
         options_.whitelist = validRules;
         options_.save(settings_);
@@ -4147,14 +4142,37 @@ void MainWindow::syncWhitelistToHost() {
     if (!host_.busy()) {
         return;
     }
+    whitelistAddsPending_ = 0;
+    whitelistAddFailed_ = false;
     host_.send(QStringLiteral("whitelist clear"));
     for (const QString &raw : std::as_const(options_.whitelist)) {
         const QString rule = normalizeWhitelistRule(raw);
         if (!rule.isEmpty() && whitelistSourceError(rule).isEmpty()) {
             host_.send(QStringLiteral("whitelist add %1").arg(rule));
+            ++whitelistAddsPending_;
         }
     }
-    host_.send(options_.whitelistOn ? QStringLiteral("whitelist apply on") : QStringLiteral("whitelist apply off"));
+    whitelistApplyCommand_ = options_.whitelistOn ? QStringLiteral("whitelist apply on") : QStringLiteral("whitelist apply off");
+    if (whitelistAddsPending_ == 0) {
+        finishWhitelistSync();
+    }
+}
+
+// 每条 add 都得到答复后才 apply：主机只认暂存区里收下的规则，漏了一条就别 apply，让主机留着原来的列表
+void MainWindow::finishWhitelistSync() {
+    const QString apply = std::exchange(whitelistApplyCommand_, {});
+    if (apply.isEmpty()) {
+        return;
+    }
+    if (!whitelistAddFailed_) {
+        host_.send(apply);
+        return;
+    }
+    message(tr("访问白名单没能保存"));
+    // 回显主机真正生效的列表，界面不再停在没生效的那份上
+    whitelistQueryPending_ = true;
+    whitelistQueried_.clear();
+    host_.send(QStringLiteral("whitelist query"));
 }
 
 void MainWindow::queryHostWhitelist() {
@@ -7943,6 +7961,15 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         if (whitelistQueryPending_) {
             whitelistQueried_.append(message.value("rule"));
         }
+    } else if (message.topic == "whitelist" && message.action == QLatin1String("add")) {
+        if (whitelistAddsPending_ > 0) {
+            if (message.value("ok") == "0") {
+                whitelistAddFailed_ = true;
+            }
+            if (--whitelistAddsPending_ == 0) {
+                finishWhitelistSync();
+            }
+        }
     } else if (message.topic == "whitelist") {
         const bool fromQuery = std::exchange(whitelistQueryPending_, false);
         const QStringList queried = std::exchange(whitelistQueried_, {});
@@ -9305,6 +9332,9 @@ void MainWindow::clearHostSession() {
     whitelistQueryPending_ = false;
     whitelistQueried_.clear();
     hostWhitelistSynced_ = false;
+    whitelistAddsPending_ = 0;
+    whitelistAddFailed_ = false;
+    whitelistApplyCommand_.clear();
     if (std::exchange(deferredHostSettingsSync_, false)) {
         syncHostSettings();
     }

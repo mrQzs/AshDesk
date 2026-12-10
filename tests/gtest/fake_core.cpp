@@ -37,7 +37,8 @@
 //   hotkeys ... / hotkeys default：回显命令，且主机侧按 hotkeys-busy.txt 报告 @ui hotkeys busy=。
 //   devices.txt 里长期设备（temp=0）达 64 台或存在 pair-full.txt 时，--pair 报 @ui pair full=1 max=64 并以 2 退出。
 //   whitelist query / clear / add <规则> / apply on|off：照真主机双缓冲暂存规则表与应答 @ui whitelist-item / @ui whitelist
-//   （有 whitelist-query.txt 时照它报，有 whitelist-store.txt 时 apply 报 ok=0）。
+//   （有 whitelist-query.txt 时照它报，有 whitelist-store.txt 时 apply 报 ok=0）。add 报 @ui whitelist add ok=1 n=暂存条数，
+//   规则在 whitelist-reject.txt（一行一条）里时报 ok=0 error=syntax 且不进暂存。
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -116,6 +117,16 @@ void reply(const char *file, const std::string &fallback) {
 }
 
 bool startsWith(const std::string &text, const char *prefix) { return text.rfind(prefix, 0) == 0; }
+
+// file 里有没有一行恰好等于 wanted
+bool hasLine(const char *file, const std::string &wanted) {
+    std::ifstream input(file);
+    std::string text;
+    while (std::getline(input, text)) {
+        if (text == wanted) return true;
+    }
+    return false;
+}
 
 int countPermanentDevices() {
     int permCount = 0;
@@ -255,8 +266,14 @@ int serve(Passwords passwords = {false, true, false}, bool isHost = true) {
             wlStaging.clear();
             wlHasStaging = true;
         } else if (startsWith(command, wlAdd.c_str())) {
-            if (wlStaging.size() < kMaxWhitelist) {
-                wlStaging.push_back(command.substr(wlAdd.size()));
+            const std::string rule = command.substr(wlAdd.size());
+            if (hasLine("whitelist-reject.txt", rule)) {
+                line("@ui whitelist add ok=0 error=syntax");
+            } else if (wlStaging.size() >= kMaxWhitelist) {
+                line("@ui whitelist add ok=0 error=full");
+            } else {
+                wlStaging.push_back(rule);
+                line("@ui whitelist add ok=1 n=" + std::to_string(wlStaging.size()));
             }
         } else if (command == "whitelist apply on" || command == "whitelist apply off") {
             if (std::ifstream("whitelist-store.txt").good()) {
