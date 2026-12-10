@@ -322,7 +322,7 @@ void SecretsSyncEngine::runPullPage(uint64_t sinceSeq) {
     const uint64_t expectedSyncGen = syncGeneration_;
     QPointer<SecretsSyncEngine> self(this);
     client_.pullSyncSecrets(sinceSeq, kSecretsPullPageLimit,
-                            [this, self, expectedAccountId, expectedEpoch, expectedSyncGen](const SecretsPullResult &res) {
+                            [this, self, sinceSeq, expectedAccountId, expectedEpoch, expectedSyncGen](const SecretsPullResult &res) {
                                 if (!self || syncGeneration_ != expectedSyncGen) return;
                                 if (!session_.has_value() || !syncEnabled_ ||
                                     session_->accountId != expectedAccountId || secKeyEpoch_ != expectedEpoch) {
@@ -330,6 +330,14 @@ void SecretsSyncEngine::runPullPage(uint64_t sinceSeq) {
                                     return;
                                 }
                                 if (!res.status.ok) {
+                                    // Quota eviction moved the retained floor past our cursor: restart from 0.
+                                    if (sinceSeq > 0 && (res.status.httpStatus == 410 ||
+                                                         res.status.errorCode == QLatin1String("cursor_expired"))) {
+                                        knownCloudVersions_.clear();
+                                        vault_.setSyncCursor(0, secKeyEpoch_);
+                                        runPullPage(0);
+                                        return;
+                                    }
                                     emit syncError(AccountClient::localizedErrorMessage(res.status));
                                     finishSyncCycle(false);
                                     return;
