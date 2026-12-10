@@ -196,7 +196,7 @@ bool isProxyActive(const DesktopOptions &options);
 bool isLoopbackHost(const QString &host);
 void appendProxyArguments(QStringList &arguments, const DesktopOptions &options, const QString &proxyStorePath = {});
 void appendTransportArguments(QStringList &arguments, const DesktopOptions &options);
-// totp：主机要二次验证时用户输入的验证码，空 = 不带；myNumber：本机 9 位设备代码（可选，供对方访问白名单校验）。
+// totp：主机要二次验证时用户输入的验证码，空 = 不带（有码时带 --totp -，码由调用方在核心起来后写进它的 stdin，先于密码）；myNumber：本机 9 位设备代码（可选，供对方访问白名单校验）。
 // options.language 定下的界面语言不是中文时带 --lang en（判定同 useLanguage）
 QStringList clientArguments(const Endpoint &endpoint, const DesktopOptions &options, const QString &totp = {},
                             const QString &myNumber = {}, bool openInNewWindow = false);
