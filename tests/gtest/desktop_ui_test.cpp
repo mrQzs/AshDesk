@@ -13436,6 +13436,28 @@ TEST(DesktopDeviceActions, UnpairKeepsBookEntryWhileRemovingPairedDeviceRevokesF
 #endif
 }
 
+TEST(DesktopDevices, RemovingDeviceForgetsSavedWakeCredential) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto &book = ashdesk::MainWindowTestAccess::deviceBook(window);
+    book.upsertManual(QStringLiteral("482113905"), 44100, QStringLiteral("OfficeNode"), {});
+    control<QPushButton>(window, "nav1")->click();
+    auto *all = control<ashdesk::DeviceCollectionView>(window, "allDevices");
+    ASSERT_TRUE(waitUntil([&] { return all->moreButton(QStringLiteral("482113905")) != nullptr; }));
+
+    ASSERT_TRUE(triggerRowMenuItem(window, all->moreButton(QStringLiteral("482113905")), "rowMenuRemoveBtn"));
+    control<ashdesk::ConfirmDangerSheet>(window, "deviceDangerSheet")->confirmButton()->click();
+
+    ASSERT_TRUE(waitUntil([&] { return !book.containsKey(QStringLiteral("482113905")); }));
+    EXPECT_TRUE(cores.calls().contains(
+        QStringLiteral("--wol-forget 482113905 --known-dir ") +
+        QDir::toNativeSeparators(cores.directory.filePath("data")) + QStringLiteral(" --ui-control")));
+    window.close();
+}
+
 TEST(DesktopLanDevices, ScansOnlyWhileLanTabIsActiveFiltersSelfAndAlignsAddButtonInSingleRow) {
     const FakeCores cores;
     cores.write("lan-list.txt",
