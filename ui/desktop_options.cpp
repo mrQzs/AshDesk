@@ -1447,7 +1447,19 @@ QString validateShortcutAssignment(const QString &id, const QString &spec,
         }
         return missingShortcutModifierError(platform, row->kind == ShortcutKind::SingleRightMod);
     }
-    if (canonical == QLatin1String("-")) return {};
+    if (canonical == QLatin1String("-")) {
+        QString otherEscapeSlot;
+        if (id == QLatin1String("mouse")) {
+            otherEscapeSlot = QStringLiteral("toggle");
+        } else if (id == QLatin1String("toggle")) {
+            otherEscapeSlot = QStringLiteral("mouse");
+        }
+        if (!otherEscapeSlot.isEmpty() &&
+            overrides.value(otherEscapeSlot, shortcutDefaultSpec(otherEscapeSlot, platform)) == QLatin1String("-")) {
+            return QCoreApplication::translate("ashdesk", "mouse 与 toggle 不可同时清空");
+        }
+        return {};
+    }
     if (!hasRequiredMods(canonical, platform)) {
         return missingShortcutModifierError(platform, row->kind == ShortcutKind::SingleRightMod);
     }

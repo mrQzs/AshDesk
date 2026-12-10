@@ -10834,6 +10834,63 @@ TEST(DesktopShortcuts, ValidationCrossGroupCollisionsAndResetConfirmation) {
     window.close();
 }
 
+TEST(DesktopShortcuts, MouseAndToggleCannotBothBeCleared) {
+    for (const ashdesk::ShortcutPlatform platform : {ashdesk::ShortcutPlatform::Windows, ashdesk::ShortcutPlatform::Mac}) {
+        const QMap<QString, QString> bothEscapeSlotsEmpty{
+            {QStringLiteral("mouse"), QStringLiteral("-")},
+            {QStringLiteral("toggle"), QStringLiteral("-")},
+        };
+        EXPECT_TRUE(ashdesk::validateShortcutAssignment(QStringLiteral("stats"), QStringLiteral("-"), bothEscapeSlotsEmpty,
+                                                        platform)
+                        .isEmpty());
+        EXPECT_FALSE(ashdesk::validateShortcutAssignment(QStringLiteral("mouse"), QStringLiteral("-"),
+                                                         {{QStringLiteral("toggle"), QStringLiteral("-")}}, platform)
+                         .isEmpty());
+        EXPECT_FALSE(ashdesk::validateShortcutAssignment(QStringLiteral("toggle"), QStringLiteral("-"),
+                                                         {{QStringLiteral("mouse"), QStringLiteral("-")}}, platform)
+                         .isEmpty());
+    }
+    const ashdesk::ShortcutPlatform platform = ashdesk::currentShortcutPlatform();
+    const QString mouseDefault = ashdesk::shortcutDefaultSpec(QStringLiteral("mouse"), platform);
+    const QString toggleDefault = ashdesk::shortcutDefaultSpec(QStringLiteral("toggle"), platform);
+
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav2")->click();
+    control<QPushButton>(window, "basicNav3")->click();
+
+    auto *mouseBtn = control<ashdesk::ShortcutCaptureButton>(window, "keyBtn-mouse");
+    auto *toggleBtn = control<ashdesk::ShortcutCaptureButton>(window, "keyBtn-toggle");
+    auto *mouseErr = control<QLabel>(window, "keyErr-mouse");
+    auto *toggleErr = control<QLabel>(window, "keyErr-toggle");
+
+    control<QPushButton>(window, "keyClear-mouse")->click();
+    EXPECT_EQ(mouseBtn->spec(), QStringLiteral("-"));
+    EXPECT_EQ(toggleBtn->spec(), toggleDefault);
+
+    control<QPushButton>(window, "keyClear-toggle")->click();
+    EXPECT_EQ(toggleBtn->spec(), toggleDefault);
+    EXPECT_TRUE(toggleErr->isVisible());
+    EXPECT_TRUE(toggleErr->text().contains(QStringLiteral("mouse 与 toggle")));
+
+    // 其他槽位仍可清空。
+    control<QPushButton>(window, "keyClear-stats")->click();
+    EXPECT_EQ(control<ashdesk::ShortcutCaptureButton>(window, "keyBtn-stats")->spec(), QStringLiteral("-"));
+
+    control<QPushButton>(window, "keyReset-mouse")->click();
+    EXPECT_EQ(mouseBtn->spec(), mouseDefault);
+    control<QPushButton>(window, "keyClear-toggle")->click();
+    EXPECT_EQ(toggleBtn->spec(), QStringLiteral("-"));
+
+    control<QPushButton>(window, "keyClear-mouse")->click();
+    EXPECT_EQ(mouseBtn->spec(), mouseDefault);
+    EXPECT_TRUE(mouseErr->isVisible());
+    EXPECT_TRUE(mouseErr->text().contains(QStringLiteral("mouse 与 toggle")));
+    window.close();
+}
+
 TEST(DesktopShortcuts, LiveSyncToClientHostAndServiceWithoutRestart) {
     const FakeCores cores;
     cores.storeKey();
