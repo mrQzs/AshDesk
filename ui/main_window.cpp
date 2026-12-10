@@ -3965,7 +3965,6 @@ void MainWindow::updateAllowForwardState() {
 
 void MainWindow::revalidateAllowForwarding(bool syncHost) {
     QStringList validTargets;
-    bool anyError = false;
     for (AllowForwardRow &row : allowForwardRows_) {
         const QString text = row.target->text().trimmed();
         QString err;
@@ -3978,15 +3977,11 @@ void MainWindow::revalidateAllowForwarding(bool syncHost) {
         row.error->setText(err);
         row.error->setVisible(!err.isEmpty());
         row.hasError = !err.isEmpty();
-        if (!err.isEmpty()) {
-            anyError = true;
-        } else if (!text.isEmpty()) {
+        if (err.isEmpty() && !text.isEmpty()) {
             validTargets.append(text);
         }
     }
-    if (anyError) {
-        return;
-    }
+    // 出错的行只标红、不放行；其余合法行照常保存并同步到主机
     const QString nextAllow = validTargets.join(u',');
     if (options_.forwardAllow != nextAllow) {
         options_.forwardAllow = nextAllow;
