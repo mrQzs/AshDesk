@@ -25,6 +25,9 @@ const QString kSegment = QStringLiteral(R"re([^\\/:*?"<>|\r\n\s'"])re");
 // 冒号不在字符类里，所以 "D:\a.txt to E:\b.txt" 里的 "to E" 接不到第二个盘符上
 const QString kSpaced = QStringLiteral(R"re([^\\/:*?"<>|\t\n\v\f\r'"])re");
 const QString kSpacedSegment = kSegment + kSpaced + QLatin1Char('*');
+// 口令的单引号写法：'' 是引号本身（PowerShell 的转义；shell 里是两段字符串接在一起），整段仍是同一个口令。
+// 占有量词：长口令里的每个转义不留回溯帧，不会把回溯栈用完而静默地不匹配
+const QString kSingleQuoted = QStringLiteral(R"re('[^'\r\n]*+(?:''[^'\r\n]*+)*+)re");
 // 系统目录不算：C:\Windows\System32\…、C:\Program Files\… 里没有个人的东西，留着好查问题
 const QString kNotSystem = QStringLiteral(R"re((?!(?:Windows|Program Files(?: \(x86\))?|ProgramData)(?:\\\\|[\\/]|[\s'"]|$)))re");
 // 前面连着主机名、端口或 IPv6 的 ] 时是 URL 里的路径（https://example.com/Users/…），不算
@@ -112,8 +115,9 @@ QString redactSecrets(QString text) {
     // Digest 的参数带引号（username="…", response="…"），整行都换
     static const QRegularExpression digest(QStringLiteral(R"re(((?:Proxy-)?Authorization\s*:\s*Digest\s+)[^\r\n]+)re"), caseless);
     // --password - 是从标准输入读，--pair --port 的 --port 是下一个选项，都不动。口令可以带引号和空格；引号没闭合（行被截断）时取到行尾
-    static const QRegularExpression option(QStringLiteral(
-        R"re((--(?:psk|pair|password|passwd|proxy-user|proxy-pass|proxy-password|proxy-auth|server-key)(?:\s+|=))(?!-(?:\s|$)|--)(?:"[^"\r\n]*"?|'[^'\r\n]*'?|\S+))re"));
+    static const QRegularExpression option(
+        QStringLiteral(R"re((--(?:psk|pair|password|passwd|proxy-user|proxy-pass|proxy-password|proxy-auth|server-key)(?:\s+|=))(?!-(?:\s|$)|--)(?:"[^"\r\n]*"?|)re") +
+        kSingleQuoted + QStringLiteral(R"re('?|\S+))re"));
     static const QRegularExpression keyFile(QStringLiteral(
         R"re((--(?:psk-file|key-file|identity-export|identity-import|identity-dir)(?:\s+|=))(?!-(?:\s|$)|--)(?:"[^"]+"|'[^']+'|\S+))re"));
     // 只换 6～8 位的码：--totp pair / session 是模式名
@@ -124,11 +128,13 @@ QString redactSecrets(QString text) {
             R"re(("(?:proxy_?(?:user(?:name)?|pass(?:word)?|auth)|password|passwd|secret|server_?key|access_?token|refresh_?token)"\s*:\s*")[^"]*")re"),
         caseless);
     static const QRegularExpression setting(
-        QStringLiteral(R"re((\b(?:proxy[_-]?(?:user(?:name)?|pass(?:word)?|auth)|server[_-]?key)\s*=\s*)(?!<已隐藏>)(?:"[^"\r\n]*"?|'[^'\r\n]*'?|[^\s,;]+))re"),
+        QStringLiteral(R"re((\b(?:proxy[_-]?(?:user(?:name)?|pass(?:word)?|auth)|server[_-]?key)\s*=\s*)(?!<已隐藏>)(?:"[^"\r\n]*"?|)re") +
+            kSingleQuoted + QStringLiteral(R"re('?|[^\s,;]+))re"),
         caseless);
     // 固定密码可以带空格，没引号时只能取到行尾；临时密码是成组的数字（135 792）
-    static const QRegularExpression code(QStringLiteral(
-        R"re(((?:配对码|临时密码|固定密码|连接密码)[：:]\s*)(?!<已隐藏>)(?:\d{3,5}(?:\s+\d{3,5})+|"[^"\r\n]*"|'[^'\r\n]*'|\S[^\r\n]*))re"));
+    static const QRegularExpression code(
+        QStringLiteral(R"re(((?:配对码|临时密码|固定密码|连接密码)[：:]\s*)(?!<已隐藏>)(?:\d{3,5}(?:\s+\d{3,5})+|"[^"\r\n]*"|)re") +
+        kSingleQuoted + QStringLiteral(R"re('|\S[^\r\n]*))re"));
     static const QRegularExpression hex(QStringLiteral("[0-9A-Fa-f]{32,}"));
     // 用户主目录换成 <user-home>，后面的相对路径留着好查；名字里可以有空格（C:\Users\John Doe\…）
     static const QRegularExpression home = ownHome();
