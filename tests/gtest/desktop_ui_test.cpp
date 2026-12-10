@@ -3293,11 +3293,11 @@ TEST(DesktopLanguage, EnglishCoversLiveStatusTrayPairedDevicesDiagnosticsAndDial
 }
 
 TEST(DesktopWidgets, DeviceValidationUpdateAndRemovalPersistWithoutTruncatingOtherRows) {
-    QTemporaryDir directory;
-    const QString path = directory.filePath("desktop.ini");
+    const FakeCores cores;
+    const QString path = cores.directory.filePath("desktop.ini");
     {
         QSettings settings(path, QSettings::IniFormat);
-        ashdesk::MainWindow window(settings, directory.path());
+        ashdesk::MainWindow window(settings, cores.directory.path());
         window.show();
         control<QPushButton>(window, "nav1")->click();
         addDevice(window, "Workstation", "192.0.2.1", true);
@@ -3329,11 +3329,12 @@ TEST(DesktopWidgets, DeviceValidationUpdateAndRemovalPersistWithoutTruncatingOth
         ASSERT_TRUE(triggerRowMenuItem(window, all->moreButton(QStringLiteral("192.0.2.1:44100")), "rowMenuRemoveBtn"));
         ASSERT_TRUE(danger->isVisible());
         danger->confirmButton()->click();
-        ASSERT_EQ(all->itemCount(), 1);
+        // 未配对设备先让核心忘掉唤醒凭据再移除，行是异步消失的
+        ASSERT_TRUE(waitUntil([&] { return all->itemCount() == 1; }));
         window.close();
     }
     QSettings settings(path, QSettings::IniFormat);
-    ashdesk::MainWindow reopened(settings, directory.path());
+    ashdesk::MainWindow reopened(settings, cores.directory.path());
     auto *all = control<ashdesk::DeviceCollectionView>(reopened, "allDevices");
     ASSERT_EQ(all->itemCount(), 1);
     EXPECT_EQ(control<QLabel>(*all, "deviceName-_2001_db8__2__44201")->text(), "Laptop");
