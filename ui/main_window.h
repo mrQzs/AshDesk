@@ -168,6 +168,7 @@ private:
     void updateWhitelistState();
     void revalidateWhitelist(bool syncHost);
     void syncWhitelistToHost();
+    void finishWhitelistSync();
     void queryHostWhitelist();
     bool isSecuritySectionVisible() const;
     bool isHistorySectionVisible() const;
@@ -653,6 +654,10 @@ private:
     bool whitelistQueryPending_ = false;
     QStringList whitelistQueried_;
     bool hostWhitelistSynced_ = false;
+    // 一轮同步里发出去的 whitelist add 还有几条没等到答复，等齐了才决定 apply 还是回显
+    int whitelistAddsPending_ = 0;
+    bool whitelistAddFailed_ = false;
+    QString whitelistApplyCommand_;
     CoreProcess client_, host_;
     QList<ClientSlot *> extraClients_;
     ClientSlot *connectingSlot_ = nullptr;
