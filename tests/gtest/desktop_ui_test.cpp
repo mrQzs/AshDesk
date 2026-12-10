@@ -1799,6 +1799,67 @@ TEST(DesktopPortForward, AllowlistEmptyStateValidationAndHostSync) {
     window.close();
 }
 
+// 有一行写错（红字）时，增删或改坏别的合法行也要立刻收窄/更新主机的允许名单，否则界面上已经没有的目标仍被放行。
+TEST(DesktopPortForward, AllowlistEditsToValidRowsStillSyncWhileAnotherRowIsInvalid) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !cores.calls().isEmpty(); }));
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav2")->click();
+
+    const auto lastLaunchHas = [&](const QString &allow) {
+        return waitUntil([&] {
+            const QStringList calls = cores.calls();
+            if (calls.isEmpty()) return false;
+            return allow.isEmpty() ? !calls.last().contains("--forward-allow")
+                                   : calls.last().contains(QStringLiteral("--forward-allow ") + allow);
+        });
+    };
+    const auto enter = [&](const char *rowName, const QString &text) {
+        auto *edit = control<QLineEdit>(window, rowName);
+        edit->setText(text);
+        QTest::keyClick(edit, Qt::Key_Return);
+    };
+    auto *addAllow = control<QPushButton>(window, "addAllowTarget");
+
+    addAllow->click();
+    enter("allowTarget-0", "[::1]:22");
+    ASSERT_TRUE(lastLaunchHas("[::1]:22"));
+    addAllow->click();
+    enter("allowTarget-1", "10.0.0.5:445");
+    ASSERT_TRUE(lastLaunchHas("[::1]:22,10.0.0.5:445"));
+    addAllow->click();
+    enter("allowTarget-2", "bad");
+    EXPECT_FALSE(control<QLabel>(window, "allowError-2")->isHidden());
+
+    // 把第一行改成非法：它不再被放行，其余合法行照常生效
+    enter("allowTarget-0", "oops");
+    EXPECT_FALSE(control<QLabel>(window, "allowError-0")->isHidden());
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).forwardAllow.toStdString(), "10.0.0.5:445");
+    EXPECT_TRUE(lastLaunchHas("10.0.0.5:445"));
+
+    // 删掉第二行（合法）：名单清空，主机不再带 --forward-allow；两条错误行留在界面上
+    control<QPushButton>(window, "allowDelete-1")->click();
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).forwardAllow.toStdString(), "");
+    EXPECT_TRUE(lastLaunchHas(QString()));
+    EXPECT_FALSE(control<QLabel>(window, "allowError-0")->isHidden());
+    EXPECT_FALSE(control<QLabel>(window, "allowError-1")->isHidden());
+
+    // 错误行还在时把其中一行改成合法，也要生效
+    control<QLineEdit>(window, "allowTarget-0")->setText("192.168.1.10:3389");
+    EXPECT_TRUE(control<QLabel>(window, "allowError-0")->isHidden());
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).forwardAllow.toStdString(), "192.168.1.10:3389");
+    EXPECT_TRUE(lastLaunchHas("192.168.1.10:3389"));
+    EXPECT_FALSE(control<QLabel>(window, "allowError-1")->isHidden());
+
+    control<ashdesk::CoreProcess>(window, "hostCore")->stop();
+    ASSERT_TRUE(waitUntil([&] { return !control<ashdesk::CoreProcess>(window, "hostCore")->busy(); }));
+    window.close();
+}
+
 TEST(DesktopPortForward, EnglishCoversPortForwardingLabelsAndErrors) {
     const struct English {
         English() { ashdesk::useLanguage(2); }
@@ -1849,7 +1910,7 @@ TEST(DesktopSettings, LosslessTextSwitchRestartsTheHostAndReachesItsCommandLine)
 }
 
 // 被控端设置（主机的启动参数）改了都走同一条路生效（O-06）：主机在跑就带着新参数重启，会话里先问；
-// 输入框、数字框编辑完（回车）才重启，打字途中不重启；不合规的允许转发到不存、不带给主机；客户端自己的设置不动主机
+// 输入框、数字框编辑完（回车）才重启，打字途中不重启；不合规的允许转发到不存、不带给主机（原先放行的旧目标一并收回）；客户端自己的设置不动主机
 TEST(DesktopSettings, HostSettingsChangesRestartRunningHostUniformly) {
     const FakeCores cores;
     QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
@@ -1871,7 +1932,7 @@ TEST(DesktopSettings, HostSettingsChangesRestartRunningHostUniformly) {
     EXPECT_FALSE(cores.calls().last().contains("--forward-allow"));
     control<QPushButton>(window, "nav3")->click();
 
-    // 允许转发到：新增行失焦校验，不合规时不保存也不重启主机；改对或删除合法条目后同步主机
+    // 允许转发到：新增行失焦校验，不合规时不保存也不重启主机；改对、改坏或删除合法条目后同步主机
     control<QPushButton>(window, "advNav2")->click();
     control<QPushButton>(window, "addAllowTarget")->click();
     auto *allow = control<QLineEdit>(window, "allowTarget-0");
@@ -1888,11 +1949,12 @@ TEST(DesktopSettings, HostSettingsChangesRestartRunningHostUniformly) {
     allow->setText("192.168.1.20");
     QTest::keyClick(allow, Qt::Key_Return);
     EXPECT_EQ(control<QLabel>(window, "allowError-0")->text(), QStringLiteral("目标写成 主机:端口，IPv6 加方括号"));
-    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).forwardAllow, "127.0.0.1:3389");
-    EXPECT_TRUE(stays(2));
-    control<QPushButton>(window, "allowDelete-0")->click();
+    // 行上写的已不是合法目标：旧目标不再放行，主机去掉 --forward-allow 重启
     ASSERT_TRUE(restarted(3));
+    EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).forwardAllow.isEmpty());
     EXPECT_FALSE(cores.calls().last().contains("--forward-allow"));
+    control<QPushButton>(window, "allowDelete-0")->click();
+    EXPECT_TRUE(stays(3));
 
     // 有人来连时、帧率：以前改了要重开 AshDesk 才生效
     control<QPushButton>(window, "advNav3")->click();
