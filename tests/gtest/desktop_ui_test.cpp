@@ -14440,6 +14440,17 @@ TEST(DesktopPresence, ConnectButtonShowsSpinnerImmediatelyAndResetsOnCancelOrFin
     window.close();
 }
 
+TEST(DesktopWakeOnLan, ForgetArgumentsUseTheStoredNumberOrDirectHostKey) {
+    const QString dataDir = QStringLiteral("C:/AshDesk/wol-data");
+    const QString nativeDataDir = QDir::toNativeSeparators(dataDir);
+    EXPECT_EQ(ashdesk::wakeForgetArguments(QStringLiteral("482113905@relay:44100"), dataDir),
+              (QStringList{QStringLiteral("--wol-forget"), QStringLiteral("482113905"),
+                           QStringLiteral("--known-dir"), nativeDataDir, QStringLiteral("--ui-control")}));
+    EXPECT_EQ(ashdesk::wakeForgetArguments(QStringLiteral("192.0.2.66:44100"), dataDir),
+              (QStringList{QStringLiteral("--wol-forget"), QStringLiteral("192.0.2.66"),
+                           QStringLiteral("--known-dir"), nativeDataDir, QStringLiteral("--ui-control")}));
+}
+
 TEST(DesktopWakeOnLan, WakeButtonAppearsOnlyWhenOfflineWithMacAndPeerAllowed) {
     const FakeCores cores;
     cores.write("probe.txt",
