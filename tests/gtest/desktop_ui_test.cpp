@@ -16220,18 +16220,23 @@ TEST(DesktopAccountClient, AuthProxyReceivesVaultPasswordForAccountRequestsAndPr
     }
 
     // No vault copy (password only lives in the engine core): point the user at the fix.
-    client.setProxyPasswordProvider([] { return QByteArray(); });
+    // Fresh clients because Qt caches proxy credentials per manager.
     {
-        const ashdesk::AccountMetaResult meta = fetch(client);
+        ashdesk::AccountClient bare;
+        bare.applyNetworkOptions(opts);
+        bare.setProxyPasswordProvider([] { return QByteArray(); });
+        const ashdesk::AccountMetaResult meta = fetch(bare);
         EXPECT_FALSE(meta.status.ok);
         EXPECT_EQ(ashdesk::AccountClient::localizedErrorMessage(meta.status), reenter);
     }
 
     // Wrong password: one retry, then the same hint (no retry storm).
-    client.setProxyPasswordProvider([] { return QByteArray("wrong"); });
     proxyAuthHeaders.clear();
     {
-        const ashdesk::AccountMetaResult meta = fetch(client);
+        ashdesk::AccountClient wrong;
+        wrong.applyNetworkOptions(opts);
+        wrong.setProxyPasswordProvider([] { return QByteArray("wrong"); });
+        const ashdesk::AccountMetaResult meta = fetch(wrong);
         EXPECT_FALSE(meta.status.ok);
         EXPECT_EQ(ashdesk::AccountClient::localizedErrorMessage(meta.status), reenter);
         EXPECT_LE(proxyAuthHeaders.size(), 3);

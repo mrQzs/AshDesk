@@ -336,6 +336,7 @@ signals:
     void sessionInvalidated(const QString &reasonCode);
 
 private:
+    void connectProxyAuthentication(QNetworkAccessManager *nam);
     static QJsonObject kdfToJson(const PreloginKdfParams &kdf);
     static QJsonObject deviceToJson(const AccountDevicePayload &device);
     static AccountAuthResult parseAuthResponse(const AccountApiStatus &status, const QJsonObject &obj);

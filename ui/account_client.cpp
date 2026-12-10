@@ -1,5 +1,6 @@
 #include "account_client.h"
 
+#include <QAuthenticator>
 #include <QCoreApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -80,7 +81,21 @@ QNetworkProxy buildOutboundProxy(const DesktopOptions &options, QString *errorOu
 
 } // namespace
 
-AccountClient::AccountClient(QObject *parent) : QObject(parent) {}
+AccountClient::AccountClient(QObject *parent) : QObject(parent) {
+    connectProxyAuthentication(&nam_);
+}
+
+void AccountClient::connectProxyAuthentication(QNetworkAccessManager *nam) {
+    // The password lives only in memory for the lifetime of the answer; without one the 407 surfaces to the caller.
+    QObject::connect(nam, &QNetworkAccessManager::proxyAuthenticationRequired, this,
+                     [this](const QNetworkProxy &proxy, QAuthenticator *auth) {
+                         if (!proxyPasswordProvider_ || proxy.user().isEmpty()) return;
+                         const QByteArray password = proxyPasswordProvider_();
+                         if (password.isEmpty()) return;
+                         auth->setUser(proxy.user());
+                         auth->setPassword(QString::fromUtf8(password));
+                     });
+}
 
 void AccountClient::applyNetworkOptions(const DesktopOptions &options) {
     allowInsecureTls_ = options.allowInsecureTls;
@@ -250,7 +265,7 @@ AccountApiStatus AccountClient::buildStatusFromReply(int httpStatus, QNetworkRep
     if (netErr == QNetworkReply::ProxyAuthenticationRequiredError) {
         st.ok = false;
         st.kind = AccountErrorKind::InvalidConfig;
-        st.message = QCoreApplication::translate("ashdesk", "代理需要密码认证，账号请求暂不支持带密码的代理");
+        st.message = QCoreApplication::translate("ashdesk", "代理需要密码，请在设置里重新输入代理密码");
         return st;
     }
     if (httpStatus == 0) {
@@ -1056,6 +1071,7 @@ void AccountClient::probeAccountMetaWithProxy(const DesktopOptions &candidateOpt
     }
     auto *probeNam = new QNetworkAccessManager(this);
     probeNam->setProxy(probeProxy);
+    connectProxyAuthentication(probeNam);
     QNetworkRequest req(QUrl(baseUrl_ + QStringLiteral("/api/v1/account/meta")));
     req.setTransferTimeout(std::max(100, timeoutMs));
     QNetworkReply *reply = probeNam->get(req);
