@@ -9394,8 +9394,10 @@ TEST(DesktopCore, ClientByNumberNeedsAPasswordUnlessRememberedAndReadsItFromStdi
         ashdesk::CoreProcess client;
         int code = -2;
         QObject::connect(&client, &ashdesk::CoreProcess::finished, &client, [&](int exitCode) { code = exitCode; });
-        QObject::connect(&client, &ashdesk::CoreProcess::message, &client,
-                         [&](const ashdesk::CoreMessage &message) { messages << message; });
+        QObject::connect(&client, &ashdesk::CoreProcess::message, &client, [&](const ashdesk::CoreMessage &message) {
+            // session-target 是核心连接前报给界面的标签去重键（本机状态），不是阶段，也不是结论
+            if (message.topic != "session-target") messages << message;
+        });
         QObject::connect(&client, &ashdesk::CoreProcess::launched, &client, [&] {
             if (!typed.isEmpty()) {
                 client.send(typed);
