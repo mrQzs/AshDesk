@@ -591,6 +591,7 @@ int run(int argc, char **argv) {
         if (pairCode == "-") {
             std::getline(std::cin, pairCode);
         }
+        (void)totpArgument(argc, argv);
         if (printLines("pair-client.txt", "@ui ") > 0) {
             return 0;
         }

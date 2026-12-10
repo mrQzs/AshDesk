@@ -11962,6 +11962,7 @@ TEST(DesktopPairingModal, EnterTabOtpNavigationPasteTwoStepTotpAndErrorRecovery)
     submitBtn->click();
     auto *enterSuccess = control<QWidget>(*dlg, "enterPairSuccess");
     ASSERT_TRUE(waitUntil([&] { return !enterSuccess->isHidden(); }));
+    EXPECT_EQ(cores.totps(), (QStringList{QStringLiteral("111111"), QStringLiteral("654321")}));
     EXPECT_EQ(control<QLabel>(*dlg, "enterPairSuccessTitle")->text(), QStringLiteral("已和「STUDIO-PC」配对"));
     control<QPushButton>(*dlg, "enterPairDone")->click();
     EXPECT_TRUE(dlg->isHidden());
