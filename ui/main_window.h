@@ -218,6 +218,7 @@ private:
     bool hasConnectingClient() const;
     QString canonicalSessionTargetKey(const QString &raw) const;
     bool focusExistingClient(const QString &targetKey);
+    void registerSessionTarget(CoreProcess *source, const QString &resolvedTargetKey);
     QStringList withLocalHostOptions(QStringList arguments, bool numberConnection) const;
     void launchClient(const QStringList &arguments);
     // 遮罩里一次只露一张：连接中、输入密码、连接失败。遮罩没开就打开，记下焦点在哪
@@ -269,6 +270,7 @@ private:
         CoreProcess *process = nullptr;
         QStringList logLines;
         QString targetKey;
+        QStringList targetAliases;
         QString peerKey;
         QString address;
         QString number;
@@ -657,6 +659,7 @@ private:
     QList<ClientSlot *> extraClients_;
     ClientSlot *connectingSlot_ = nullptr;
     QString primaryClientTargetKey_;
+    QStringList primaryClientTargetAliases_;
     quint64 nextExtraClientId_ = 0;
     // 两个核心最近的输出，打诊断包时用（appendUiLog）；核心重新启动时清空
     QStringList clientLogLines_, hostLogLines_;

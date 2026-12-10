@@ -15839,6 +15839,52 @@ TEST(DesktopMultiSession, SecondConnectionStartsConcurrentlyOnceFirstStreamsAndD
     enWindow.close();
 }
 
+TEST(DesktopMultiSession, NumberThenDirectAddressResolutionAliasesToExistingClient) {
+    const FakeCores cores;
+    cores.write("known.txt", "trusted\n");
+    cores.write("hold.txt", "1");
+    cores.write("resolved-target.txt", "192.0.2.77 desktop:482113905\n");
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    const CoreOutput output(client);
+    auto *address = control<QLineEdit>(window, "address");
+    auto *connect = control<QPushButton>(window, "connect");
+
+    address->setText(QStringLiteral("482 113 905"));
+    connect->click();
+    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() == 1 && client->ready(); }));
+    client->consume("@ui phase=stream path=relay\n");
+    ASSERT_TRUE(waitUntil([&] { return connect->isEnabled(); }));
+
+    address->setText(QStringLiteral("192.0.2.77:44100"));
+    connect->click();
+    ASSERT_TRUE(waitUntil([&] {
+        return cores.connections().size() == 2 && window.activeClientCount() == 1;
+    }));
+    ASSERT_TRUE(waitUntil([&] { return connect->isEnabled(); }));
+    EXPECT_TRUE(cores.connections().last().contains(QStringLiteral("--host 192.0.2.77")));
+    EXPECT_TRUE(cores.connections().last().contains(QStringLiteral("--by-number")));
+
+    address->setText(QStringLiteral("192.0.2.77:44100"));
+    connect->click();
+    ASSERT_TRUE(waitUntil([&] {
+        return cores.connections().size() == 3 || output.text().contains(QStringLiteral("command focus"));
+    }));
+    EXPECT_TRUE(output.text().contains(QStringLiteral("command focus")));
+    EXPECT_EQ(cores.connections().size(), 2);
+    EXPECT_EQ(window.activeClientCount(), 1);
+    for (auto *extra : window.findChildren<ashdesk::CoreProcess *>()) {
+        if (extra->objectName().startsWith(QStringLiteral("extraClientCore_")) && extra->busy()) extra->stop();
+    }
+    ASSERT_TRUE(waitUntil([&] { return window.activeClientCount() == 1; }));
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return window.activeClientCount() == 0; }));
+    window.close();
+}
+
 TEST(DesktopAccountCrypto, BlocksPreloginKdfDowngradeAndDosCeiling) {
     ashdesk::PreloginKdfParams valid;
     valid.salt = QByteArray(16, '\x42');
