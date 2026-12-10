@@ -347,6 +347,7 @@ private:
     QNetworkAccessManager nam_;
     QString baseUrl_;
     QString configError_;
+    QString proxyError_;
     bool allowInsecureTls_ = false;
     QString accessToken_;
     QString refreshToken_;
