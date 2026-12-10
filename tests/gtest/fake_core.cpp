@@ -591,7 +591,7 @@ int run(int argc, char **argv) {
         if (pairCode == "-") {
             std::getline(std::cin, pairCode);
         }
-        (void)totpArgument(argc, argv);
+        const std::string givenTotp = totpArgument(argc, argv);
         if (printLines("pair-client.txt", "@ui ") > 0) {
             return 0;
         }
@@ -614,7 +614,6 @@ int run(int argc, char **argv) {
         }
         std::string expectedTotp;
         std::ifstream("totp.txt") >> expectedTotp;
-        const std::string givenTotp = valueOf(argc, argv, "--totp");
         if (!expectedTotp.empty() && givenTotp != expectedTotp) {
             line(givenTotp.empty() ? "@ui pair-client ok=0 error=totp-required" : "@ui pair-client ok=0 error=totp-wrong");
             return 3;

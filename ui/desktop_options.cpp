@@ -365,7 +365,7 @@ QStringList clientArguments(const Endpoint &endpoint, const DesktopOptions &opti
     QStringList arguments{"--host", endpoint.host, "--port", QString::number(endpoint.port), "--ui-control"};
     addAuthentication(arguments, options);
     if (!totp.isEmpty()) {
-        arguments << "--totp" << totp;
+        arguments << "--totp" << "-";
     }
     addClientOptions(arguments, options, myNumber);
     addSwapCtrlCmdOption(arguments, options, endpoint.address());
@@ -505,7 +505,7 @@ QStringList numberArguments(const NumberTarget &target, const DesktopOptions &op
     }
     arguments << "--ui-control";
     if (!totp.isEmpty()) {
-        arguments << "--totp" << totp;
+        arguments << "--totp" << "-";
     }
     addClientOptions(arguments, options, myNumber);
     if (!isProxyActive(options) && !options.useWebSocket && !options.disableUdp) {
@@ -528,7 +528,7 @@ QStringList directArguments(const Endpoint &endpoint, bool password, const Deskt
     }
     arguments << "--ui-control";
     if (!totp.isEmpty()) {
-        arguments << "--totp" << totp;
+        arguments << "--totp" << "-";
     }
     addClientOptions(arguments, options, myNumber);
     addSwapCtrlCmdOption(arguments, options, endpoint.address());

@@ -984,7 +984,10 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     serviceTimer_.start();
     QTimer::singleShot(0, this, attachService);
     connect(&client_, &CoreProcess::launched, this, [this] {
-        // 密码不进命令行（--password -）：核心起来以后从 stdin 读这一行，最多等 10 s
+        // 密码、动态码不进命令行（--password - / --totp -）：核心起来以后从 stdin 按「动态码、密码」的顺序各读一行，每行最多等 10 s
+        if (!pendingTotp_.isEmpty()) {
+            client_.send(std::exchange(pendingTotp_, {}));
+        }
         if (!pendingPassword_.isEmpty()) {
             client_.send(std::exchange(pendingPassword_, {}));
         }
@@ -5491,6 +5494,7 @@ void MainWindow::launchClientWithMeta(QStringList arguments, const ClientLaunchM
         pendingDirect_ = meta.directEndpoint;
         activePeerKey_ = meta.peerKey;
         pendingPassword_ = meta.password;
+        pendingTotp_ = meta.totp;
         lastPassword_ = meta.password;
         lastCode_ = meta.totp;
         numberTrial_ = meta.numberTrial;
@@ -5523,6 +5527,9 @@ void MainWindow::launchClientWithMeta(QStringList arguments, const ClientLaunchM
         extraClientFinished(slot, code);
     });
     connect(slot->process, &CoreProcess::launched, this, [this, slot] {
+        if (!slot->lastCode.isEmpty()) {
+            slot->process->send(slot->lastCode);
+        }
         if (!slot->password.isEmpty()) {
             slot->process->send(std::exchange(slot->password, {}));
         }
@@ -5566,8 +5573,10 @@ void MainWindow::launchClient(const QStringList &arguments) {
     if (client_.busy() && canReplaceEndedClient()) {
         pendingClientLaunch_ = arguments;
         pendingClientPassword_ = pendingPassword_;
+        pendingClientTotp_ = pendingTotp_;
         pendingClientTargetKey_ = primaryClientTargetKey_;
         wipe(pendingPassword_);
+        wipe(pendingTotp_);
         client_.stop();
         updateProcesses();
         return;
@@ -5589,6 +5598,7 @@ void MainWindow::launchClient(const QStringList &arguments) {
         outgoingAttemptActive_ = false;
         outgoingTrialAttempt_ = false;
         wipe(pendingPassword_);
+        wipe(pendingTotp_);
         numberTrial_ = false;
         connectingRecordKey_.clear();
         refreshDeviceViews();
@@ -8944,8 +8954,10 @@ void MainWindow::clientFinished(int code) {
     if (const std::optional<QStringList> nextLaunch = std::exchange(pendingClientLaunch_, std::nullopt);
         nextLaunch.has_value() && !closing_) {
         pendingPassword_ = pendingClientPassword_;
+        pendingTotp_ = pendingClientTotp_;
         primaryClientTargetKey_ = std::exchange(pendingClientTargetKey_, {});
         wipe(pendingClientPassword_);
+        wipe(pendingClientTotp_);
         userCancelled_ = false;
         clientPhase_.clear();
         clientWs_ = false;
@@ -8954,11 +8966,13 @@ void MainWindow::clientFinished(int code) {
     }
     pendingClientTargetKey_.clear();
     wipe(pendingClientPassword_);
+    wipe(pendingClientTotp_);
     activePeerKey_.clear();
     connectingRecordKey_.clear();
     userCancelled_ = false;
     numberTrial_ = false;
     wipe(pendingPassword_);
+    wipe(pendingTotp_);
     clientPhase_.clear();
     clientWs_ = false;
     refreshDeviceViews();
@@ -9825,10 +9839,13 @@ void MainWindow::startClientPair(const Endpoint &endpoint, const QString &pairCo
         tool->deleteLater();
         if (pairingDialog_) pairingDialog_->onPairClientFinished(code);
     });
+    connect(tool, &CoreProcess::launched, tool, [tool, totpCode] {
+        if (!totpCode.isEmpty()) tool->send(totpCode);
+    });
     QStringList args{QStringLiteral("--host"), endpoint.host, QStringLiteral("--port"),
                      QString::number(endpoint.port), QStringLiteral("--pair"), pairCode};
     if (!totpCode.isEmpty()) {
-        args << QStringLiteral("--totp") << totpCode;
+        args << QStringLiteral("--totp") << QStringLiteral("-");
     }
     args << QStringLiteral("--ui-control");
     pairingDialog_->onPairClientStarted();
@@ -11698,6 +11715,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
             pendingClientLaunch_.reset();
             pendingClientTargetKey_.clear();
             wipe(pendingClientPassword_);
+            wipe(pendingClientTotp_);
             client_.stop();
             for (ClientSlot *slot : std::as_const(extraClients_)) {
                 if (slot && slot->process && slot->process->busy()) slot->process->stop();
