@@ -945,14 +945,14 @@ bool DeviceBook::load(QSettings &settings) {
     QStringList loadedGroups = readGroupArray(settings, QStringLiteral("deviceGroups"));
     bool recoveredFromBackup = false;
 
-    if (loaded.isEmpty()) {
-        const QList<DeviceRecord> backup = readRecordArray(settings, QStringLiteral("deviceBookBackup"));
-        if (!backup.isEmpty()) {
-            loaded = backup;
-            const QStringList backupGroups = readGroupArray(settings, QStringLiteral("deviceGroupsBackup"));
-            if (!backupGroups.isEmpty()) loadedGroups = backupGroups;
-            recoveredFromBackup = true;
-        }
+    const QList<DeviceRecord> backup = readRecordArray(settings, QStringLiteral("deviceBookBackup"));
+    // save() 写完主数组才删备份，所以备份还在说明上一次保存没做完。新增记录的那次保存在两次写入之间被打断时，
+    // 主数组还是旧的、比备份短，但不是空的
+    if (backup.size() > loaded.size()) {
+        loaded = backup;
+        const QStringList backupGroups = readGroupArray(settings, QStringLiteral("deviceGroupsBackup"));
+        if (!backupGroups.isEmpty()) loadedGroups = backupGroups;
+        recoveredFromBackup = true;
     }
 
     records_.clear();
