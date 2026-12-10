@@ -10617,6 +10617,66 @@ TEST(DesktopShortcuts, PlatformIsolationAndIniSanitization) {
     EXPECT_TRUE(svcArgs.contains(QStringLiteral("kill=CA+F11,curtain=-")));
 }
 
+// 键名一栏对照引擎 parse_spec_vk（控制端）和 hin_parse_vk（被控端）两份同样的规则：
+// 单个 A–Z / 0–9；F 后首位 1–9、可再跟一位 0–9、值 1–24；固定键名。引擎拒绝整条 --hotkeys 时进程以退出码 2 退出。
+// 引擎还接受 ESC（如 CA+ESC），界面按产品规则不让绑 Esc，见 ValidationCrossGroupCollisionsAndResetConfirmation。
+TEST(DesktopShortcuts, KeyTokenAcceptanceMatchesEngineParsers) {
+    struct Case {
+        const char *token;
+        bool engineAccepts;
+    };
+    const Case cases[] = {
+        {"F1", true},   {"F2", true},   {"F9", true},   {"F10", true},  {"F11", true},  {"F12", true},
+        {"F19", true},  {"F20", true},  {"F24", true},  {"F", true},    {"A", true},    {"Z", true},
+        {"0", true},    {"9", true},
+        {"ENTER", true},     {"SPACE", true},     {"TAB", true},       {"BACKSPACE", true}, {"INS", true},
+        {"DEL", true},       {"HOME", true},      {"END", true},       {"PGUP", true},      {"PGDN", true},
+        {"UP", true},        {"DOWN", true},      {"LEFT", true},      {"RIGHT", true},     {"MINUS", true},
+        {"EQUAL", true},     {"LBRACKET", true},  {"RBRACKET", true},  {"BACKSLASH", true}, {"SEMICOLON", true},
+        {"QUOTE", true},     {"COMMA", true},     {"PERIOD", true},    {"SLASH", true},     {"GRAVE", true},
+        // F 键写法：前导零、符号、空白、越界、多余字符
+        {"F0", false},  {"F00", false}, {"F01", false}, {"F02", false}, {"F09", false}, {"F001", false},
+        {"F+1", false}, {"F-1", false}, {"F 1", false}, {"F2 4", false}, {"F25", false}, {"F30", false},
+        {"F99", false}, {"F100", false}, {"F1X", false}, {"F1.", false}, {"F1F", false}, {"FF", false},
+        {"FOO", false},
+        // 非 ASCII 数字（全角 1、阿拉伯-印度数字 3）
+        {"F\xEF\xBC\x91", false}, {"F\xD9\xA3", false},
+        // 其它非键名
+        {"1F", false},  {"NUMPAD1", false}, {"DIGITS", false}, {"WHEEL", false}, {"MBTN", false}, {"", false},
+    };
+    struct Row {
+        const char *id;
+        ashdesk::ShortcutPlatform platform;
+    };
+    // curtain 走被控端 hin_parse_vk，saver 走控制端 parse_spec_vk；C+ 单修饰键不与任何默认键重键，也不是保留键
+    const Row rows[] = {
+        {"curtain", ashdesk::ShortcutPlatform::Windows},
+        {"saver", ashdesk::ShortcutPlatform::Windows},
+        {"saver", ashdesk::ShortcutPlatform::Mac},
+    };
+    for (const Row &row : rows) {
+        const QString id = QString::fromLatin1(row.id);
+        const bool host = ashdesk::findShortcutRow(id)->host;
+        for (const Case &c : cases) {
+            const QString spec = QStringLiteral("C+") + QString::fromUtf8(c.token);
+            const QByteArray what = (id + u' ' + spec).toUtf8();
+            const QMap<QString, QString> kept = ashdesk::sanitizeShortcuts({{id, spec}}, row.platform);
+            EXPECT_EQ(kept.contains(id), c.engineAccepts) << what.constData();
+            EXPECT_EQ(ashdesk::validateShortcutAssignment(id, spec, {}, row.platform).isEmpty(), c.engineAccepts)
+                << what.constData();
+            EXPECT_EQ(ashdesk::serializeHotkeysArg(kept, row.platform, host).toStdString(),
+                      (c.engineAccepts ? id + u'=' + spec : QString()).toStdString())
+                << what.constData();
+        }
+    }
+
+    // 界面先统一大写、去首尾空白再交给引擎，所以引擎区分大小写不构成不一致
+    EXPECT_EQ(ashdesk::sanitizeShortcuts({{QStringLiteral("curtain"), QStringLiteral(" c+f1 ")}},
+                                         ashdesk::ShortcutPlatform::Windows)
+                  .value(QStringLiteral("curtain")),
+              QStringLiteral("C+F1"));
+}
+
 TEST(DesktopShortcuts, ShortcutCaptureButtonModesAndMacWinNormalization) {
     // 1. 普通键盘行：Esc 取消、缺修饰拒绝、有效组合录制
     ashdesk::ShortcutCaptureButton keyBtn(ashdesk::ShortcutKind::Key, ashdesk::ShortcutPlatform::Windows);
@@ -18553,6 +18613,42 @@ TEST(DesktopSecretsUi, ResetupAfterAuthenticatedClearPreservesEpochAndLocalizedE
     EXPECT_FALSE(srv.lastPutHadOldProofKeys);
     EXPECT_EQ(ashdesk::MainWindowTestAccess::credentialVault(window)->localSecEpoch(), 3u);
     window.close();
+}
+
+// 云端下发的 F 键写法不规范（F01 / F+1 / F 1 / F001）时和本地读 ini 一样被丢弃，不能写进本机选项和 --hotkeys，
+// 否则引擎以退出码 2 拒绝启动，同账号所有设备都起不来。
+TEST(DesktopSettingsSyncCodec, SyncedShortcutsWithNonCanonicalFKeysAreDroppedBeforeReachingLocalOptions) {
+    ashdesk::DesktopOptions opts;
+    const QJsonObject remote{
+        {"schema_version", 1},
+        {"shortcuts_win",
+         QJsonObject{{"full", "CA+G"}, {"bar", "CA+F9"}, {"stats", "CA+F01"}, {"kill", "CA+F+1"}, {"curtain", "CA+F 1"}}},
+        {"shortcuts_mac", QJsonObject{{"full", "CA+F10"}, {"saver", "CA+F001"}}},
+    };
+    ASSERT_TRUE(ashdesk::SettingsSyncCodec::applyBasicJson(remote, opts));
+
+    const QMap<QString, QString> expectWin{{"full", "CA+G"}, {"bar", "CA+F9"}};
+    const QMap<QString, QString> expectMac{{"full", "CA+F10"}};
+    EXPECT_EQ(opts.shortcutsWin, expectWin);
+    EXPECT_EQ(opts.shortcutsMac, expectMac);
+    EXPECT_EQ(ashdesk::serializeHotkeysArg(opts.shortcutsWin, ashdesk::ShortcutPlatform::Windows, false).toStdString(),
+              "full=CA+G,bar=CA+F9");
+    EXPECT_EQ(ashdesk::serializeHotkeysArg(opts.shortcutsWin, ashdesk::ShortcutPlatform::Windows, true).toStdString(), "");
+    EXPECT_EQ(ashdesk::serializeHotkeysArg(opts.shortcutsMac, ashdesk::ShortcutPlatform::Mac, false).toStdString(),
+              "full=CA+F10");
+#ifdef Q_OS_WIN
+    const QStringList cliArgs = ashdesk::clientArguments({"127.0.0.1", 44100}, opts);
+    const qsizetype cliIdx = cliArgs.indexOf("--hotkeys");
+    ASSERT_GE(cliIdx, 0);
+    EXPECT_EQ(cliArgs.value(cliIdx + 1).toStdString(), "full=CA+G,bar=CA+F9");
+    EXPECT_FALSE(ashdesk::hostArguments(opts).contains("--hotkeys"));
+#endif
+
+    // 坏值不再回流到本机，下一次上传也就不会把它重新带回云端
+    const QJsonObject reExported = ashdesk::SettingsSyncCodec::exportBasicJson(opts);
+    EXPECT_EQ(reExported.value(QStringLiteral("shortcuts_win")).toObject(),
+              (QJsonObject{{"full", "CA+G"}, {"bar", "CA+F9"}}));
+    EXPECT_EQ(reExported.value(QStringLiteral("shortcuts_mac")).toObject(), (QJsonObject{{"full", "CA+F10"}}));
 }
 
 TEST(DesktopSettingsSyncCodec, EnforcesWhitelistExcludesHostPermsPreservesCrossOsShortcutsAndUnknownFields) {

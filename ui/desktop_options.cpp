@@ -1169,9 +1169,9 @@ bool isValidKeyToken(const QString &key) {
         return (c >= u'A' && c <= u'Z') || (c >= u'0' && c <= u'9');
     }
     if (key.startsWith(u'F')) {
-        bool ok = false;
-        const int n = key.mid(1).toInt(&ok);
-        return ok && n >= 1 && n <= 24;
+        // 同引擎：F 后首位 1–9、可再跟一位数字、值 1–24；不接受前导零、符号、空白（\z 不放过结尾换行）
+        static const QRegularExpression kFunctionKey(QStringLiteral("\\AF([1-9]|1[0-9]|2[0-4])\\z"));
+        return kFunctionKey.match(key).hasMatch();
     }
     static const QSet<QString> kNamedKeys{
         QStringLiteral("ENTER"),     QStringLiteral("SPACE"),    QStringLiteral("TAB"),
