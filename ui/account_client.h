@@ -267,6 +267,8 @@ public:
     explicit AccountClient(QObject *parent = nullptr);
 
     void applyNetworkOptions(const DesktopOptions &options);
+    // Supplies the outbound proxy password on demand; it is never copied into options or logs.
+    void setProxyPasswordProvider(std::function<QByteArray()> provider);
     void setBaseUrl(const QString &baseUrl);
     QString baseUrl() const { return baseUrl_; }
 
@@ -348,6 +350,7 @@ private:
     QString baseUrl_;
     QString configError_;
     QString proxyError_;
+    std::function<QByteArray()> proxyPasswordProvider_;
     bool allowInsecureTls_ = false;
     QString accessToken_;
     QString refreshToken_;

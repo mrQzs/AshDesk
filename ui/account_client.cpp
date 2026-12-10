@@ -89,6 +89,10 @@ void AccountClient::applyNetworkOptions(const DesktopOptions &options) {
     baseUrl_ = effectiveAccountBaseUrl(options, &configError_);
 }
 
+void AccountClient::setProxyPasswordProvider(std::function<QByteArray()> provider) {
+    proxyPasswordProvider_ = std::move(provider);
+}
+
 void AccountClient::setBaseUrl(const QString &baseUrl) {
     configError_.clear();
     baseUrl_ = normalizeValidAccountUrl(baseUrl, &configError_);
