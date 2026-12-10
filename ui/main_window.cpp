@@ -11415,7 +11415,7 @@ void MainWindow::promptUnpairDevice(const QString &key) {
     const bool removeOnSuccess = rec->isInboundOnly();
     dangerConfirmDialog_->setPrompt(
         tr("撤销与「%1」的配对？").arg(displayName),
-        tr("撤销后，对方再连接这台电脑需要输入密码，已设置的权限会清除。"),
+        tr("撤销后，对方再连接这台电脑需要输入密码，已设置的权限会清除。若对方正连着，会立即断开。"),
         tr("撤销配对"));
     pendingDangerAction_ = [this, key, pairedId, displayName, removeOnSuccess] {
         if (!revokeGuard_) return;
@@ -11446,7 +11446,7 @@ void MainWindow::promptRemoveDevice(const QString &key) {
     const std::optional<PairedState> paired = rec->paired;
     dangerConfirmDialog_->setPrompt(
         tr("从列表移除「%1」？").arg(displayName),
-        paired ? tr("同时会撤销配对，对方再连接这台电脑需要输入密码。")
+        paired ? tr("同时会撤销配对，对方再连接这台电脑需要输入密码。若对方正连着，会立即断开。")
                : tr("之后仍可用设备代码重新连接。"),
         tr("移除"));
     pendingDangerAction_ = [this, key, displayName, paired] {

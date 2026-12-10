@@ -3106,6 +3106,9 @@ TEST(DesktopLanguage, EnglishCoversLiveStatusTrayPairedDevicesDiagnosticsAndDial
     ASSERT_TRUE(triggerRowMenuItem(window, moreBtn(), "rowMenuUnpairBtn"));
     auto *dangerSheet = control<ashdesk::ConfirmDangerSheet>(window, "deviceDangerSheet");
     ASSERT_TRUE(dangerSheet->isVisible());
+    EXPECT_EQ(dangerSheet->bodyLabel()->text(),
+              QStringLiteral("After revoking, they'll need a password to connect to this computer, and their permissions will be "
+                             "cleared. If they're connected right now, they'll be disconnected immediately."));
     dangerSheet->confirmButton()->click();
     ASSERT_TRUE(waitUntil([&] {
         return control<QLabel>(window, "message")->text() == QStringLiteral("Revoked pairing with “Laptop”") &&
@@ -13747,7 +13750,8 @@ TEST(DesktopDeviceActions, UnpairKeepsBookEntryWhileRemovingPairedDeviceRevokesF
                     "@ui device id=ffeeddccbbaa99887766554433221100 name=192.0.2.66:44100 perms=control paired=1762000000 temp=0\n");
         ASSERT_TRUE(triggerRowMenuItem(window, all->moreButton(QStringLiteral("482113905")), "rowMenuUnpairBtn"));
         auto *danger = control<ashdesk::ConfirmDangerSheet>(window, "deviceDangerSheet");
-        EXPECT_EQ(danger->bodyLabel()->text(), QStringLiteral("撤销后，对方再连接这台电脑需要输入密码，已设置的权限会清除。"));
+        EXPECT_EQ(danger->bodyLabel()->text(),
+                  QStringLiteral("撤销后，对方再连接这台电脑需要输入密码，已设置的权限会清除。若对方正连着，会立即断开。"));
         danger->confirmButton()->click();
         ASSERT_TRUE(waitUntil([&] {
             return control<QLabel>(window, "message")->text() == QStringLiteral("已撤销与「OfficeNode」的配对");
@@ -13759,7 +13763,8 @@ TEST(DesktopDeviceActions, UnpairKeepsBookEntryWhileRemovingPairedDeviceRevokesF
         // 对 RenderBox 点「从列表移除」-> 确认正文含连带撤配对警示；注入 error=store -> Fail-Closed 保留记录且行恢复可点
         cores.write("revoked.txt", "@ui revoked ok=0 id=ffeeddcc error=store\n");
         ASSERT_TRUE(triggerRowMenuItem(window, all->moreButton(QStringLiteral("192.0.2.66:44100")), "rowMenuRemoveBtn"));
-        EXPECT_EQ(danger->bodyLabel()->text(), QStringLiteral("同时会撤销配对，对方再连接这台电脑需要输入密码。"));
+        EXPECT_EQ(danger->bodyLabel()->text(),
+                  QStringLiteral("同时会撤销配对，对方再连接这台电脑需要输入密码。若对方正连着，会立即断开。"));
         danger->confirmButton()->click();
         ASSERT_TRUE(waitUntil([&] {
             return control<QLabel>(window, "message")->text() ==
