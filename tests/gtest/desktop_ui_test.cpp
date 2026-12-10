@@ -16623,6 +16623,216 @@ TEST(DesktopAccountSession, PersistsSessionAndEnforcesFailClosedKeystoreAndUrlRu
     EXPECT_FALSE(listing.contains(QStringLiteral("account_device_id")));
 }
 
+TEST(DesktopAccountClient, InvalidProxyConfigNeverFallsBackToDirectAndAuthProxyGetsClearError) {
+    QTcpServer origin;
+    ASSERT_TRUE(origin.listen(QHostAddress::LocalHost, 0));
+    int originConnections = 0;
+    QObject::connect(&origin, &QTcpServer::newConnection, &origin, [&]() {
+        while (QTcpSocket *sock = origin.nextPendingConnection()) {
+            ++originConnections;
+            QObject::connect(sock, &QTcpSocket::readyRead, sock, [sock]() {
+                const QByteArray json = R"({"service":"ashdesk","api_version":1})";
+                sock->readAll();
+                sock->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                            QByteArray::number(json.size()) + "\r\nConnection: close\r\n\r\n" + json);
+                sock->disconnectFromHost();
+            });
+            QObject::connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+        }
+    });
+    const QString originUrl = QStringLiteral("http://127.0.0.1:%1").arg(origin.serverPort());
+
+    ashdesk::AccountClient client;
+    ashdesk::DesktopOptions badProxy;
+    badProxy.accountServer = originUrl;
+    badProxy.proxyType = 2;
+    badProxy.proxyAddress = QStringLiteral("not a proxy address");
+    client.applyNetworkOptions(badProxy);
+
+    {
+        bool done = false;
+        ashdesk::AccountMetaResult meta;
+        client.fetchMeta([&](const ashdesk::AccountMetaResult &r) {
+            meta = r;
+            done = true;
+        });
+        ASSERT_TRUE(waitUntil([&] { return done; }));
+        EXPECT_FALSE(meta.status.ok);
+        EXPECT_EQ(meta.status.kind, ashdesk::AccountErrorKind::InvalidConfig);
+        EXPECT_EQ(ashdesk::AccountClient::localizedErrorMessage(meta.status),
+                  QStringLiteral("代理地址无效，已停止账号请求，请到设置里检查代理"));
+        EXPECT_EQ(originConnections, 0);
+    }
+
+    {
+        bool done = false;
+        bool reachable = true;
+        client.probeAccountMetaWithProxy(badProxy, 2000, [&](bool ok) {
+            reachable = ok;
+            done = true;
+        });
+        ASSERT_TRUE(waitUntil([&] { return done; }));
+        EXPECT_FALSE(reachable);
+        EXPECT_EQ(originConnections, 0);
+    }
+
+    // Type 0 is the explicit "no proxy" choice and still goes direct.
+    ashdesk::DesktopOptions noProxy;
+    noProxy.accountServer = originUrl;
+    client.applyNetworkOptions(noProxy);
+    {
+        bool done = false;
+        ashdesk::AccountMetaResult meta;
+        client.fetchMeta([&](const ashdesk::AccountMetaResult &r) {
+            meta = r;
+            done = true;
+        });
+        ASSERT_TRUE(waitUntil([&] { return done; }));
+        EXPECT_TRUE(meta.status.ok);
+        EXPECT_EQ(originConnections, 1);
+    }
+
+    // A proxy that demands credentials: account traffic cannot supply them, so say so.
+    QTcpServer proxy;
+    ASSERT_TRUE(proxy.listen(QHostAddress::LocalHost, 0));
+    int proxyConnections = 0;
+    QObject::connect(&proxy, &QTcpServer::newConnection, &proxy, [&]() {
+        while (QTcpSocket *sock = proxy.nextPendingConnection()) {
+            ++proxyConnections;
+            QObject::connect(sock, &QTcpSocket::readyRead, sock, [sock]() {
+                sock->readAll();
+                sock->write("HTTP/1.1 407 Proxy Authentication Required\r\n"
+                            "Proxy-Authenticate: Basic realm=\"p\"\r\nContent-Length: 0\r\n"
+                            "Connection: close\r\n\r\n");
+                sock->disconnectFromHost();
+            });
+            QObject::connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+        }
+    });
+    ashdesk::DesktopOptions authProxy;
+    authProxy.accountServer = originUrl;
+    authProxy.proxyType = 2;
+    authProxy.proxyAddress = QStringLiteral("127.0.0.1:%1").arg(proxy.serverPort());
+    authProxy.proxyUsername = QStringLiteral("alice");
+    client.applyNetworkOptions(authProxy);
+    {
+        bool done = false;
+        ashdesk::AccountMetaResult meta;
+        client.fetchMeta([&](const ashdesk::AccountMetaResult &r) {
+            meta = r;
+            done = true;
+        });
+        ASSERT_TRUE(waitUntil([&] { return done; }));
+        EXPECT_GE(proxyConnections, 1);
+        EXPECT_FALSE(meta.status.ok);
+        EXPECT_EQ(ashdesk::AccountClient::localizedErrorMessage(meta.status),
+                  QStringLiteral("代理需要密码，请在设置里重新输入代理密码"));
+    }
+}
+
+struct AuthFakeProxy {
+    QTcpServer server;
+    QStringList authHeaders;
+    QByteArray expectedAuth = "Basic " + QByteArray("alice:s3cret").toBase64();
+
+    AuthFakeProxy() {
+        EXPECT_TRUE(server.listen(QHostAddress::LocalHost, 0));
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [this]() {
+            while (QTcpSocket *sock = server.nextPendingConnection()) {
+                QObject::connect(sock, &QTcpSocket::readyRead, sock, [this, sock]() {
+                    const QByteArray req = sock->readAll();
+                    QByteArray auth;
+                    for (const QByteArray &line : req.split('\n')) {
+                        if (line.toLower().startsWith("proxy-authorization:")) auth = line.mid(20).trimmed();
+                    }
+                    authHeaders << QString::fromLatin1(auth);
+                    if (auth == expectedAuth) {
+                        const QByteArray json = R"({"service":"ashdesk","api_version":1})";
+                        sock->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                                    QByteArray::number(json.size()) + "\r\nConnection: close\r\n\r\n" + json);
+                    } else {
+                        sock->write("HTTP/1.1 407 Proxy Authentication Required\r\n"
+                                    "Proxy-Authenticate: Basic realm=\"p\"\r\nContent-Length: 0\r\n"
+                                    "Connection: close\r\n\r\n");
+                    }
+                    sock->disconnectFromHost();
+                });
+                QObject::connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+            }
+        });
+    }
+    QString address() const { return QStringLiteral("127.0.0.1:%1").arg(server.serverPort()); }
+};
+
+TEST(DesktopAccountClient, AuthProxyReceivesVaultPasswordForAccountRequestsAndPreflightElseAsksForReentry) {
+    AuthFakeProxy fake;
+    QStringList &proxyAuthHeaders = fake.authHeaders;
+    const QByteArray expectedAuth = fake.expectedAuth;
+    ashdesk::DesktopOptions opts;
+    opts.accountServer = QStringLiteral("http://127.0.0.1:9");
+    opts.proxyType = 2;
+    opts.proxyAddress = fake.address();
+    opts.proxyUsername = QStringLiteral("alice");
+
+    const auto fetch = [](ashdesk::AccountClient &c) {
+        bool done = false;
+        ashdesk::AccountMetaResult meta;
+        c.fetchMeta([&](const ashdesk::AccountMetaResult &r) {
+            meta = r;
+            done = true;
+        });
+        EXPECT_TRUE(waitUntil([&] { return done; }));
+        return meta;
+    };
+    const QString reenter = QStringLiteral("代理需要密码，请在设置里重新输入代理密码");
+
+    ashdesk::AccountClient client;
+    client.applyNetworkOptions(opts);
+
+    // Saved password: the account request authenticates against the proxy.
+    client.setProxyPasswordProvider([] { return QByteArray("s3cret"); });
+    {
+        const ashdesk::AccountMetaResult meta = fetch(client);
+        EXPECT_TRUE(meta.status.ok);
+        EXPECT_TRUE(proxyAuthHeaders.contains(QString::fromLatin1(expectedAuth)));
+    }
+
+    // X-03 preflight uses the same credentials.
+    {
+        bool done = false;
+        bool reachable = false;
+        client.probeAccountMetaWithProxy(opts, 3000, [&](bool ok) {
+            reachable = ok;
+            done = true;
+        });
+        ASSERT_TRUE(waitUntil([&] { return done; }));
+        EXPECT_TRUE(reachable);
+    }
+
+    // No vault copy (password only lives in the engine core): point the user at the fix.
+    // Fresh clients because Qt caches proxy credentials per manager.
+    {
+        ashdesk::AccountClient bare;
+        bare.applyNetworkOptions(opts);
+        bare.setProxyPasswordProvider([] { return QByteArray(); });
+        const ashdesk::AccountMetaResult meta = fetch(bare);
+        EXPECT_FALSE(meta.status.ok);
+        EXPECT_EQ(ashdesk::AccountClient::localizedErrorMessage(meta.status), reenter);
+    }
+
+    // Wrong password: one retry, then the same hint (no retry storm).
+    proxyAuthHeaders.clear();
+    {
+        ashdesk::AccountClient wrong;
+        wrong.applyNetworkOptions(opts);
+        wrong.setProxyPasswordProvider([] { return QByteArray("wrong"); });
+        const ashdesk::AccountMetaResult meta = fetch(wrong);
+        EXPECT_FALSE(meta.status.ok);
+        EXPECT_EQ(ashdesk::AccountClient::localizedErrorMessage(meta.status), reenter);
+        EXPECT_LE(proxyAuthHeaders.size(), 3);
+    }
+}
+
 TEST(DesktopAccountClient, HandlesMetaLoginTokenRefreshReplayRateLimitRevocationAndHttpsEnforcement) {
     QTcpServer server;
     ASSERT_TRUE(server.listen(QHostAddress::LocalHost, 0));
@@ -20095,4 +20305,43 @@ int main(int argc, char **argv) {
     QApplication application(argc, argv);
     QApplication::setStyle("Fusion");
     return RUN_ALL_TESTS();
+}
+
+TEST(DesktopAccountClient, MainWindowFeedsTheSavedProxyPasswordFromTheVaultToAccountTraffic) {
+    AuthFakeProxy fake;
+    const FakeCores cores;
+    auto backing = std::make_shared<SharedMemoryVaultKeystore::Backing>();
+    backing->available = true;
+    const ScopedVaultKeystoreFactory vaultKs(backing);
+    QSettings settings(cores.directory.filePath(QStringLiteral("desktop.ini")), QSettings::IniFormat);
+    ashdesk::DesktopOptions opts;
+    opts.accountServer = QStringLiteral("http://127.0.0.1:9");
+    opts.proxyType = 2;
+    opts.proxyAddress = fake.address();
+    opts.proxyUsername = QStringLiteral("alice");
+    opts.save(settings);
+
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath(QStringLiteral("data")));
+    auto &client = ashdesk::MainWindowTestAccess::accountClient(window);
+    const auto fetch = [&] {
+        bool done = false;
+        ashdesk::AccountMetaResult meta;
+        client.fetchMeta([&](const ashdesk::AccountMetaResult &r) {
+            meta = r;
+            done = true;
+        });
+        EXPECT_TRUE(waitUntil([&] { return done; }));
+        return meta;
+    };
+
+    // Password only in the engine core: no vault copy, so ask the user to re-enter it.
+    EXPECT_EQ(ashdesk::AccountClient::localizedErrorMessage(fetch().status),
+              QStringLiteral("代理需要密码，请在设置里重新输入代理密码"));
+
+    ashdesk::SecretEntry entry;
+    entry.itemKey = ashdesk::CredentialVault::itemKeyForProxy();
+    entry.secretValue = QByteArrayLiteral("s3cret");
+    ashdesk::MainWindowTestAccess::credentialVault(window)->upsertEntry(entry, false);
+    EXPECT_TRUE(fetch().status.ok);
+    window.close();
 }

@@ -1,5 +1,6 @@
 #include "account_client.h"
 
+#include <QAuthenticator>
 #include <QCoreApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -54,14 +55,19 @@ QString normalizeValidAccountUrl(const QString &rawInput, QString *errorOut = nu
     return url.toString(QUrl::RemoveUserInfo | QUrl::RemoveQuery | QUrl::RemoveFragment);
 }
 
-QNetworkProxy buildOutboundProxy(const DesktopOptions &options) {
-    QString normAddr;
-    if (options.proxyType < 1 || options.proxyType > 3 || !validProxyAddress(options.proxyAddress, &normAddr)) {
+// A configured (type 1-3) but unusable proxy is reported through errorOut; falling back to a direct
+// connection would leak account traffic the user meant to route through the proxy.
+QNetworkProxy buildOutboundProxy(const DesktopOptions &options, QString *errorOut) {
+    errorOut->clear();
+    if (options.proxyType < 1 || options.proxyType > 3) {
         return QNetworkProxy(QNetworkProxy::NoProxy);
     }
+    QString normAddr;
     Endpoint ep;
     QString err;
-    if (!parseEndpoint(normAddr, 0, ep, err) || ep.port <= 0) {
+    if (!validProxyAddress(options.proxyAddress, &normAddr) || !parseEndpoint(normAddr, 0, ep, err) ||
+        ep.port <= 0) {
+        *errorOut = QCoreApplication::translate("ashdesk", "代理地址无效，已停止账号请求，请到设置里检查代理");
         return QNetworkProxy(QNetworkProxy::NoProxy);
     }
     const QNetworkProxy::ProxyType type =
@@ -75,13 +81,31 @@ QNetworkProxy buildOutboundProxy(const DesktopOptions &options) {
 
 } // namespace
 
-AccountClient::AccountClient(QObject *parent) : QObject(parent) {}
+AccountClient::AccountClient(QObject *parent) : QObject(parent) {
+    connectProxyAuthentication(&nam_);
+}
+
+void AccountClient::connectProxyAuthentication(QNetworkAccessManager *nam) {
+    // The password lives only in memory for the lifetime of the answer; without one the 407 surfaces to the caller.
+    QObject::connect(nam, &QNetworkAccessManager::proxyAuthenticationRequired, this,
+                     [this](const QNetworkProxy &proxy, QAuthenticator *auth) {
+                         if (!proxyPasswordProvider_ || proxy.user().isEmpty()) return;
+                         const QByteArray password = proxyPasswordProvider_();
+                         if (password.isEmpty()) return;
+                         auth->setUser(proxy.user());
+                         auth->setPassword(QString::fromUtf8(password));
+                     });
+}
 
 void AccountClient::applyNetworkOptions(const DesktopOptions &options) {
     allowInsecureTls_ = options.allowInsecureTls;
-    nam_.setProxy(buildOutboundProxy(options));
+    nam_.setProxy(buildOutboundProxy(options, &proxyError_));
     configError_.clear();
     baseUrl_ = effectiveAccountBaseUrl(options, &configError_);
+}
+
+void AccountClient::setProxyPasswordProvider(std::function<QByteArray()> provider) {
+    proxyPasswordProvider_ = std::move(provider);
 }
 
 void AccountClient::setBaseUrl(const QString &baseUrl) {
@@ -238,6 +262,12 @@ AccountApiStatus AccountClient::buildStatusFromReply(int httpStatus, QNetworkRep
         st.message = errStr;
         return st;
     }
+    if (netErr == QNetworkReply::ProxyAuthenticationRequiredError) {
+        st.ok = false;
+        st.kind = AccountErrorKind::InvalidConfig;
+        st.message = QCoreApplication::translate("ashdesk", "代理需要密码，请在设置里重新输入代理密码");
+        return st;
+    }
     if (httpStatus == 0) {
         st.ok = false;
         st.kind = AccountErrorKind::Network;
@@ -275,6 +305,14 @@ AccountApiStatus AccountClient::buildStatusFromReply(int httpStatus, QNetworkRep
 
 void AccountClient::sendJsonRequest(const QByteArray &method, const QString &path, const QJsonObject &body,
                                     bool authenticated, bool retriedAfterRefresh, int timeoutMs, JsonCallback done) {
+    if (!proxyError_.isEmpty()) {
+        AccountApiStatus st;
+        st.ok = false;
+        st.kind = AccountErrorKind::InvalidConfig;
+        st.message = proxyError_;
+        if (done) done(st, {});
+        return;
+    }
     QString urlErr = configError_;
     const QString cleanBase = baseUrl_.trimmed().isEmpty() ? QString() : normalizeValidAccountUrl(baseUrl_, &urlErr);
     if (cleanBase.isEmpty()) {
@@ -1025,8 +1063,15 @@ void AccountClient::probeAccountMetaWithProxy(const DesktopOptions &candidateOpt
         if (done) done(false);
         return;
     }
+    QString probeProxyError;
+    const QNetworkProxy probeProxy = buildOutboundProxy(candidateOptions, &probeProxyError);
+    if (!probeProxyError.isEmpty()) {
+        if (done) done(false);
+        return;
+    }
     auto *probeNam = new QNetworkAccessManager(this);
-    probeNam->setProxy(buildOutboundProxy(candidateOptions));
+    probeNam->setProxy(probeProxy);
+    connectProxyAuthentication(probeNam);
     QNetworkRequest req(QUrl(baseUrl_ + QStringLiteral("/api/v1/account/meta")));
     req.setTransferTimeout(std::max(100, timeoutMs));
     QNetworkReply *reply = probeNam->get(req);

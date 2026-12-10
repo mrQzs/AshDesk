@@ -844,6 +844,11 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
       client_(this), host_(this),
       lastSyncedBitrate_(options_.bitrate) {
     accountClient_.applyNetworkOptions(options_);
+    accountClient_.setProxyPasswordProvider([this]() -> QByteArray {
+        if (!credentialVault_) return {};
+        const SecretEntry *entry = credentialVault_->findEntry(CredentialVault::itemKeyForProxy());
+        return entry ? entry->secretValue : QByteArray();
+    });
     if (credentialVault_) credentialVault_->load();
     setWindowTitle(tr("AshDesk · 极帧"));
     setObjectName("desktopWindow");
