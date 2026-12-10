@@ -14995,7 +14995,8 @@ TEST(DesktopConfigImport, ExtractsConfigFromRenamedExecutableIgnoringBrowserDupl
     ASSERT_TRUE(ashdesk::extractConfigFromName(
         QStringLiteral("C:/Users/İsmail/下载目录/ashdesk--%1-- (1).exe").arg(ashcfg), out));
     EXPECT_EQ(out.rendezvous, seed.rendezvous);
-    EXPECT_EQ(out.serverKey, seed.serverKey);
+    // ashcfg1 carries the canonical key without '=' padding
+    EXPECT_EQ(out.serverKey, seed.serverKey.chopped(1));
 
     ashdesk::ServerConfigPatch kvOut;
     ASSERT_TRUE(ashdesk::extractConfigFromName(
@@ -15066,6 +15067,8 @@ TEST(DesktopConfigImport, ImportDialogPreviewsDiffPreservesUnmentionedSettingsAn
 
     // Valid partial patch (rv + key only)
     const QString newKey = QStringLiteral("12345678ABCDEFGHIJKLMNOPQRSTUVWXYZ0123ABCDE=");
+    // the ashcfg1 string carries the canonical key without '=' padding, and that is what gets imported
+    const QString importedKey = newKey.chopped(1);
     ashdesk::ServerConfigPatch partial;
     partial.rendezvous = QStringLiteral("new-rv.example:44200");
     partial.serverKey = newKey;
@@ -15078,7 +15081,7 @@ TEST(DesktopConfigImport, ImportDialogPreviewsDiffPreservesUnmentionedSettingsAn
     EXPECT_NE(dlg->findChild<QFrame *>(QStringLiteral("importDiffRow-0")), nullptr);
     EXPECT_NE(dlg->findChild<QFrame *>(QStringLiteral("importDiffRow-1")), nullptr);
     EXPECT_EQ(dlg->findChild<QFrame *>(QStringLiteral("importDiffRow-2")), nullptr);
-    EXPECT_EQ(control<QLabel>(*dlg, "importDiffTo-1")->text(), QStringLiteral("12345678…BCDE="));
+    EXPECT_EQ(control<QLabel>(*dlg, "importDiffTo-1")->text(), QStringLiteral("12345678…ABCDE"));
     EXPECT_TRUE(control<QLabel>(*dlg, "importDiffFrom-0")->font().strikeOut());
 
     // Back -> Next -> Import
@@ -15096,13 +15099,13 @@ TEST(DesktopConfigImport, ImportDialogPreviewsDiffPreservesUnmentionedSettingsAn
     // Unmentioned fields kept intact; network widgets updated; running host restarted with new --rendezvous and --server-key
     EXPECT_EQ(control<QLineEdit>(window, "rendezvous")->text(), QStringLiteral("new-rv.example:44200"));
     EXPECT_EQ(control<QLineEdit>(window, "relayServer")->text(), QStringLiteral("keep-relay.example:44200"));
-    EXPECT_EQ(control<QLineEdit>(window, "serverKey")->text(), newKey);
+    EXPECT_EQ(control<QLineEdit>(window, "serverKey")->text(), importedKey);
     EXPECT_EQ(control<QLineEdit>(window, "accountServer")->text(), QStringLiteral("https://keep-api.example"));
     ASSERT_TRUE(waitUntil([&] {
         const QStringList all = cores.calls();
         for (qsizetype i = callsBefore; i < all.size(); ++i) {
             if (all.at(i).contains(QStringLiteral("--rendezvous new-rv.example:44200")) &&
-                all.at(i).contains(QStringLiteral("--server-key ") + newKey)) {
+                all.at(i).contains(QStringLiteral("--server-key ") + importedKey)) {
                 return true;
             }
         }
