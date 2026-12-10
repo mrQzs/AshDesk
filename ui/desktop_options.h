@@ -387,6 +387,7 @@ QStringList identityArguments(bool out, const QString &file, const QString &data
 // 唤醒离线设备（--wake <目标> --wol-mac <MAC> [--wol-sub <IPv4/prefix>] [--rendezvous <srv>] [--known-dir <dir>] --ui-control）
 QStringList wakeArguments(const QString &target, const QString &mac, const QString &subnetCidr,
                           const QString &rendezvous, const QString &dataDirectory);
+QStringList wakeForgetArguments(const QString &target, const QString &dataDirectory);
 bool isValidMacAddress(const QString &mac);
 
 // 界面配置的格式版本：存储结构变化时加一，并在 prepareSettings 里迁移旧版本

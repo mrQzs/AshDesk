@@ -630,6 +630,25 @@ QStringList wakeArguments(const QString &target, const QString &mac, const QStri
     return args;
 }
 
+QStringList wakeForgetArguments(const QString &target, const QString &dataDirectory) {
+    QString key = target.trimmed();
+    const qsizetype at = key.indexOf(u'@');
+    if (at > 0) {
+        key.truncate(at);
+    } else {
+        QString number;
+        if (parseNumber(key, number) > 0) {
+            key = number;
+        } else {
+            Endpoint endpoint;
+            QString error;
+            if (parseEndpoint(key, 44100, endpoint, error)) key = endpoint.host;
+        }
+    }
+    return {QStringLiteral("--wol-forget"), key, QStringLiteral("--known-dir"),
+            QDir::toNativeSeparators(dataDirectory), QStringLiteral("--ui-control")};
+}
+
 namespace {
 
 constexpr qsizetype kForwardItemMax = 299;        // 核心一条规则的缓冲是 300 字节（含结尾的 0）
