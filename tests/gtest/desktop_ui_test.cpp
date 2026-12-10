@@ -12961,6 +12961,53 @@ TEST(DeviceBookTest, BackupRestoresWhenPrimaryIsInterruptedAndTransientRecentCap
     EXPECT_EQ(recent.back().key, QStringLiteral("192.0.2.109:44100"));
 }
 
+TEST(DeviceBookTest, BackupIsRestoredOverAShorterPrimaryButNotOverAnEqualOrLongerOne) {
+    const auto writeArray = [](QSettings &settings, const QString &prefix, const QStringList &keys, const QString &name) {
+        settings.beginWriteArray(prefix, static_cast<int>(keys.size()));
+        for (int i = 0; i < keys.size(); ++i) {
+            settings.setArrayIndex(i);
+            settings.setValue(QStringLiteral("key"), keys[i]);
+            settings.setValue(QStringLiteral("connectTarget"), keys[i]);
+            settings.setValue(QStringLiteral("customName"), name);
+            settings.setValue(QStringLiteral("addedManually"), true);
+        }
+        settings.endArray();
+        settings.sync();
+    };
+    const QStringList one{QStringLiteral("482113905")};
+    const QStringList two{QStringLiteral("482113905"), QStringLiteral("192.0.2.50:44100")};
+
+    {
+        // 新增设备的保存在备份写完、主数组还没写时被打断：主数组是旧的、比备份短但不空，新增的设备不能丢
+        QTemporaryDir dir;
+        QSettings settings(dir.filePath(QStringLiteral("book.ini")), QSettings::IniFormat);
+        writeArray(settings, QStringLiteral("deviceBook"), one, QStringLiteral("Old"));
+        writeArray(settings, QStringLiteral("deviceBookBackup"), two, QStringLiteral("New"));
+        ashdesk::DeviceBook book;
+        EXPECT_TRUE(book.load(settings));
+        EXPECT_EQ(book.records().size(), 2);
+        ASSERT_NE(book.findByKey(QStringLiteral("192.0.2.50:44100")), nullptr);
+        EXPECT_EQ(book.findByKey(QStringLiteral("482113905"))->customName, QStringLiteral("New"));
+    }
+    {
+        // 主数组不比备份短：以主数组为准，不能被备份盖掉
+        QTemporaryDir dir;
+        QSettings settings(dir.filePath(QStringLiteral("book.ini")), QSettings::IniFormat);
+        writeArray(settings, QStringLiteral("deviceBook"), two, QStringLiteral("Primary"));
+        writeArray(settings, QStringLiteral("deviceBookBackup"), one, QStringLiteral("Backup"));
+        ashdesk::DeviceBook shorterBackup;
+        EXPECT_TRUE(shorterBackup.load(settings));
+        EXPECT_EQ(shorterBackup.records().size(), 2);
+        EXPECT_EQ(shorterBackup.findByKey(QStringLiteral("482113905"))->customName, QStringLiteral("Primary"));
+
+        writeArray(settings, QStringLiteral("deviceBookBackup"), two, QStringLiteral("Backup"));
+        ashdesk::DeviceBook equalBackup;
+        EXPECT_TRUE(equalBackup.load(settings));
+        EXPECT_EQ(equalBackup.records().size(), 2);
+        EXPECT_EQ(equalBackup.findByKey(QStringLiteral("482113905"))->customName, QStringLiteral("Primary"));
+    }
+}
+
 TEST(DeviceBookTest, ValidatesGroupsEnforcesMaxLengthReservedNameAndAtomicRenameDelete) {
     ashdesk::DeviceBook book;
     EXPECT_TRUE(book.validateGroupName(QStringLiteral("   ")).empty);
@@ -15014,6 +15061,7 @@ TEST(DesktopWakeOnLan, WakeLifecycleUsesSerialProbeNowEvenWhenBlurredAndTransiti
     EXPECT_TRUE(dlg->isVisible());
     EXPECT_FALSE(dlg->retryButton()->isHidden());
     EXPECT_EQ(control<QLabel>(*dlg, "wakeFailedTitle")->text(), QStringLiteral("没能唤醒「OfficeNode」"));
+    EXPECT_EQ(control<QLabel>(*dlg, "wakeFailedHeading")->text(), QStringLiteral("等了 2 分钟，对方没有上线。可能是："));
     EXPECT_EQ(control<QLabel>(*dlg, "wakeReason0")->text(),
               QStringLiteral("• 同一局域网里没有开着的 AshDesk 设备可以代发"));
     EXPECT_TRUE(control<QLabel>(*dlg, "wakeReason0")->font().bold());
@@ -15039,11 +15087,32 @@ TEST(DesktopWakeOnLan, WakeLifecycleUsesSerialProbeNowEvenWhenBlurredAndTransiti
     whyDisabledBtn->click();
     EXPECT_TRUE(dlg->isVisible());
     EXPECT_TRUE(dlg->retryButton()->isHidden());
+    EXPECT_EQ(control<QLabel>(*dlg, "wakeFailedHeading")->text(), QStringLiteral("对方没有上线。可能是："));
     EXPECT_EQ(control<QLabel>(*dlg, "wakeReason0")->text(), QStringLiteral("• 对方没开「允许网络唤醒本机」"));
     EXPECT_TRUE(control<QLabel>(*dlg, "wakeReason0")->font().bold());
     dlg->closeButton()->click();
     EXPECT_FALSE(dlg->isVisible());
     window.close();
+}
+
+TEST(DesktopWakeOnLan, FailedDialogHeadingOnlyClaimsAWaitWhenTheWakeTimedOut) {
+    ashdesk::WakeFailedDialog dialog;
+    const auto heading = [&](const QString &ackStatus) {
+        dialog.setContext(QStringLiteral("482113905"), QStringLiteral("OfficeNode"), {}, ackStatus, false);
+        return control<QLabel>(dialog, "wakeFailedHeading")->text();
+    };
+    EXPECT_EQ(heading({}), QStringLiteral("等了 2 分钟，对方没有上线。可能是："));
+    EXPECT_EQ(heading(QStringLiteral("no-neighbor")), QStringLiteral("等了 2 分钟，对方没有上线。可能是："));
+    // 对方回了 disabled 是立刻失败，没有等过
+    EXPECT_EQ(heading(QStringLiteral("disabled")), QStringLiteral("对方没有上线。可能是："));
+
+    struct English {
+        English() { ashdesk::useLanguage(2); }
+        ~English() { ashdesk::useLanguage(1); }
+    } english;
+    EXPECT_EQ(heading(QStringLiteral("no-neighbor")),
+              QStringLiteral("Waited 2 minutes, but it didn't come online. Possible reasons:"));
+    EXPECT_EQ(heading(QStringLiteral("disabled")), QStringLiteral("It didn't come online. Possible reasons:"));
 }
 
 TEST(DesktopWakeOnLan, AllowWakeOnLanSwitchTogglesPipeCommandAndDisplaysPowerManagementNote) {

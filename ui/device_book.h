@@ -244,7 +244,7 @@ public:
     void migrateFromLegacy(QSettings &settings, int defaultPort = 44100,
                            qint64 nowUnix = QDateTime::currentSecsSinceEpoch());
 
-    // Backup-first persistence (writes deviceBookBackup/deviceGroupsBackup before primary, restores if primary empty)
+    // Backup-first persistence (writes deviceBookBackup/deviceGroupsBackup before primary, restores if primary is empty or shorter than the backup)
     bool load(QSettings &settings);
     bool save(QSettings &settings, QString *errorOut = nullptr) const;
     void clear();

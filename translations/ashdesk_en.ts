@@ -816,6 +816,10 @@
         <translation>Waited %1 minutes, but it didn&apos;t come online. Possible reasons:</translation>
     </message>
     <message>
+        <source>对方没有上线。可能是：</source>
+        <translation>It didn&apos;t come online. Possible reasons:</translation>
+    </message>
+    <message>
         <source>同一局域网里没有开着的 AshDesk 设备可以代发</source>
         <translation>No AshDesk device on the same network is on to send the wake signal</translation>
     </message>

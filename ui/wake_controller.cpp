@@ -277,7 +277,10 @@ void WakeFailedDialog::setContext(const QString &recordKey, const QString &devic
     titleLabel_->setText(QCoreApplication::translate("ashdesk", "没能唤醒「%1」").arg(deviceName));
     targetLabel_->setText(targetSubtitle);
     targetLabel_->setVisible(!targetSubtitle.isEmpty());
-    headingLabel_->setText(QCoreApplication::translate("ashdesk", "等了 %1 分钟，对方没有上线。可能是：").arg(2));
+    // 对方明确回了“没开允许网络唤醒”时没有等：不能说“等了 2 分钟”
+    headingLabel_->setText(ackStatus == QLatin1String("disabled")
+                               ? QCoreApplication::translate("ashdesk", "对方没有上线。可能是：")
+                               : QCoreApplication::translate("ashdesk", "等了 %1 分钟，对方没有上线。可能是：").arg(2));
     retryBtn_->setVisible(allowRetry);
     retryBtn_->setDefault(allowRetry);
     closeBtn_->setDefault(!allowRetry);
