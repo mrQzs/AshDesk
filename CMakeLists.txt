@@ -174,10 +174,11 @@ set(ASHDESK_BUILTIN_ACCOUNT_URL "" CACHE STRING "Optional built-in AshDesk accou
 add_library(ashdesk_widgets STATIC ui/account_client.cpp ui/account_page.cpp ui/account_session_store.cpp ui/audio_devices.cpp ui/config_import_dialog.cpp ui/connection_history.cpp ui/credential_vault.cpp ui/desktop_options.cpp ui/core_process.cpp
   ui/device_book.cpp ui/device_collection_view.cpp ui/device_dialogs.cpp ui/device_sync.cpp ui/e2ee_crypto.cpp ui/lan_discovery_controller.cpp
   ui/manage_groups_dialog.cpp ui/liquid_glass.cpp ui/controls.cpp ui/pairing_dialog.cpp ui/secrets_passphrase_dialogs.cpp ui/secrets_sync.cpp ui/security_dialogs.cpp ui/settings_sync.cpp ui/settings_sync_codec.cpp
-  ui/probe_controller.cpp ui/single_instance.cpp ui/sync_conflict_dialog.cpp ui/update_controller.cpp ui/wake_controller.cpp ui/main_window.cpp ui/diagnostics.cpp ui/firewall.cpp ui/driver_install.cpp)
+  ui/probe_controller.cpp ui/single_instance.cpp ui/sync_conflict_dialog.cpp ui/update_controller.cpp ui/wake_controller.cpp ui/main_window.cpp ui/diagnostics.cpp ui/firewall.cpp ui/driver_install.cpp ui/build_id.cpp)
 set_target_properties(ashdesk_widgets PROPERTIES AUTOMOC ON)
 target_compile_features(ashdesk_widgets PUBLIC cxx_std_17)
 target_include_directories(ashdesk_widgets PUBLIC ui PRIVATE ${PROJECT_BINARY_DIR}/version)
+add_dependencies(ashdesk_widgets ashdesk_build_id)   # ui/build_id.cpp 要生成的 ashdesk_build.h
 target_link_libraries(ashdesk_widgets PUBLIC Qt6::Widgets Qt6::Network ashdesk_glass PRIVATE Qt6::Svg ashdesk_qrcodegen ashdesk_crypto)
 if(ASHDESK_BUILTIN_ACCOUNT_URL)
   target_compile_definitions(ashdesk_widgets PRIVATE "ASHDESK_BUILTIN_ACCOUNT_URL=\"${ASHDESK_BUILTIN_ACCOUNT_URL}\"")
@@ -256,6 +257,16 @@ elseif(UNIX)
 endif()
 target_link_libraries(ashdesk PRIVATE ashdesk_widgets)
 target_compile_options(ashdesk PRIVATE ${ASHDESK_WARN})
+if(WIN32)
+  # 版本资源里的构建号：读 ashdesk.exe、ashdesk_update.exe 的 Comments，和生成的 ashdesk_build.h 对（不运行它们）
+  add_executable(test_build_id tests/test_build_id.c)
+  add_dependencies(test_build_id ashdesk_build_id ashdesk ashdesk_update)
+  target_include_directories(test_build_id PRIVATE ${PROJECT_BINARY_DIR}/version)
+  target_link_libraries(test_build_id PRIVATE version)
+  target_compile_definitions(test_build_id PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_compile_options(test_build_id PRIVATE ${ASHDESK_WARN})
+  add_test(NAME test_build_id COMMAND test_build_id $<TARGET_FILE:ashdesk> $<TARGET_FILE:ashdesk_update>)
+endif()
 
 if(ASHDESK_HAVE_GTEST)
   target_compile_definitions(ashdesk_widgets PUBLIC ASHDESK_BUILD_TESTS)
@@ -264,6 +275,9 @@ if(ASHDESK_HAVE_GTEST)
   add_executable(ashdesk_ui_tests tests/gtest/desktop_ui_test.cpp tests/gtest/glass_benchmark_test.cpp)
   target_include_directories(ashdesk_ui_tests PRIVATE ${PROJECT_BINARY_DIR}/version)
   target_compile_definitions(ashdesk_ui_tests PRIVATE "ASHCFG_GOLDEN_PATH=\"${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/ashcfg1.golden\"")
+  # 诊断包的用例运行时读生成的构建号头文件对照（不 #include：换一次提交就要重编这个大文件）
+  add_dependencies(ashdesk_ui_tests ashdesk_build_id)
+  target_compile_definitions(ashdesk_ui_tests PRIVATE "ASHDESK_BUILD_HEADER=\"${PROJECT_BINARY_DIR}/version/ashdesk_build.h\"")
   target_link_libraries(ashdesk_ui_tests PRIVATE ashdesk_widgets GTest::gtest Qt6::Test)
   target_compile_options(ashdesk_ui_tests PRIVATE ${ASHDESK_WARN} $<$<CXX_COMPILER_ID:MSVC>:/bigobj>)
   # 假核心：界面测试把它复制成 adrd_host / adrd_client，由真实的 MainWindow 拉起（见 tests/gtest/fake_core.cpp）
