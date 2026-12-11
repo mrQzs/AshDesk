@@ -2,6 +2,7 @@
 
 #include "ashdesk_version.h"
 #include "audio_devices.h"
+#include "build_id.h"
 #include "controls.h"
 #include "diagnostics.h"
 #include "driver_install.h"
@@ -11500,10 +11501,10 @@ void MainWindow::pickAndExportDiagnostics() {
 }
 
 QString MainWindow::exportDiagnosticsTo(const QString &target) {
-    QString version = QStringLiteral("AshDesk %1\nQt %2\n%3 %4 %5\n")
-                          .arg(QStringLiteral(ASHDESK_VERSION_STRING), QString::fromLatin1(qVersion()),
-                               QSysInfo::prettyProductName(), QSysInfo::kernelVersion(),
-                               QSysInfo::currentCpuArchitecture());
+    QString version = QStringLiteral("AshDesk %1 (%2)\nQt %3\n%4 %5 %6\n")
+                          .arg(QStringLiteral(ASHDESK_VERSION_STRING), QString::fromLatin1(buildId()),
+                               QString::fromLatin1(qVersion()), QSysInfo::prettyProductName(),
+                               QSysInfo::kernelVersion(), QSysInfo::currentCpuArchitecture());
     for (const bool host : {true, false}) {
         const QFileInfo core(coreProgram(host));
         version += QStringLiteral("%1 %2 %3\n")

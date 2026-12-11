@@ -1,5 +1,7 @@
 # Run on every build by the ashdesk_build_id target (CMakeLists.txt): write the commit the binaries are built from
-# into ashdesk_build.h, which `--version` prints. The file is rewritten only when its text changes, so an
+# into ashdesk_build.h. The desktop programs carry it in the Comments field of their version resource
+# (ui/ashdesk.rc) and in the first line of the diagnostics archive's version.txt (ui/build_id.cpp, the only
+# source that includes the header). The file is rewritten only when its text changes, so an
 # unchanged commit does not recompile anything. Outside a git work tree (sources copied to .3) the id is "unknown".
 # Usage: cmake -DSRC=<repo> -DOUT=<header> -P ashdesk_build_id.cmake
 execute_process(COMMAND git -C "${SRC}" rev-parse --short=10 HEAD
