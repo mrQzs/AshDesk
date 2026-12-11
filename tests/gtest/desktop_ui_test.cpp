@@ -14494,6 +14494,40 @@ TEST(DesktopHomeCard, AllowRemoteSwitchKeepsHostRunningSyncsWithServiceAndMapsEr
 #endif
 }
 
+TEST(DesktopHomeCard, AllowRemoteSwitchFlippedWhileTheHostStartsIsAppliedOnceItRuns) {
+    // 刚点“启动主机”、进程还没起来时就拨开关：那时命令写不进主机，要记下来，等主机报上 @ui accept 再补发。
+    // 不能当成已经发出去、在等回执：主机启动时报的状态会被当成回执，用户拨的那一下就没了
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    const CoreOutput hostOutput(host);
+    auto *allow = control<QCheckBox>(window, "allowRemote");
+    auto *hostStatus = control<QLabel>(window, "hostStatus");
+    ASSERT_TRUE(allow->isChecked());
+
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(host->busy());
+#ifndef Q_OS_WIN
+    // Unix 上 QProcess::start() 返回时进程还在 Starting，要回到事件循环才变成 Running：这条用例测的就是这一段。
+    // Windows 上 start() 返回时已经是 Running，开关走平常的“发命令、等回执”，结果应该一样
+    ASSERT_FALSE(host->ready());
+#endif
+    allow->click();
+    ASSERT_TRUE(waitUntil([&] {
+        return commandsSeen(hostOutput.text()).contains(QStringLiteral("accept off")) && !allow->isChecked() &&
+               hostStatus->text() == QStringLiteral("已关闭远程控制，别人连不进来");
+    }));
+    EXPECT_TRUE(allow->isEnabled());
+    EXPECT_NE(allow->toolTip(), QStringLiteral("主机的版本太旧，不支持这个开关，请更新后再用"));
+
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
 TEST(DesktopHomeCard, AcceptStoreWarningClearsOnlyOnceTheHostReportsThatSettingSaved) {
     const FakeCores cores;
     QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
