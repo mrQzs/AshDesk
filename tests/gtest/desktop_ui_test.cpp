@@ -8505,13 +8505,14 @@ TEST(DesktopDrivers, ScreenSourceDefaultsToAutoAndShowsStatusRow) {
     EXPECT_EQ(window.findChild<QCheckBox *>("virtualDisplay"), nullptr);
     auto *chip = control<QLabel>(window, "screenSourceChip");
     EXPECT_EQ(chip->text(), QStringLiteral("现在：真实屏幕"));
-    const QString realShortcut = options.shortcutText(QStringLiteral("real"));
     const QString note = control<QLabel>(window, "virtualDisplayNote")->text();
-    if (realShortcut == QCoreApplication::translate("ashdesk", "未设置")) {
-        EXPECT_FALSE(note.contains(QStringLiteral("Ctrl+Alt+F4")));
-    } else {
-        EXPECT_TRUE(note.contains(realShortcut));
-    }
+#ifdef Q_OS_MACOS
+    // macOS 上没有被控端的“恢复真实屏幕”快捷键
+    EXPECT_EQ(options.shortcutText(QStringLiteral("real")), QStringLiteral("未设置"));
+    EXPECT_FALSE(note.contains(QStringLiteral("Ctrl+Alt+F4")));
+#else
+    EXPECT_TRUE(note.contains(QStringLiteral("Ctrl+Alt+F4")));
+#endif
     window.close();
 }
 
@@ -10789,11 +10790,14 @@ TEST(DesktopShortcuts, ValidationCrossGroupCollisionsAndResetConfirmation) {
     control<QPushButton>(window, "basicNav3")->click();
 
     auto *resetAll = control<QPushButton>(window, "keysResetAll");
-    EXPECT_EQ(resetAll->isEnabled(),
-              ashdesk::currentShortcutPlatform() == ashdesk::ShortcutPlatform::Mac);
+#ifdef Q_OS_MACOS
+    EXPECT_TRUE(resetAll->isEnabled());   // 上面把 mon 改成了 AM+DIGITS
+#else
+    EXPECT_FALSE(resetAll->isEnabled());
+#endif
     auto *fullBtn = control<ashdesk::ShortcutCaptureButton>(window, "keyBtn-full");
     auto *monBtn = control<ashdesk::ShortcutCaptureButton>(window, "keyBtn-mon");
-#ifdef Q_OS_WIN
+#ifndef Q_OS_MACOS
     auto *killBtn = control<ashdesk::ShortcutCaptureButton>(window, "keyBtn-kill");
 #endif
 
@@ -10813,19 +10817,17 @@ TEST(DesktopShortcuts, ValidationCrossGroupCollisionsAndResetConfirmation) {
     EXPECT_TRUE(fullErr->isVisible());
     EXPECT_TRUE(fullErr->text().contains(QStringLiteral("切到对方第 N 块显示器")));
     EXPECT_TRUE(fullTake->isVisible());
-    EXPECT_EQ(fullBtn->spec(),
-              ashdesk::shortcutDefaultSpec(QStringLiteral("full"), ashdesk::currentShortcutPlatform()));
+    EXPECT_EQ(fullBtn->spec(), QStringLiteral("CA+F"));
 
     fullTake->click();
     EXPECT_EQ(fullBtn->spec(), capturedTwo);
     EXPECT_EQ(monBtn->spec(), QStringLiteral("-"));
-    EXPECT_EQ(monBtn->text(), ashdesk::formatShortcutSpec(QStringLiteral("mon"), QStringLiteral("-"),
-                                                           ashdesk::currentShortcutPlatform()));
+    EXPECT_EQ(monBtn->text(), QStringLiteral("未设置"));
     EXPECT_FALSE(fullErr->isVisible());
     EXPECT_TRUE(resetAll->isEnabled());
     EXPECT_TRUE(control<QPushButton>(window, "keyClear-mon")->isHidden());
 
-#ifdef Q_OS_WIN
+#ifndef Q_OS_MACOS
     // 2. 撞不可清空的 kill (CA+F12)：拒绝且无「改用到这里」
     fullBtn->click();
     {
@@ -10857,10 +10859,8 @@ TEST(DesktopShortcuts, ValidationCrossGroupCollisionsAndResetConfirmation) {
     ASSERT_TRUE(resetDlg->isVisible());
     resetDlg->findChild<QPushButton *>("confirmResetShortcuts")->click();
     EXPECT_TRUE(resetDlg->isHidden());
-    EXPECT_EQ(fullBtn->spec(),
-              ashdesk::shortcutDefaultSpec(QStringLiteral("full"), ashdesk::currentShortcutPlatform()));
-    EXPECT_EQ(monBtn->spec(),
-              ashdesk::shortcutDefaultSpec(QStringLiteral("mon"), ashdesk::currentShortcutPlatform()));
+    EXPECT_EQ(fullBtn->spec(), QStringLiteral("CA+F"));
+    EXPECT_EQ(monBtn->spec(), QStringLiteral("CA+DIGITS"));
     EXPECT_FALSE(resetAll->isEnabled());
     window.close();
 }
@@ -10873,11 +10873,11 @@ TEST(DesktopShortcuts, LiveSyncToClientHostAndServiceWithoutRestart) {
     window.show();
     auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
     auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
-#ifdef Q_OS_WIN
+#ifndef Q_OS_MACOS
     const CoreOutput hostOutput(host);
 #endif
     const CoreOutput clientOutput(client);
-#ifdef Q_OS_WIN
+#ifndef Q_OS_MACOS
     auto *message = control<QLabel>(window, "message");
     auto *vdNote = control<QLabel>(window, "virtualDisplayNote");
     EXPECT_TRUE(vdNote->text().contains(QStringLiteral("Ctrl+Alt+F4")));
@@ -10912,11 +10912,14 @@ TEST(DesktopShortcuts, LiveSyncToClientHostAndServiceWithoutRestart) {
         QKeyEvent ev(QEvent::KeyPress, Qt::Key_G, Qt::ControlModifier | Qt::AltModifier);
         QApplication::sendEvent(fullBtn, &ev);
     }
-    const QByteArray expectedClientHotkey = QByteArray("command hotkeys full=") + fullBtn->spec().toUtf8();
-    ASSERT_TRUE(waitUntil([&] { return clientOutput.text().contains(expectedClientHotkey); }));
+#ifdef Q_OS_MACOS
+    ASSERT_TRUE(waitUntil([&] { return clientOutput.text().contains("command hotkeys full=AM+G"); }));
+#else
+    ASSERT_TRUE(waitUntil([&] { return clientOutput.text().contains("command hotkeys full=CA+G"); }));
+#endif
     EXPECT_EQ(cores.calls().size(), launchedCalls);
 
-#ifdef Q_OS_WIN
+#ifndef Q_OS_MACOS
     // 3. 运行中清空 curtain、修改 real：即时给主机发 hotkeys 且不重启主机，虚拟屏说明实时跟随
     cores.write("hotkeys-busy.txt", "@ui hotkeys busy=curtain\n");
     control<QPushButton>(window, "keyClear-curtain")->click();
@@ -11020,9 +11023,11 @@ TEST(DesktopShortcuts, NarrowWindowAndEnglishTranslations) {
         QKeyEvent bare(QEvent::KeyPress, Qt::Key_G, Qt::NoModifier);
         QApplication::sendEvent(fullBtn, &bare);
     }
-    const QString missingModifierError = ashdesk::missingShortcutModifierError(ashdesk::currentShortcutPlatform(), false);
-    EXPECT_EQ(control<QLabel>(window, "keyErr-full")->text(), missingModifierError);
-    EXPECT_TRUE(missingModifierError.startsWith(QStringLiteral("Include ")));
+#ifdef Q_OS_MACOS
+    EXPECT_EQ(control<QLabel>(window, "keyErr-full")->text(), QStringLiteral("Include ⌃, ⌥ or ⌘ so typing won't trigger it"));
+#else
+    EXPECT_EQ(control<QLabel>(window, "keyErr-full")->text(), QStringLiteral("Include Ctrl or Alt so typing won't trigger it"));
+#endif
     EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0);
 
     fullBtn->click();
@@ -11030,15 +11035,7 @@ TEST(DesktopShortcuts, NarrowWindowAndEnglishTranslations) {
         QKeyEvent clash(QEvent::KeyPress, Qt::Key_S, Qt::ControlModifier | Qt::AltModifier);
         QApplication::sendEvent(fullBtn, &clash);
     }
-    const QString collisionSpec = ashdesk::currentShortcutPlatform() == ashdesk::ShortcutPlatform::Mac
-                                      ? QStringLiteral("AM+S")
-                                      : QStringLiteral("CA+S");
-    const auto currentOptions = ashdesk::DesktopOptions::load(settings);
-    const QString collisionError = ashdesk::validateShortcutAssignment(
-        QStringLiteral("full"), collisionSpec, currentOptions.shortcuts(ashdesk::currentShortcutPlatform()),
-        ashdesk::currentShortcutPlatform());
-    EXPECT_FALSE(collisionError.isEmpty());
-    EXPECT_EQ(control<QLabel>(window, "keyErr-full")->text(), collisionError);
+    EXPECT_TRUE(control<QLabel>(window, "keyErr-full")->text().contains(QStringLiteral("is already used for")));
     EXPECT_EQ(control<QPushButton>(window, "keyTake-full")->text(), QStringLiteral("Use it here"));
     EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0);
     window.close();
