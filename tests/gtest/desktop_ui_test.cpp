@@ -5311,7 +5311,12 @@ TEST(DesktopTotp, QrCodeWidgetEncodesStandardAndLongUrisAndDrawsCrispModules) {
         QStringLiteral("otpauth://totp/AshDesk:%1?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=AshDesk").arg(longHost);
     ASSERT_TRUE(qr.setText(longUri));
     EXPECT_GE(qr.moduleCount(), 45);
-    const QImage rendered = qr.grab().toImage().convertToFormat(QImage::Format_ARGB32);
+    // 按 1:1 逻辑像素画，和本机显示缩放无关：grab() 按屏幕缩放出图，175% 时是 308×308，下面按 100% 取的点和计数都对不上
+    QPixmap canvas(qr.size());
+    canvas.setDevicePixelRatio(1.0);
+    canvas.fill(Qt::transparent);
+    qr.render(&canvas);
+    const QImage rendered = canvas.toImage().convertToFormat(QImage::Format_ARGB32);
     ASSERT_EQ(rendered.size(), QSize(176, 176));
     // 静区内边角（(5, 5) 位于 10 px 静区内部，避开圆角边框）应为纯白，画布内必有深色模块 (#111111)
     EXPECT_EQ(rendered.pixelColor(6, 6), QColor(Qt::white));
