@@ -10,7 +10,8 @@
 //         （带 --socks5 / --forward 时先照 fwd.txt 报本机转发入口开没开起来）；
 //         有 ended.txt 时接着照它报（会话中途结束的那一行 @ui error=14）、退出码 3，没有就等命令；
 //   客户端（带 --connect 按号码连，或 --host … --by-number 按地址连、按号码认），顺序照真客户端（proto/client/client_session.c 的 known_or_password）：
-//         --password -：先从 stdin 读一行当密码，记进工作目录的 stdin.txt；
+//         --totp -：先于密码从 stdin 读一行当动态码，记进工作目录的 totp-stdin.txt（--totp 码 直接取值，旧写法）；
+//         --password -：从 stdin 读一行当密码，记进工作目录的 stdin.txt；
 //         known.txt 说对方记不记得这台设备：没有这个文件 = 不记得，trusted = 记得，revoked = 记得过、已经吊销，offline = 记得、可是对方不在线，
 //         broken = 核心自己出了错，什么都不报、以 1 退出；
 //         没给密码、对方也不记得：真客户端这时先问信令服务（password_precheck），不报阶段，以退出码 3 结束。
@@ -37,7 +38,8 @@
 //   hotkeys ... / hotkeys default：回显命令，且主机侧按 hotkeys-busy.txt 报告 @ui hotkeys busy=。
 //   devices.txt 里长期设备（temp=0）达 64 台或存在 pair-full.txt 时，--pair 报 @ui pair full=1 max=64 并以 2 退出。
 //   whitelist query / clear / add <规则> / apply on|off：照真主机双缓冲暂存规则表与应答 @ui whitelist-item / @ui whitelist
-//   （有 whitelist-query.txt 时照它报，有 whitelist-store.txt 时 apply 报 ok=0）。
+//   （有 whitelist-query.txt 时照它报，有 whitelist-store.txt 时 apply 报 ok=0）。add 报 @ui whitelist add ok=1 n=暂存条数，
+//   规则在 whitelist-reject.txt（一行一条）里时报 ok=0 error=syntax 且不进暂存。
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -116,6 +118,16 @@ void reply(const char *file, const std::string &fallback) {
 }
 
 bool startsWith(const std::string &text, const char *prefix) { return text.rfind(prefix, 0) == 0; }
+
+// file 里有没有一行恰好等于 wanted
+bool hasLine(const char *file, const std::string &wanted) {
+    std::ifstream input(file);
+    std::string text;
+    while (std::getline(input, text)) {
+        if (text == wanted) return true;
+    }
+    return false;
+}
 
 int countPermanentDevices() {
     int permCount = 0;
@@ -255,8 +267,14 @@ int serve(Passwords passwords = {false, true, false}, bool isHost = true) {
             wlStaging.clear();
             wlHasStaging = true;
         } else if (startsWith(command, wlAdd.c_str())) {
-            if (wlStaging.size() < kMaxWhitelist) {
-                wlStaging.push_back(command.substr(wlAdd.size()));
+            const std::string rule = command.substr(wlAdd.size());
+            if (hasLine("whitelist-reject.txt", rule)) {
+                line("@ui whitelist add ok=0 error=syntax");
+            } else if (wlStaging.size() >= kMaxWhitelist) {
+                line("@ui whitelist add ok=0 error=full");
+            } else {
+                wlStaging.push_back(rule);
+                line("@ui whitelist add ok=1 n=" + std::to_string(wlStaging.size()));
             }
         } else if (command == "whitelist apply on" || command == "whitelist apply off") {
             if (std::ifstream("whitelist-store.txt").good()) {
@@ -321,8 +339,19 @@ int serve(Passwords passwords = {false, true, false}, bool isHost = true) {
     return 0;
 }
 
+// --totp CODE 直接取值；--totp - 像真客户端那样先从 stdin 读一行（先于密码），记进 totp-stdin.txt
+std::string totpArgument(int argc, char **argv) {
+    std::string value = valueOf(argc, argv, "--totp");
+    if (value == "-") {
+        std::getline(std::cin, value);
+        std::ofstream("totp-stdin.txt", std::ios::app) << value << '\n';
+    }
+    return value;
+}
+
 // 按号码连的客户端，见文件头
 int connectByNumber(int argc, char **argv) {
+    const std::string givenTotp = totpArgument(argc, argv);
     const bool typed = valueOf(argc, argv, "--password") == "-";
     std::string password;
     if (typed) {
@@ -356,7 +385,7 @@ int connectByNumber(int argc, char **argv) {
     }
     std::string code;
     std::ifstream("totp.txt") >> code;
-    if (!code.empty() && valueOf(argc, argv, "--totp") != code) {
+    if (!code.empty() && givenTotp != code) {
         line("@ui error=5 text=totp\\srequired");
         return 3;
     }
@@ -555,6 +584,14 @@ int run(int argc, char **argv) {
     if (has(argc, argv, "--probe")) {
         return probe(argc, argv);
     }
+    if (has(argc, argv, "--wol-forget")) {
+        if (std::filesystem::exists("wol-forget-fail.txt")) {
+            line("@ui wol-forget ok=0");
+            return 1;
+        }
+        line("@ui wol-forget ok=1");
+        return 0;
+    }
     if (has(argc, argv, "--wake")) {
         if (printLines("wake.txt", "@ui ") == 0) {
             line("@ui wol ok=1 local=1 relay=0 status=dispatched");
@@ -579,6 +616,7 @@ int run(int argc, char **argv) {
         if (pairCode == "-") {
             std::getline(std::cin, pairCode);
         }
+        const std::string givenTotp = totpArgument(argc, argv);
         if (printLines("pair-client.txt", "@ui ") > 0) {
             return 0;
         }
@@ -601,7 +639,6 @@ int run(int argc, char **argv) {
         }
         std::string expectedTotp;
         std::ifstream("totp.txt") >> expectedTotp;
-        const std::string givenTotp = valueOf(argc, argv, "--totp");
         if (!expectedTotp.empty() && givenTotp != expectedTotp) {
             line(givenTotp.empty() ? "@ui pair-client ok=0 error=totp-required" : "@ui pair-client ok=0 error=totp-wrong");
             return 3;
@@ -623,13 +660,20 @@ int run(int argc, char **argv) {
     }
     // 按地址连、按号码认（--host … --by-number）：真客户端拿到号码以后同按号码连，这里不分
     if (has(argc, argv, "--host") && has(argc, argv, "--by-number")) {
+        std::string resolvedHost, resolvedKey;
+        std::ifstream resolved("resolved-target.txt");
+        if (resolved >> resolvedHost >> resolvedKey && resolvedHost == valueOf(argc, argv, "--host")) {
+            line("@ui session-target key=" + resolvedKey);
+            return 0;
+        }
         return connectByNumber(argc, argv);
     }
     if (has(argc, argv, "--host")) {
         std::string expected;
         std::ifstream("totp.txt") >> expected;
+        const std::string givenTotp = totpArgument(argc, argv);
         line("@ui phase=handshake path=direct secure=1 reconnects=0");
-        if (!expected.empty() && valueOf(argc, argv, "--totp") != expected) {
+        if (!expected.empty() && givenTotp != expected) {
             line("@ui error=5 text=totp\\srequired");
             return 3;
         }

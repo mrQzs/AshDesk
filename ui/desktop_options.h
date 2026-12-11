@@ -196,7 +196,7 @@ bool isProxyActive(const DesktopOptions &options);
 bool isLoopbackHost(const QString &host);
 void appendProxyArguments(QStringList &arguments, const DesktopOptions &options, const QString &proxyStorePath = {});
 void appendTransportArguments(QStringList &arguments, const DesktopOptions &options);
-// totp：主机要二次验证时用户输入的验证码，空 = 不带；myNumber：本机 9 位设备代码（可选，供对方访问白名单校验）。
+// totp：主机要二次验证时用户输入的验证码，空 = 不带（有码时带 --totp -，码由调用方在核心起来后写进它的 stdin，先于密码）；myNumber：本机 9 位设备代码（可选，供对方访问白名单校验）。
 // options.language 定下的界面语言不是中文时带 --lang en（判定同 useLanguage）
 QStringList clientArguments(const Endpoint &endpoint, const DesktopOptions &options, const QString &totp = {},
                             const QString &myNumber = {}, bool openInNewWindow = false);
@@ -387,6 +387,7 @@ QStringList identityArguments(bool out, const QString &file, const QString &data
 // 唤醒离线设备（--wake <目标> --wol-mac <MAC> [--wol-sub <IPv4/prefix>] [--rendezvous <srv>] [--known-dir <dir>] --ui-control）
 QStringList wakeArguments(const QString &target, const QString &mac, const QString &subnetCidr,
                           const QString &rendezvous, const QString &dataDirectory);
+QStringList wakeForgetArguments(const QString &target, const QString &dataDirectory);
 bool isValidMacAddress(const QString &mac);
 
 // 界面配置的格式版本：存储结构变化时加一，并在 prepareSettings 里迁移旧版本

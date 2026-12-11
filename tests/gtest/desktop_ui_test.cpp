@@ -252,6 +252,15 @@ struct FakeCores {
         return QString::fromLocal8Bit(file.readAll()).remove('\r').split('\n', Qt::SkipEmptyParts);
     }
 
+    // 假客户端按 --totp - 从 stdin 读到的动态码，一次一行（先于密码）
+    QStringList totps() const {
+        QFile file(directory.filePath("totp-stdin.txt"));
+        if (!file.open(QIODevice::ReadOnly)) {
+            return {};
+        }
+        return QString::fromLocal8Bit(file.readAll()).remove('\r').split('\n', Qt::SkipEmptyParts);
+    }
+
     QStringList invocations(bool probes) const {
         QFile file(directory.filePath("calls.txt"));
         if (!file.open(QIODevice::ReadOnly)) {
@@ -1799,6 +1808,67 @@ TEST(DesktopPortForward, AllowlistEmptyStateValidationAndHostSync) {
     window.close();
 }
 
+// 有一行写错（红字）时，增删或改坏别的合法行也要立刻收窄/更新主机的允许名单，否则界面上已经没有的目标仍被放行。
+TEST(DesktopPortForward, AllowlistEditsToValidRowsStillSyncWhileAnotherRowIsInvalid) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return !cores.calls().isEmpty(); }));
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav2")->click();
+
+    const auto lastLaunchHas = [&](const QString &allow) {
+        return waitUntil([&] {
+            const QStringList calls = cores.calls();
+            if (calls.isEmpty()) return false;
+            return allow.isEmpty() ? !calls.last().contains("--forward-allow")
+                                   : calls.last().contains(QStringLiteral("--forward-allow ") + allow);
+        });
+    };
+    const auto enter = [&](const char *rowName, const QString &text) {
+        auto *edit = control<QLineEdit>(window, rowName);
+        edit->setText(text);
+        QTest::keyClick(edit, Qt::Key_Return);
+    };
+    auto *addAllow = control<QPushButton>(window, "addAllowTarget");
+
+    addAllow->click();
+    enter("allowTarget-0", "[::1]:22");
+    ASSERT_TRUE(lastLaunchHas("[::1]:22"));
+    addAllow->click();
+    enter("allowTarget-1", "10.0.0.5:445");
+    ASSERT_TRUE(lastLaunchHas("[::1]:22,10.0.0.5:445"));
+    addAllow->click();
+    enter("allowTarget-2", "bad");
+    EXPECT_FALSE(control<QLabel>(window, "allowError-2")->isHidden());
+
+    // 把第一行改成非法：它不再被放行，其余合法行照常生效
+    enter("allowTarget-0", "oops");
+    EXPECT_FALSE(control<QLabel>(window, "allowError-0")->isHidden());
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).forwardAllow.toStdString(), "10.0.0.5:445");
+    EXPECT_TRUE(lastLaunchHas("10.0.0.5:445"));
+
+    // 删掉第二行（合法）：名单清空，主机不再带 --forward-allow；两条错误行留在界面上
+    control<QPushButton>(window, "allowDelete-1")->click();
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).forwardAllow.toStdString(), "");
+    EXPECT_TRUE(lastLaunchHas(QString()));
+    EXPECT_FALSE(control<QLabel>(window, "allowError-0")->isHidden());
+    EXPECT_FALSE(control<QLabel>(window, "allowError-1")->isHidden());
+
+    // 错误行还在时把其中一行改成合法，也要生效
+    control<QLineEdit>(window, "allowTarget-0")->setText("192.168.1.10:3389");
+    EXPECT_TRUE(control<QLabel>(window, "allowError-0")->isHidden());
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).forwardAllow.toStdString(), "192.168.1.10:3389");
+    EXPECT_TRUE(lastLaunchHas("192.168.1.10:3389"));
+    EXPECT_FALSE(control<QLabel>(window, "allowError-1")->isHidden());
+
+    control<ashdesk::CoreProcess>(window, "hostCore")->stop();
+    ASSERT_TRUE(waitUntil([&] { return !control<ashdesk::CoreProcess>(window, "hostCore")->busy(); }));
+    window.close();
+}
+
 TEST(DesktopPortForward, EnglishCoversPortForwardingLabelsAndErrors) {
     const struct English {
         English() { ashdesk::useLanguage(2); }
@@ -1849,7 +1919,7 @@ TEST(DesktopSettings, LosslessTextSwitchRestartsTheHostAndReachesItsCommandLine)
 }
 
 // 被控端设置（主机的启动参数）改了都走同一条路生效（O-06）：主机在跑就带着新参数重启，会话里先问；
-// 输入框、数字框编辑完（回车）才重启，打字途中不重启；不合规的允许转发到不存、不带给主机；客户端自己的设置不动主机
+// 输入框、数字框编辑完（回车）才重启，打字途中不重启；不合规的允许转发到不存、不带给主机（原先放行的旧目标一并收回）；客户端自己的设置不动主机
 TEST(DesktopSettings, HostSettingsChangesRestartRunningHostUniformly) {
     const FakeCores cores;
     QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
@@ -1871,7 +1941,7 @@ TEST(DesktopSettings, HostSettingsChangesRestartRunningHostUniformly) {
     EXPECT_FALSE(cores.calls().last().contains("--forward-allow"));
     control<QPushButton>(window, "nav3")->click();
 
-    // 允许转发到：新增行失焦校验，不合规时不保存也不重启主机；改对或删除合法条目后同步主机
+    // 允许转发到：新增行失焦校验，不合规时不保存也不重启主机；改对、改坏或删除合法条目后同步主机
     control<QPushButton>(window, "advNav2")->click();
     control<QPushButton>(window, "addAllowTarget")->click();
     auto *allow = control<QLineEdit>(window, "allowTarget-0");
@@ -1888,11 +1958,12 @@ TEST(DesktopSettings, HostSettingsChangesRestartRunningHostUniformly) {
     allow->setText("192.168.1.20");
     QTest::keyClick(allow, Qt::Key_Return);
     EXPECT_EQ(control<QLabel>(window, "allowError-0")->text(), QStringLiteral("目标写成 主机:端口，IPv6 加方括号"));
-    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).forwardAllow, "127.0.0.1:3389");
-    EXPECT_TRUE(stays(2));
-    control<QPushButton>(window, "allowDelete-0")->click();
+    // 行上写的已不是合法目标：旧目标不再放行，主机去掉 --forward-allow 重启
     ASSERT_TRUE(restarted(3));
+    EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).forwardAllow.isEmpty());
     EXPECT_FALSE(cores.calls().last().contains("--forward-allow"));
+    control<QPushButton>(window, "allowDelete-0")->click();
+    EXPECT_TRUE(stays(3));
 
     // 有人来连时、帧率：以前改了要重开 AshDesk 才生效
     control<QPushButton>(window, "advNav3")->click();
@@ -2602,6 +2673,34 @@ TEST(DesktopDiagnostics, ArchiveHoldsRecentDumpsLogsAndCapsWithoutSecrets) {
     EXPECT_FALSE(big.contains("head-marker"));
 }
 
+TEST(DesktopDiagnostics, VersionFileNamesTheVersionAndTheBuild) {
+    // 诊断包 version.txt 的第一行带上编出这个程序的提交：拿到用户的诊断包就知道是哪个提交编的。
+    // 对照的是构建时生成的 ashdesk_build.h（tools/ashdesk_build_id.cmake 按 git 写），运行时读，不用产品里的函数
+    QFile header(QStringLiteral(ASHDESK_BUILD_HEADER));
+    ASSERT_TRUE(header.open(QIODevice::ReadOnly)) << ASHDESK_BUILD_HEADER;
+    const QRegularExpressionMatch define =
+        QRegularExpression(QStringLiteral("#define ASHDESK_BUILD_ID \"([^\"]+)\"")).match(QString::fromUtf8(header.readAll()));
+    ASSERT_TRUE(define.hasMatch());
+
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    const QString archive = cores.directory.filePath("diagnostics.zip");
+    ASSERT_EQ(ashdesk::MainWindowTestAccess::exportDiagnostics(window, archive), QString());
+    const QString extractDir = cores.directory.filePath("diagnostics-unzipped");
+    ASSERT_TRUE(QDir().mkpath(extractDir));
+    QProcess tar;
+    tar.start(ashdesk::zipTool(), {"-xf", archive, "-C", extractDir});
+    ASSERT_TRUE(tar.waitForFinished(30000));
+    ASSERT_EQ(tar.exitCode(), 0) << tar.readAllStandardError().toStdString();
+    QFile version(QDir(extractDir).filePath("version.txt"));
+    ASSERT_TRUE(version.open(QIODevice::ReadOnly));
+    EXPECT_EQ(QString::fromUtf8(version.readLine()).trimmed(),
+              QStringLiteral("AshDesk %1 (%2)").arg(QStringLiteral(ASHDESK_VERSION_STRING), define.captured(1)));
+    window.close();
+}
+
 TEST(DesktopDiagnostics, CoreLogRotatesOnceItPassesTheLimitAndKeepsTheNewestFew) {
     QTemporaryDir directory;
     const QDir logs(directory.filePath("data/logs"));
@@ -2695,6 +2794,23 @@ TEST(DesktopDiagnostics, RedactsProxyUrlsHeadersTotpAndCliCredentials) {
         {"proxy_user=alice; server_key = abc123", "proxy_user=<已隐藏>; server_key = <已隐藏>", false},
         {"临时密码：4829 1735", "临时密码：<已隐藏>", false},
         {"固定密码: MyFixed#2026", "固定密码: <已隐藏>", false},
+        // 口令里有空格：带引号的整段换掉，引号没闭合（行被截断）和标签后面没有引号的取到行尾（拿不准在哪儿结束，宁可多换）
+        {R"(--password "my pass word")", "--password <已隐藏>", false},
+        {"--password='my pass word' --ui-control", "--password=<已隐藏> --ui-control", false},
+        {R"(--password "cut off in the log)", "--password <已隐藏>", false},
+        {R"(--proxy-password "a b" --proxy-user alice)", "--proxy-password <已隐藏> --proxy-user <已隐藏>", false},
+        {R"(proxy_password = "my pass word"; mode=1)", R"(proxy_password = <已隐藏>; mode=1)", false},
+        {R"(proxy_password = "cut off in the log)", R"(proxy_password = <已隐藏>)", false},
+        {"固定密码: abc def", "固定密码: <已隐藏>", false},
+        {R"(连接密码："my pass word" 已保存)", "连接密码：<已隐藏> 已保存", false},
+        // 单引号里的 '' 是引号本身（PowerShell 的转义；shell 里是两段字符串接在一起），整段是同一个口令，不能在第一个 ' 处停下来剩个 's'
+        {"--password 'it''s'", "--password <已隐藏>", false},
+        {"--password='it''s a secret' --ui-control", "--password=<已隐藏> --ui-control", false},
+        {"--proxy-password 'a''b''c' --proxy-user alice", "--proxy-password <已隐藏> --proxy-user <已隐藏>", false},
+        {"--password 'cut ''off in the log", "--password <已隐藏>", false},
+        {"--password '' --ui-control", "--password <已隐藏> --ui-control", false},
+        {"proxy_password = 'it''s'; mode=1", "proxy_password = <已隐藏>; mode=1", false},
+        {"连接密码：'it''s' 已保存", "连接密码：<已隐藏> 已保存", false},
         {"--connect 482113905@5.253.17.21:44200", "--connect 482113905@<ipv4-public>:44200", false},
     };
     for (const Redaction &line : cases) {
@@ -2724,6 +2840,13 @@ TEST(DesktopDiagnostics, RedactsCrossPlatformPathsWhilePreservingSystemAndPipeNa
         {R"("C:\\tools\\ashdesk\\app.log")", R"("<path>\\app.log")", true},
         {R"(\\corp-nas\secret-share\keys\prod.psk)", R"(<unc-share>\keys\prod.psk)", true},
         {R"(--psk-file E:\客户密钥.key)", "--psk-file <path>", true},
+        // 目录名里有空格：只有最后一段不能有空格（拿不准它在哪儿结束），前面的目录和带扩展名的文件名可以有
+        {R"(D:\My Files\secret\x.log)", R"(<path>\x.log)", true},
+        {R"(D:\Projects\客户 A\合同.docx)", R"(<path>\合同.docx)", true},
+        {R"(D:\Docs\My Report.docx)", R"(<path>\My Report.docx)", true},
+        {R"(workingDir=D:\Projects\客户 A\data)", "workingDir=<path>", true},
+        {R"("D:\My Files\secret\x.log")", R"("<path>\x.log")", true},
+        {R"(copy D:\a.txt to E:\b.txt)", R"(copy <path>\a.txt to <path>\b.txt)", true},
         {R"(C:\Windows\System32\tar.exe)", R"(C:\Windows\System32\tar.exe)", false},
         {R"(C:\Program Files (x86)\Vendor\tool.exe)", R"(C:\Program Files (x86)\Vendor\tool.exe)", false},
         {R"(\\.\pipe\AshDeskSvc.ui)", R"(\\.\pipe\AshDeskSvc.ui)", false},
@@ -2742,6 +2865,25 @@ TEST(DesktopDiagnostics, RedactsCrossPlatformPathsWhilePreservingSystemAndPipeNa
     const QString longer = ashdesk::redactSecrets(QDir::toNativeSeparators(home + "2/x.log"));
     EXPECT_FALSE(longer.contains(QDir(home).dirName() + "2")) << longer.toStdString();
     EXPECT_FALSE(longer.startsWith("<user-home>2")) << longer.toStdString();
+}
+
+// 路径段里的空格不能写成“词、空格、词”的分组循环：一行里词一多，回溯栈就用完了，整条规则静默地不匹配，路径原样漏出去
+TEST(DesktopDiagnostics, PathWithTensOfThousandsOfSpacedWordsOnOneLineIsStillRedacted) {
+    const QString words = QStringLiteral("a ").repeated(50000);
+    const QString file = ashdesk::redactSecrets(QStringLiteral(R"(D:\data\)") + words + QStringLiteral("b.txt"));
+    EXPECT_TRUE(file.startsWith(QStringLiteral(R"(<path>\a a a)"))) << file.left(40).toStdString();
+    EXPECT_TRUE(file.endsWith(QStringLiteral("b.txt")));
+    const QString folder = ashdesk::redactSecrets(QStringLiteral(R"(D:\data\)") + words);
+    EXPECT_TRUE(folder.startsWith(QStringLiteral("<path> a a"))) << folder.left(40).toStdString();
+}
+
+// 单引号口令里 '' 的转义写成“分组循环”时同样一个转义占一帧回溯栈：口令很长（几十万个转义）就会静默地不匹配，口令原样漏出去
+TEST(DesktopDiagnostics, SingleQuotedPasswordWithHundredsOfThousandsOfEscapesIsStillRedacted) {
+    const QString body = QStringLiteral("ab''").repeated(100000);
+    const QString closed = ashdesk::redactSecrets(QStringLiteral("--password '") + body + QStringLiteral("' --ui-control"));
+    EXPECT_TRUE(closed == QStringLiteral("--password <已隐藏> --ui-control")) << closed.left(60).toStdString();
+    const QString open = ashdesk::redactSecrets(QStringLiteral("--password '") + body);
+    EXPECT_TRUE(open == QStringLiteral("--password <已隐藏>")) << open.left(60).toStdString();
 }
 
 // 日志目录里的符号链接不跟：不然一个链接就能把目录外的文件带进包里。Windows 上要用 CreateSymbolicLinkW（QFile::link 建的是
@@ -2838,7 +2980,8 @@ TEST(DesktopDiagnostics, SettingsSayWhatThePackStillHoldsBeforePacking) {
         QSettings settings(directory.filePath("desktop.ini"), QSettings::IniFormat);
         ashdesk::MainWindow window(settings, directory.path());
         const QList<QLabel *> labels = window.findChildren<QLabel *>();
-        EXPECT_TRUE(std::any_of(labels.begin(), labels.end(), [&](const QLabel *label) { return label->text() == note; }))
+        const QString expected = note;
+        EXPECT_TRUE(std::any_of(labels.begin(), labels.end(), [&](const QLabel *label) { return label->text() == expected; }))
             << language;
         EXPECT_EQ(control<QPushButton>(window, "packDiagnostics")->accessibleDescription(), note);
     }
@@ -3043,6 +3186,9 @@ TEST(DesktopLanguage, EnglishCoversLiveStatusTrayPairedDevicesDiagnosticsAndDial
     ASSERT_TRUE(triggerRowMenuItem(window, moreBtn(), "rowMenuUnpairBtn"));
     auto *dangerSheet = control<ashdesk::ConfirmDangerSheet>(window, "deviceDangerSheet");
     ASSERT_TRUE(dangerSheet->isVisible());
+    EXPECT_EQ(dangerSheet->bodyLabel()->text(),
+              QStringLiteral("After revoking, they'll need a password to connect to this computer, and their permissions will be "
+                             "cleared. If they're connected right now, they'll be disconnected immediately."));
     dangerSheet->confirmButton()->click();
     ASSERT_TRUE(waitUntil([&] {
         return control<QLabel>(window, "message")->text() == QStringLiteral("Revoked pairing with “Laptop”") &&
@@ -3175,11 +3321,11 @@ TEST(DesktopLanguage, EnglishCoversLiveStatusTrayPairedDevicesDiagnosticsAndDial
 }
 
 TEST(DesktopWidgets, DeviceValidationUpdateAndRemovalPersistWithoutTruncatingOtherRows) {
-    QTemporaryDir directory;
-    const QString path = directory.filePath("desktop.ini");
+    const FakeCores cores;
+    const QString path = cores.directory.filePath("desktop.ini");
     {
         QSettings settings(path, QSettings::IniFormat);
-        ashdesk::MainWindow window(settings, directory.path());
+        ashdesk::MainWindow window(settings, cores.directory.path());
         window.show();
         control<QPushButton>(window, "nav1")->click();
         addDevice(window, "Workstation", "192.0.2.1", true);
@@ -3211,11 +3357,12 @@ TEST(DesktopWidgets, DeviceValidationUpdateAndRemovalPersistWithoutTruncatingOth
         ASSERT_TRUE(triggerRowMenuItem(window, all->moreButton(QStringLiteral("192.0.2.1:44100")), "rowMenuRemoveBtn"));
         ASSERT_TRUE(danger->isVisible());
         danger->confirmButton()->click();
-        ASSERT_EQ(all->itemCount(), 1);
+        // 未配对设备先让核心忘掉唤醒凭据再移除，行是异步消失的
+        ASSERT_TRUE(waitUntil([&] { return all->itemCount() == 1; }));
         window.close();
     }
     QSettings settings(path, QSettings::IniFormat);
-    ashdesk::MainWindow reopened(settings, directory.path());
+    ashdesk::MainWindow reopened(settings, cores.directory.path());
     auto *all = control<ashdesk::DeviceCollectionView>(reopened, "allDevices");
     ASSERT_EQ(all->itemCount(), 1);
     EXPECT_EQ(control<QLabel>(*all, "deviceName-_2001_db8__2__44201")->text(), "Laptop");
@@ -5214,7 +5361,8 @@ TEST(DesktopTotp, HostModeReachesTheCoreAndTheClientAsksForACodeUntilItIsAccepte
     EXPECT_EQ(host[host.indexOf("--totp") + 1], "session");
     EXPECT_FALSE(ashdesk::clientArguments({"192.0.2.9", 44100}, options).contains("--totp"));
     const QStringList withCode = ashdesk::clientArguments({"192.0.2.9", 44100}, options, "246810");
-    EXPECT_EQ(withCode[withCode.indexOf("--totp") + 1], "246810");
+    EXPECT_EQ(withCode[withCode.indexOf("--totp") + 1], "-");
+    EXPECT_FALSE(withCode.contains("246810"));
 
     const FakeCores cores;
     cores.write("totp.txt", "246810");
@@ -5270,8 +5418,12 @@ TEST(DesktopTotp, HostModeReachesTheCoreAndTheClientAsksForACodeUntilItIsAccepte
     const QStringList calls = cores.calls();
     ASSERT_EQ(calls.size(), 3);
     EXPECT_FALSE(calls[0].contains("--totp"));
-    EXPECT_TRUE(calls[1].contains("--totp 135790"));
-    EXPECT_TRUE(calls[2].contains("--totp 246810"));
+    EXPECT_TRUE(calls[1].contains("--totp -"));
+    EXPECT_TRUE(calls[2].contains("--totp -"));
+    for (const QString &call : calls) {
+        EXPECT_FALSE(call.contains("135790") || call.contains("246810")) << call.toStdString();
+    }
+    EXPECT_EQ(cores.totps(), (QStringList{"135790", "246810"}));
     EXPECT_TRUE(calls[2].contains("--host 192.0.2.9 --port 44100 --ui-control"));
     client->stop();
     ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
@@ -6503,19 +6655,20 @@ TEST(DesktopNumber, RememberedDeviceConnectsWithoutAPasswordAndTheReasonDecidesW
     window.close();
 }
 
-// 动态码按号码连、按地址连按号码认都能带：有才带 --totp，跟在 --ui-control 后面；密码照旧只说从 stdin 来
+// 动态码按号码连、按地址连按号码认都能带：有才带 --totp -，跟在 --ui-control 后面；码和密码一样只说从 stdin 来，不进命令行
 TEST(DesktopArguments, NumberAndDirectArgumentsCarryTheCodeOnlyWhenThereIsOne) {
     const ashdesk::DesktopOptions options;
     const ashdesk::NumberTarget target{"123456789", "12345678"};
     const ashdesk::Endpoint endpoint{"192.0.2.9", 44100};
     EXPECT_EQ(ashdesk::numberArguments(target, options, "135790").mid(0, 7),
               (QStringList{"--connect", "123456789@" + ashdesk::signalServer(options), "--password", "-", "--ui-control", "--totp",
-                           "135790"}));
+                           "-"}));
     EXPECT_EQ(ashdesk::directArguments(endpoint, true, options, "135790").mid(0, 10),
               (QStringList{"--host", "192.0.2.9", "--port", "44100", "--by-number", "--password", "-", "--ui-control", "--totp",
-                           "135790"}));
+                           "-"}));
     EXPECT_EQ(ashdesk::directArguments(endpoint, false, options, "135790").mid(0, 8),
-              (QStringList{"--host", "192.0.2.9", "--port", "44100", "--by-number", "--ui-control", "--totp", "135790"}));
+              (QStringList{"--host", "192.0.2.9", "--port", "44100", "--by-number", "--ui-control", "--totp", "-"}));
+    EXPECT_FALSE(ashdesk::numberArguments(target, options, "135790").contains("135790"));
     for (const QStringList &arguments : {ashdesk::numberArguments(target, options), ashdesk::numberArguments(target, options, {}),
                                          ashdesk::directArguments(endpoint, true, options),
                                          ashdesk::directArguments(endpoint, false, options, {})}) {
@@ -6662,8 +6815,7 @@ TEST(DesktopCodeInput, OneDigitPerBoxWithBackspaceArrowsAndPaste) {
 }
 
 // 输入密码浮层（设计稿 DS-04 MainPassword）上的二次验证。密码对了、对方还要动态码（error=5）：密码留在框里（遮着），
-// 下面展开 6 格，焦点在第一格。动态码不对：刚填的 6 位留着、描红边，改一格就消。动态码只在命令行上（--totp），
-// 密码照旧只写进 stdin。没带密码的连法（这里是共享密钥）只问动态码，标题是「二次验证」，密码那一行收起
+// 下面展开 6 格，焦点在第一格。动态码不对：刚填的 6 位留着、描红边，改一格就消。动态码和密码都只写进 stdin（--totp -、--password -），没带密码的连法（这里是共享密钥）只问动态码，标题是「二次验证」，密码那一行收起
 TEST(DesktopPassword, TwoStepCodeKeepsTheRightPasswordAndAWrongCodeStaysRed) {
     const FakeCores cores;
     cores.write("password.txt", "24681357");
@@ -6727,11 +6879,12 @@ TEST(DesktopPassword, TwoStepCodeKeepsTheRightPasswordAndAWrongCodeStaysRed) {
     EXPECT_TRUE(calls[0].startsWith(byNumber + " --ui-control")) << calls[0].toStdString();
     EXPECT_TRUE(calls[1].startsWith(byNumber + " --password - --ui-control")) << calls[1].toStdString();
     EXPECT_FALSE(calls[1].contains("--totp")) << calls[1].toStdString();
-    EXPECT_TRUE(calls[2].startsWith(byNumber + " --password - --ui-control --totp 135790")) << calls[2].toStdString();
-    EXPECT_TRUE(calls[3].startsWith(byNumber + " --password - --ui-control --totp 246810")) << calls[3].toStdString();
+    EXPECT_TRUE(calls[2].startsWith(byNumber + " --password - --ui-control --totp -")) << calls[2].toStdString();
+    EXPECT_TRUE(calls[3].startsWith(byNumber + " --password - --ui-control --totp -")) << calls[3].toStdString();
     EXPECT_EQ(cores.typed(), (QStringList{"24681357", "24681357", "24681357"}));
+    EXPECT_EQ(cores.totps(), (QStringList{"135790", "246810"}));
     for (const QString &call : calls) {
-        EXPECT_FALSE(call.contains("24681357")) << call.toStdString();
+        EXPECT_FALSE(call.contains("24681357") || call.contains("135790") || call.contains("246810")) << call.toStdString();
     }
     client->stop();
     ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
@@ -8509,7 +8662,14 @@ TEST(DesktopDrivers, ScreenSourceDefaultsToAutoAndShowsStatusRow) {
     EXPECT_EQ(window.findChild<QCheckBox *>("virtualDisplay"), nullptr);
     auto *chip = control<QLabel>(window, "screenSourceChip");
     EXPECT_EQ(chip->text(), QStringLiteral("现在：真实屏幕"));
-    EXPECT_TRUE(control<QLabel>(window, "virtualDisplayNote")->text().contains(QStringLiteral("Ctrl+Alt+F4")));
+    const QString note = control<QLabel>(window, "virtualDisplayNote")->text();
+#ifdef Q_OS_MACOS
+    // macOS 上没有被控端的“恢复真实屏幕”快捷键
+    EXPECT_EQ(options.shortcutText(QStringLiteral("real")), QStringLiteral("未设置"));
+    EXPECT_FALSE(note.contains(QStringLiteral("Ctrl+Alt+F4")));
+#else
+    EXPECT_TRUE(note.contains(QStringLiteral("Ctrl+Alt+F4")));
+#endif
     window.close();
 }
 
@@ -9274,8 +9434,10 @@ TEST(DesktopCore, ClientByNumberNeedsAPasswordUnlessRememberedAndReadsItFromStdi
         ashdesk::CoreProcess client;
         int code = -2;
         QObject::connect(&client, &ashdesk::CoreProcess::finished, &client, [&](int exitCode) { code = exitCode; });
-        QObject::connect(&client, &ashdesk::CoreProcess::message, &client,
-                         [&](const ashdesk::CoreMessage &message) { messages << message; });
+        QObject::connect(&client, &ashdesk::CoreProcess::message, &client, [&](const ashdesk::CoreMessage &message) {
+            // session-target 是核心连接前报给界面的标签去重键（本机状态），不是阶段，也不是结论
+            if (message.topic != "session-target") messages << message;
+        });
         QObject::connect(&client, &ashdesk::CoreProcess::launched, &client, [&] {
             if (!typed.isEmpty()) {
                 client.send(typed);
@@ -9809,6 +9971,191 @@ TEST(DesktopWhitelist, ValidationMatchesEngineSampleTableAndNormalizesFullWidthD
     }
 }
 
+namespace {
+// 引擎解析器对同一输入的结论：ok / ipv4 / ipv6_prefix / syntax
+const char *whitelistVerdict(const QString &rule) {
+    const QString err = ashdesk::whitelistSourceError(rule);
+    if (err.isEmpty()) return "ok";
+    if (err == QStringLiteral("IP 地址每段 0～255，网段 /0～/32")) return "ipv4";
+    if (err == QStringLiteral("IPv6 网段 /0～/128")) return "ipv6_prefix";
+    if (err == QStringLiteral("写成 IP、网段（如 192.168.1.0/24）或设备代码（可以用 *）")) return "syntax";
+    return "unknown";
+}
+}  // namespace
+
+// 向量表：{输入, 引擎 adp_wl_parse_rule 的结论}。界面必须给出同样的结论；
+// 界面放行的规则引擎一定接受（引擎结论取自 Windows 上对引擎解析器的实测）。
+TEST(DesktopWhitelist, SourceVectorsGiveTheSameVerdictAsTheEngineParser) {
+    static const struct {
+        const char *input;
+        const char *engine;
+    } kVectors[] = {
+        // IPv4 单地址 / 网段
+        {"192.168.1.0/24", "ok"},
+        {"10.0.0.1", "ok"},
+        {"0.0.0.0/0", "ok"},
+        {"0.0.0.0", "ok"},
+        {"255.255.255.255/32", "ok"},
+        {"192.168.1.0/32", "ok"},
+        {"  10.0.0.1  ", "ok"},
+        {"256.1.1.1", "ipv4"},
+        {"10.0.0.300", "ipv4"},
+        {"192.168.1.0/33", "ipv4"},
+        {"010.0.0.1", "ipv4"},
+        {"1.2.3.04", "ipv4"},
+        {"192.168.1.0/01", "ipv4"},
+        {"192.168.1.0/00", "ipv4"},
+        {"192.168.1", "ipv4"},
+        {"1.2.3", "ipv4"},
+        {"1.2.3.4.5", "ipv4"},
+        {"1..3.4", "ipv4"},
+        {"1.2.3.4/", "ipv4"},
+        {"1.2.3.4/123", "ipv4"},
+        {"1.2.3.4/-1", "syntax"},
+        {"1.2.3.4/+1", "syntax"},
+        {"1.2.3.4/1a", "syntax"},
+        {"1.2.3.4//1", "syntax"},
+        {"/24", "syntax"},
+        {"1.2.3.4/ 24", "syntax"},
+        {"1 .2.3.4", "syntax"},
+        {"0x1.2.3.4", "syntax"},
+        {"1.2.3.4a", "syntax"},
+        {"example.com", "syntax"},
+        {"localhost", "syntax"},
+        // IPv6 单地址 / 网段
+        {"2001:db8::/32", "ok"},
+        {"::1", "ok"},
+        {"::", "ok"},
+        {"1::", "ok"},
+        {"FE80::1", "ok"},
+        {"1:2:3:4:5:6:7:8", "ok"},
+        {"1:2:3:4:5:6:7::", "ok"},
+        {"::2:3:4:5:6:7:8", "ok"},
+        {"::ffff:192.168.1.0/120", "ok"},
+        {"::ffff:1.2.3.4", "ok"},
+        {"::1.2.3.4", "ok"},
+        {"64:ff9b::1.2.3.4", "ok"},
+        {"::1/0", "ok"},
+        {"::1/128", "ok"},
+        {"ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255/1", "ok"},  // 正好 47 个字符
+        {"ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255/12", "syntax"},  // 48 个字符
+        {"2001:db8::/129", "ipv6_prefix"},
+        {"2001:db8::/", "ipv6_prefix"},
+        {"::1/01", "ipv6_prefix"},
+        {"::1/00", "ipv6_prefix"},
+        {"::1/1a", "ipv6_prefix"},
+        {"::1/-1", "ipv6_prefix"},
+        {"::1/+1", "ipv6_prefix"},
+        {"::1/999999999999", "ipv6_prefix"},
+        {":::::", "syntax"},
+        {":::", "syntax"},
+        {":1", "syntax"},
+        {"1:", "syntax"},
+        {"1::2::3", "syntax"},
+        {"::g", "syntax"},
+        {"12345::1", "syntax"},
+        {"1:2:3:4:5:6:7:8:9", "syntax"},
+        {"1:2:3:4:5:6:7:8::", "syntax"},
+        {"1:2:3:4:5:6:7:8::/64", "syntax"},
+        {"28:e3:f:c:781f:aa50:989:3:5::", "syntax"},
+        {"::2:3:4:5:6:7:8:9", "syntax"},
+        {"1::2:3:4:5:6:7:8", "syntax"},
+        {"[::1]", "syntax"},
+        {"[1.2.3.4]", "syntax"},
+        {"fe80::1%eth0", "syntax"},
+        {"::1 /1", "syntax"},
+        {"1: 2::", "syntax"},
+        {"::ffff:256.1.1.1", "syntax"},
+        {"::ffff:1.2.3", "syntax"},
+        {"::ffff:1.2.3.4.5", "syntax"},
+        {"1.2.3.4:5", "syntax"},
+        {"::1/2/3", "syntax"},
+        {"/::1", "syntax"},
+        {"::1//", "syntax"},
+        // 设备代码（9 位数字，* 通配）
+        {"482 113 905", "ok"},
+        {"482113905", "ok"},
+        {"4 8 2 1 1 3 9 0 5", "ok"},
+        {"482 113 *", "ok"},
+        {"* 905", "ok"},
+        {"482 * 05", "ok"},
+        {"*", "ok"},
+        {"**", "ok"},
+        {"* *", "ok"},
+        {"482*", "ok"},
+        {"12345678*", "ok"},
+        {"1*", "ok"},
+        {"*0", "ok"},
+        {"000 000 000", "syntax"},
+        {"012 345 678", "syntax"},
+        {"12345678", "syntax"},
+        {"1234567890", "syntax"},
+        {"123456789*", "syntax"},
+        {"0*", "syntax"},
+        {" ", "syntax"},
+        {"abc", "syntax"},
+        {"482-113-905", "syntax"},
+        {"482/113", "syntax"},
+        {"482 113 905/24", "syntax"},
+        {"4o2 113 905", "syntax"},
+        {"%", "syntax"},
+        {"482%", "syntax"},
+        {"[", "syntax"},
+        {"]", "syntax"},
+        {"1/2", "syntax"},
+        // 控制字符：首尾的空白被去掉，中间的不行
+        {"\t 482 113 905 \t", "ok"},
+        {"482\t113 905", "syntax"},
+        {"482 113 905\x7f", "syntax"},
+        {"1.2.3.4\x7f", "syntax"},
+        {"::1\t/1", "syntax"},
+    };
+    for (const auto &v : kVectors) {
+        EXPECT_STREQ(whitelistVerdict(QString::fromUtf8(v.input)), v.engine) << "输入: [" << v.input << "]";
+    }
+}
+
+// 这几条界面和引擎都拒绝，但归到不同的错误类（界面按“写成 IP/网段/设备代码”提示，引擎按先看到的 : 或 . 归类）；
+// 界面还比 Windows 上的引擎更严：引擎的 inet_pton 放过 ::ffff:01.2.3.4 这种带前导零的内嵌 IPv4。
+// 只要界面拒绝，规则就到不了引擎，所以这里只钉“界面一定拒绝”，不钉错误类的对应。
+TEST(DesktopWhitelist, InputsTheUiRejectsEvenWhenTheEngineWouldClassifyOrAcceptThemDifferently) {
+    static const struct {
+        const char *input;
+        const char *engine;
+    } kStricterOrReclassified[] = {
+        {"1.2.3.4/2:4", "ipv6_prefix"},
+        {"1/2.3.4.5", "ipv4"},
+        {"482/1.5", "ipv4"},
+        {"::ffff:01.2.3.4", "ok"},
+        {"::ffff:1.2.3.04", "ok"},
+    };
+    for (const auto &v : kStricterOrReclassified) {
+        EXPECT_STREQ(whitelistVerdict(QString::fromUtf8(v.input)), "syntax") << "输入: [" << v.input << "]（引擎: " << v.engine << "）";
+    }
+}
+
+// 界面先把全角数字换成半角、去掉 Unicode 空白再发给引擎，所以引擎收到的永远是 ASCII；向量表按这个规整后的文本对照
+TEST(DesktopWhitelist, NormalizedTextIsWhatTheEngineSeesAndGetsTheSameVerdict) {
+    static const struct {
+        const char *input;
+        const char *normalized;
+        const char *engine;
+    } kNormalized[] = {
+        {"４８２ １１３ ９０５", "482 113 905", "ok"},
+        {"\xE3\x80\x80" "482 113 905" "\xE3\x80\x80", "482 113 905", "ok"},  // 首尾的全角空格
+        {"１９２.１６８.１.１", "192.168.1.1", "ok"},
+        {"１９２.１６８.１.１/３３", "192.168.1.1/33", "ipv4"},
+        {"２００１:db8::/１２９", "2001:db8::/129", "ipv6_prefix"},
+        {"192.168.1.0\xEF\xBC\x8F" "24", "192.168.1.0\xEF\xBC\x8F" "24", "syntax"},  // 全角斜杠不转换
+        {"482\xC2\xA0" "113 905", "482\xC2\xA0" "113 905", "syntax"},  // 中间的不换行空格
+    };
+    for (const auto &v : kNormalized) {
+        const QString in = QString::fromUtf8(v.input);
+        EXPECT_EQ(ashdesk::normalizeWhitelistRule(in), QString::fromUtf8(v.normalized)) << "输入: [" << v.input << "]";
+        EXPECT_STREQ(whitelistVerdict(in), v.engine) << "输入: [" << v.input << "]";
+    }
+}
+
 TEST(DesktopWhitelist, SecuritySectionShowsEmptyWarningValidatesOnBlurSyncsHostAndKeepsRulesAcrossToggle) {
     const FakeCores cores;
     QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
@@ -9884,6 +10231,98 @@ TEST(DesktopWhitelist, SecuritySectionShowsEmptyWarningValidatesOnBlurSyncsHostA
     EXPECT_EQ(control<QLineEdit>(window, "whitelistSource-0")->text(), QStringLiteral("482 113 *"));
 
     control<ashdesk::CoreProcess>(window, "hostCore")->stop();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
+TEST(DesktopWhitelist, HostRejectingOneSourceSkipsApplyKeepsHostListAndEchoesIt) {
+    const FakeCores cores;
+    cores.write("whitelist-reject.txt", "10.0.0.9\n");
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "startHost")->click();
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    ASSERT_TRUE(waitUntil([&] { return host->busy() && control<QLabel>(window, "localCode")->text() == QStringLiteral("123 456 789"); }));
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav3")->click();
+    control<QCheckBox>(window, "whitelistToggle")->click();
+
+    const auto enter = [&](const char *name, const char *text) {
+        auto *edit = control<QLineEdit>(window, name);
+        edit->setText(text);
+        QTest::keyClick(edit, Qt::Key_Return);
+    };
+    const auto log = [&] { return ashdesk::MainWindowTestAccess::hostLogText(window); };
+
+    control<QPushButton>(window, "addWhitelistRule")->click();
+    enter("whitelistSource-0", "10.0.0.1");
+    control<QPushButton>(window, "addWhitelistRule")->click();
+    enter("whitelistSource-1", "10.0.0.2");
+    ASSERT_TRUE(waitUntil([&] { return log().contains("command whitelist add 10.0.0.2"); }));
+    ASSERT_TRUE(waitUntil([&] { return log().lastIndexOf("command whitelist apply on") > log().lastIndexOf("command whitelist add 10.0.0.2"); }));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).whitelist, (QStringList{"10.0.0.1", "10.0.0.2"}));
+
+    // 第二行改成界面认、主机不认的写法：这一轮同步里 add 被拒，不能再发 apply，界面要回到主机真正生效的两条
+    const qsizetype logLenBeforeReject = log().size();
+    enter("whitelistSource-1", "10.0.0.9");
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "message")->text() == QStringLiteral("访问白名单没能保存"); }));
+    QTest::qWait(200);
+    const QString tail = log().mid(logLenBeforeReject);
+    EXPECT_TRUE(tail.contains("command whitelist add 10.0.0.9")) << tail.toStdString();
+    EXPECT_FALSE(tail.contains("command whitelist apply")) << tail.toStdString();
+    EXPECT_TRUE(tail.contains("command whitelist query")) << tail.toStdString();
+    EXPECT_TRUE(waitUntil([&] { return control<QLineEdit>(window, "whitelistSource-1")->text() == QStringLiteral("10.0.0.2"); }));
+    EXPECT_EQ(control<QLineEdit>(window, "whitelistSource-0")->text(), QStringLiteral("10.0.0.1"));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).whitelist, (QStringList{"10.0.0.1", "10.0.0.2"}));
+    EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).whitelistOn);
+
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
+TEST(DesktopWhitelist, ValidRowSavesAndSyncsWhileAnotherRowShowsError) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "startHost")->click();
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    ASSERT_TRUE(waitUntil([&] { return host->busy() && control<QLabel>(window, "localCode")->text() == QStringLiteral("123 456 789"); }));
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav3")->click();
+    control<QCheckBox>(window, "whitelistToggle")->click();
+
+    const auto enter = [&](const char *name, const char *text) {
+        auto *edit = control<QLineEdit>(window, name);
+        edit->setText(text);
+        QTest::keyClick(edit, Qt::Key_Return);
+    };
+    const auto log = [&] { return ashdesk::MainWindowTestAccess::hostLogText(window); };
+
+    control<QPushButton>(window, "addWhitelistRule")->click();
+    enter("whitelistSource-0", "10.0.0.1");
+    ASSERT_TRUE(waitUntil([&] { return log().lastIndexOf("command whitelist apply on") > log().lastIndexOf("command whitelist add 10.0.0.1"); }));
+    control<QPushButton>(window, "addWhitelistRule")->click();
+    enter("whitelistSource-1", "10.0.0.300");
+    ASSERT_FALSE(control<QLabel>(window, "whitelistError-1")->isHidden());
+
+    // 第二行还是错的，第一行改成另一条合法写法：第一行要照常保存并同步，第二行只标红
+    const qsizetype logLenBeforeEdit = log().size();
+    enter("whitelistSource-0", "10.0.0.5");
+    ASSERT_TRUE(waitUntil([&] {
+        const QString tail = log().mid(logLenBeforeEdit);
+        const qsizetype added = tail.indexOf("command whitelist add 10.0.0.5");
+        return added >= 0 && tail.indexOf("command whitelist apply on", added) > added;
+    })) << log().mid(logLenBeforeEdit).toStdString();
+    EXPECT_FALSE(log().mid(logLenBeforeEdit).contains("10.0.0.300"));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).whitelist, (QStringList{"10.0.0.5"}));
+    EXPECT_FALSE(control<QLabel>(window, "whitelistError-1")->isHidden());
+    EXPECT_TRUE(control<QLineEdit>(window, "whitelistSource-1")->property("invalid").toBool());
+    EXPECT_FALSE(control<QLineEdit>(window, "whitelistSource-0")->property("invalid").toBool());
+
+    host->stop();
     ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
     window.close();
 }
@@ -10610,7 +11049,11 @@ TEST(DesktopShortcuts, PlatformIsolationAndIniSanitization) {
     const QStringList cliArgs = ashdesk::clientArguments({"127.0.0.1", 44100}, reloaded);
     const qsizetype cliIdx = cliArgs.indexOf("--hotkeys");
     ASSERT_GE(cliIdx, 0);
+#ifdef Q_OS_MACOS
+    EXPECT_EQ(cliArgs.value(cliIdx + 1), QStringLiteral("full=CA+G,toggle=RALT"));
+#else
     EXPECT_EQ(cliArgs.value(cliIdx + 1), QStringLiteral("full=CA+G,stats=-"));
+#endif
 
     const QStringList hostArgs = ashdesk::hostArguments(reloaded);
     const qsizetype hostIdx = hostArgs.indexOf("--hotkeys");
@@ -10619,6 +11062,66 @@ TEST(DesktopShortcuts, PlatformIsolationAndIniSanitization) {
     const QStringList svcArgs = ashdesk::serviceHostArguments(reloaded, dir.path()).value_or(QStringList{});
     EXPECT_TRUE(svcArgs.contains("--hotkeys"));
     EXPECT_TRUE(svcArgs.contains(QStringLiteral("kill=CA+F11,curtain=-")));
+}
+
+// 键名一栏对照引擎 parse_spec_vk（控制端）和 hin_parse_vk（被控端）两份同样的规则：
+// 单个 A–Z / 0–9；F 后首位 1–9、可再跟一位 0–9、值 1–24；固定键名。引擎拒绝整条 --hotkeys 时进程以退出码 2 退出。
+// 引擎还接受 ESC（如 CA+ESC），界面按产品规则不让绑 Esc，见 ValidationCrossGroupCollisionsAndResetConfirmation。
+TEST(DesktopShortcuts, KeyTokenAcceptanceMatchesEngineParsers) {
+    struct Case {
+        const char *token;
+        bool engineAccepts;
+    };
+    const Case cases[] = {
+        {"F1", true},   {"F2", true},   {"F9", true},   {"F10", true},  {"F11", true},  {"F12", true},
+        {"F19", true},  {"F20", true},  {"F24", true},  {"F", true},    {"A", true},    {"Z", true},
+        {"0", true},    {"9", true},
+        {"ENTER", true},     {"SPACE", true},     {"TAB", true},       {"BACKSPACE", true}, {"INS", true},
+        {"DEL", true},       {"HOME", true},      {"END", true},       {"PGUP", true},      {"PGDN", true},
+        {"UP", true},        {"DOWN", true},      {"LEFT", true},      {"RIGHT", true},     {"MINUS", true},
+        {"EQUAL", true},     {"LBRACKET", true},  {"RBRACKET", true},  {"BACKSLASH", true}, {"SEMICOLON", true},
+        {"QUOTE", true},     {"COMMA", true},     {"PERIOD", true},    {"SLASH", true},     {"GRAVE", true},
+        // F 键写法：前导零、符号、空白、越界、多余字符
+        {"F0", false},  {"F00", false}, {"F01", false}, {"F02", false}, {"F09", false}, {"F001", false},
+        {"F+1", false}, {"F-1", false}, {"F 1", false}, {"F2 4", false}, {"F25", false}, {"F30", false},
+        {"F99", false}, {"F100", false}, {"F1X", false}, {"F1.", false}, {"F1F", false}, {"FF", false},
+        {"FOO", false},
+        // 非 ASCII 数字（全角 1、阿拉伯-印度数字 3）
+        {"F\xEF\xBC\x91", false}, {"F\xD9\xA3", false},
+        // 其它非键名
+        {"1F", false},  {"NUMPAD1", false}, {"DIGITS", false}, {"WHEEL", false}, {"MBTN", false}, {"", false},
+    };
+    struct Row {
+        const char *id;
+        ashdesk::ShortcutPlatform platform;
+    };
+    // curtain 走被控端 hin_parse_vk，saver 走控制端 parse_spec_vk；C+ 单修饰键不与任何默认键重键，也不是保留键
+    const Row rows[] = {
+        {"curtain", ashdesk::ShortcutPlatform::Windows},
+        {"saver", ashdesk::ShortcutPlatform::Windows},
+        {"saver", ashdesk::ShortcutPlatform::Mac},
+    };
+    for (const Row &row : rows) {
+        const QString id = QString::fromLatin1(row.id);
+        const bool host = ashdesk::findShortcutRow(id)->host;
+        for (const Case &c : cases) {
+            const QString spec = QStringLiteral("C+") + QString::fromUtf8(c.token);
+            const QByteArray what = (id + u' ' + spec).toUtf8();
+            const QMap<QString, QString> kept = ashdesk::sanitizeShortcuts({{id, spec}}, row.platform);
+            EXPECT_EQ(kept.contains(id), c.engineAccepts) << what.constData();
+            EXPECT_EQ(ashdesk::validateShortcutAssignment(id, spec, {}, row.platform).isEmpty(), c.engineAccepts)
+                << what.constData();
+            EXPECT_EQ(ashdesk::serializeHotkeysArg(kept, row.platform, host).toStdString(),
+                      (c.engineAccepts ? id + u'=' + spec : QString()).toStdString())
+                << what.constData();
+        }
+    }
+
+    // 界面先统一大写、去首尾空白再交给引擎，所以引擎区分大小写不构成不一致
+    EXPECT_EQ(ashdesk::sanitizeShortcuts({{QStringLiteral("curtain"), QStringLiteral(" c+f1 ")}},
+                                         ashdesk::ShortcutPlatform::Windows)
+                  .value(QStringLiteral("curtain")),
+              QStringLiteral("C+F1"));
 }
 
 TEST(DesktopShortcuts, ShortcutCaptureButtonModesAndMacWinNormalization) {
@@ -10771,23 +11274,40 @@ TEST(DesktopShortcuts, ValidationCrossGroupCollisionsAndResetConfirmation) {
 
     const FakeCores cores;
     QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+#ifdef Q_OS_MACOS
+    settings.beginGroup("shortcutsMac");
+    settings.setValue("mon", "AM+DIGITS");
+    settings.endGroup();
+    settings.sync();
+#endif
     ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
     window.show();
     control<QPushButton>(window, "nav2")->click();
     control<QPushButton>(window, "basicNav3")->click();
 
     auto *resetAll = control<QPushButton>(window, "keysResetAll");
+#ifdef Q_OS_MACOS
+    EXPECT_TRUE(resetAll->isEnabled());   // 上面把 mon 改成了 AM+DIGITS
+#else
     EXPECT_FALSE(resetAll->isEnabled());
+#endif
     auto *fullBtn = control<ashdesk::ShortcutCaptureButton>(window, "keyBtn-full");
     auto *monBtn = control<ashdesk::ShortcutCaptureButton>(window, "keyBtn-mon");
+#ifndef Q_OS_MACOS
     auto *killBtn = control<ashdesk::ShortcutCaptureButton>(window, "keyBtn-kill");
+#endif
 
-    // 1. full 录制 CA+2 撞上 mon (CA+1…9) -> 点「改用到这里」清空 mon
+    // 1. full 录制数字键撞上 mon -> 点「改用到这里」清空 mon
     fullBtn->click();
     {
         QKeyEvent ev(QEvent::KeyPress, Qt::Key_2, Qt::ControlModifier | Qt::AltModifier);
         QApplication::sendEvent(fullBtn, &ev);
     }
+#ifdef Q_OS_MACOS
+    const QString capturedTwo = QStringLiteral("AM+2");
+#else
+    const QString capturedTwo = QStringLiteral("CA+2");
+#endif
     auto *fullErr = control<QLabel>(window, "keyErr-full");
     auto *fullTake = control<QPushButton>(window, "keyTake-full");
     EXPECT_TRUE(fullErr->isVisible());
@@ -10796,13 +11316,14 @@ TEST(DesktopShortcuts, ValidationCrossGroupCollisionsAndResetConfirmation) {
     EXPECT_EQ(fullBtn->spec(), QStringLiteral("CA+F"));
 
     fullTake->click();
-    EXPECT_EQ(fullBtn->spec(), QStringLiteral("CA+2"));
+    EXPECT_EQ(fullBtn->spec(), capturedTwo);
     EXPECT_EQ(monBtn->spec(), QStringLiteral("-"));
     EXPECT_EQ(monBtn->text(), QStringLiteral("未设置"));
     EXPECT_FALSE(fullErr->isVisible());
     EXPECT_TRUE(resetAll->isEnabled());
     EXPECT_TRUE(control<QPushButton>(window, "keyClear-mon")->isHidden());
 
+#ifndef Q_OS_MACOS
     // 2. 撞不可清空的 kill (CA+F12)：拒绝且无「改用到这里」
     fullBtn->click();
     {
@@ -10819,6 +11340,7 @@ TEST(DesktopShortcuts, ValidationCrossGroupCollisionsAndResetConfirmation) {
     EXPECT_EQ(killClear->toolTip(), QStringLiteral("不能清空：要靠它拿回自己的电脑"));
     killClear->click();
     EXPECT_EQ(killBtn->spec(), QStringLiteral("CA+F12"));
+#endif
 
     // 4. 全部恢复默认确认框（2 项已改：full + mon）
     resetAll->click();
@@ -10827,7 +11349,7 @@ TEST(DesktopShortcuts, ValidationCrossGroupCollisionsAndResetConfirmation) {
     EXPECT_EQ(resetDlg->findChild<QLabel *>("sheetBody")->text(), QStringLiteral("改过的 2 个快捷键都换回默认键。"));
     resetDlg->findChild<QPushButton *>("cancelResetShortcuts")->click();
     EXPECT_TRUE(resetDlg->isHidden());
-    EXPECT_EQ(fullBtn->spec(), QStringLiteral("CA+2"));
+    EXPECT_EQ(fullBtn->spec(), capturedTwo);
 
     resetAll->click();
     ASSERT_TRUE(resetDlg->isVisible());
@@ -10839,6 +11361,63 @@ TEST(DesktopShortcuts, ValidationCrossGroupCollisionsAndResetConfirmation) {
     window.close();
 }
 
+TEST(DesktopShortcuts, MouseAndToggleCannotBothBeCleared) {
+    for (const ashdesk::ShortcutPlatform platform : {ashdesk::ShortcutPlatform::Windows, ashdesk::ShortcutPlatform::Mac}) {
+        const QMap<QString, QString> bothEscapeSlotsEmpty{
+            {QStringLiteral("mouse"), QStringLiteral("-")},
+            {QStringLiteral("toggle"), QStringLiteral("-")},
+        };
+        EXPECT_TRUE(ashdesk::validateShortcutAssignment(QStringLiteral("stats"), QStringLiteral("-"), bothEscapeSlotsEmpty,
+                                                        platform)
+                        .isEmpty());
+        EXPECT_FALSE(ashdesk::validateShortcutAssignment(QStringLiteral("mouse"), QStringLiteral("-"),
+                                                         {{QStringLiteral("toggle"), QStringLiteral("-")}}, platform)
+                         .isEmpty());
+        EXPECT_FALSE(ashdesk::validateShortcutAssignment(QStringLiteral("toggle"), QStringLiteral("-"),
+                                                         {{QStringLiteral("mouse"), QStringLiteral("-")}}, platform)
+                         .isEmpty());
+    }
+    const ashdesk::ShortcutPlatform platform = ashdesk::currentShortcutPlatform();
+    const QString mouseDefault = ashdesk::shortcutDefaultSpec(QStringLiteral("mouse"), platform);
+    const QString toggleDefault = ashdesk::shortcutDefaultSpec(QStringLiteral("toggle"), platform);
+
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav2")->click();
+    control<QPushButton>(window, "basicNav3")->click();
+
+    auto *mouseBtn = control<ashdesk::ShortcutCaptureButton>(window, "keyBtn-mouse");
+    auto *toggleBtn = control<ashdesk::ShortcutCaptureButton>(window, "keyBtn-toggle");
+    auto *mouseErr = control<QLabel>(window, "keyErr-mouse");
+    auto *toggleErr = control<QLabel>(window, "keyErr-toggle");
+
+    control<QPushButton>(window, "keyClear-mouse")->click();
+    EXPECT_EQ(mouseBtn->spec(), QStringLiteral("-"));
+    EXPECT_EQ(toggleBtn->spec(), toggleDefault);
+
+    control<QPushButton>(window, "keyClear-toggle")->click();
+    EXPECT_EQ(toggleBtn->spec(), toggleDefault);
+    EXPECT_TRUE(toggleErr->isVisible());
+    EXPECT_TRUE(toggleErr->text().contains(QStringLiteral("mouse 与 toggle")));
+
+    // 其他槽位仍可清空。
+    control<QPushButton>(window, "keyClear-stats")->click();
+    EXPECT_EQ(control<ashdesk::ShortcutCaptureButton>(window, "keyBtn-stats")->spec(), QStringLiteral("-"));
+
+    control<QPushButton>(window, "keyReset-mouse")->click();
+    EXPECT_EQ(mouseBtn->spec(), mouseDefault);
+    control<QPushButton>(window, "keyClear-toggle")->click();
+    EXPECT_EQ(toggleBtn->spec(), QStringLiteral("-"));
+
+    control<QPushButton>(window, "keyClear-mouse")->click();
+    EXPECT_EQ(mouseBtn->spec(), mouseDefault);
+    EXPECT_TRUE(mouseErr->isVisible());
+    EXPECT_TRUE(mouseErr->text().contains(QStringLiteral("mouse 与 toggle")));
+    window.close();
+}
+
 TEST(DesktopShortcuts, LiveSyncToClientHostAndServiceWithoutRestart) {
     const FakeCores cores;
     cores.storeKey();
@@ -10847,11 +11426,27 @@ TEST(DesktopShortcuts, LiveSyncToClientHostAndServiceWithoutRestart) {
     window.show();
     auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
     auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+#ifndef Q_OS_MACOS
     const CoreOutput hostOutput(host);
+#endif
     const CoreOutput clientOutput(client);
+#ifndef Q_OS_MACOS
     auto *message = control<QLabel>(window, "message");
     auto *vdNote = control<QLabel>(window, "virtualDisplayNote");
     EXPECT_TRUE(vdNote->text().contains(QStringLiteral("Ctrl+Alt+F4")));
+#endif
+    struct RunningCoreCleanup {
+        ashdesk::CoreProcess &host;
+        ashdesk::CoreProcess &client;
+
+        ~RunningCoreCleanup() {
+            client.stop();
+            host.stop();
+            if (!waitUntil([&] { return !client.busy() && !host.busy(); })) {
+                ADD_FAILURE() << "Fake cores remained active after shortcut sync test";
+            }
+        }
+    } cleanup{*host, *client};
 
     // 1. 起主机并连一个客户端会话
     control<QPushButton>(window, "startHost")->click();
@@ -10870,9 +11465,14 @@ TEST(DesktopShortcuts, LiveSyncToClientHostAndServiceWithoutRestart) {
         QKeyEvent ev(QEvent::KeyPress, Qt::Key_G, Qt::ControlModifier | Qt::AltModifier);
         QApplication::sendEvent(fullBtn, &ev);
     }
+#ifdef Q_OS_MACOS
+    ASSERT_TRUE(waitUntil([&] { return clientOutput.text().contains("command hotkeys full=AM+G"); }));
+#else
     ASSERT_TRUE(waitUntil([&] { return clientOutput.text().contains("command hotkeys full=CA+G"); }));
+#endif
     EXPECT_EQ(cores.calls().size(), launchedCalls);
 
+#ifndef Q_OS_MACOS
     // 3. 运行中清空 curtain、修改 real：即时给主机发 hotkeys 且不重启主机，虚拟屏说明实时跟随
     cores.write("hotkeys-busy.txt", "@ui hotkeys busy=curtain\n");
     control<QPushButton>(window, "keyClear-curtain")->click();
@@ -10893,6 +11493,7 @@ TEST(DesktopShortcuts, LiveSyncToClientHostAndServiceWithoutRestart) {
     EXPECT_TRUE(vdNote->text().contains(QStringLiteral("Ctrl+Alt+F8")));
     EXPECT_TRUE(control<QLabel>(window, "keyBusy-curtain")->isHidden());
     EXPECT_EQ(cores.calls().size(), launchedCalls);
+#endif
 
     // 4. 客户端发 @ui open page=shortcuts -> 切回基础设置 → 快捷键栏
     control<QPushButton>(window, "nav0")->click();
@@ -10949,6 +11550,11 @@ TEST(DesktopShortcuts, NarrowWindowAndEnglishTranslations) {
     const FakeCores cores;
     QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
     settings.setValue("appearance/language", 2);
+#ifdef Q_OS_MACOS
+    settings.beginGroup("shortcutsMac");
+    settings.setValue("stats", "AM+S");
+    settings.endGroup();
+#endif
     settings.sync();
     ashdesk::useLanguage(2);
     ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
@@ -10970,7 +11576,11 @@ TEST(DesktopShortcuts, NarrowWindowAndEnglishTranslations) {
         QKeyEvent bare(QEvent::KeyPress, Qt::Key_G, Qt::NoModifier);
         QApplication::sendEvent(fullBtn, &bare);
     }
+#ifdef Q_OS_MACOS
+    EXPECT_EQ(control<QLabel>(window, "keyErr-full")->text(), QStringLiteral("Include ⌃, ⌥ or ⌘ so typing won't trigger it"));
+#else
     EXPECT_EQ(control<QLabel>(window, "keyErr-full")->text(), QStringLiteral("Include Ctrl or Alt so typing won't trigger it"));
+#endif
     EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0);
 
     fullBtn->click();
@@ -11952,6 +12562,7 @@ TEST(DesktopPairingModal, EnterTabOtpNavigationPasteTwoStepTotpAndErrorRecovery)
     submitBtn->click();
     auto *enterSuccess = control<QWidget>(*dlg, "enterPairSuccess");
     ASSERT_TRUE(waitUntil([&] { return !enterSuccess->isHidden(); }));
+    EXPECT_EQ(cores.totps(), (QStringList{QStringLiteral("111111"), QStringLiteral("654321")}));
     EXPECT_EQ(control<QLabel>(*dlg, "enterPairSuccessTitle")->text(), QStringLiteral("已和「STUDIO-PC」配对"));
     control<QPushButton>(*dlg, "enterPairDone")->click();
     EXPECT_TRUE(dlg->isHidden());
@@ -12518,6 +13129,53 @@ TEST(DeviceBookTest, BackupRestoresWhenPrimaryIsInterruptedAndTransientRecentCap
     ASSERT_EQ(recent.size(), 12);
     EXPECT_EQ(recent.front().key, QStringLiteral("192.0.2.120:44100"));
     EXPECT_EQ(recent.back().key, QStringLiteral("192.0.2.109:44100"));
+}
+
+TEST(DeviceBookTest, BackupIsRestoredOverAShorterPrimaryButNotOverAnEqualOrLongerOne) {
+    const auto writeArray = [](QSettings &settings, const QString &prefix, const QStringList &keys, const QString &name) {
+        settings.beginWriteArray(prefix, static_cast<int>(keys.size()));
+        for (int i = 0; i < keys.size(); ++i) {
+            settings.setArrayIndex(i);
+            settings.setValue(QStringLiteral("key"), keys[i]);
+            settings.setValue(QStringLiteral("connectTarget"), keys[i]);
+            settings.setValue(QStringLiteral("customName"), name);
+            settings.setValue(QStringLiteral("addedManually"), true);
+        }
+        settings.endArray();
+        settings.sync();
+    };
+    const QStringList one{QStringLiteral("482113905")};
+    const QStringList two{QStringLiteral("482113905"), QStringLiteral("192.0.2.50:44100")};
+
+    {
+        // 新增设备的保存在备份写完、主数组还没写时被打断：主数组是旧的、比备份短但不空，新增的设备不能丢
+        QTemporaryDir dir;
+        QSettings settings(dir.filePath(QStringLiteral("book.ini")), QSettings::IniFormat);
+        writeArray(settings, QStringLiteral("deviceBook"), one, QStringLiteral("Old"));
+        writeArray(settings, QStringLiteral("deviceBookBackup"), two, QStringLiteral("New"));
+        ashdesk::DeviceBook book;
+        EXPECT_TRUE(book.load(settings));
+        EXPECT_EQ(book.records().size(), 2);
+        ASSERT_NE(book.findByKey(QStringLiteral("192.0.2.50:44100")), nullptr);
+        EXPECT_EQ(book.findByKey(QStringLiteral("482113905"))->customName, QStringLiteral("New"));
+    }
+    {
+        // 主数组不比备份短：以主数组为准，不能被备份盖掉
+        QTemporaryDir dir;
+        QSettings settings(dir.filePath(QStringLiteral("book.ini")), QSettings::IniFormat);
+        writeArray(settings, QStringLiteral("deviceBook"), two, QStringLiteral("Primary"));
+        writeArray(settings, QStringLiteral("deviceBookBackup"), one, QStringLiteral("Backup"));
+        ashdesk::DeviceBook shorterBackup;
+        EXPECT_TRUE(shorterBackup.load(settings));
+        EXPECT_EQ(shorterBackup.records().size(), 2);
+        EXPECT_EQ(shorterBackup.findByKey(QStringLiteral("482113905"))->customName, QStringLiteral("Primary"));
+
+        writeArray(settings, QStringLiteral("deviceBookBackup"), two, QStringLiteral("Backup"));
+        ashdesk::DeviceBook equalBackup;
+        EXPECT_TRUE(equalBackup.load(settings));
+        EXPECT_EQ(equalBackup.records().size(), 2);
+        EXPECT_EQ(equalBackup.findByKey(QStringLiteral("482113905"))->customName, QStringLiteral("Primary"));
+    }
 }
 
 TEST(DeviceBookTest, ValidatesGroupsEnforcesMaxLengthReservedNameAndAtomicRenameDelete) {
@@ -13352,7 +14010,8 @@ TEST(DesktopDeviceActions, UnpairKeepsBookEntryWhileRemovingPairedDeviceRevokesF
                     "@ui device id=ffeeddccbbaa99887766554433221100 name=192.0.2.66:44100 perms=control paired=1762000000 temp=0\n");
         ASSERT_TRUE(triggerRowMenuItem(window, all->moreButton(QStringLiteral("482113905")), "rowMenuUnpairBtn"));
         auto *danger = control<ashdesk::ConfirmDangerSheet>(window, "deviceDangerSheet");
-        EXPECT_EQ(danger->bodyLabel()->text(), QStringLiteral("撤销后，对方再连接这台电脑需要输入密码，已设置的权限会清除。"));
+        EXPECT_EQ(danger->bodyLabel()->text(),
+                  QStringLiteral("撤销后，对方再连接这台电脑需要输入密码，已设置的权限会清除。若对方正连着，会立即断开。"));
         danger->confirmButton()->click();
         ASSERT_TRUE(waitUntil([&] {
             return control<QLabel>(window, "message")->text() == QStringLiteral("已撤销与「OfficeNode」的配对");
@@ -13364,7 +14023,8 @@ TEST(DesktopDeviceActions, UnpairKeepsBookEntryWhileRemovingPairedDeviceRevokesF
         // 对 RenderBox 点「从列表移除」-> 确认正文含连带撤配对警示；注入 error=store -> Fail-Closed 保留记录且行恢复可点
         cores.write("revoked.txt", "@ui revoked ok=0 id=ffeeddcc error=store\n");
         ASSERT_TRUE(triggerRowMenuItem(window, all->moreButton(QStringLiteral("192.0.2.66:44100")), "rowMenuRemoveBtn"));
-        EXPECT_EQ(danger->bodyLabel()->text(), QStringLiteral("同时会撤销配对，对方再连接这台电脑需要输入密码。"));
+        EXPECT_EQ(danger->bodyLabel()->text(),
+                  QStringLiteral("同时会撤销配对，对方再连接这台电脑需要输入密码。若对方正连着，会立即断开。"));
         danger->confirmButton()->click();
         ASSERT_TRUE(waitUntil([&] {
             return control<QLabel>(window, "message")->text() ==
@@ -13441,6 +14101,51 @@ TEST(DesktopDeviceActions, UnpairKeepsBookEntryWhileRemovingPairedDeviceRevokesF
 #endif
 }
 
+TEST(DesktopDevices, RemovingDeviceForgetsSavedWakeCredential) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto &book = ashdesk::MainWindowTestAccess::deviceBook(window);
+    book.upsertManual(QStringLiteral("482113905"), 44100, QStringLiteral("OfficeNode"), {});
+    control<QPushButton>(window, "nav1")->click();
+    auto *all = control<ashdesk::DeviceCollectionView>(window, "allDevices");
+    ASSERT_TRUE(waitUntil([&] { return all->moreButton(QStringLiteral("482113905")) != nullptr; }));
+
+    ASSERT_TRUE(triggerRowMenuItem(window, all->moreButton(QStringLiteral("482113905")), "rowMenuRemoveBtn"));
+    control<ashdesk::ConfirmDangerSheet>(window, "deviceDangerSheet")->confirmButton()->click();
+
+    ASSERT_TRUE(waitUntil([&] { return !book.containsKey(QStringLiteral("482113905")); }));
+    EXPECT_TRUE(cores.calls().contains(
+        QStringLiteral("--wol-forget 482113905 --known-dir ") +
+        QDir::toNativeSeparators(cores.directory.filePath("data")) + QStringLiteral(" --ui-control")));
+    window.close();
+}
+
+TEST(DesktopDevices, FailedWakeCredentialCleanupKeepsUnpairedDevice) {
+    const FakeCores cores;
+    cores.write("wol-forget-fail.txt", "1");
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto &book = ashdesk::MainWindowTestAccess::deviceBook(window);
+    book.upsertManual(QStringLiteral("482113905"), 44100, QStringLiteral("OfficeNode"), {});
+    control<QPushButton>(window, "nav1")->click();
+    auto *all = control<ashdesk::DeviceCollectionView>(window, "allDevices");
+    ASSERT_TRUE(waitUntil([&] { return all->moreButton(QStringLiteral("482113905")) != nullptr; }));
+
+    ASSERT_TRUE(triggerRowMenuItem(window, all->moreButton(QStringLiteral("482113905")), "rowMenuRemoveBtn"));
+    control<ashdesk::ConfirmDangerSheet>(window, "deviceDangerSheet")->confirmButton()->click();
+
+    ASSERT_TRUE(waitUntil([&] {
+        return control<QLabel>(window, "message")->text() == QStringLiteral("唤醒凭据清理失败，设备仍保留");
+    }));
+    EXPECT_TRUE(book.containsKey(QStringLiteral("482113905")));
+    window.close();
+}
+
 TEST(DesktopLanDevices, ScansOnlyWhileLanTabIsActiveFiltersSelfAndAlignsAddButtonInSingleRow) {
     const FakeCores cores;
     cores.write("lan-list.txt",
@@ -13506,7 +14211,19 @@ TEST(DesktopLanDevices, ScansOnlyWhileLanTabIsActiveFiltersSelfAndAlignsAddButto
     ASSERT_NE(newRow, nullptr);
     ASSERT_NE(addBtn, nullptr);
     ASSERT_NE(newConn, nullptr);
-    ASSERT_TRUE(waitUntil([&] { return newConn->width() > 0 && newConn->mapTo(newRow, QPoint(0, 0)).x() > 0; }));
+    // Every LAN rescan rebuilds the rows (deleteLater), so a pointer taken before an event-loop wait can dangle:
+    // look the widgets up again inside the wait and after it.
+    ASSERT_TRUE(waitUntil([&] {
+        newRow = devices->rowWidget(QStringLiteral("615309274"));
+        newConn = devices->connectButton(QStringLiteral("615309274"));
+        return newRow && newConn && newConn->width() > 0 && newConn->mapTo(newRow, QPoint(0, 0)).x() > 0;
+    }));
+    addBtn = devices->lanAddButton(QStringLiteral("615309274"));
+    existingConn = devices->connectButton(QStringLiteral("777888999"));
+    existingRow = devices->rowWidget(QStringLiteral("777888999"));
+    ASSERT_NE(addBtn, nullptr);
+    ASSERT_NE(existingConn, nullptr);
+    ASSERT_NE(existingRow, nullptr);
     const int addCenterY = addBtn->mapTo(newRow, QPoint(0, addBtn->height() / 2)).y();
     const int connCenterY = newConn->mapTo(newRow, QPoint(0, newConn->height() / 2)).y();
     EXPECT_LE(std::abs(addCenterY - connCenterY), 1);
@@ -13815,6 +14532,40 @@ TEST(DesktopHomeCard, AllowRemoteSwitchKeepsHostRunningSyncsWithServiceAndMapsEr
         window.close();
     }
 #endif
+}
+
+TEST(DesktopHomeCard, AllowRemoteSwitchFlippedWhileTheHostStartsIsAppliedOnceItRuns) {
+    // 刚点“启动主机”、进程还没起来时就拨开关：那时命令写不进主机，要记下来，等主机报上 @ui accept 再补发。
+    // 不能当成已经发出去、在等回执：主机启动时报的状态会被当成回执，用户拨的那一下就没了
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    const CoreOutput hostOutput(host);
+    auto *allow = control<QCheckBox>(window, "allowRemote");
+    auto *hostStatus = control<QLabel>(window, "hostStatus");
+    ASSERT_TRUE(allow->isChecked());
+
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(host->busy());
+#ifndef Q_OS_WIN
+    // Unix 上 QProcess::start() 返回时进程还在 Starting，要回到事件循环才变成 Running：这条用例测的就是这一段。
+    // Windows 上 start() 返回时已经是 Running，开关走平常的“发命令、等回执”，结果应该一样
+    ASSERT_FALSE(host->ready());
+#endif
+    allow->click();
+    ASSERT_TRUE(waitUntil([&] {
+        return commandsSeen(hostOutput.text()).contains(QStringLiteral("accept off")) && !allow->isChecked() &&
+               hostStatus->text() == QStringLiteral("已关闭远程控制，别人连不进来");
+    }));
+    EXPECT_TRUE(allow->isEnabled());
+    EXPECT_NE(allow->toolTip(), QStringLiteral("主机的版本太旧，不支持这个开关，请更新后再用"));
+
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
 }
 
 TEST(DesktopHomeCard, AcceptStoreWarningClearsOnlyOnceTheHostReportsThatSettingSaved) {
@@ -14459,6 +15210,17 @@ TEST(DesktopPresence, ConnectButtonShowsSpinnerImmediatelyAndResetsOnCancelOrFin
     window.close();
 }
 
+TEST(DesktopWakeOnLan, ForgetArgumentsUseTheStoredNumberOrDirectHostKey) {
+    const QString dataDir = QStringLiteral("C:/AshDesk/wol-data");
+    const QString nativeDataDir = QDir::toNativeSeparators(dataDir);
+    EXPECT_EQ(ashdesk::wakeForgetArguments(QStringLiteral("482113905@relay:44100"), dataDir),
+              (QStringList{QStringLiteral("--wol-forget"), QStringLiteral("482113905"),
+                           QStringLiteral("--known-dir"), nativeDataDir, QStringLiteral("--ui-control")}));
+    EXPECT_EQ(ashdesk::wakeForgetArguments(QStringLiteral("192.0.2.66:44100"), dataDir),
+              (QStringList{QStringLiteral("--wol-forget"), QStringLiteral("192.0.2.66"),
+                           QStringLiteral("--known-dir"), nativeDataDir, QStringLiteral("--ui-control")}));
+}
+
 TEST(DesktopWakeOnLan, WakeButtonAppearsOnlyWhenOfflineWithMacAndPeerAllowed) {
     const FakeCores cores;
     cores.write("probe.txt",
@@ -14630,6 +15392,7 @@ TEST(DesktopWakeOnLan, WakeLifecycleUsesSerialProbeNowEvenWhenBlurredAndTransiti
     EXPECT_TRUE(dlg->isVisible());
     EXPECT_FALSE(dlg->retryButton()->isHidden());
     EXPECT_EQ(control<QLabel>(*dlg, "wakeFailedTitle")->text(), QStringLiteral("没能唤醒「OfficeNode」"));
+    EXPECT_EQ(control<QLabel>(*dlg, "wakeFailedHeading")->text(), QStringLiteral("等了 2 分钟，对方没有上线。可能是："));
     EXPECT_EQ(control<QLabel>(*dlg, "wakeReason0")->text(),
               QStringLiteral("• 同一局域网里没有开着的 AshDesk 设备可以代发"));
     EXPECT_TRUE(control<QLabel>(*dlg, "wakeReason0")->font().bold());
@@ -14655,11 +15418,32 @@ TEST(DesktopWakeOnLan, WakeLifecycleUsesSerialProbeNowEvenWhenBlurredAndTransiti
     whyDisabledBtn->click();
     EXPECT_TRUE(dlg->isVisible());
     EXPECT_TRUE(dlg->retryButton()->isHidden());
+    EXPECT_EQ(control<QLabel>(*dlg, "wakeFailedHeading")->text(), QStringLiteral("对方没有上线。可能是："));
     EXPECT_EQ(control<QLabel>(*dlg, "wakeReason0")->text(), QStringLiteral("• 对方没开「允许网络唤醒本机」"));
     EXPECT_TRUE(control<QLabel>(*dlg, "wakeReason0")->font().bold());
     dlg->closeButton()->click();
     EXPECT_FALSE(dlg->isVisible());
     window.close();
+}
+
+TEST(DesktopWakeOnLan, FailedDialogHeadingOnlyClaimsAWaitWhenTheWakeTimedOut) {
+    ashdesk::WakeFailedDialog dialog;
+    const auto heading = [&](const QString &ackStatus) {
+        dialog.setContext(QStringLiteral("482113905"), QStringLiteral("OfficeNode"), {}, ackStatus, false);
+        return control<QLabel>(dialog, "wakeFailedHeading")->text();
+    };
+    EXPECT_EQ(heading({}), QStringLiteral("等了 2 分钟，对方没有上线。可能是："));
+    EXPECT_EQ(heading(QStringLiteral("no-neighbor")), QStringLiteral("等了 2 分钟，对方没有上线。可能是："));
+    // 对方回了 disabled 是立刻失败，没有等过
+    EXPECT_EQ(heading(QStringLiteral("disabled")), QStringLiteral("对方没有上线。可能是："));
+
+    struct English {
+        English() { ashdesk::useLanguage(2); }
+        ~English() { ashdesk::useLanguage(1); }
+    } english;
+    EXPECT_EQ(heading(QStringLiteral("no-neighbor")),
+              QStringLiteral("Waited 2 minutes, but it didn't come online. Possible reasons:"));
+    EXPECT_EQ(heading(QStringLiteral("disabled")), QStringLiteral("It didn't come online. Possible reasons:"));
 }
 
 TEST(DesktopWakeOnLan, AllowWakeOnLanSwitchTogglesPipeCommandAndDisplaysPowerManagementNote) {
@@ -14913,7 +15697,7 @@ TEST(DesktopConfigImport, ParsesEncodedKeyValueJsonAndIniConfigsAndRejectsCorrup
     ASSERT_TRUE(ashdesk::parseConfigString(encoded, patch));
     EXPECT_EQ(patch.rendezvous, base.rendezvous);
     EXPECT_EQ(patch.relayServer, base.relayServer);
-    EXPECT_EQ(patch.serverKey, base.serverKey);
+    EXPECT_EQ(patch.serverKey, base.serverKey.left(43));
     EXPECT_EQ(patch.accountServer, base.accountServer);
     EXPECT_EQ(ashdesk::abbreviateServerKey(base.serverKey), QStringLiteral("AAAAAAAA…AAAA="));
 
@@ -14975,6 +15759,80 @@ TEST(DesktopConfigImport, ParsesEncodedKeyValueJsonAndIniConfigsAndRejectsCorrup
     EXPECT_FALSE(ashdesk::parseConfigString(QStringLiteral("{\"rv\":\"rv.example\",\"key\":\"not-a-valid-key\"}"), patch));
 }
 
+TEST(DesktopConfigImport, Ashcfg1GoldenVectorsMatchServerAndEngine) {
+    QFile file(QString::fromUtf8(ASHCFG_GOLDEN_PATH));
+    ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+    int encCases = 0;
+    int noencCases = 0;
+    int nodecCases = 0;
+    int lineNumber = 0;
+    while (!file.atEnd()) {
+        QByteArray line = file.readLine();
+        ++lineNumber;
+        if (line.endsWith('\n')) line.chop(1);
+        if (line.endsWith('\r')) line.chop(1);
+        if (line.isEmpty() || line.startsWith('#')) continue;
+
+        const QList<QByteArray> columns = line.split('\t');
+        ASSERT_FALSE(columns.isEmpty()) << "golden line " << lineNumber;
+        if (columns[0] == "NODEC") {
+            ASSERT_EQ(columns.size(), 2) << "golden line " << lineNumber;
+            ashdesk::ServerConfigPatch parsed;
+            EXPECT_FALSE(ashdesk::parseConfigString(QString::fromUtf8(columns[1]), parsed))
+                << "golden line " << lineNumber;
+            ++nodecCases;
+            continue;
+        }
+
+        const bool encode = columns[0] == "ENC";
+        ASSERT_TRUE(encode || columns[0] == "NOENC") << "golden line " << lineNumber;
+        ASSERT_EQ(columns.size(), encode ? 6 : 5) << "golden line " << lineNumber;
+        auto value = [](const QByteArray &column) -> std::optional<QString> {
+            if (column == "~") return std::nullopt;
+            return QString::fromUtf8(column);
+        };
+        ashdesk::ServerConfigPatch patch;
+        patch.rendezvous = value(columns[1]);
+        patch.relayServer = value(columns[2]);
+        patch.serverKey = value(columns[3]);
+        patch.accountServer = value(columns[4]);
+
+        const QString encoded = ashdesk::encodeConfigPatch(patch);
+        if (!encode) {
+            ashdesk::ServerConfigPatch parsed;
+            EXPECT_TRUE(encoded.isEmpty()) << "golden line " << lineNumber;
+            EXPECT_FALSE(ashdesk::parseConfigString(encoded, parsed)) << "golden line " << lineNumber;
+            ++noencCases;
+            continue;
+        }
+
+        EXPECT_EQ(encoded.toUtf8(), columns[5]) << "golden line " << lineNumber;
+        EXPECT_FALSE(encoded.contains(u'+'));
+        EXPECT_FALSE(encoded.contains(u'/'));
+        EXPECT_FALSE(encoded.contains(u'='));
+        ashdesk::ServerConfigPatch parsed;
+        ASSERT_TRUE(ashdesk::parseConfigString(encoded, parsed)) << "golden line " << lineNumber;
+        ashdesk::ServerConfigPatch canonicalPatch = patch;
+        if (canonicalPatch.serverKey.has_value() && canonicalPatch.serverKey->endsWith(u'=')) {
+            canonicalPatch.serverKey->chop(1);
+        }
+        EXPECT_EQ(parsed, canonicalPatch) << "golden line " << lineNumber;
+        ++encCases;
+    }
+    EXPECT_EQ(encCases, 7);
+    EXPECT_EQ(noencCases, 5);
+    EXPECT_EQ(nodecCases, 4);
+
+    ashdesk::ServerConfigPatch hexKeyPatch;
+    hexKeyPatch.rendezvous = QStringLiteral("rv.example.com");
+    hexKeyPatch.serverKey = QString(64, u'0');
+    const QString hexKeyEncoded = ashdesk::encodeConfigPatch(hexKeyPatch);
+    ASSERT_FALSE(hexKeyEncoded.isEmpty());
+    ashdesk::ServerConfigPatch parsedHexKey;
+    ASSERT_TRUE(ashdesk::parseConfigString(hexKeyEncoded, parsedHexKey));
+    EXPECT_EQ(parsedHexKey.serverKey, QString(43, u'A'));
+}
+
 TEST(DesktopConfigImport, ExtractsConfigFromRenamedExecutableIgnoringBrowserDuplicateSuffixes) {
     ashdesk::DesktopOptions seed;
     seed.rendezvous = QStringLiteral("rv-rename.example:44200");
@@ -14985,7 +15843,8 @@ TEST(DesktopConfigImport, ExtractsConfigFromRenamedExecutableIgnoringBrowserDupl
     ASSERT_TRUE(ashdesk::extractConfigFromName(
         QStringLiteral("C:/Users/İsmail/下载目录/ashdesk--%1-- (1).exe").arg(ashcfg), out));
     EXPECT_EQ(out.rendezvous, seed.rendezvous);
-    EXPECT_EQ(out.serverKey, seed.serverKey);
+    // ashcfg1 carries the canonical key without '=' padding
+    EXPECT_EQ(out.serverKey, seed.serverKey.chopped(1));
 
     ashdesk::ServerConfigPatch kvOut;
     ASSERT_TRUE(ashdesk::extractConfigFromName(
@@ -15056,6 +15915,8 @@ TEST(DesktopConfigImport, ImportDialogPreviewsDiffPreservesUnmentionedSettingsAn
 
     // Valid partial patch (rv + key only)
     const QString newKey = QStringLiteral("12345678ABCDEFGHIJKLMNOPQRSTUVWXYZ0123ABCDE=");
+    // the ashcfg1 string carries the canonical key without '=' padding, and that is what gets imported
+    const QString importedKey = newKey.chopped(1);
     ashdesk::ServerConfigPatch partial;
     partial.rendezvous = QStringLiteral("new-rv.example:44200");
     partial.serverKey = newKey;
@@ -15068,7 +15929,7 @@ TEST(DesktopConfigImport, ImportDialogPreviewsDiffPreservesUnmentionedSettingsAn
     EXPECT_NE(dlg->findChild<QFrame *>(QStringLiteral("importDiffRow-0")), nullptr);
     EXPECT_NE(dlg->findChild<QFrame *>(QStringLiteral("importDiffRow-1")), nullptr);
     EXPECT_EQ(dlg->findChild<QFrame *>(QStringLiteral("importDiffRow-2")), nullptr);
-    EXPECT_EQ(control<QLabel>(*dlg, "importDiffTo-1")->text(), QStringLiteral("12345678…BCDE="));
+    EXPECT_EQ(control<QLabel>(*dlg, "importDiffTo-1")->text(), QStringLiteral("12345678…ABCDE"));
     EXPECT_TRUE(control<QLabel>(*dlg, "importDiffFrom-0")->font().strikeOut());
 
     // Back -> Next -> Import
@@ -15086,13 +15947,13 @@ TEST(DesktopConfigImport, ImportDialogPreviewsDiffPreservesUnmentionedSettingsAn
     // Unmentioned fields kept intact; network widgets updated; running host restarted with new --rendezvous and --server-key
     EXPECT_EQ(control<QLineEdit>(window, "rendezvous")->text(), QStringLiteral("new-rv.example:44200"));
     EXPECT_EQ(control<QLineEdit>(window, "relayServer")->text(), QStringLiteral("keep-relay.example:44200"));
-    EXPECT_EQ(control<QLineEdit>(window, "serverKey")->text(), newKey);
+    EXPECT_EQ(control<QLineEdit>(window, "serverKey")->text(), importedKey);
     EXPECT_EQ(control<QLineEdit>(window, "accountServer")->text(), QStringLiteral("https://keep-api.example"));
     ASSERT_TRUE(waitUntil([&] {
         const QStringList all = cores.calls();
         for (qsizetype i = callsBefore; i < all.size(); ++i) {
             if (all.at(i).contains(QStringLiteral("--rendezvous new-rv.example:44200")) &&
-                all.at(i).contains(QStringLiteral("--server-key ") + newKey)) {
+                all.at(i).contains(QStringLiteral("--server-key ") + importedKey)) {
                 return true;
             }
         }
@@ -15903,6 +16764,52 @@ TEST(DesktopMultiSession, SecondConnectionStartsConcurrentlyOnceFirstStreamsAndD
     enWindow.close();
 }
 
+TEST(DesktopMultiSession, NumberThenDirectAddressResolutionAliasesToExistingClient) {
+    const FakeCores cores;
+    cores.write("known.txt", "trusted\n");
+    cores.write("hold.txt", "1");
+    cores.write("resolved-target.txt", "192.0.2.77 desktop:482113905\n");
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    const CoreOutput output(client);
+    auto *address = control<QLineEdit>(window, "address");
+    auto *connect = control<QPushButton>(window, "connect");
+
+    address->setText(QStringLiteral("482 113 905"));
+    connect->click();
+    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() == 1 && client->ready(); }));
+    client->consume("@ui phase=stream path=relay\n");
+    ASSERT_TRUE(waitUntil([&] { return connect->isEnabled(); }));
+
+    address->setText(QStringLiteral("192.0.2.77:44100"));
+    connect->click();
+    ASSERT_TRUE(waitUntil([&] {
+        return cores.connections().size() == 2 && window.activeClientCount() == 1;
+    }));
+    ASSERT_TRUE(waitUntil([&] { return connect->isEnabled(); }));
+    EXPECT_TRUE(cores.connections().last().contains(QStringLiteral("--host 192.0.2.77")));
+    EXPECT_TRUE(cores.connections().last().contains(QStringLiteral("--by-number")));
+
+    address->setText(QStringLiteral("192.0.2.77:44100"));
+    connect->click();
+    ASSERT_TRUE(waitUntil([&] {
+        return cores.connections().size() == 3 || output.text().contains(QStringLiteral("command focus"));
+    }));
+    EXPECT_TRUE(output.text().contains(QStringLiteral("command focus")));
+    EXPECT_EQ(cores.connections().size(), 2);
+    EXPECT_EQ(window.activeClientCount(), 1);
+    for (auto *extra : window.findChildren<ashdesk::CoreProcess *>()) {
+        if (extra->objectName().startsWith(QStringLiteral("extraClientCore_")) && extra->busy()) extra->stop();
+    }
+    ASSERT_TRUE(waitUntil([&] { return window.activeClientCount() == 1; }));
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return window.activeClientCount() == 0; }));
+    window.close();
+}
+
 TEST(DesktopAccountCrypto, BlocksPreloginKdfDowngradeAndDosCeiling) {
     ashdesk::PreloginKdfParams valid;
     valid.salt = QByteArray(16, '\x42');
@@ -16095,6 +17002,216 @@ TEST(DesktopAccountSession, PersistsSessionAndEnforcesFailClosedKeystoreAndUrlRu
     EXPECT_TRUE(listing.contains(QStringLiteral("ashdesk-crash-20261208.dmp")));
     EXPECT_FALSE(listing.contains(QStringLiteral("account_session.dpapi")));
     EXPECT_FALSE(listing.contains(QStringLiteral("account_device_id")));
+}
+
+TEST(DesktopAccountClient, InvalidProxyConfigNeverFallsBackToDirectAndAuthProxyGetsClearError) {
+    QTcpServer origin;
+    ASSERT_TRUE(origin.listen(QHostAddress::LocalHost, 0));
+    int originConnections = 0;
+    QObject::connect(&origin, &QTcpServer::newConnection, &origin, [&]() {
+        while (QTcpSocket *sock = origin.nextPendingConnection()) {
+            ++originConnections;
+            QObject::connect(sock, &QTcpSocket::readyRead, sock, [sock]() {
+                const QByteArray json = R"({"service":"ashdesk","api_version":1})";
+                sock->readAll();
+                sock->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                            QByteArray::number(json.size()) + "\r\nConnection: close\r\n\r\n" + json);
+                sock->disconnectFromHost();
+            });
+            QObject::connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+        }
+    });
+    const QString originUrl = QStringLiteral("http://127.0.0.1:%1").arg(origin.serverPort());
+
+    ashdesk::AccountClient client;
+    ashdesk::DesktopOptions badProxy;
+    badProxy.accountServer = originUrl;
+    badProxy.proxyType = 2;
+    badProxy.proxyAddress = QStringLiteral("not a proxy address");
+    client.applyNetworkOptions(badProxy);
+
+    {
+        bool done = false;
+        ashdesk::AccountMetaResult meta;
+        client.fetchMeta([&](const ashdesk::AccountMetaResult &r) {
+            meta = r;
+            done = true;
+        });
+        ASSERT_TRUE(waitUntil([&] { return done; }));
+        EXPECT_FALSE(meta.status.ok);
+        EXPECT_EQ(meta.status.kind, ashdesk::AccountErrorKind::InvalidConfig);
+        EXPECT_EQ(ashdesk::AccountClient::localizedErrorMessage(meta.status),
+                  QStringLiteral("代理地址无效，已停止账号请求，请到设置里检查代理"));
+        EXPECT_EQ(originConnections, 0);
+    }
+
+    {
+        bool done = false;
+        bool reachable = true;
+        client.probeAccountMetaWithProxy(badProxy, 2000, [&](bool ok) {
+            reachable = ok;
+            done = true;
+        });
+        ASSERT_TRUE(waitUntil([&] { return done; }));
+        EXPECT_FALSE(reachable);
+        EXPECT_EQ(originConnections, 0);
+    }
+
+    // Type 0 is the explicit "no proxy" choice and still goes direct.
+    ashdesk::DesktopOptions noProxy;
+    noProxy.accountServer = originUrl;
+    client.applyNetworkOptions(noProxy);
+    {
+        bool done = false;
+        ashdesk::AccountMetaResult meta;
+        client.fetchMeta([&](const ashdesk::AccountMetaResult &r) {
+            meta = r;
+            done = true;
+        });
+        ASSERT_TRUE(waitUntil([&] { return done; }));
+        EXPECT_TRUE(meta.status.ok);
+        EXPECT_EQ(originConnections, 1);
+    }
+
+    // A proxy that demands credentials: account traffic cannot supply them, so say so.
+    QTcpServer proxy;
+    ASSERT_TRUE(proxy.listen(QHostAddress::LocalHost, 0));
+    int proxyConnections = 0;
+    QObject::connect(&proxy, &QTcpServer::newConnection, &proxy, [&]() {
+        while (QTcpSocket *sock = proxy.nextPendingConnection()) {
+            ++proxyConnections;
+            QObject::connect(sock, &QTcpSocket::readyRead, sock, [sock]() {
+                sock->readAll();
+                sock->write("HTTP/1.1 407 Proxy Authentication Required\r\n"
+                            "Proxy-Authenticate: Basic realm=\"p\"\r\nContent-Length: 0\r\n"
+                            "Connection: close\r\n\r\n");
+                sock->disconnectFromHost();
+            });
+            QObject::connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+        }
+    });
+    ashdesk::DesktopOptions authProxy;
+    authProxy.accountServer = originUrl;
+    authProxy.proxyType = 2;
+    authProxy.proxyAddress = QStringLiteral("127.0.0.1:%1").arg(proxy.serverPort());
+    authProxy.proxyUsername = QStringLiteral("alice");
+    client.applyNetworkOptions(authProxy);
+    {
+        bool done = false;
+        ashdesk::AccountMetaResult meta;
+        client.fetchMeta([&](const ashdesk::AccountMetaResult &r) {
+            meta = r;
+            done = true;
+        });
+        ASSERT_TRUE(waitUntil([&] { return done; }));
+        EXPECT_GE(proxyConnections, 1);
+        EXPECT_FALSE(meta.status.ok);
+        EXPECT_EQ(ashdesk::AccountClient::localizedErrorMessage(meta.status),
+                  QStringLiteral("代理需要密码，请在设置里重新输入代理密码"));
+    }
+}
+
+struct AuthFakeProxy {
+    QTcpServer server;
+    QStringList authHeaders;
+    QByteArray expectedAuth = "Basic " + QByteArray("alice:s3cret").toBase64();
+
+    AuthFakeProxy() {
+        EXPECT_TRUE(server.listen(QHostAddress::LocalHost, 0));
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [this]() {
+            while (QTcpSocket *sock = server.nextPendingConnection()) {
+                QObject::connect(sock, &QTcpSocket::readyRead, sock, [this, sock]() {
+                    const QByteArray req = sock->readAll();
+                    QByteArray auth;
+                    for (const QByteArray &line : req.split('\n')) {
+                        if (line.toLower().startsWith("proxy-authorization:")) auth = line.mid(20).trimmed();
+                    }
+                    authHeaders << QString::fromLatin1(auth);
+                    if (auth == expectedAuth) {
+                        const QByteArray json = R"({"service":"ashdesk","api_version":1})";
+                        sock->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                                    QByteArray::number(json.size()) + "\r\nConnection: close\r\n\r\n" + json);
+                    } else {
+                        sock->write("HTTP/1.1 407 Proxy Authentication Required\r\n"
+                                    "Proxy-Authenticate: Basic realm=\"p\"\r\nContent-Length: 0\r\n"
+                                    "Connection: close\r\n\r\n");
+                    }
+                    sock->disconnectFromHost();
+                });
+                QObject::connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+            }
+        });
+    }
+    QString address() const { return QStringLiteral("127.0.0.1:%1").arg(server.serverPort()); }
+};
+
+TEST(DesktopAccountClient, AuthProxyReceivesVaultPasswordForAccountRequestsAndPreflightElseAsksForReentry) {
+    AuthFakeProxy fake;
+    QStringList &proxyAuthHeaders = fake.authHeaders;
+    const QByteArray expectedAuth = fake.expectedAuth;
+    ashdesk::DesktopOptions opts;
+    opts.accountServer = QStringLiteral("http://127.0.0.1:9");
+    opts.proxyType = 2;
+    opts.proxyAddress = fake.address();
+    opts.proxyUsername = QStringLiteral("alice");
+
+    const auto fetch = [](ashdesk::AccountClient &c) {
+        bool done = false;
+        ashdesk::AccountMetaResult meta;
+        c.fetchMeta([&](const ashdesk::AccountMetaResult &r) {
+            meta = r;
+            done = true;
+        });
+        EXPECT_TRUE(waitUntil([&] { return done; }));
+        return meta;
+    };
+    const QString reenter = QStringLiteral("代理需要密码，请在设置里重新输入代理密码");
+
+    ashdesk::AccountClient client;
+    client.applyNetworkOptions(opts);
+
+    // Saved password: the account request authenticates against the proxy.
+    client.setProxyPasswordProvider([] { return QByteArray("s3cret"); });
+    {
+        const ashdesk::AccountMetaResult meta = fetch(client);
+        EXPECT_TRUE(meta.status.ok);
+        EXPECT_TRUE(proxyAuthHeaders.contains(QString::fromLatin1(expectedAuth)));
+    }
+
+    // X-03 preflight uses the same credentials.
+    {
+        bool done = false;
+        bool reachable = false;
+        client.probeAccountMetaWithProxy(opts, 3000, [&](bool ok) {
+            reachable = ok;
+            done = true;
+        });
+        ASSERT_TRUE(waitUntil([&] { return done; }));
+        EXPECT_TRUE(reachable);
+    }
+
+    // No vault copy (password only lives in the engine core): point the user at the fix.
+    // Fresh clients because Qt caches proxy credentials per manager.
+    {
+        ashdesk::AccountClient bare;
+        bare.applyNetworkOptions(opts);
+        bare.setProxyPasswordProvider([] { return QByteArray(); });
+        const ashdesk::AccountMetaResult meta = fetch(bare);
+        EXPECT_FALSE(meta.status.ok);
+        EXPECT_EQ(ashdesk::AccountClient::localizedErrorMessage(meta.status), reenter);
+    }
+
+    // Wrong password: one retry, then the same hint (no retry storm).
+    proxyAuthHeaders.clear();
+    {
+        ashdesk::AccountClient wrong;
+        wrong.applyNetworkOptions(opts);
+        wrong.setProxyPasswordProvider([] { return QByteArray("wrong"); });
+        const ashdesk::AccountMetaResult meta = fetch(wrong);
+        EXPECT_FALSE(meta.status.ok);
+        EXPECT_EQ(ashdesk::AccountClient::localizedErrorMessage(meta.status), reenter);
+        EXPECT_LE(proxyAuthHeaders.size(), 3);
+    }
 }
 
 TEST(DesktopAccountClient, HandlesMetaLoginTokenRefreshReplayRateLimitRevocationAndHttpsEnforcement) {
@@ -17933,6 +19050,8 @@ struct MockSecretsSyncServer {
     QByteArray accountAuthSalt = QByteArray(16, '\x55');
     QByteArray expectedAccountAuthVerifier;
     uint64_t serverSeq = 0;
+    uint64_t minRetainedSeq = 0;
+    QList<uint64_t> pullSinceSeqs;
     QList<StoredSecretSlot> items;
     QSet<QString> conflictOnPutHexes;
     QHash<QString, uint64_t> lastPutBaseVersions;
@@ -18045,6 +19164,7 @@ struct MockSecretsSyncServer {
                         const QUrl u(QString::fromUtf8(fullPath));
                         const QUrlQuery q(u);
                         const uint64_t sinceSeq = q.queryItemValue(QStringLiteral("since_seq")).toULongLong();
+                        pullSinceSeqs.append(sinceSeq);
                         QJsonArray arr;
                         for (const StoredSecretSlot &s : std::as_const(items)) {
                             if (s.syncSeq > sinceSeq) {
@@ -18063,10 +19183,17 @@ struct MockSecretsSyncServer {
                         QJsonObject resp;
                         resp.insert("sec_key_epoch", static_cast<qint64>(secKeyEpoch));
                         resp.insert("server_seq", static_cast<qint64>(serverSeq));
-                        resp.insert("min_retained_seq", 0);
+                        resp.insert("min_retained_seq", static_cast<qint64>(minRetainedSeq));
                         resp.insert("has_more", false);
                         resp.insert("items", arr);
                         json = QJsonDocument(resp).toJson(QJsonDocument::Compact);
+                        if (sinceSeq > 0 && sinceSeq < minRetainedSeq) {
+                            code = 410;
+                            json = QJsonDocument(QJsonObject{{"error", "cursor_expired"},
+                                                             {"message", "Sync cursor expired"},
+                                                             {"min_retained_seq", static_cast<qint64>(minRetainedSeq)}})
+                                       .toJson(QJsonDocument::Compact);
+                        }
                     } else if (method == "PUT" && fullPath.startsWith("/api/v1/sync/secrets/")) {
                         const QString hex = QString::fromUtf8(fullPath.mid(21));
                         const uint64_t baseVer = static_cast<uint64_t>(reqObj.value("base_version").toInteger());
@@ -18505,6 +19632,88 @@ TEST(DesktopSecretsUi, RejectsSwappedTargetKeyPreservesLocalEntryAndHonorsLogout
     window.close();
 }
 
+TEST(DesktopSecretsUi, ExpiredPullCursorResetsAndFullyRepullsInsteadOfFailingForever) {
+    FakeCores cores;
+    QTemporaryDir home;
+    QSettings settings(home.filePath(QStringLiteral("ui.ini")), QSettings::IniFormat);
+    const ScopedKeystoreFactory memKs(std::make_shared<SharedMemoryKeystore::Backing>());
+    const ScopedVaultKeystoreFactory vaultKs(std::make_shared<SharedMemoryVaultKeystore::Backing>());
+
+    MockSecretsSyncServer srv;
+    srv.envelopeConfigured = true;
+    srv.secKeyEpoch = 1;
+    const QByteArray kSec(32, '\x91');
+    ashdesk::PreloginKdfParams kdf;
+    kdf.alg = ashdesk::KdfAlgorithm::Argon2id;
+    kdf.salt = QByteArray(16, '\x12');
+    kdf.memoryKib = 65536;
+    kdf.iterations = 3;
+    kdf.parallelism = 1;
+    srv.kdfObj = QJsonObject{{"alg", "argon2id"},
+                             {"salt", QString::fromLatin1(kdf.salt.toBase64())},
+                             {"m", 65536},
+                             {"t", 3},
+                             {"p", 1}};
+    srv.passphraseEnvelope = ashdesk::sealSecretsEnvelope(
+        QByteArrayLiteral("SyncPass999!"), kdf, kSec, srv.accountId, 1, ashdesk::kSecEnvelopeSlotPassphrase);
+    srv.recoveryEnvelope = ashdesk::sealSecretsEnvelope(
+        QByteArray(10, '\x5a'), kdf, kSec, srv.accountId, 1, ashdesk::kSecEnvelopeSlotRecovery);
+    ashdesk::SecretEntry cloudFpw;
+    cloudFpw.itemKey = ashdesk::CredentialVault::itemKeyForFixedPassword(QStringLiteral("222333444"));
+    cloudFpw.secretValue = QByteArrayLiteral("CloudPass222");
+    const QByteArray cloudFpwCt =
+        ashdesk::SecretsSyncEngine::sealSecretEntryCiphertext(cloudFpw, false, srv.accountId, kSec, 1, 1);
+    // Quota eviction moved the retained floor past this device's cursor (2).
+    srv.serverSeq = 10;
+    srv.minRetainedSeq = 5;
+    srv.items = {{ashdesk::SecretsSyncEngine::computeSecretIdRaw(kSec, cloudFpw.itemKey),
+                  ashdesk::SecretsSyncEngine::computeSecretIdHex(kSec, cloudFpw.itemKey), 1, 1, 7, false, 100,
+                  QStringLiteral("other"), cloudFpwCt}};
+
+    ashdesk::DesktopOptions opts;
+    opts.accountServer = srv.baseUrl();
+    opts.syncSecrets = true;
+    opts.save(settings);
+
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath(QStringLiteral("data")));
+    window.show();
+    auto *vault = ashdesk::MainWindowTestAccess::credentialVault(window);
+    ASSERT_NE(vault, nullptr);
+    vault->bindSyncedAccount(srv.accountId);
+    vault->setSyncCursor(2, 1);
+
+    ashdesk::MainWindowTestAccess::accountClient(window).setTokens(QStringLiteral("acc"), QStringLiteral("ref"));
+    ashdesk::AccountSessionData sess;
+    sess.accountId = srv.accountId;
+    sess.email = srv.email;
+    sess.cfgKeyEpoch = 1;
+    ashdesk::MainWindowTestAccess::accountPage(window)->setSignedInSession(sess, false);
+
+    auto &secSync = ashdesk::MainWindowTestAccess::secretsSync(window);
+    QStringList errors;
+    QObject::connect(&secSync, &ashdesk::SecretsSyncEngine::syncError, &secSync,
+                     [&](const QString &t) { errors << t; });
+    secSync.setSessionContext(&sess, true, false);
+    secSync.setUnlockedKey(kSec, 1, true);
+    secSync.syncNow();
+
+    ASSERT_TRUE(waitUntil([&] { return vault->findEntry(cloudFpw.itemKey) != nullptr; }));
+    EXPECT_EQ(vault->fixedPassword(QStringLiteral("222333444")), QByteArrayLiteral("CloudPass222"));
+    EXPECT_EQ(vault->localSecretsSyncSeq(), 10ULL);
+    EXPECT_TRUE(errors.isEmpty());
+    ASSERT_GE(srv.pullSinceSeqs.size(), 2);
+    EXPECT_EQ(srv.pullSinceSeqs.at(0), 2ULL);
+    EXPECT_EQ(srv.pullSinceSeqs.at(1), 0ULL);
+
+    // The fresh cursor is back inside the retained window: no further reset.
+    const qsizetype pullsAfterRecovery = srv.pullSinceSeqs.size();
+    secSync.syncNow();
+    ASSERT_TRUE(waitUntil([&] { return srv.pullSinceSeqs.size() > pullsAfterRecovery; }));
+    EXPECT_EQ(srv.pullSinceSeqs.last(), 10ULL);
+    EXPECT_TRUE(errors.isEmpty());
+    window.close();
+}
+
 TEST(DesktopSecretsUi, ResetupAfterAuthenticatedClearPreservesEpochAndLocalizedErrors) {
     {
         ashdesk::AccountApiStatus proofSt;
@@ -18616,6 +19825,42 @@ TEST(DesktopSecretsUi, ResetupAfterAuthenticatedClearPreservesEpochAndLocalizedE
     EXPECT_FALSE(srv.lastPutHadOldProofKeys);
     EXPECT_EQ(ashdesk::MainWindowTestAccess::credentialVault(window)->localSecEpoch(), 3u);
     window.close();
+}
+
+// 云端下发的 F 键写法不规范（F01 / F+1 / F 1 / F001）时和本地读 ini 一样被丢弃，不能写进本机选项和 --hotkeys，
+// 否则引擎以退出码 2 拒绝启动，同账号所有设备都起不来。
+TEST(DesktopSettingsSyncCodec, SyncedShortcutsWithNonCanonicalFKeysAreDroppedBeforeReachingLocalOptions) {
+    ashdesk::DesktopOptions opts;
+    const QJsonObject remote{
+        {"schema_version", 1},
+        {"shortcuts_win",
+         QJsonObject{{"full", "CA+G"}, {"bar", "CA+F9"}, {"stats", "CA+F01"}, {"kill", "CA+F+1"}, {"curtain", "CA+F 1"}}},
+        {"shortcuts_mac", QJsonObject{{"full", "CA+F10"}, {"saver", "CA+F001"}}},
+    };
+    ASSERT_TRUE(ashdesk::SettingsSyncCodec::applyBasicJson(remote, opts));
+
+    const QMap<QString, QString> expectWin{{"full", "CA+G"}, {"bar", "CA+F9"}};
+    const QMap<QString, QString> expectMac{{"full", "CA+F10"}};
+    EXPECT_EQ(opts.shortcutsWin, expectWin);
+    EXPECT_EQ(opts.shortcutsMac, expectMac);
+    EXPECT_EQ(ashdesk::serializeHotkeysArg(opts.shortcutsWin, ashdesk::ShortcutPlatform::Windows, false).toStdString(),
+              "full=CA+G,bar=CA+F9");
+    EXPECT_EQ(ashdesk::serializeHotkeysArg(opts.shortcutsWin, ashdesk::ShortcutPlatform::Windows, true).toStdString(), "");
+    EXPECT_EQ(ashdesk::serializeHotkeysArg(opts.shortcutsMac, ashdesk::ShortcutPlatform::Mac, false).toStdString(),
+              "full=CA+F10");
+#ifdef Q_OS_WIN
+    const QStringList cliArgs = ashdesk::clientArguments({"127.0.0.1", 44100}, opts);
+    const qsizetype cliIdx = cliArgs.indexOf("--hotkeys");
+    ASSERT_GE(cliIdx, 0);
+    EXPECT_EQ(cliArgs.value(cliIdx + 1).toStdString(), "full=CA+G,bar=CA+F9");
+    EXPECT_FALSE(ashdesk::hostArguments(opts).contains("--hotkeys"));
+#endif
+
+    // 坏值不再回流到本机，下一次上传也就不会把它重新带回云端
+    const QJsonObject reExported = ashdesk::SettingsSyncCodec::exportBasicJson(opts);
+    EXPECT_EQ(reExported.value(QStringLiteral("shortcuts_win")).toObject(),
+              (QJsonObject{{"full", "CA+G"}, {"bar", "CA+F9"}}));
+    EXPECT_EQ(reExported.value(QStringLiteral("shortcuts_mac")).toObject(), (QJsonObject{{"full", "CA+F10"}}));
 }
 
 TEST(DesktopSettingsSyncCodec, EnforcesWhitelistExcludesHostPermsPreservesCrossOsShortcutsAndUnknownFields) {
@@ -19441,4 +20686,43 @@ int main(int argc, char **argv) {
     QApplication application(argc, argv);
     QApplication::setStyle("Fusion");
     return RUN_ALL_TESTS();
+}
+
+TEST(DesktopAccountClient, MainWindowFeedsTheSavedProxyPasswordFromTheVaultToAccountTraffic) {
+    AuthFakeProxy fake;
+    const FakeCores cores;
+    auto backing = std::make_shared<SharedMemoryVaultKeystore::Backing>();
+    backing->available = true;
+    const ScopedVaultKeystoreFactory vaultKs(backing);
+    QSettings settings(cores.directory.filePath(QStringLiteral("desktop.ini")), QSettings::IniFormat);
+    ashdesk::DesktopOptions opts;
+    opts.accountServer = QStringLiteral("http://127.0.0.1:9");
+    opts.proxyType = 2;
+    opts.proxyAddress = fake.address();
+    opts.proxyUsername = QStringLiteral("alice");
+    opts.save(settings);
+
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath(QStringLiteral("data")));
+    auto &client = ashdesk::MainWindowTestAccess::accountClient(window);
+    const auto fetch = [&] {
+        bool done = false;
+        ashdesk::AccountMetaResult meta;
+        client.fetchMeta([&](const ashdesk::AccountMetaResult &r) {
+            meta = r;
+            done = true;
+        });
+        EXPECT_TRUE(waitUntil([&] { return done; }));
+        return meta;
+    };
+
+    // Password only in the engine core: no vault copy, so ask the user to re-enter it.
+    EXPECT_EQ(ashdesk::AccountClient::localizedErrorMessage(fetch().status),
+              QStringLiteral("代理需要密码，请在设置里重新输入代理密码"));
+
+    ashdesk::SecretEntry entry;
+    entry.itemKey = ashdesk::CredentialVault::itemKeyForProxy();
+    entry.secretValue = QByteArrayLiteral("s3cret");
+    ashdesk::MainWindowTestAccess::credentialVault(window)->upsertEntry(entry, false);
+    EXPECT_TRUE(fetch().status.ok);
+    window.close();
 }

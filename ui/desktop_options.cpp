@@ -9,6 +9,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHostAddress>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLibraryInfo>
@@ -365,7 +366,7 @@ QStringList clientArguments(const Endpoint &endpoint, const DesktopOptions &opti
     QStringList arguments{"--host", endpoint.host, "--port", QString::number(endpoint.port), "--ui-control"};
     addAuthentication(arguments, options);
     if (!totp.isEmpty()) {
-        arguments << "--totp" << totp;
+        arguments << "--totp" << "-";
     }
     addClientOptions(arguments, options, myNumber);
     addSwapCtrlCmdOption(arguments, options, endpoint.address());
@@ -505,7 +506,7 @@ QStringList numberArguments(const NumberTarget &target, const DesktopOptions &op
     }
     arguments << "--ui-control";
     if (!totp.isEmpty()) {
-        arguments << "--totp" << totp;
+        arguments << "--totp" << "-";
     }
     addClientOptions(arguments, options, myNumber);
     if (!isProxyActive(options) && !options.useWebSocket && !options.disableUdp) {
@@ -528,7 +529,7 @@ QStringList directArguments(const Endpoint &endpoint, bool password, const Deskt
     }
     arguments << "--ui-control";
     if (!totp.isEmpty()) {
-        arguments << "--totp" << totp;
+        arguments << "--totp" << "-";
     }
     addClientOptions(arguments, options, myNumber);
     addSwapCtrlCmdOption(arguments, options, endpoint.address());
@@ -628,6 +629,25 @@ QStringList wakeArguments(const QString &target, const QString &mac, const QStri
     }
     args << QStringLiteral("--ui-control");
     return args;
+}
+
+QStringList wakeForgetArguments(const QString &target, const QString &dataDirectory) {
+    QString key = target.trimmed();
+    const qsizetype at = key.indexOf(u'@');
+    if (at > 0) {
+        key.truncate(at);
+    } else {
+        QString number;
+        if (parseNumber(key, number) > 0) {
+            key = number;
+        } else {
+            Endpoint endpoint;
+            QString error;
+            if (parseEndpoint(key, 44100, endpoint, error)) key = endpoint.host;
+        }
+    }
+    return {QStringLiteral("--wol-forget"), key, QStringLiteral("--known-dir"),
+            QDir::toNativeSeparators(dataDirectory), QStringLiteral("--ui-control")};
 }
 
 namespace {
@@ -785,6 +805,14 @@ QString normalizeWhitelistRule(const QString &text) {
     return s;
 }
 
+// QHostAddress 放过 "1:2:3:4:5:6:7:8::" 这种 :: 前面已经写满 8 组的地址，引擎（inet_pton）不收：:: 至少要替掉一组
+static bool doubleColonReplacesAGroup(const QString &addr) {
+    if (!addr.contains(QLatin1String("::"))) return true;
+    qsizetype groups = 0;
+    for (const QString &part : addr.split(u':', Qt::SkipEmptyParts)) groups += part.contains(u'.') ? 2 : 1;
+    return groups <= 7;
+}
+
 QString whitelistSourceError(const QString &text) {
     const QString errIpv4 = QCoreApplication::translate("ashdesk", "IP 地址每段 0～255，网段 /0～/32");
     const QString errIpv6Prefix = QCoreApplication::translate("ashdesk", "IPv6 网段 /0～/128");
@@ -806,7 +834,7 @@ QString whitelistSourceError(const QString &text) {
     if (addrPart.contains(u':')) {
         if (addrPart.contains(u' ') || pfxPart.contains(u' ')) return errSyntax;
         QHostAddress ip;
-        if (!ip.setAddress(addrPart)) return errSyntax;
+        if (!ip.setAddress(addrPart) || !doubleColonReplacesAGroup(addrPart)) return errSyntax;
         if (hasSlash) {
             if (!allAsciiDigits(pfxPart)) return errIpv6Prefix;
             if (pfxPart.size() > 1 && pfxPart.front() == u'0') return errIpv6Prefix;
@@ -1169,9 +1197,9 @@ bool isValidKeyToken(const QString &key) {
         return (c >= u'A' && c <= u'Z') || (c >= u'0' && c <= u'9');
     }
     if (key.startsWith(u'F')) {
-        bool ok = false;
-        const int n = key.mid(1).toInt(&ok);
-        return ok && n >= 1 && n <= 24;
+        // 同引擎：F 后首位 1–9、可再跟一位数字、值 1–24；不接受前导零、符号、空白（\z 不放过结尾换行）
+        static const QRegularExpression kFunctionKey(QStringLiteral("\\AF([1-9]|1[0-9]|2[0-4])\\z"));
+        return kFunctionKey.match(key).hasMatch();
     }
     static const QSet<QString> kNamedKeys{
         QStringLiteral("ENTER"),     QStringLiteral("SPACE"),    QStringLiteral("TAB"),
@@ -1447,7 +1475,19 @@ QString validateShortcutAssignment(const QString &id, const QString &spec,
         }
         return missingShortcutModifierError(platform, row->kind == ShortcutKind::SingleRightMod);
     }
-    if (canonical == QLatin1String("-")) return {};
+    if (canonical == QLatin1String("-")) {
+        QString otherEscapeSlot;
+        if (id == QLatin1String("mouse")) {
+            otherEscapeSlot = QStringLiteral("toggle");
+        } else if (id == QLatin1String("toggle")) {
+            otherEscapeSlot = QStringLiteral("mouse");
+        }
+        if (!otherEscapeSlot.isEmpty() &&
+            overrides.value(otherEscapeSlot, shortcutDefaultSpec(otherEscapeSlot, platform)) == QLatin1String("-")) {
+            return QCoreApplication::translate("ashdesk", "mouse 与 toggle 不可同时清空");
+        }
+        return {};
+    }
     if (!hasRequiredMods(canonical, platform)) {
         return missingShortcutModifierError(platform, row->kind == ShortcutKind::SingleRightMod);
     }
@@ -1870,13 +1910,46 @@ QString abbreviateServerKey(const QString &key) {
 }
 
 QString encodeConfigPatch(const ServerConfigPatch &patch) {
-    QJsonObject obj;
-    if (patch.rendezvous.has_value()) obj.insert(QStringLiteral("rv"), patch.rendezvous->trimmed());
-    if (patch.relayServer.has_value()) obj.insert(QStringLiteral("relay"), patch.relayServer->trimmed());
-    if (patch.serverKey.has_value()) obj.insert(QStringLiteral("key"), patch.serverKey->trimmed());
-    if (patch.accountServer.has_value()) obj.insert(QStringLiteral("api"), patch.accountServer->trimmed());
-    if (obj.isEmpty()) obj.insert(QStringLiteral("rv"), QString());
-    const QByteArray compact = QJsonDocument(obj).toJson(QJsonDocument::Compact);
+    ServerConfigPatch normalized = patch;
+    if (!normalized.empty() && !finalizeServerConfigPatch(normalized)) return {};
+    if (normalized.serverKey.has_value() && !normalized.serverKey->isEmpty()) {
+        const QString key = normalized.serverKey->trimmed();
+        QByteArray keyBytes;
+        if (key.size() == 64) {
+            keyBytes = QByteArray::fromHex(key.toLatin1());
+        } else {
+            const QByteArray encodedKey = key.toLatin1();
+            const bool urlSafe = key.contains(u'-') || key.contains(u'_');
+            const auto options = (urlSafe ? QByteArray::Base64UrlEncoding : QByteArray::Base64Encoding) |
+                                 QByteArray::AbortOnBase64DecodingErrors;
+            const auto decoded = QByteArray::fromBase64Encoding(encodedKey, options);
+            if (decoded.decodingStatus != QByteArray::Base64DecodingStatus::Ok) return {};
+            keyBytes = decoded.decoded;
+        }
+        if (keyBytes.size() != 32) return {};
+        normalized.serverKey = QString::fromLatin1(
+            keyBytes.toBase64(QByteArray::Base64Encoding | QByteArray::OmitTrailingEquals));
+    }
+
+    QByteArray compact("{");
+    bool first = true;
+    auto append = [&compact, &first](const char *key, const std::optional<QString> &value) {
+        if (!value.has_value()) return;
+        if (!first) compact.append(',');
+        compact.append('"');
+        compact.append(key);
+        compact.append("\":");
+        const QJsonArray singleValue{value->trimmed()};
+        const QByteArray serialized = QJsonDocument(singleValue).toJson(QJsonDocument::Compact);
+        compact.append(serialized.mid(1, serialized.size() - 2));
+        first = false;
+    };
+    append("rv", normalized.rendezvous);
+    append("relay", normalized.relayServer);
+    append("key", normalized.serverKey);
+    append("api", normalized.accountServer);
+    if (first) compact.append("\"rv\":\"\"");
+    compact.append('}');
     const QByteArray b64 = compact.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
     return QStringLiteral("ashcfg1_") + QString::fromLatin1(b64);
 }

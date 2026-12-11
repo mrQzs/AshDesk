@@ -468,8 +468,15 @@ function Write-AshPresetConfig([string]$CanonicalAshcfg) {
     $presetFile = Join-Path $presetDir 'preset.ashcfg'
     if ($PSCmdlet.ShouldProcess($presetFile, "Write preset server configuration ($CanonicalAshcfg)")) {
         New-Item -ItemType Directory -Force $presetDir | Out-Null
+        # Overwriting in place would keep the ACL (and owner) of a file somebody else created here first
+        if (Test-Path -LiteralPath $presetFile) { Remove-Item -LiteralPath $presetFile -Force }
         $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
         [System.IO.File]::WriteAllText($presetFile, "$CanonicalAshcfg`n", $utf8NoBom)
+        # The ACL of the service's log directory: SYSTEM and Administrators full control, Users read-only, no inheritance
+        # from ProgramData (where Users may create files). Applied after the write; the file takes it over from the directory.
+        $acl = New-Object System.Security.AccessControl.DirectorySecurity
+        $acl.SetSecurityDescriptorSddlForm('D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FR;;;BU)', 'Access')
+        [System.IO.Directory]::SetAccessControl($presetDir, $acl)
     }
 }
 

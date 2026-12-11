@@ -2,6 +2,7 @@
 
 #include "ashdesk_version.h"
 #include "audio_devices.h"
+#include "build_id.h"
 #include "controls.h"
 #include "diagnostics.h"
 #include "driver_install.h"
@@ -382,7 +383,6 @@ void wipe(QString &secret) {
 // 主导航的五页，侧栏上从上到下
 enum Page { kHomePage, kDevicesPage, kBasicSettingsPage, kAdvancedSettingsPage, kAccountPage };
 
-constexpr int kProbeLimit = 16;               // adrd_client --probe 一次最多问这么多个地址
 constexpr int kLocalNumberSpacing = 6;        // “本设备”卡片里号码、密码、按钮之间的间距
 constexpr int kPassphraseMin = 8;              // 身份导出的口令至少几个字节，同 proto/common/adp_identity.h 的 ADP_ID_PASS_MIN
 constexpr int kButtonIcon = 18;               // 图标按钮里图标的边长
@@ -845,6 +845,11 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
       client_(this), host_(this),
       lastSyncedBitrate_(options_.bitrate) {
     accountClient_.applyNetworkOptions(options_);
+    accountClient_.setProxyPasswordProvider([this]() -> QByteArray {
+        if (!credentialVault_) return {};
+        const SecretEntry *entry = credentialVault_->findEntry(CredentialVault::itemKeyForProxy());
+        return entry ? entry->secretValue : QByteArray();
+    });
     if (credentialVault_) credentialVault_->load();
     setWindowTitle(tr("AshDesk · 极帧"));
     setObjectName("desktopWindow");
@@ -984,7 +989,10 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     serviceTimer_.start();
     QTimer::singleShot(0, this, attachService);
     connect(&client_, &CoreProcess::launched, this, [this] {
-        // 密码不进命令行（--password -）：核心起来以后从 stdin 读这一行，最多等 10 s
+        // 密码、动态码不进命令行（--password - / --totp -）：核心起来以后从 stdin 按「动态码、密码」的顺序各读一行，每行最多等 10 s
+        if (!pendingTotp_.isEmpty()) {
+            client_.send(std::exchange(pendingTotp_, {}));
+        }
         if (!pendingPassword_.isEmpty()) {
             client_.send(std::exchange(pendingPassword_, {}));
         }
@@ -3966,7 +3974,6 @@ void MainWindow::updateAllowForwardState() {
 
 void MainWindow::revalidateAllowForwarding(bool syncHost) {
     QStringList validTargets;
-    bool anyError = false;
     for (AllowForwardRow &row : allowForwardRows_) {
         const QString text = row.target->text().trimmed();
         QString err;
@@ -3979,15 +3986,11 @@ void MainWindow::revalidateAllowForwarding(bool syncHost) {
         row.error->setText(err);
         row.error->setVisible(!err.isEmpty());
         row.hasError = !err.isEmpty();
-        if (!err.isEmpty()) {
-            anyError = true;
-        } else if (!text.isEmpty()) {
+        if (err.isEmpty() && !text.isEmpty()) {
             validTargets.append(text);
         }
     }
-    if (anyError) {
-        return;
-    }
+    // 出错的行只标红、不放行；其余合法行照常保存并同步到主机
     const QString nextAllow = validTargets.join(u',');
     if (options_.forwardAllow != nextAllow) {
         options_.forwardAllow = nextAllow;
@@ -4117,7 +4120,6 @@ void MainWindow::updateWhitelistState() {
 
 void MainWindow::revalidateWhitelist(bool syncHost) {
     QStringList validRules;
-    bool anyError = false;
     for (WhitelistRow &row : whitelistRows_) {
         const QString rule = normalizeWhitelistRule(row.source->text());
         QString err;
@@ -4128,16 +4130,12 @@ void MainWindow::revalidateWhitelist(bool syncHost) {
         row.error->setText(err);
         row.error->setVisible(!err.isEmpty());
         row.hasError = !err.isEmpty();
-        if (!err.isEmpty()) {
-            anyError = true;
-        } else if (!rule.isEmpty()) {
+        if (err.isEmpty() && !rule.isEmpty()) {
             validRules.append(rule);
         }
     }
     updateWhitelistState();
-    if (anyError) {
-        return;
-    }
+    // 出错的行只标红、不放行；其余合法行照常保存并同步到主机
     if (options_.whitelist != validRules) {
         options_.whitelist = validRules;
         options_.save(settings_);
@@ -4153,14 +4151,37 @@ void MainWindow::syncWhitelistToHost() {
     if (!host_.busy()) {
         return;
     }
+    whitelistAddsPending_ = 0;
+    whitelistAddFailed_ = false;
     host_.send(QStringLiteral("whitelist clear"));
     for (const QString &raw : std::as_const(options_.whitelist)) {
         const QString rule = normalizeWhitelistRule(raw);
         if (!rule.isEmpty() && whitelistSourceError(rule).isEmpty()) {
             host_.send(QStringLiteral("whitelist add %1").arg(rule));
+            ++whitelistAddsPending_;
         }
     }
-    host_.send(options_.whitelistOn ? QStringLiteral("whitelist apply on") : QStringLiteral("whitelist apply off"));
+    whitelistApplyCommand_ = options_.whitelistOn ? QStringLiteral("whitelist apply on") : QStringLiteral("whitelist apply off");
+    if (whitelistAddsPending_ == 0) {
+        finishWhitelistSync();
+    }
+}
+
+// 每条 add 都得到答复后才 apply：主机只认暂存区里收下的规则，漏了一条就别 apply，让主机留着原来的列表
+void MainWindow::finishWhitelistSync() {
+    const QString apply = std::exchange(whitelistApplyCommand_, {});
+    if (apply.isEmpty()) {
+        return;
+    }
+    if (!whitelistAddFailed_) {
+        host_.send(apply);
+        return;
+    }
+    message(tr("访问白名单没能保存"));
+    // 回显主机真正生效的列表，界面不再停在没生效的那份上
+    whitelistQueryPending_ = true;
+    whitelistQueried_.clear();
+    host_.send(QStringLiteral("whitelist query"));
 }
 
 void MainWindow::queryHostWhitelist() {
@@ -5442,6 +5463,10 @@ int MainWindow::activeClientCount() const {
 }
 
 QString MainWindow::canonicalSessionTargetKey(const QString &raw) const {
+    const QString normalized = raw.trimmed().toLower();
+    if (normalized.startsWith(QStringLiteral("desktop:"))) {
+        return canonicalSessionTargetKey(normalized.mid(8));
+    }
     NumberTarget nt;
     if (parseNumberTarget(raw, nt) || parseNumber(raw, nt.number) > 0) {
         return nt.number;
@@ -5459,19 +5484,69 @@ QString MainWindow::canonicalSessionTargetKey(const QString &raw) const {
 
 bool MainWindow::focusExistingClient(const QString &targetKey) {
     if (targetKey.isEmpty()) return false;
-    if (client_.busy() && streamed_ && primaryClientTargetKey_ == targetKey) {
+    if (client_.busy() && streamed_ &&
+        (primaryClientTargetKey_ == targetKey || primaryClientTargetAliases_.contains(targetKey))) {
         client_.send(QStringLiteral("focus"));
         client_.allowForeground();
         return true;
     }
     for (ClientSlot *slot : extraClients_) {
-        if (slot && slot->process && slot->process->busy() && slot->streamed && slot->targetKey == targetKey) {
+        if (slot && slot->process && slot->process->busy() && slot->streamed &&
+            (slot->targetKey == targetKey || slot->targetAliases.contains(targetKey))) {
             slot->process->send(QStringLiteral("focus"));
             slot->process->allowForeground();
             return true;
         }
     }
     return false;
+}
+
+void MainWindow::registerSessionTarget(CoreProcess *source, const QString &resolvedTargetKey) {
+    const QString resolvedKey = canonicalSessionTargetKey(resolvedTargetKey);
+    if (!source || resolvedKey.isEmpty()) return;
+
+    QString sourceKey;
+    if (source == &client_) {
+        sourceKey = primaryClientTargetKey_;
+    } else {
+        for (const ClientSlot *slot : extraClients_) {
+            if (slot && slot->process == source) {
+                sourceKey = slot->targetKey;
+                break;
+            }
+        }
+    }
+
+    const auto matches = [&resolvedKey](const QString &targetKey, const QStringList &aliases) {
+        return targetKey == resolvedKey || aliases.contains(resolvedKey);
+    };
+    if (client_.busy() && streamed_ && source != &client_ &&
+        matches(primaryClientTargetKey_, primaryClientTargetAliases_)) {
+        if (!sourceKey.isEmpty() && !primaryClientTargetAliases_.contains(sourceKey)) {
+            primaryClientTargetAliases_.append(sourceKey);
+        }
+        return;
+    }
+    for (ClientSlot *slot : extraClients_) {
+        if (!slot || !slot->process || !slot->process->busy() || !slot->streamed || slot->process == source) continue;
+        if (matches(slot->targetKey, slot->targetAliases)) {
+            if (!sourceKey.isEmpty() && !slot->targetAliases.contains(sourceKey)) {
+                slot->targetAliases.append(sourceKey);
+            }
+            return;
+        }
+    }
+
+    if (source == &client_) {
+        if (!primaryClientTargetAliases_.contains(resolvedKey)) primaryClientTargetAliases_.append(resolvedKey);
+    } else {
+        for (ClientSlot *slot : extraClients_) {
+            if (slot && slot->process == source) {
+                if (!slot->targetAliases.contains(resolvedKey)) slot->targetAliases.append(resolvedKey);
+                return;
+            }
+        }
+    }
 }
 
 void MainWindow::launchClientWithMeta(QStringList arguments, const ClientLaunchMeta &meta) {
@@ -5491,10 +5566,12 @@ void MainWindow::launchClientWithMeta(QStringList arguments, const ClientLaunchM
         pendingDirect_ = meta.directEndpoint;
         activePeerKey_ = meta.peerKey;
         pendingPassword_ = meta.password;
+        pendingTotp_ = meta.totp;
         lastPassword_ = meta.password;
         lastCode_ = meta.totp;
         numberTrial_ = meta.numberTrial;
         primaryClientTargetKey_ = meta.targetKey;
+        primaryClientTargetAliases_.clear();
         launchClient(arguments);
         return;
     }
@@ -5503,6 +5580,7 @@ void MainWindow::launchClientWithMeta(QStringList arguments, const ClientLaunchM
     slot->process = new CoreProcess(this);
     slot->process->setObjectName(QStringLiteral("extraClientCore_%1").arg(++nextExtraClientId_));
     slot->targetKey = meta.targetKey;
+    slot->targetAliases.clear();
     slot->peerKey = meta.peerKey;
     slot->address = meta.address;
     slot->number = meta.number;
@@ -5513,7 +5591,7 @@ void MainWindow::launchClientWithMeta(QStringList arguments, const ClientLaunchM
     extraClients_.append(slot);
 
     connect(slot->process, &CoreProcess::changed, this, &MainWindow::updateProcesses);
-    connect(slot->process, &CoreProcess::output, this, [this, slot](const QString &text) {
+    connect(slot->process, &CoreProcess::output, this, [slot](const QString &text) {
         appendUiLog(slot->logLines, text);
     });
     connect(slot->process, &CoreProcess::message, this, [this, slot](const CoreMessage &msg) {
@@ -5523,6 +5601,9 @@ void MainWindow::launchClientWithMeta(QStringList arguments, const ClientLaunchM
         extraClientFinished(slot, code);
     });
     connect(slot->process, &CoreProcess::launched, this, [this, slot] {
+        if (!slot->lastCode.isEmpty()) {
+            slot->process->send(slot->lastCode);
+        }
         if (!slot->password.isEmpty()) {
             slot->process->send(std::exchange(slot->password, {}));
         }
@@ -5566,8 +5647,10 @@ void MainWindow::launchClient(const QStringList &arguments) {
     if (client_.busy() && canReplaceEndedClient()) {
         pendingClientLaunch_ = arguments;
         pendingClientPassword_ = pendingPassword_;
+        pendingClientTotp_ = pendingTotp_;
         pendingClientTargetKey_ = primaryClientTargetKey_;
         wipe(pendingPassword_);
+        wipe(pendingTotp_);
         client_.stop();
         updateProcesses();
         return;
@@ -5589,6 +5672,7 @@ void MainWindow::launchClient(const QStringList &arguments) {
         outgoingAttemptActive_ = false;
         outgoingTrialAttempt_ = false;
         wipe(pendingPassword_);
+        wipe(pendingTotp_);
         numberTrial_ = false;
         connectingRecordKey_.clear();
         refreshDeviceViews();
@@ -6969,14 +7053,9 @@ void MainWindow::buildShortcutsSection(QVBoxLayout *shortcuts) {
         connect(resetBtn, &QPushButton::clicked, this, [this, rowId = row.id, platform] {
             attemptShortcutUpdate(rowId, shortcutDefaultSpec(rowId, platform));
         });
-        connect(clearBtn, &QPushButton::clicked, this, [this, rowIndex, platform] {
-            ShortcutUiRow &r = shortcutRows_[rowIndex];
-            if (r.keep) return;
-            for (ShortcutUiRow &other : shortcutRows_) {
-                other.errRow->hide();
-            }
-            options_.shortcutsRef(platform).insert(r.id, QStringLiteral("-"));
-            applyShortcutChange(!r.host, r.host);
+        connect(clearBtn, &QPushButton::clicked, this, [this, rowId = row.id, keep = row.keep] {
+            if (keep) return;
+            attemptShortcutUpdate(rowId, QStringLiteral("-"));
         });
         connect(takeBtn, &QPushButton::clicked, this, [this, rowIndex, platform] {
             ShortcutUiRow &r = shortcutRows_[rowIndex];
@@ -7518,6 +7597,10 @@ QString MainWindow::coreLog(const QString &name) const {
 void MainWindow::clientMessage(const CoreMessage &message) {
     // 点了「取消」或正在停掉旧客户端换新连接：旧核心收尾期间再报什么都不算，以免吞掉新连接的 numberTrial_ 或清掉凭据
     if (userCancelled_ || pendingClientLaunch_.has_value()) return;
+    if (message.topic == "session-target") {
+        registerSessionTarget(&client_, message.value("key"));
+        return;
+    }
     if (message.topic == "phase") {
         const bool wasEnded = clientErrorCode_ == kSessionEnded;
         clientPhase_ = message.value("phase");
@@ -7779,6 +7862,10 @@ bool MainWindow::handleClientSwitchMessage(CoreProcess *sourceClient, const Core
 
 void MainWindow::extraClientMessage(ClientSlot *slot, const CoreMessage &message) {
     if (!slot || slot->userCancelled) return;
+    if (message.topic == "session-target") {
+        registerSessionTarget(slot->process, message.value("key"));
+        return;
+    }
     if (message.topic == "phase") {
         slot->phase = message.value("phase");
         slot->path = message.value("path");
@@ -7948,6 +8035,15 @@ void MainWindow::hostMessage(const CoreMessage &message) {
     } else if (message.topic == "whitelist-item") {
         if (whitelistQueryPending_) {
             whitelistQueried_.append(message.value("rule"));
+        }
+    } else if (message.topic == "whitelist" && message.action == QLatin1String("add")) {
+        if (whitelistAddsPending_ > 0) {
+            if (message.value("ok") == "0") {
+                whitelistAddFailed_ = true;
+            }
+            if (--whitelistAddsPending_ == 0) {
+                finishWhitelistSync();
+            }
         }
     } else if (message.topic == "whitelist") {
         const bool fromQuery = std::exchange(whitelistQueryPending_, false);
@@ -8763,8 +8859,10 @@ void MainWindow::setRemoteControlAllowed(bool allowed) {
         return;
     }
     const bool serviceStarting = host_.attached() && serviceAgent_ == QLatin1String("0");
-    if (!host_.busy() || serviceStarting) {
-        // 主机未运行时记录待应用状态，但底栏仍优先提示主机异常停机，拉起后收到 @ui accept 再对账补发
+    if (!host_.ready() || serviceStarting) {
+        // 主机还收不了命令（没在运行、进程还在启动、正在停止）时记录待应用状态，但底栏仍优先提示主机异常停机，
+        // 收到 @ui accept 再对账补发。启动中这时发命令会被丢掉，却还在等回执：主机报上来的启动状态会被当成回执，
+        // 用户拨的那一下就没了；1.5 s 内没报还会被当成“主机版本太旧”
         offlinePendingAccept_ = allowed;
         updateAllowRemoteControl();
         showStatus();
@@ -8842,7 +8940,7 @@ void MainWindow::updateAllowRemoteControl() {
         return;
     }
     const bool checked =
-        (!host_.busy() || serviceStarting) ? offlinePendingAccept_.value_or(hostAccepting_) : hostAccepting_;
+        (!host_.ready() || serviceStarting) ? offlinePendingAccept_.value_or(hostAccepting_) : hostAccepting_;
     const QSignalBlocker block(allowRemote_);
     allowRemote_->setChecked(checked);
     allowRemote_->setEnabled(!serviceStarting && !closing_);
@@ -8952,8 +9050,10 @@ void MainWindow::clientFinished(int code) {
     if (const std::optional<QStringList> nextLaunch = std::exchange(pendingClientLaunch_, std::nullopt);
         nextLaunch.has_value() && !closing_) {
         pendingPassword_ = pendingClientPassword_;
+        pendingTotp_ = pendingClientTotp_;
         primaryClientTargetKey_ = std::exchange(pendingClientTargetKey_, {});
         wipe(pendingClientPassword_);
+        wipe(pendingClientTotp_);
         userCancelled_ = false;
         clientPhase_.clear();
         clientWs_ = false;
@@ -8962,11 +9062,13 @@ void MainWindow::clientFinished(int code) {
     }
     pendingClientTargetKey_.clear();
     wipe(pendingClientPassword_);
+    wipe(pendingClientTotp_);
     activePeerKey_.clear();
     connectingRecordKey_.clear();
     userCancelled_ = false;
     numberTrial_ = false;
     wipe(pendingPassword_);
+    wipe(pendingTotp_);
     clientPhase_.clear();
     clientWs_ = false;
     refreshDeviceViews();
@@ -9319,6 +9421,9 @@ void MainWindow::clearHostSession() {
     whitelistQueryPending_ = false;
     whitelistQueried_.clear();
     hostWhitelistSynced_ = false;
+    whitelistAddsPending_ = 0;
+    whitelistAddFailed_ = false;
+    whitelistApplyCommand_.clear();
     if (std::exchange(deferredHostSettingsSync_, false)) {
         syncHostSettings();
     }
@@ -9833,10 +9938,13 @@ void MainWindow::startClientPair(const Endpoint &endpoint, const QString &pairCo
         tool->deleteLater();
         if (pairingDialog_) pairingDialog_->onPairClientFinished(code);
     });
+    connect(tool, &CoreProcess::launched, tool, [tool, totpCode] {
+        if (!totpCode.isEmpty()) tool->send(totpCode);
+    });
     QStringList args{QStringLiteral("--host"), endpoint.host, QStringLiteral("--port"),
                      QString::number(endpoint.port), QStringLiteral("--pair"), pairCode};
     if (!totpCode.isEmpty()) {
-        args << QStringLiteral("--totp") << totpCode;
+        args << QStringLiteral("--totp") << QStringLiteral("-");
     }
     args << QStringLiteral("--ui-control");
     pairingDialog_->onPairClientStarted();
@@ -11399,7 +11507,7 @@ void MainWindow::promptUnpairDevice(const QString &key) {
     const bool removeOnSuccess = rec->isInboundOnly();
     dangerConfirmDialog_->setPrompt(
         tr("撤销与「%1」的配对？").arg(displayName),
-        tr("撤销后，对方再连接这台电脑需要输入密码，已设置的权限会清除。"),
+        tr("撤销后，对方再连接这台电脑需要输入密码，已设置的权限会清除。若对方正连着，会立即断开。"),
         tr("撤销配对"));
     pendingDangerAction_ = [this, key, pairedId, displayName, removeOnSuccess] {
         if (!revokeGuard_) return;
@@ -11428,45 +11536,58 @@ void MainWindow::promptRemoveDevice(const QString &key) {
     if (!rec) return;
     const QString displayName = rec->displayName();
     const std::optional<PairedState> paired = rec->paired;
+    const QStringList forgetWakeArgs = wakeForgetArguments(rec->connectTarget, dataDirectory_);
     dangerConfirmDialog_->setPrompt(
         tr("从列表移除「%1」？").arg(displayName),
-        paired ? tr("同时会撤销配对，对方再连接这台电脑需要输入密码。")
+        paired ? tr("同时会撤销配对，对方再连接这台电脑需要输入密码。若对方正连着，会立即断开。")
                : tr("之后仍可用设备代码重新连接。"),
         tr("移除"));
-    pendingDangerAction_ = [this, key, displayName, paired] {
+    pendingDangerAction_ = [this, key, displayName, paired, forgetWakeArgs] {
         const DeviceRecord *targetRec = deviceBook_.findByKey(key);
         const QString targetAddr = (targetRec && !targetRec->connectTarget.isEmpty())
                                        ? probeAddress(targetRec->connectTarget)
                                        : QString();
-        if (!paired) {
-            if (!targetAddr.isEmpty()) probeController_.removeTarget(targetAddr);
-            wakeController_.clearSession(key);
-            deviceBook_.removeRecord(key);
-            deviceBook_.save(settings_);
-            refreshDeviceViews();
-            syncProbeTargets(false);
-            message(settings_.status() == QSettings::NoError ? tr("已移除「%1」").arg(displayName)
-                                                             : tr("设备保存失败"));
+        const QPointer<MainWindow> self(this);
+        if (paired) {
+            if (!revokeGuard_) return;
+            revokeGuard_->revokePairedAsync(
+                key, paired->id, true,
+                [self, key, displayName, targetAddr, forgetWakeArgs](bool ok, const QString &, const QString &msg) {
+                    if (!self) return;
+                    if (!ok) {
+                        self->message(msg.isEmpty() ? tr("撤销配对失败") : msg);
+                        self->refreshDeviceViews();
+                        return;
+                    }
+                    self->runCoreTool(self->coreProgram(false), forgetWakeArgs, {},
+                                      [self, key, displayName, targetAddr](int code) {
+                        if (!self) return;
+                        if (!targetAddr.isEmpty()) self->probeController_.removeTarget(targetAddr);
+                        self->wakeController_.clearSession(key);
+                        self->deviceBook_.save(self->settings_);
+                        self->refreshPaired();
+                        self->syncProbeTargets(false);
+                        self->message(code == 0 ? tr("已移除「%1」").arg(displayName)
+                                                : tr("设备已移除，但唤醒凭据清理失败"));
+                    });
+                });
             return;
         }
-        if (!revokeGuard_) return;
-        const QPointer<MainWindow> self(this);
-        revokeGuard_->revokePairedAsync(
-            key, paired->id, true, [self, key, displayName, targetAddr](bool ok, const QString &, const QString &msg) {
-                if (!self) return;
-                if (ok) {
-                    if (!targetAddr.isEmpty()) self->probeController_.removeTarget(targetAddr);
-                    self->wakeController_.clearSession(key);
-                    self->deviceBook_.save(self->settings_);
-                    self->refreshPaired();
-                    self->syncProbeTargets(false);
-                    self->message(tr("已移除「%1」").arg(displayName));
-                } else {
-                    // Fail-Closed：撤销失败（agent=0 / 超时 / error=store）时保留列表记录与配对状态，解锁该行
-                    self->message(msg.isEmpty() ? tr("撤销配对失败") : msg);
-                    self->refreshDeviceViews();
-                }
-            });
+        runCoreTool(coreProgram(false), forgetWakeArgs, {}, [self, key, displayName, paired, targetAddr](int code) {
+            if (!self) return;
+            if (code != 0) {
+                self->message(tr("唤醒凭据清理失败，设备仍保留"));
+                return;
+            }
+            if (!targetAddr.isEmpty()) self->probeController_.removeTarget(targetAddr);
+            self->wakeController_.clearSession(key);
+            self->deviceBook_.removeRecord(key);
+            self->deviceBook_.save(self->settings_);
+            self->refreshDeviceViews();
+            self->syncProbeTargets(false);
+            self->message(self->settings_.status() == QSettings::NoError ? tr("已移除「%1」").arg(displayName)
+                                                                         : tr("设备保存失败"));
+        });
     };
     showSheet(dangerConfirmSheet_);
     dangerConfirmDialog_->cancelButton()->setFocus(Qt::OtherFocusReason);
@@ -11500,10 +11621,10 @@ void MainWindow::pickAndExportDiagnostics() {
 }
 
 QString MainWindow::exportDiagnosticsTo(const QString &target) {
-    QString version = QStringLiteral("AshDesk %1\nQt %2\n%3 %4 %5\n")
-                          .arg(QStringLiteral(ASHDESK_VERSION_STRING), QString::fromLatin1(qVersion()),
-                               QSysInfo::prettyProductName(), QSysInfo::kernelVersion(),
-                               QSysInfo::currentCpuArchitecture());
+    QString version = QStringLiteral("AshDesk %1 (%2)\nQt %3\n%4 %5 %6\n")
+                          .arg(QStringLiteral(ASHDESK_VERSION_STRING), QString::fromLatin1(buildId()),
+                               QString::fromLatin1(qVersion()), QSysInfo::prettyProductName(),
+                               QSysInfo::kernelVersion(), QSysInfo::currentCpuArchitecture());
     for (const bool host : {true, false}) {
         const QFileInfo core(coreProgram(host));
         version += QStringLiteral("%1 %2 %3\n")
@@ -11706,6 +11827,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
             pendingClientLaunch_.reset();
             pendingClientTargetKey_.clear();
             wipe(pendingClientPassword_);
+            wipe(pendingClientTotp_);
             client_.stop();
             for (ClientSlot *slot : std::as_const(extraClients_)) {
                 if (slot && slot->process && slot->process->busy()) slot->process->stop();
@@ -12080,7 +12202,7 @@ void MainWindow::restoreAccountSession() {
     updateAccountRailBadge();
 
     QPointer<MainWindow> self(this);
-    accountClient_.refreshTokens([this, self](const AccountApiStatus &st) {
+    accountClient_.refreshTokens([self](const AccountApiStatus &st) {
         if (!self || !self->accountPage_) return;
         if (st.ok && self->accountPage_->isSignedIn()) {
             self->accountPage_->refreshSignedInDevices();
@@ -12568,7 +12690,7 @@ void MainWindow::openSecretsRecoveryResetDialog() {
         return;
     }
     const QPointer<MainWindow> self(this);
-    accountClient_.getSecretsEnvelope([this, self](const SecretsEnvelopeResponse &env) {
+    accountClient_.getSecretsEnvelope([self](const SecretsEnvelopeResponse &env) {
         if (!self || !self->accountPage_ || !self->accountPage_->currentSession().has_value()) return;
         if (!env.status.ok) {
             self->message(AccountClient::localizedErrorMessage(env.status));
