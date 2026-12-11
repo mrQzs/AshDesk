@@ -8763,8 +8763,10 @@ void MainWindow::setRemoteControlAllowed(bool allowed) {
         return;
     }
     const bool serviceStarting = host_.attached() && serviceAgent_ == QLatin1String("0");
-    if (!host_.busy() || serviceStarting) {
-        // 主机未运行时记录待应用状态，但底栏仍优先提示主机异常停机，拉起后收到 @ui accept 再对账补发
+    if (!host_.ready() || serviceStarting) {
+        // 主机还收不了命令（没在运行、进程还在启动、正在停止）时记录待应用状态，但底栏仍优先提示主机异常停机，
+        // 收到 @ui accept 再对账补发。启动中这时发命令会被丢掉，却还在等回执：主机报上来的启动状态会被当成回执，
+        // 用户拨的那一下就没了；1.5 s 内没报还会被当成“主机版本太旧”
         offlinePendingAccept_ = allowed;
         updateAllowRemoteControl();
         showStatus();
@@ -8842,7 +8844,7 @@ void MainWindow::updateAllowRemoteControl() {
         return;
     }
     const bool checked =
-        (!host_.busy() || serviceStarting) ? offlinePendingAccept_.value_or(hostAccepting_) : hostAccepting_;
+        (!host_.ready() || serviceStarting) ? offlinePendingAccept_.value_or(hostAccepting_) : hostAccepting_;
     const QSignalBlocker block(allowRemote_);
     allowRemote_->setChecked(checked);
     allowRemote_->setEnabled(!serviceStarting && !closing_);
