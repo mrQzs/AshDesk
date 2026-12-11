@@ -8888,6 +8888,14 @@ void MainWindow::acceptReported(const CoreMessage &reply) {
         } else {
             message(tr("已关闭远程控制，但设置没能保存，主机重启后会恢复"));
         }
+    } else if (error.isEmpty()) {
+        // 不带 error 的回报说明主机重启后也是这个值（启动时读出、存成功、或主机事后补存成功），“没能保存”的提醒不再成立。
+        // 补存写的总是关闭，所以“开没成功”那条要等真开成功了才撤
+        const QString shown = message_->text();
+        if (shown == tr("已关闭远程控制，但设置没能保存，主机重启后会恢复") ||
+            (on && shown == tr("远程控制开关没能保存，原因见被控端的日志"))) {
+            message({});
+        }
     }
     if (const std::optional<bool> pending = std::exchange(offlinePendingAccept_, std::nullopt);
         pending && *pending != on && error.isEmpty()) {

@@ -14433,6 +14433,61 @@ TEST(DesktopHomeCard, AllowRemoteSwitchKeepsHostRunningSyncsWithServiceAndMapsEr
 #endif
 }
 
+TEST(DesktopHomeCard, AcceptStoreWarningClearsOnlyOnceTheHostReportsThatSettingSaved) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    auto *allow = control<QCheckBox>(window, "allowRemote");
+    auto *message = control<QLabel>(window, "message");
+    const QString offNotSaved = QStringLiteral("已关闭远程控制，但设置没能保存，主机重启后会恢复");
+    const QString onNotSaved = QStringLiteral("远程控制开关没能保存，原因见被控端的日志");
+
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return allow->isEnabled() && allow->isChecked(); }));
+
+    // 关闭没存下来，主机事后补存成功会再报一条不带 error 的 accept on=0：重启后不会再恢复，提醒撤掉
+    cores.write("accept-store.txt", "1");
+    allow->click();
+    ASSERT_TRUE(waitUntil([&] { return message->text() == offNotSaved; }));
+    host->consume("@ui accept on=0\n");
+    EXPECT_TRUE(message->text().isEmpty());
+    EXPECT_TRUE(message->isHidden());
+    EXPECT_FALSE(allow->isChecked());
+
+    // 开没存下来：补存写的是关闭，“开没成功”仍然成立，留着；真开成功了才撤
+    allow->click();
+    ASSERT_TRUE(waitUntil([&] { return message->text() == onNotSaved; }));
+    host->consume("@ui accept on=0\n");
+    EXPECT_EQ(message->text(), onNotSaved);
+    cores.remove("accept-store.txt");
+    allow->click();
+    ASSERT_TRUE(waitUntil([&] { return allow->isChecked(); }));
+    EXPECT_TRUE(message->text().isEmpty());
+
+    // 关闭没存下来，之后又开成功：磁盘上已是开，“重启后会恢复”也不成立
+    cores.write("accept-store.txt", "1");
+    allow->click();
+    ASSERT_TRUE(waitUntil([&] { return message->text() == offNotSaved; }));
+    cores.remove("accept-store.txt");
+    allow->click();
+    ASSERT_TRUE(waitUntil([&] { return allow->isChecked(); }));
+    EXPECT_TRUE(message->text().isEmpty());
+
+    // 别的提示不受 accept 回报影响
+    host->consume("@ui temp on=1 keep=0 error=store\n");
+    const QString other = message->text();
+    ASSERT_FALSE(other.isEmpty());
+    host->consume("@ui accept on=1\n");
+    EXPECT_EQ(message->text(), other);
+
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
 TEST(DesktopHomeCard, OldHostOrServiceWithoutAcceptReportDisablesSwitchWithoutFakeClosed) {
     const FakeCores cores;
     cores.write("no-accept-cap.txt", "1");
