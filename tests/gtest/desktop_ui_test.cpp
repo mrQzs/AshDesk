@@ -8634,7 +8634,14 @@ TEST(DesktopDrivers, ScreenSourceDefaultsToAutoAndShowsStatusRow) {
     EXPECT_EQ(window.findChild<QCheckBox *>("virtualDisplay"), nullptr);
     auto *chip = control<QLabel>(window, "screenSourceChip");
     EXPECT_EQ(chip->text(), QStringLiteral("现在：真实屏幕"));
-    EXPECT_TRUE(control<QLabel>(window, "virtualDisplayNote")->text().contains(QStringLiteral("Ctrl+Alt+F4")));
+    const QString note = control<QLabel>(window, "virtualDisplayNote")->text();
+#ifdef Q_OS_MACOS
+    // macOS 上没有被控端的“恢复真实屏幕”快捷键
+    EXPECT_EQ(options.shortcutText(QStringLiteral("real")), QStringLiteral("未设置"));
+    EXPECT_FALSE(note.contains(QStringLiteral("Ctrl+Alt+F4")));
+#else
+    EXPECT_TRUE(note.contains(QStringLiteral("Ctrl+Alt+F4")));
+#endif
     window.close();
 }
 
@@ -11014,7 +11021,11 @@ TEST(DesktopShortcuts, PlatformIsolationAndIniSanitization) {
     const QStringList cliArgs = ashdesk::clientArguments({"127.0.0.1", 44100}, reloaded);
     const qsizetype cliIdx = cliArgs.indexOf("--hotkeys");
     ASSERT_GE(cliIdx, 0);
+#ifdef Q_OS_MACOS
+    EXPECT_EQ(cliArgs.value(cliIdx + 1), QStringLiteral("full=CA+G,toggle=RALT"));
+#else
     EXPECT_EQ(cliArgs.value(cliIdx + 1), QStringLiteral("full=CA+G,stats=-"));
+#endif
 
     const QStringList hostArgs = ashdesk::hostArguments(reloaded);
     const qsizetype hostIdx = hostArgs.indexOf("--hotkeys");
@@ -11235,23 +11246,40 @@ TEST(DesktopShortcuts, ValidationCrossGroupCollisionsAndResetConfirmation) {
 
     const FakeCores cores;
     QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+#ifdef Q_OS_MACOS
+    settings.beginGroup("shortcutsMac");
+    settings.setValue("mon", "AM+DIGITS");
+    settings.endGroup();
+    settings.sync();
+#endif
     ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
     window.show();
     control<QPushButton>(window, "nav2")->click();
     control<QPushButton>(window, "basicNav3")->click();
 
     auto *resetAll = control<QPushButton>(window, "keysResetAll");
+#ifdef Q_OS_MACOS
+    EXPECT_TRUE(resetAll->isEnabled());   // 上面把 mon 改成了 AM+DIGITS
+#else
     EXPECT_FALSE(resetAll->isEnabled());
+#endif
     auto *fullBtn = control<ashdesk::ShortcutCaptureButton>(window, "keyBtn-full");
     auto *monBtn = control<ashdesk::ShortcutCaptureButton>(window, "keyBtn-mon");
+#ifndef Q_OS_MACOS
     auto *killBtn = control<ashdesk::ShortcutCaptureButton>(window, "keyBtn-kill");
+#endif
 
-    // 1. full 录制 CA+2 撞上 mon (CA+1…9) -> 点「改用到这里」清空 mon
+    // 1. full 录制数字键撞上 mon -> 点「改用到这里」清空 mon
     fullBtn->click();
     {
         QKeyEvent ev(QEvent::KeyPress, Qt::Key_2, Qt::ControlModifier | Qt::AltModifier);
         QApplication::sendEvent(fullBtn, &ev);
     }
+#ifdef Q_OS_MACOS
+    const QString capturedTwo = QStringLiteral("AM+2");
+#else
+    const QString capturedTwo = QStringLiteral("CA+2");
+#endif
     auto *fullErr = control<QLabel>(window, "keyErr-full");
     auto *fullTake = control<QPushButton>(window, "keyTake-full");
     EXPECT_TRUE(fullErr->isVisible());
@@ -11260,13 +11288,14 @@ TEST(DesktopShortcuts, ValidationCrossGroupCollisionsAndResetConfirmation) {
     EXPECT_EQ(fullBtn->spec(), QStringLiteral("CA+F"));
 
     fullTake->click();
-    EXPECT_EQ(fullBtn->spec(), QStringLiteral("CA+2"));
+    EXPECT_EQ(fullBtn->spec(), capturedTwo);
     EXPECT_EQ(monBtn->spec(), QStringLiteral("-"));
     EXPECT_EQ(monBtn->text(), QStringLiteral("未设置"));
     EXPECT_FALSE(fullErr->isVisible());
     EXPECT_TRUE(resetAll->isEnabled());
     EXPECT_TRUE(control<QPushButton>(window, "keyClear-mon")->isHidden());
 
+#ifndef Q_OS_MACOS
     // 2. 撞不可清空的 kill (CA+F12)：拒绝且无「改用到这里」
     fullBtn->click();
     {
@@ -11283,6 +11312,7 @@ TEST(DesktopShortcuts, ValidationCrossGroupCollisionsAndResetConfirmation) {
     EXPECT_EQ(killClear->toolTip(), QStringLiteral("不能清空：要靠它拿回自己的电脑"));
     killClear->click();
     EXPECT_EQ(killBtn->spec(), QStringLiteral("CA+F12"));
+#endif
 
     // 4. 全部恢复默认确认框（2 项已改：full + mon）
     resetAll->click();
@@ -11291,7 +11321,7 @@ TEST(DesktopShortcuts, ValidationCrossGroupCollisionsAndResetConfirmation) {
     EXPECT_EQ(resetDlg->findChild<QLabel *>("sheetBody")->text(), QStringLiteral("改过的 2 个快捷键都换回默认键。"));
     resetDlg->findChild<QPushButton *>("cancelResetShortcuts")->click();
     EXPECT_TRUE(resetDlg->isHidden());
-    EXPECT_EQ(fullBtn->spec(), QStringLiteral("CA+2"));
+    EXPECT_EQ(fullBtn->spec(), capturedTwo);
 
     resetAll->click();
     ASSERT_TRUE(resetDlg->isVisible());
@@ -11368,11 +11398,27 @@ TEST(DesktopShortcuts, LiveSyncToClientHostAndServiceWithoutRestart) {
     window.show();
     auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
     auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+#ifndef Q_OS_MACOS
     const CoreOutput hostOutput(host);
+#endif
     const CoreOutput clientOutput(client);
+#ifndef Q_OS_MACOS
     auto *message = control<QLabel>(window, "message");
     auto *vdNote = control<QLabel>(window, "virtualDisplayNote");
     EXPECT_TRUE(vdNote->text().contains(QStringLiteral("Ctrl+Alt+F4")));
+#endif
+    struct RunningCoreCleanup {
+        ashdesk::CoreProcess &host;
+        ashdesk::CoreProcess &client;
+
+        ~RunningCoreCleanup() {
+            client.stop();
+            host.stop();
+            if (!waitUntil([&] { return !client.busy() && !host.busy(); })) {
+                ADD_FAILURE() << "Fake cores remained active after shortcut sync test";
+            }
+        }
+    } cleanup{*host, *client};
 
     // 1. 起主机并连一个客户端会话
     control<QPushButton>(window, "startHost")->click();
@@ -11391,9 +11437,14 @@ TEST(DesktopShortcuts, LiveSyncToClientHostAndServiceWithoutRestart) {
         QKeyEvent ev(QEvent::KeyPress, Qt::Key_G, Qt::ControlModifier | Qt::AltModifier);
         QApplication::sendEvent(fullBtn, &ev);
     }
+#ifdef Q_OS_MACOS
+    ASSERT_TRUE(waitUntil([&] { return clientOutput.text().contains("command hotkeys full=AM+G"); }));
+#else
     ASSERT_TRUE(waitUntil([&] { return clientOutput.text().contains("command hotkeys full=CA+G"); }));
+#endif
     EXPECT_EQ(cores.calls().size(), launchedCalls);
 
+#ifndef Q_OS_MACOS
     // 3. 运行中清空 curtain、修改 real：即时给主机发 hotkeys 且不重启主机，虚拟屏说明实时跟随
     cores.write("hotkeys-busy.txt", "@ui hotkeys busy=curtain\n");
     control<QPushButton>(window, "keyClear-curtain")->click();
@@ -11414,6 +11465,7 @@ TEST(DesktopShortcuts, LiveSyncToClientHostAndServiceWithoutRestart) {
     EXPECT_TRUE(vdNote->text().contains(QStringLiteral("Ctrl+Alt+F8")));
     EXPECT_TRUE(control<QLabel>(window, "keyBusy-curtain")->isHidden());
     EXPECT_EQ(cores.calls().size(), launchedCalls);
+#endif
 
     // 4. 客户端发 @ui open page=shortcuts -> 切回基础设置 → 快捷键栏
     control<QPushButton>(window, "nav0")->click();
@@ -11470,6 +11522,11 @@ TEST(DesktopShortcuts, NarrowWindowAndEnglishTranslations) {
     const FakeCores cores;
     QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
     settings.setValue("appearance/language", 2);
+#ifdef Q_OS_MACOS
+    settings.beginGroup("shortcutsMac");
+    settings.setValue("stats", "AM+S");
+    settings.endGroup();
+#endif
     settings.sync();
     ashdesk::useLanguage(2);
     ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
@@ -11491,7 +11548,11 @@ TEST(DesktopShortcuts, NarrowWindowAndEnglishTranslations) {
         QKeyEvent bare(QEvent::KeyPress, Qt::Key_G, Qt::NoModifier);
         QApplication::sendEvent(fullBtn, &bare);
     }
+#ifdef Q_OS_MACOS
+    EXPECT_EQ(control<QLabel>(window, "keyErr-full")->text(), QStringLiteral("Include ⌃, ⌥ or ⌘ so typing won't trigger it"));
+#else
     EXPECT_EQ(control<QLabel>(window, "keyErr-full")->text(), QStringLiteral("Include Ctrl or Alt so typing won't trigger it"));
+#endif
     EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0);
 
     fullBtn->click();
