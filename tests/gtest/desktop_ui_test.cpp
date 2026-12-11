@@ -14211,7 +14211,19 @@ TEST(DesktopLanDevices, ScansOnlyWhileLanTabIsActiveFiltersSelfAndAlignsAddButto
     ASSERT_NE(newRow, nullptr);
     ASSERT_NE(addBtn, nullptr);
     ASSERT_NE(newConn, nullptr);
-    ASSERT_TRUE(waitUntil([&] { return newConn->width() > 0 && newConn->mapTo(newRow, QPoint(0, 0)).x() > 0; }));
+    // Every LAN rescan rebuilds the rows (deleteLater), so a pointer taken before an event-loop wait can dangle:
+    // look the widgets up again inside the wait and after it.
+    ASSERT_TRUE(waitUntil([&] {
+        newRow = devices->rowWidget(QStringLiteral("615309274"));
+        newConn = devices->connectButton(QStringLiteral("615309274"));
+        return newRow && newConn && newConn->width() > 0 && newConn->mapTo(newRow, QPoint(0, 0)).x() > 0;
+    }));
+    addBtn = devices->lanAddButton(QStringLiteral("615309274"));
+    existingConn = devices->connectButton(QStringLiteral("777888999"));
+    existingRow = devices->rowWidget(QStringLiteral("777888999"));
+    ASSERT_NE(addBtn, nullptr);
+    ASSERT_NE(existingConn, nullptr);
+    ASSERT_NE(existingRow, nullptr);
     const int addCenterY = addBtn->mapTo(newRow, QPoint(0, addBtn->height() / 2)).y();
     const int connCenterY = newConn->mapTo(newRow, QPoint(0, newConn->height() / 2)).y();
     EXPECT_LE(std::abs(addCenterY - connCenterY), 1);
