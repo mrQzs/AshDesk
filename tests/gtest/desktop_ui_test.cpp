@@ -14445,8 +14445,12 @@ TEST(DesktopHomeCard, AcceptStoreWarningClearsOnlyOnceTheHostReportsThatSettingS
     const QString offNotSaved = QStringLiteral("已关闭远程控制，但设置没能保存，主机重启后会恢复");
     const QString onNotSaved = QStringLiteral("远程控制开关没能保存，原因见被控端的日志");
 
+    // 等主机真跑起来再拨开关：Linux 上 QProcess 先停在 Starting，busy() 已为真，send() 却写不进去，命令就丢了
     control<QPushButton>(window, "startHost")->click();
-    ASSERT_TRUE(waitUntil([&] { return allow->isEnabled() && allow->isChecked(); }));
+    ASSERT_TRUE(waitUntil([&] {
+        return host->ready() && control<QLabel>(window, "hostStatus")->text() == QStringLiteral("主机运行中") &&
+               allow->isEnabled() && allow->isChecked();
+    }));
 
     // 关闭没存下来，主机事后补存成功会再报一条不带 error 的 accept on=0：重启后不会再恢复，提醒撤掉
     cores.write("accept-store.txt", "1");
