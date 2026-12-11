@@ -2602,6 +2602,34 @@ TEST(DesktopDiagnostics, ArchiveHoldsRecentDumpsLogsAndCapsWithoutSecrets) {
     EXPECT_FALSE(big.contains("head-marker"));
 }
 
+TEST(DesktopDiagnostics, VersionFileNamesTheVersionAndTheBuild) {
+    // 诊断包 version.txt 的第一行带上编出这个程序的提交：拿到用户的诊断包就知道是哪个提交编的。
+    // 对照的是构建时生成的 ashdesk_build.h（tools/ashdesk_build_id.cmake 按 git 写），运行时读，不用产品里的函数
+    QFile header(QStringLiteral(ASHDESK_BUILD_HEADER));
+    ASSERT_TRUE(header.open(QIODevice::ReadOnly)) << ASHDESK_BUILD_HEADER;
+    const QRegularExpressionMatch define =
+        QRegularExpression(QStringLiteral("#define ASHDESK_BUILD_ID \"([^\"]+)\"")).match(QString::fromUtf8(header.readAll()));
+    ASSERT_TRUE(define.hasMatch());
+
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    const QString archive = cores.directory.filePath("diagnostics.zip");
+    ASSERT_EQ(ashdesk::MainWindowTestAccess::exportDiagnostics(window, archive), QString());
+    const QString extractDir = cores.directory.filePath("diagnostics-unzipped");
+    ASSERT_TRUE(QDir().mkpath(extractDir));
+    QProcess tar;
+    tar.start(ashdesk::zipTool(), {"-xf", archive, "-C", extractDir});
+    ASSERT_TRUE(tar.waitForFinished(30000));
+    ASSERT_EQ(tar.exitCode(), 0) << tar.readAllStandardError().toStdString();
+    QFile version(QDir(extractDir).filePath("version.txt"));
+    ASSERT_TRUE(version.open(QIODevice::ReadOnly));
+    EXPECT_EQ(QString::fromUtf8(version.readLine()).trimmed(),
+              QStringLiteral("AshDesk %1 (%2)").arg(QStringLiteral(ASHDESK_VERSION_STRING), define.captured(1)));
+    window.close();
+}
+
 TEST(DesktopDiagnostics, CoreLogRotatesOnceItPassesTheLimitAndKeepsTheNewestFew) {
     QTemporaryDir directory;
     const QDir logs(directory.filePath("data/logs"));
