@@ -249,7 +249,7 @@ QJsonObject SettingsSyncCodec::exportBasicJson(const DesktopOptions &options, co
     obj.insert(QStringLiteral("deviceView"), std::clamp(options.deviceView, 0, 1));
     obj.insert(QStringLiteral("fps"), std::clamp(options.fps, 30, 144));
     obj.insert(QStringLiteral("bitrate"), std::clamp(options.bitrate, 5, 100));
-    obj.insert(QStringLiteral("qualityPreset"), std::clamp(options.qualityPreset, 0, 2));
+    obj.insert(QStringLiteral("qualityPreset"), std::clamp(options.qualityPreset, 0, 3));
     obj.insert(QStringLiteral("textTiles"), options.textTiles);
     obj.insert(QStringLiteral("yuv444"), options.yuv444);
     obj.insert(QStringLiteral("metered"), options.metered);
@@ -303,7 +303,7 @@ bool SettingsSyncCodec::applyBasicJson(const QJsonObject &json, DesktopOptions &
     readInt(QStringLiteral("deviceView"), 0, 1, options.deviceView);
     readInt(QStringLiteral("fps"), 30, 144, options.fps);
     readInt(QStringLiteral("bitrate"), 5, 100, options.bitrate);
-    readInt(QStringLiteral("qualityPreset"), 0, 2, options.qualityPreset);
+    readInt(QStringLiteral("qualityPreset"), 0, 3, options.qualityPreset);   // 旧版本收到 3（极帧）会夹成 2（流畅）
     readBool(QStringLiteral("textTiles"), options.textTiles);
     readBool(QStringLiteral("yuv444"), options.yuv444);
     readBool(QStringLiteral("metered"), options.metered);
@@ -532,6 +532,7 @@ QString SettingsSyncCodec::formatSettingValue(const QString &key, const QJsonVal
         const int v = value.toInt();
         if (v == 0) return QCoreApplication::translate("ashdesk", "清晰");
         if (v == 2) return QCoreApplication::translate("ashdesk", "流畅");
+        if (v == 3) return QCoreApplication::translate("ashdesk", "极帧");
         return QCoreApplication::translate("ashdesk", "均衡");
     }
     if (key == QLatin1String("fps")) {

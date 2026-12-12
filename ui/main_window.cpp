@@ -2080,7 +2080,8 @@ QWidget *MainWindow::buildBasicSettings() {
         QStringLiteral("qualityPreset"), tr("画质预设"),
         {{0, tr("清晰"), QStringLiteral("presetClear"), {}},
          {1, tr("均衡"), QStringLiteral("presetBalanced"), {}},
-         {2, tr("流畅"), QStringLiteral("presetSmooth"), {}}},
+         {2, tr("流畅"), QStringLiteral("presetSmooth"), {}},
+         {3, tr("极帧"), QStringLiteral("presetJizhen"), {}}},
         options_.qualityPreset, true);
     qualityPresetGroup_ = presetSeg.group;
     settingsRow(clientGroup, tr("画质预设"), presetSeg.frame);
@@ -4256,7 +4257,7 @@ void MainWindow::saveOptions() {
         if (ok && customFps >= 30 && customFps <= 144) options_.fps = customFps;
     }
     options_.bitrate = bitrateSlider_->value();
-    if (const int presetId = qualityPresetGroup_->checkedId(); presetId >= 0 && presetId <= 2) {
+    if (const int presetId = qualityPresetGroup_->checkedId(); presetId >= 0 && presetId <= 3) {
         options_.qualityPreset = presetId;
     }
     options_.audio = audio_->isChecked();
@@ -4384,6 +4385,7 @@ void MainWindow::updateQualityServiceNote() {
 QString MainWindow::qualityPresetDescription(int preset) const {
     if (preset == 0) return tr("画质优先，网速不够时帧率先降");
     if (preset == 2) return tr("帧率优先，网速不够时画质先降");
+    if (preset == 3) return tr("黑白画面，最省流量，文字照样清楚");
     return tr("画质和帧率兼顾");
 }
 

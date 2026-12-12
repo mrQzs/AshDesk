@@ -1438,6 +1438,10 @@
         <translation>Smooth</translation>
     </message>
     <message>
+        <source>极帧</source>
+        <translation>Mono saver</translation>
+    </message>
+    <message>
         <source>均衡</source>
         <translation>Balanced</translation>
     </message>
@@ -3358,6 +3362,10 @@
         <translation>Smooth</translation>
     </message>
     <message>
+        <source>极帧</source>
+        <translation>Mono saver</translation>
+    </message>
+    <message>
         <source>画质优先，网速不够时帧率先降</source>
         <translation>Quality first. On a slow network the frame rate drops first.</translation>
     </message>
@@ -3368,6 +3376,10 @@
     <message>
         <source>帧率优先，网速不够时画质先降</source>
         <translation>Frame rate first. On a slow network the quality drops first.</translation>
+    </message>
+    <message>
+        <source>黑白画面，最省流量，文字照样清楚</source>
+        <translation>Black and white. Uses the least data, and text stays sharp.</translation>
     </message>
     <message>
         <source>省流</source>

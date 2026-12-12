@@ -725,6 +725,11 @@ TEST(DesktopArguments, PassesQualityPresetToClient) {
     ASSERT_TRUE(smooth.contains(QStringLiteral("--preset")));
     EXPECT_EQ(smooth[smooth.indexOf(QStringLiteral("--preset")) + 1], QStringLiteral("smooth"));
 
+    options.qualityPreset = 3;
+    const QStringList jizhen = ashdesk::clientArguments({"192.0.2.1", 44201}, options);
+    ASSERT_TRUE(jizhen.contains(QStringLiteral("--preset")));
+    EXPECT_EQ(jizhen[jizhen.indexOf(QStringLiteral("--preset")) + 1], QStringLiteral("jizhen"));
+
     EXPECT_FALSE(ashdesk::hostArguments(options).contains(QStringLiteral("--preset")));
 }
 
@@ -11978,6 +11983,14 @@ TEST(DesktopQuality, ServiceBannerAndClientPresetsPersistWithoutRestartingHost) 
     EXPECT_EQ(presetNote->text(), QStringLiteral("帧率优先，网速不够时画质先降"));
     EXPECT_EQ(ashdesk::DesktopOptions::load(settings).qualityPreset, 2);
 
+    control<QPushButton>(window, "presetJizhen")->click();
+    EXPECT_EQ(presetNote->text(), QStringLiteral("黑白画面，最省流量，文字照样清楚"));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).qualityPreset, 3);
+    const QStringList jizhenClientArgs =
+        ashdesk::clientArguments(ashdesk::Endpoint{"192.0.2.1", 44100}, ashdesk::DesktopOptions::load(settings));
+    ASSERT_TRUE(jizhenClientArgs.contains("--preset"));
+    EXPECT_EQ(jizhenClientArgs[jizhenClientArgs.indexOf("--preset") + 1], QStringLiteral("jizhen"));
+
     control<QPushButton>(window, "presetBalanced")->click();
     EXPECT_EQ(presetNote->text(), QStringLiteral("画质和帧率兼顾"));
     EXPECT_EQ(ashdesk::DesktopOptions::load(settings).qualityPreset, 1);
@@ -19861,6 +19874,21 @@ TEST(DesktopSettingsSyncCodec, SyncedShortcutsWithNonCanonicalFKeysAreDroppedBef
     EXPECT_EQ(reExported.value(QStringLiteral("shortcuts_win")).toObject(),
               (QJsonObject{{"full", "CA+G"}, {"bar", "CA+F9"}}));
     EXPECT_EQ(reExported.value(QStringLiteral("shortcuts_mac")).toObject(), (QJsonObject{{"full", "CA+F10"}}));
+}
+
+TEST(DesktopSettingsSyncCodec, QualityPresetJizhenSyncsAndShowsItsName) {
+    ashdesk::DesktopOptions opts;
+    opts.qualityPreset = 3;
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::exportBasicJson(opts).value(QStringLiteral("qualityPreset")).toInt(), 3);
+
+    ashdesk::DesktopOptions in;
+    ASSERT_TRUE(ashdesk::SettingsSyncCodec::applyBasicJson(QJsonObject{{"schema_version", 1}, {"qualityPreset", 3}}, in));
+    EXPECT_EQ(in.qualityPreset, 3);
+    ASSERT_TRUE(ashdesk::SettingsSyncCodec::applyBasicJson(QJsonObject{{"schema_version", 1}, {"qualityPreset", 4}}, in));
+    EXPECT_EQ(in.qualityPreset, 3);
+
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::formatSettingValue(QStringLiteral("qualityPreset"), 3), QStringLiteral("极帧"));
+    EXPECT_EQ(ashdesk::SettingsSyncCodec::formatSettingValue(QStringLiteral("qualityPreset"), 2), QStringLiteral("流畅"));
 }
 
 TEST(DesktopSettingsSyncCodec, EnforcesWhitelistExcludesHostPermsPreservesCrossOsShortcutsAndUnknownFields) {

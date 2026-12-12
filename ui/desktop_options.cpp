@@ -66,7 +66,7 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     options.port = std::clamp(settings.value("network/port", 44100).toInt(), 1, 65535);
     options.fps = std::clamp(settings.value("quality/fps", 60).toInt(), 30, 144);
     options.bitrate = std::clamp(settings.value("quality/bitrate", 30).toInt(), 5, 100);
-    options.qualityPreset = std::clamp(settings.value("quality/preset", 1).toInt(), 0, 2);
+    options.qualityPreset = std::clamp(settings.value("quality/preset", 1).toInt(), 0, 3);
     options.audio = settings.value("audio/enabled", true).toBool();
     options.microphone = settings.value("audio/microphone", false).toBool();
     options.audioDevice = settings.value("audio/device").toString().trimmed();
@@ -323,8 +323,8 @@ void addClientOptions(QStringList &arguments, const DesktopOptions &options, con
     if (!options.recordDir.trimmed().isEmpty()) {
         arguments << QStringLiteral("--record-dir") << QDir::toNativeSeparators(options.recordDir.trimmed());
     }
-    constexpr std::array<const char *, 3> kQualityPresets{"clear", "balanced", "smooth"};
-    arguments << "--preset" << kQualityPresets[static_cast<size_t>(std::clamp(options.qualityPreset, 0, 2))];
+    constexpr std::array<const char *, 4> kQualityPresets{"clear", "balanced", "smooth", "jizhen"};
+    arguments << "--preset" << kQualityPresets[static_cast<size_t>(std::clamp(options.qualityPreset, 0, 3))];
     if (!options.audio) arguments << "--no-audio";
     if (options.microphone) arguments << "--mic";
     if (!options.audioDevice.trimmed().isEmpty()) arguments << "--audio-device" << options.audioDevice.trimmed();
