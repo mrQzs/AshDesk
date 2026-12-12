@@ -19,6 +19,8 @@ inline constexpr uint8_t kPermViewOnly = 0x00u;
 inline constexpr uint8_t kPermDefaultNewDevice = 0x0Du;   // 控制 | 剪贴板 | 声音（新设备默认权限）
 inline constexpr uint8_t kPermAll = 0xFFu;
 inline constexpr int kPermissionCount = 8;
+// 画质预设（quality/preset）的最大号，见 DesktopOptions::qualityPreset
+inline constexpr int kQualityPresetLast = 5;
 
 enum class ShortcutPlatform { Windows, Mac };
 enum class ShortcutKind { Key, Digits, Wheel, MiddleClick, SingleRightMod };
@@ -68,7 +70,9 @@ struct DesktopOptions {
     int port = 44100;
     int fps = 60;
     int bitrate = 30;
-    // 控制别人时画质预设（quality/preset）：0 = 清晰，1 = 均衡（默认），2 = 流畅，3 = 极帧（黑白、最省流量；对方做不了时客户端自己退成省流）
+    // 控制别人时画质预设（quality/preset）。号按加进来的先后排，不按高低：以前存的、同步来的 0–3 意思不变。
+    // 0 = 高清（码率上限 30M），1 = 清晰（15M，默认），2 = 流畅（6M），3 = 极帧（黑白、最省流量；对方做不了时客户端自己退成省流），
+    // 4 = 极清（不限码率），5 = 超清（60M）。12-13 以前 0、1、2 叫清晰 / 均衡 / 流畅，只是改了名字。
     int qualityPreset = 1;
     bool audio = true;
     bool microphone = false;

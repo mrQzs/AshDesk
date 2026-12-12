@@ -943,6 +943,7 @@ private:
     IconView *qualityServiceIcon_ = nullptr;
     QLabel *qualityPlainNote_ = nullptr;
     QButtonGroup *qualityPresetGroup_ = nullptr;
+    QBoxLayout *qualityPresetRow_ = nullptr;
     QLabel *qualityPresetNote_ = nullptr;
     QCheckBox *reduceTransparency_ = nullptr;
     QCheckBox *reduceMotion_ = nullptr;

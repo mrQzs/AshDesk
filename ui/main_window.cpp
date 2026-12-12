@@ -610,6 +610,8 @@ QFrame#route QPushButton:checked, QFrame#authentication QPushButton:checked, QFr
 QFrame#route QPushButton:disabled, QFrame#authentication QPushButton:disabled, QFrame[role=segmented] QPushButton:disabled, QFrame[role=segmentedFlat] QPushButton:disabled { color: @faint; }
 QFrame#route QPushButton[focusVisible=true], QFrame#authentication QPushButton[focusVisible=true], QFrame[role=segmented] QPushButton[focusVisible=true], QFrame[role=segmentedFlat] QPushButton[focusVisible=true] { border: 2px solid @ring; padding: 0 10px; min-height: 26px; max-height: 26px; }
 QFrame[role=segmentedFlat] QPushButton[focusVisible=true] { padding: 0 9px; min-height: 24px; max-height: 24px; }
+QFrame[role=segmentedFlat][dense=true] QPushButton { padding: 0 6px; }
+QFrame[role=segmentedFlat][dense=true] QPushButton[focusVisible=true] { padding: 0 4px; }
 QSlider#bitrate::groove:horizontal { height: 4px; border-radius: 2px; background: @strong; }
 QSlider#bitrate::sub-page:horizontal { height: 4px; border-radius: 2px; background: @accent; }
 QSlider#bitrate::handle:horizontal { width: 16px; height: 16px; margin: -6px 0; border-radius: 8px; background: @segment; border: 2px solid @accent; }
@@ -2078,13 +2080,23 @@ QWidget *MainWindow::buildBasicSettings() {
     QVBoxLayout *clientGroup = settingsGroup(quality, "qualityClientGroup", tr("控制别人时"), &qualityClientGroup_);
     const SegmentedControl presetSeg = makeSegmentedControl(
         QStringLiteral("qualityPreset"), tr("画质预设"),
-        {{0, tr("清晰"), QStringLiteral("presetClear"), {}},
-         {1, tr("均衡"), QStringLiteral("presetBalanced"), {}},
+        {{4, tr("极清"), QStringLiteral("presetMax"), {}},   // 从高到低排；号见 DesktopOptions::qualityPreset
+         {5, tr("超清"), QStringLiteral("presetUltra"), {}},
+         {0, tr("高清"), QStringLiteral("presetClear"), {}},
+         {1, tr("清晰"), QStringLiteral("presetBalanced"), {}},
          {2, tr("流畅"), QStringLiteral("presetSmooth"), {}},
          {3, tr("极帧"), QStringLiteral("presetJizhen"), {}}},
         options_.qualityPreset, true);
     qualityPresetGroup_ = presetSeg.group;
-    settingsRow(clientGroup, tr("画质预设"), presetSeg.frame);
+    presetSeg.frame->setProperty("dense", true);   // 六档：按钮左右留白收窄，英文在设置子导航还在左边的窄窗口（760 起）里才放得下
+    // 同 settingsRow，只是六档在英文、窄窗口里和名字放不进一行：窄了名字在上、按钮在下（setNarrowMode）
+    qualityPresetRow_ = new QBoxLayout(QBoxLayout::LeftToRight);
+    qualityPresetRow_->setSpacing(16);
+    auto *presetName = label(tr("画质预设"), "qualityPresetName");
+    presetName->setBuddy(presetSeg.frame);
+    qualityPresetRow_->addWidget(presetName, 1);
+    qualityPresetRow_->addWidget(presetSeg.frame, 0, Qt::AlignLeft);
+    clientGroup->addLayout(qualityPresetRow_);
 
     qualityPresetNote_ = label(qualityPresetDescription(options_.qualityPreset), "qualityPresetNote");
     qualityPresetNote_->setProperty("role", "subtitle");
@@ -4257,7 +4269,7 @@ void MainWindow::saveOptions() {
         if (ok && customFps >= 30 && customFps <= 144) options_.fps = customFps;
     }
     options_.bitrate = bitrateSlider_->value();
-    if (const int presetId = qualityPresetGroup_->checkedId(); presetId >= 0 && presetId <= 3) {
+    if (const int presetId = qualityPresetGroup_->checkedId(); presetId >= 0 && presetId <= kQualityPresetLast) {
         options_.qualityPreset = presetId;
     }
     options_.audio = audio_->isChecked();
@@ -4386,6 +4398,8 @@ QString MainWindow::qualityPresetDescription(int preset) const {
     if (preset == 0) return tr("画质优先，网速不够时帧率先降");
     if (preset == 2) return tr("帧率优先，网速不够时画质先降");
     if (preset == 3) return tr("黑白画面，最省流量，文字照样清楚");
+    if (preset == 4) return tr("不限码率，画面最好，适合局域网");
+    if (preset == 5) return tr("码率上限更高，适合网速快的时候");
     return tr("画质和帧率兼顾");
 }
 
@@ -4775,6 +4789,11 @@ void MainWindow::applyResponsiveLayout() {
 void MainWindow::setNarrowMode(bool narrow) {
     narrowWindow_ = narrow;
     homeTop_->setDirection(narrow ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    if (qualityPresetRow_) {
+        qualityPresetRow_->setDirection(narrow ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+        qualityPresetRow_->setSpacing(narrow ? 6 : 16);
+        qualityPresetRow_->setStretch(0, narrow ? 0 : 1);   // 竖排时名字不伸长：不然整页多出来的高度都给了它
+    }
     const bool deviceNarrow = width() < kDeviceNarrowBreakpointPx;
     if (homeDevicesView_) homeDevicesView_->setNarrowMode(deviceNarrow);
     if (devicesView_) devicesView_->setNarrowMode(deviceNarrow);

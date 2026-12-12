@@ -66,7 +66,7 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     options.port = std::clamp(settings.value("network/port", 44100).toInt(), 1, 65535);
     options.fps = std::clamp(settings.value("quality/fps", 60).toInt(), 30, 144);
     options.bitrate = std::clamp(settings.value("quality/bitrate", 30).toInt(), 5, 100);
-    options.qualityPreset = std::clamp(settings.value("quality/preset", 1).toInt(), 0, 3);
+    options.qualityPreset = std::clamp(settings.value("quality/preset", 1).toInt(), 0, kQualityPresetLast);
     options.audio = settings.value("audio/enabled", true).toBool();
     options.microphone = settings.value("audio/microphone", false).toBool();
     options.audioDevice = settings.value("audio/device").toString().trimmed();
@@ -323,8 +323,8 @@ void addClientOptions(QStringList &arguments, const DesktopOptions &options, con
     if (!options.recordDir.trimmed().isEmpty()) {
         arguments << QStringLiteral("--record-dir") << QDir::toNativeSeparators(options.recordDir.trimmed());
     }
-    constexpr std::array<const char *, 4> kQualityPresets{"clear", "balanced", "smooth", "jizhen"};
-    arguments << "--preset" << kQualityPresets[static_cast<size_t>(std::clamp(options.qualityPreset, 0, 3))];
+    constexpr std::array<const char *, kQualityPresetLast + 1> kQualityPresets{"clear", "balanced", "smooth", "jizhen", "max", "ultra"};
+    arguments << "--preset" << kQualityPresets[static_cast<size_t>(std::clamp(options.qualityPreset, 0, kQualityPresetLast))];
     if (!options.audio) arguments << "--no-audio";
     if (options.microphone) arguments << "--mic";
     if (!options.audioDevice.trimmed().isEmpty()) arguments << "--audio-device" << options.audioDevice.trimmed();
@@ -1314,7 +1314,7 @@ const QList<ShortcutRowSpec> &shortcutCatalog() {
          QStringLiteral("CA+S"), QStringLiteral("CA+S"), ShortcutKind::Key, 0, false, false},
         {QStringLiteral("focus"), {}, {}, QStringLiteral("把焦点移到工具栏（Esc 回到画面）"),
          QStringLiteral("CA+T"), QStringLiteral("CA+T"), ShortcutKind::Key, 0, false, false},
-        {QStringLiteral("preset"), {}, {}, QStringLiteral("画质：清晰 / 均衡 / 流畅"),
+        {QStringLiteral("preset"), {}, {}, QStringLiteral("画质：高清 / 清晰 / 流畅"),
          QStringLiteral("CAS+DIGITS"), QStringLiteral("CAS+DIGITS"), ShortcutKind::Digits, 3, false, false},
         {QStringLiteral("zoom"), {}, {}, QStringLiteral("放大或缩小画面"),
          QStringLiteral("CA+WHEEL"), QStringLiteral("CA+WHEEL"), ShortcutKind::Wheel, 0, false, false},

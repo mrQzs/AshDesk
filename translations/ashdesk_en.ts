@@ -407,8 +407,8 @@
         <translation>Move focus to the toolbar (Esc returns to the screen)</translation>
     </message>
     <message>
-        <source>画质：清晰 / 均衡 / 流畅</source>
-        <translation>Quality: Sharp / Balanced / Smooth</translation>
+        <source>画质：高清 / 清晰 / 流畅</source>
+        <translation>Quality: High / Standard / Smooth</translation>
     </message>
     <message>
         <source>放大或缩小画面</source>
@@ -1430,8 +1430,8 @@
         <translation>Simplified Chinese</translation>
     </message>
     <message>
-        <source>清晰</source>
-        <translation>Clear</translation>
+        <source>高清</source>
+        <translation>High</translation>
     </message>
     <message>
         <source>流畅</source>
@@ -1442,8 +1442,16 @@
         <translation>Mono saver</translation>
     </message>
     <message>
-        <source>均衡</source>
-        <translation>Balanced</translation>
+        <source>极清</source>
+        <translation>Max</translation>
+    </message>
+    <message>
+        <source>超清</source>
+        <translation>Ultra</translation>
+    </message>
+    <message>
+        <source>清晰</source>
+        <translation>Standard</translation>
     </message>
     <message>
         <source>不使用</source>
@@ -3350,12 +3358,20 @@
         <translation>Quality preset</translation>
     </message>
     <message>
-        <source>清晰</source>
-        <translation>Clear</translation>
+        <source>极清</source>
+        <translation>Max</translation>
     </message>
     <message>
-        <source>均衡</source>
-        <translation>Balanced</translation>
+        <source>超清</source>
+        <translation>Ultra</translation>
+    </message>
+    <message>
+        <source>高清</source>
+        <translation>High</translation>
+    </message>
+    <message>
+        <source>清晰</source>
+        <translation>Standard</translation>
     </message>
     <message>
         <source>流畅</source>
@@ -3380,6 +3396,14 @@
     <message>
         <source>黑白画面，最省流量，文字照样清楚</source>
         <translation>Black and white. Uses the least data, and text stays sharp.</translation>
+    </message>
+    <message>
+        <source>不限码率，画面最好，适合局域网</source>
+        <translation>No bitrate cap. The best picture, for a local network.</translation>
+    </message>
+    <message>
+        <source>码率上限更高，适合网速快的时候</source>
+        <translation>A higher bitrate cap, for a fast network.</translation>
     </message>
     <message>
         <source>省流</source>

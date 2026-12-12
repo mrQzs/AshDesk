@@ -249,7 +249,7 @@ QJsonObject SettingsSyncCodec::exportBasicJson(const DesktopOptions &options, co
     obj.insert(QStringLiteral("deviceView"), std::clamp(options.deviceView, 0, 1));
     obj.insert(QStringLiteral("fps"), std::clamp(options.fps, 30, 144));
     obj.insert(QStringLiteral("bitrate"), std::clamp(options.bitrate, 5, 100));
-    obj.insert(QStringLiteral("qualityPreset"), std::clamp(options.qualityPreset, 0, 3));
+    obj.insert(QStringLiteral("qualityPreset"), std::clamp(options.qualityPreset, 0, kQualityPresetLast));
     obj.insert(QStringLiteral("textTiles"), options.textTiles);
     obj.insert(QStringLiteral("yuv444"), options.yuv444);
     obj.insert(QStringLiteral("metered"), options.metered);
@@ -303,7 +303,7 @@ bool SettingsSyncCodec::applyBasicJson(const QJsonObject &json, DesktopOptions &
     readInt(QStringLiteral("deviceView"), 0, 1, options.deviceView);
     readInt(QStringLiteral("fps"), 30, 144, options.fps);
     readInt(QStringLiteral("bitrate"), 5, 100, options.bitrate);
-    readInt(QStringLiteral("qualityPreset"), 0, 3, options.qualityPreset);   // 旧版本收到 3（极帧）会夹成 2（流畅）
+    readInt(QStringLiteral("qualityPreset"), 0, kQualityPresetLast, options.qualityPreset);   // 12-12 及以前的版本收到 3–5（极帧、极清、超清）都夹成 2（流畅）
     readBool(QStringLiteral("textTiles"), options.textTiles);
     readBool(QStringLiteral("yuv444"), options.yuv444);
     readBool(QStringLiteral("metered"), options.metered);
@@ -530,10 +530,12 @@ QString SettingsSyncCodec::formatSettingValue(const QString &key, const QJsonVal
     }
     if (key == QLatin1String("qualityPreset")) {
         const int v = value.toInt();
-        if (v == 0) return QCoreApplication::translate("ashdesk", "清晰");
+        if (v == 0) return QCoreApplication::translate("ashdesk", "高清");
         if (v == 2) return QCoreApplication::translate("ashdesk", "流畅");
         if (v == 3) return QCoreApplication::translate("ashdesk", "极帧");
-        return QCoreApplication::translate("ashdesk", "均衡");
+        if (v == 4) return QCoreApplication::translate("ashdesk", "极清");
+        if (v == 5) return QCoreApplication::translate("ashdesk", "超清");
+        return QCoreApplication::translate("ashdesk", "清晰");
     }
     if (key == QLatin1String("fps")) {
         return QStringLiteral("%1 FPS").arg(value.toInt());

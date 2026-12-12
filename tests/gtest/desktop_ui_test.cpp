@@ -730,6 +730,16 @@ TEST(DesktopArguments, PassesQualityPresetToClient) {
     ASSERT_TRUE(jizhen.contains(QStringLiteral("--preset")));
     EXPECT_EQ(jizhen[jizhen.indexOf(QStringLiteral("--preset")) + 1], QStringLiteral("jizhen"));
 
+    options.qualityPreset = 4;
+    const QStringList max = ashdesk::clientArguments({"192.0.2.1", 44201}, options);
+    ASSERT_TRUE(max.contains(QStringLiteral("--preset")));
+    EXPECT_EQ(max[max.indexOf(QStringLiteral("--preset")) + 1], QStringLiteral("max"));
+
+    options.qualityPreset = 5;
+    const QStringList ultra = ashdesk::numberArguments({QStringLiteral("123456789"), {}}, options);
+    ASSERT_TRUE(ultra.contains(QStringLiteral("--preset")));
+    EXPECT_EQ(ultra[ultra.indexOf(QStringLiteral("--preset")) + 1], QStringLiteral("ultra"));
+
     EXPECT_FALSE(ashdesk::hostArguments(options).contains(QStringLiteral("--preset")));
 }
 
@@ -11802,6 +11812,50 @@ TEST(DesktopNarrowLayout, AllPagesAndTwelveSettingsSubsectionsHaveZeroHorizontal
     }
 }
 
+// 画质预设六档：英文在窄窗口里和名字放不进一行，名字挪到上面；从最窄到宽都不出水平滚动条，六个按钮都看得见
+TEST(DesktopNarrowLayout, SixQualityPresetsFitTheQualityPageAtEveryWidthInChineseAndEnglish) {
+    struct LanguageGuard {
+        explicit LanguageGuard(int lang) { ashdesk::useLanguage(lang); }
+        ~LanguageGuard() { ashdesk::useLanguage(1); }
+    };
+    for (const int lang : {1, 2}) {
+        const LanguageGuard guard(lang);
+        const FakeCores cores;
+        QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+        settings.setValue(QStringLiteral("appearance/language"), lang);
+        ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+        window.resize(640, 480);
+        window.show();
+        control<QPushButton>(window, "nav2")->click();
+        control<QPushButton>(window, "basicNav0")->click();
+        auto *scroll = qobject_cast<QScrollArea *>(control<QStackedWidget>(window, "pages")->currentWidget());
+        ASSERT_NE(scroll, nullptr);
+        auto *seg = control<QWidget>(window, "qualityPreset");
+        auto *name = control<QLabel>(window, "qualityPresetName");
+        for (const int w : {640, 700, 759, 760, 800, 880, 959, 960, 1024, 1280}) {
+            window.resize(w, 600);
+            for (int tick = 0; tick < 20 && (window.width() != w || scroll->horizontalScrollBar()->maximum() > 0); ++tick) {
+                QTest::qWait(15);
+            }
+            ASSERT_EQ(window.width(), w) << "lang=" << lang;
+            EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0) << "lang=" << lang << " w=" << w;
+            const QPoint topLeft = seg->mapTo(scroll->viewport(), QPoint(0, 0));
+            EXPECT_GE(topLeft.x(), 0) << "lang=" << lang << " w=" << w;
+            EXPECT_LE(topLeft.x() + seg->width(), scroll->viewport()->width()) << "lang=" << lang << " w=" << w;
+            for (QPushButton *b : seg->findChildren<QPushButton *>()) {
+                EXPECT_GE(b->width(), b->sizeHint().width()) << qPrintable(b->objectName()) << " lang=" << lang << " w=" << w;
+            }
+            // 名字上下不留大片空白（竖排时它曾经把整页多出来的高度都占了）
+            EXPECT_LT(name->height(), 2 * name->fontMetrics().lineSpacing()) << "lang=" << lang << " w=" << w;
+            if (w == 640 || w == 760 || w == 1024) {
+                scroll->ensureWidgetVisible(control<QLabel>(window, "qualityPresetNote"), 0, 160);
+                snapshot(window, QStringLiteral("quality-presets-%1-%2").arg(lang == 2 ? "en" : "zh").arg(w));
+            }
+        }
+        window.close();
+    }
+}
+
 TEST(DesktopQuality, FrameRatePresetsAndCustomValidationGuardHostRestart) {
     const FakeCores cores;
     const QString ini = cores.directory.filePath("desktop.ini");
@@ -11966,6 +12020,19 @@ TEST(DesktopQuality, ServiceBannerAndClientPresetsPersistWithoutRestartingHost) 
     EXPECT_TRUE(control<QPushButton>(window, "presetBalanced")->isChecked());
     EXPECT_EQ(presetNote->text(), QStringLiteral("画质和帧率兼顾"));
 
+    // 六档从高到低、从左到右：极清 / 超清 / 高清 / 清晰 / 流畅 / 极帧
+    const char *const order[] = {"presetMax", "presetUltra", "presetClear", "presetBalanced", "presetSmooth", "presetJizhen"};
+    const QStringList names{QStringLiteral("极清"), QStringLiteral("超清"), QStringLiteral("高清"),
+                            QStringLiteral("清晰"), QStringLiteral("流畅"), QStringLiteral("极帧")};
+    for (int i = 0; i < 6; ++i) {
+        auto *b = control<QPushButton>(window, order[i]);
+        EXPECT_EQ(b->text(), names[i]) << order[i];
+        if (i > 0) {
+            auto *prev = control<QPushButton>(window, order[i - 1]);
+            EXPECT_LT(prev->mapTo(&window, QPoint(0, 0)).x(), b->mapTo(&window, QPoint(0, 0)).x()) << order[i];
+        }
+    }
+
     // 起自启主机并记录调用数；切换画质预设与省流绝不重启主机
     control<QPushButton>(window, "startHost")->click();
     ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("主机运行中"); }));
@@ -11990,6 +12057,18 @@ TEST(DesktopQuality, ServiceBannerAndClientPresetsPersistWithoutRestartingHost) 
         ashdesk::clientArguments(ashdesk::Endpoint{"192.0.2.1", 44100}, ashdesk::DesktopOptions::load(settings));
     ASSERT_TRUE(jizhenClientArgs.contains("--preset"));
     EXPECT_EQ(jizhenClientArgs[jizhenClientArgs.indexOf("--preset") + 1], QStringLiteral("jizhen"));
+
+    control<QPushButton>(window, "presetMax")->click();
+    EXPECT_EQ(presetNote->text(), QStringLiteral("不限码率，画面最好，适合局域网"));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).qualityPreset, 4);
+    const QStringList maxClientArgs =
+        ashdesk::clientArguments(ashdesk::Endpoint{"192.0.2.1", 44100}, ashdesk::DesktopOptions::load(settings));
+    ASSERT_TRUE(maxClientArgs.contains("--preset"));
+    EXPECT_EQ(maxClientArgs[maxClientArgs.indexOf("--preset") + 1], QStringLiteral("max"));
+
+    control<QPushButton>(window, "presetUltra")->click();
+    EXPECT_EQ(presetNote->text(), QStringLiteral("码率上限更高，适合网速快的时候"));
+    EXPECT_EQ(ashdesk::DesktopOptions::load(settings).qualityPreset, 5);
 
     control<QPushButton>(window, "presetBalanced")->click();
     EXPECT_EQ(presetNote->text(), QStringLiteral("画质和帧率兼顾"));
@@ -19876,19 +19955,25 @@ TEST(DesktopSettingsSyncCodec, SyncedShortcutsWithNonCanonicalFKeysAreDroppedBef
     EXPECT_EQ(reExported.value(QStringLiteral("shortcuts_mac")).toObject(), (QJsonObject{{"full", "CA+F10"}}));
 }
 
-TEST(DesktopSettingsSyncCodec, QualityPresetJizhenSyncsAndShowsItsName) {
+TEST(DesktopSettingsSyncCodec, QualityPresetsUpToUltraSyncAndShowTheirNames) {
     ashdesk::DesktopOptions opts;
-    opts.qualityPreset = 3;
-    EXPECT_EQ(ashdesk::SettingsSyncCodec::exportBasicJson(opts).value(QStringLiteral("qualityPreset")).toInt(), 3);
-
     ashdesk::DesktopOptions in;
-    ASSERT_TRUE(ashdesk::SettingsSyncCodec::applyBasicJson(QJsonObject{{"schema_version", 1}, {"qualityPreset", 3}}, in));
-    EXPECT_EQ(in.qualityPreset, 3);
-    ASSERT_TRUE(ashdesk::SettingsSyncCodec::applyBasicJson(QJsonObject{{"schema_version", 1}, {"qualityPreset", 4}}, in));
-    EXPECT_EQ(in.qualityPreset, 3);
+    for (int v = 0; v <= 5; ++v) {
+        opts.qualityPreset = v;
+        EXPECT_EQ(ashdesk::SettingsSyncCodec::exportBasicJson(opts).value(QStringLiteral("qualityPreset")).toInt(), v);
+        ASSERT_TRUE(ashdesk::SettingsSyncCodec::applyBasicJson(QJsonObject{{"schema_version", 1}, {"qualityPreset", v}}, in));
+        EXPECT_EQ(in.qualityPreset, v);
+    }
+    ASSERT_TRUE(ashdesk::SettingsSyncCodec::applyBasicJson(QJsonObject{{"schema_version", 1}, {"qualityPreset", 6}}, in));
+    EXPECT_EQ(in.qualityPreset, 5);
+    ASSERT_TRUE(ashdesk::SettingsSyncCodec::applyBasicJson(QJsonObject{{"schema_version", 1}, {"qualityPreset", -1}}, in));
+    EXPECT_EQ(in.qualityPreset, 0);
 
-    EXPECT_EQ(ashdesk::SettingsSyncCodec::formatSettingValue(QStringLiteral("qualityPreset"), 3), QStringLiteral("极帧"));
-    EXPECT_EQ(ashdesk::SettingsSyncCodec::formatSettingValue(QStringLiteral("qualityPreset"), 2), QStringLiteral("流畅"));
+    const QStringList names{QStringLiteral("高清"), QStringLiteral("清晰"), QStringLiteral("流畅"),
+                            QStringLiteral("极帧"), QStringLiteral("极清"), QStringLiteral("超清")};
+    for (int v = 0; v <= 5; ++v) {
+        EXPECT_EQ(ashdesk::SettingsSyncCodec::formatSettingValue(QStringLiteral("qualityPreset"), v), names[v]) << v;
+    }
 }
 
 TEST(DesktopSettingsSyncCodec, EnforcesWhitelistExcludesHostPermsPreservesCrossOsShortcutsAndUnknownFields) {
