@@ -10819,31 +10819,35 @@ TEST(DesktopPermPreset, PickerSyncsPresetsAndResetsCustomMemoryOnSetPermissions)
 }
 
 TEST(DesktopHostPermissions, DefaultDevicePermsAndAllowCurtainSyncWithHostAndArguments) {
+    // 出厂默认全开（2026-12-13 定）：新设备全部权限、允许隐私幕布、允许键鼠控制
     ashdesk::DesktopOptions defaults;
-    EXPECT_EQ(defaults.defaultDevicePerms, ashdesk::kPermDefaultNewDevice);
-    EXPECT_FALSE(defaults.allowCurtain);
+    EXPECT_EQ(defaults.defaultDevicePerms, ashdesk::kPermAll);
+    EXPECT_TRUE(defaults.allowCurtain);
+    EXPECT_TRUE(defaults.hostControl);
     const QStringList defaultHostArgs = ashdesk::hostArguments(defaults);
-    EXPECT_FALSE(defaultHostArgs.contains("--pair-perm"));
-    EXPECT_TRUE(defaultHostArgs.contains("--no-curtain"));
+    EXPECT_EQ(defaultHostArgs.value(defaultHostArgs.indexOf("--pair-perm") + 1), "all");
+    EXPECT_FALSE(defaultHostArgs.contains("--no-curtain"));
+    EXPECT_TRUE(defaultHostArgs.contains("--inject"));
     const QTemporaryDir svcDir;
     ashdesk::DesktopOptions svcOpts;
     svcOpts.numberHost = true;
     const auto svcArgs = ashdesk::serviceHostArguments(svcOpts, svcDir.path());
     ASSERT_TRUE(svcArgs.has_value());
-    EXPECT_TRUE(svcArgs->contains("--no-curtain"));
-    EXPECT_FALSE(svcArgs->contains("--pair-perm"));
+    EXPECT_FALSE(svcArgs->contains("--no-curtain"));
+    EXPECT_EQ(svcArgs->value(svcArgs->indexOf("--pair-perm") + 1), "all");
+    EXPECT_TRUE(svcArgs->contains("--inject"));
 
-    // 非法或缺失 security/defaultDevicePerms 回退 kPermDefaultNewDevice (0x0D)，合法 "view" 保留 0x00
+    // 非法或缺失 security/defaultDevicePerms 回退出厂默认（全部权限），合法 "view" 保留 0x00
     const FakeCores cores;
     const QString iniPath = cores.directory.filePath("desktop.ini");
     {
         QSettings s(iniPath, QSettings::IniFormat);
         s.setValue("security/defaultDevicePerms", "bogus");
         s.sync();
-        EXPECT_EQ(ashdesk::DesktopOptions::load(s).defaultDevicePerms, ashdesk::kPermDefaultNewDevice);
+        EXPECT_EQ(ashdesk::DesktopOptions::load(s).defaultDevicePerms, ashdesk::kPermFactoryDefault);
         s.setValue("security/defaultDevicePerms", "control,bogus");
         s.sync();
-        EXPECT_EQ(ashdesk::DesktopOptions::load(s).defaultDevicePerms, ashdesk::kPermDefaultNewDevice);
+        EXPECT_EQ(ashdesk::DesktopOptions::load(s).defaultDevicePerms, ashdesk::kPermFactoryDefault);
         s.setValue("security/defaultDevicePerms", "view");
         s.sync();
         EXPECT_EQ(ashdesk::DesktopOptions::load(s).defaultDevicePerms, ashdesk::kPermViewOnly);
@@ -10855,7 +10859,7 @@ TEST(DesktopHostPermissions, DefaultDevicePermsAndAllowCurtainSyncWithHostAndArg
         EXPECT_EQ(ashdesk::DesktopOptions::load(s).defaultDevicePerms, 0x03u);
         s.remove("security/defaultDevicePerms");
         s.sync();
-        EXPECT_EQ(ashdesk::DesktopOptions::load(s).defaultDevicePerms, ashdesk::kPermDefaultNewDevice);
+        EXPECT_EQ(ashdesk::DesktopOptions::load(s).defaultDevicePerms, ashdesk::kPermFactoryDefault);
     }
 
     QSettings settings(iniPath, QSettings::IniFormat);
@@ -10864,8 +10868,9 @@ TEST(DesktopHostPermissions, DefaultDevicePermsAndAllowCurtainSyncWithHostAndArg
     const auto restarted = [&](int calls) { return waitUntil([&] { return cores.calls().size() >= calls; }); };
     control<QPushButton>(window, "startHost")->click();
     ASSERT_TRUE(restarted(1));
-    EXPECT_TRUE(cores.calls().last().contains("--no-curtain"));
-    EXPECT_FALSE(cores.calls().last().contains("--pair-perm"));
+    EXPECT_FALSE(cores.calls().last().contains("--no-curtain"));
+    EXPECT_TRUE(cores.calls().last().contains("--pair-perm all"));
+    EXPECT_TRUE(cores.calls().last().contains("--inject"));
 
     control<QPushButton>(window, "nav3")->click();
     control<QPushButton>(window, "advNav4")->click();
@@ -10873,14 +10878,15 @@ TEST(DesktopHostPermissions, DefaultDevicePermsAndAllowCurtainSyncWithHostAndArg
     auto *grid = picker->findChild<QGridLayout *>();
     ASSERT_NE(grid, nullptr);
     EXPECT_EQ(grid->columnCount(), 4);
-    EXPECT_EQ(picker->permissions(), ashdesk::kPermDefaultNewDevice);
-    EXPECT_TRUE(picker->findChild<QPushButton *>("presetCustom")->isChecked());
-    EXPECT_TRUE(picker->findChild<QCheckBox *>("permCheck-control")->isChecked());
-    EXPECT_TRUE(picker->findChild<QCheckBox *>("permCheck-clipboard")->isChecked());
-    EXPECT_TRUE(picker->findChild<QCheckBox *>("permCheck-audio")->isChecked());
-    EXPECT_FALSE(picker->findChild<QCheckBox *>("permCheck-files")->isChecked());
+    EXPECT_EQ(picker->permissions(), ashdesk::kPermAll);
+    EXPECT_TRUE(picker->findChild<QPushButton *>("presetFull")->isChecked());
+    for (const auto &item : ashdesk::permissionItems()) {
+        EXPECT_TRUE(picker->findChild<QCheckBox *>(QStringLiteral("permCheck-") + QLatin1String(item.key))->isChecked())
+            << item.key;
+    }
+    EXPECT_TRUE(control<QCheckBox>(window, "hostControl")->isChecked());
     auto *allowCurtain = control<QCheckBox>(window, "allowCurtain");
-    EXPECT_FALSE(allowCurtain->isChecked());
+    EXPECT_TRUE(allowCurtain->isChecked());
     EXPECT_EQ(control<QCheckBox>(window, "viewOnly")->text(), QStringLiteral("默认仅查看"));
 
     picker->findChild<QPushButton *>("presetView")->click();
@@ -10895,8 +10901,8 @@ TEST(DesktopHostPermissions, DefaultDevicePermsAndAllowCurtainSyncWithHostAndArg
 
     allowCurtain->click();
     ASSERT_TRUE(restarted(4));
-    EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).allowCurtain);
-    EXPECT_FALSE(cores.calls().last().contains("--no-curtain"));
+    EXPECT_FALSE(ashdesk::DesktopOptions::load(settings).allowCurtain);
+    EXPECT_TRUE(cores.calls().last().contains("--no-curtain"));
     auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
     ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("主机运行中"); }));
     host->stop();
@@ -10907,6 +10913,7 @@ TEST(DesktopHostPermissions, DefaultDevicePermsAndAllowCurtainSyncWithHostAndArg
 TEST(DesktopHostPermissions, SessionPermissionsDialogAllowsLiveGrantRevokeAndEnforcesNoCurtain) {
     const FakeCores cores;
     QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    settings.setValue("security/allowCurtain", false);   // 出厂是开的；这里要从「关」开始验证屏蔽
     ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
     window.show();
     auto *host = control<ashdesk::CoreProcess>(window, "hostCore");

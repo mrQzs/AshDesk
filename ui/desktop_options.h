@@ -16,8 +16,11 @@
 namespace ashdesk {
 
 inline constexpr uint8_t kPermViewOnly = 0x00u;
-inline constexpr uint8_t kPermDefaultNewDevice = 0x0Du;   // 控制 | 剪贴板 | 声音（新设备默认权限）
+// 控制 | 剪贴板 | 声音：主机不带 --pair-perm 时引擎给新设备的权限（等于它就不传参数），也是「自定义」的起始勾选
+inline constexpr uint8_t kPermDefaultNewDevice = 0x0Du;
 inline constexpr uint8_t kPermAll = 0xFFu;
+// 新设备出厂默认全部权限（2026-12-13 定）
+inline constexpr uint8_t kPermFactoryDefault = kPermAll;
 inline constexpr int kPermissionCount = 8;
 
 enum class ShortcutPlatform { Windows, Mac };
@@ -77,10 +80,10 @@ struct DesktopOptions {
     QString audioDeviceName;
     bool clipboard = true;
     bool files = true;   /* 文件复制粘贴默认开（用户实测默认关导致主机→客户端粘贴无反应） */
-    // 新通过配对/密码连入的设备的默认权限（0x0D = 控制、剪贴板、声音），存在 security/defaultDevicePerms
-    uint8_t defaultDevicePerms = kPermDefaultNewDevice;
-    // 允许对方开隐私幕布：默认关（关掉时给主机传 --no-curtain 全局屏蔽）
-    bool allowCurtain = false;
+    // 新通过配对/密码连入的设备的默认权限，存在 security/defaultDevicePerms
+    uint8_t defaultDevicePerms = kPermFactoryDefault;
+    // 允许对方开隐私幕布：默认开（关掉时给主机传 --no-curtain 全局屏蔽）
+    bool allowCurtain = true;
     // 控制别人时系统快捷键去向（input/grabKeys）：0 = 仅全屏时给对方，1 = 对方，2 = 本机
     int grabKeys = 0;
     // 控制别人时键盘映射模式（input/kbdMode）：1 = 按字符（默认），0 = 按键位
@@ -98,7 +101,8 @@ struct DesktopOptions {
     // 全彩 4:4:4（控制别人时，客户端带 --yuv444）。默认关：要两边的显卡都支持，码率也高。
     // 设置页的开关等设计稿补上再加；会话里可以在工具栏临时开关
     bool yuv444 = false;
-    bool hostControl = false;
+    // 允许键盘与鼠标控制：默认开；关掉时主机不带 --inject，所有设备都只能看
+    bool hostControl = true;
     // 会话结束后锁定这台电脑（--lock-on-end），默认关
     bool lockAfterSession = false;
     // 无头与虚拟屏生命周期由主机按需自动管理（B2-01）：界面保留命令行兼容能力，不暴露手动开关
