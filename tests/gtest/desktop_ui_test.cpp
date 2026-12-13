@@ -19122,6 +19122,123 @@ TEST(DesktopCredentialVault, EnforcesNoDiskFallbackWithoutKeystoreAndReconnectsO
     window.close();
 }
 
+// 第一路会话开着时再连另一台（第二路，extraClientCore_N）：对方要密码时和第一路一样先试存着的固定密码，
+// 没存、存的不对就弹密码框问这一台；问到了照原样再起一路，勾了「记住」连上时存下。第一路连上后卡片不再显示「连接中」
+TEST(DesktopMultiSession, SecondConnectionAsksForItsOwnPasswordAndTriesTheSavedOneFirst) {
+    auto backing = std::make_shared<SharedMemoryVaultKeystore::Backing>();
+    backing->available = true;
+    const ScopedVaultKeystoreFactory vaultGuard(backing);
+    const FakeCores cores;
+    cores.write("known.txt", "trusted\n");
+    cores.write("hold.txt", "1");
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    QTest::qWait(30);
+
+    auto *client1 = control<ashdesk::CoreProcess>(window, "clientCore");
+    auto *address = control<QLineEdit>(window, "address");
+    auto *connectBtn = control<QPushButton>(window, "connect");
+    auto *home = control<ashdesk::DeviceCollectionView>(window, "homeDevices");
+    auto *pwdSheet = control<QWidget>(window, "passwordDialog");
+    const auto connectTo = [&](const QString &text) {
+        control<QPushButton>(window, "nav0")->click();
+        address->setText(text);
+        connectBtn->click();
+    };
+    const auto extra = [&](int n) {
+        return window.findChild<ashdesk::CoreProcess *>(QStringLiteral("extraClientCore_%1").arg(n));
+    };
+
+    // 第一路：对方认得这台设备，报了 lookup 进“最近”，卡片在连的时候是「连接中」；连上（stream）以后回到「连接」、能点
+    connectTo(QStringLiteral("482 113 905"));
+    ASSERT_TRUE(waitUntil([&] {
+        QPushButton *btn = home->connectButton(QStringLiteral("482113905"));
+        return client1->ready() && btn && btn->text() == QStringLiteral("连接中");
+    }));
+    client1->consume("@ui phase=stream path=direct\n");
+    ASSERT_TRUE(waitUntil([&] { return connectBtn->isEnabled(); }));
+    ASSERT_TRUE(waitUntil([&] {
+        QPushButton *btn = home->connectButton(QStringLiteral("482113905"));
+        return btn && btn->text() == QStringLiteral("连接") && btn->isEnabled();
+    }));
+    QPushButton *streamedBtn = home->connectButton(QStringLiteral("482113905"));
+    EXPECT_FALSE(streamedBtn->property("aria-busy").toBool());
+    EXPECT_TRUE(streamedBtn->accessibleName().startsWith(QStringLiteral("连接 ")));
+
+    // 第二路：对方不认得这台设备、要密码（error=30）。以前只在状态栏报一句；现在弹密码框，问的是这一台
+    cores.write("known.txt", "");
+    cores.write("password.txt", "Summer-2026");
+    const qsizetype beforeSecond = cores.connections().size();
+    connectTo(QStringLiteral("987 654 321"));
+    ASSERT_TRUE(waitUntil([&] { return !pwdSheet->isHidden(); }));
+    ASSERT_EQ(cores.connections().size(), beforeSecond + 1);
+    EXPECT_TRUE(control<QLabel>(*pwdSheet, "dialogDetail")->text().contains(QStringLiteral("987 654 321")))
+        << control<QLabel>(*pwdSheet, "dialogDetail")->text().toStdString();
+    EXPECT_TRUE(client1->busy());
+    EXPECT_FALSE(cores.connections().last().contains(QStringLiteral("--password")));
+
+    // 填上密码、勾「记住」、连接：照原样（按号码）再起一路，密码从 stdin 给；连上时存成这一台的固定密码
+    const qsizetype beforeAnswer = cores.connections().size();
+    control<QLineEdit>(window, "passwordEdit")->setText(QStringLiteral(" Summer-2026 "));
+    auto *remember = control<QCheckBox>(window, "rememberPassword");
+    ASSERT_TRUE(remember->isEnabled());
+    remember->setChecked(true);
+    control<QPushButton>(window, "submitPassword")->click();
+    ASSERT_TRUE(waitUntil([&] { return extra(2) && extra(2)->ready(); }));
+    ASSERT_EQ(cores.connections().size(), beforeAnswer + 1);
+    EXPECT_TRUE(cores.connections().last().startsWith(QStringLiteral("--connect 987654321@")))
+        << cores.connections().last().toStdString();
+    EXPECT_TRUE(cores.connections().last().contains(QStringLiteral("--password -")));
+    EXPECT_EQ(cores.typed(), QStringList{QStringLiteral("Summer-2026")});
+    EXPECT_TRUE(pwdSheet->isHidden());
+    EXPECT_FALSE(ashdesk::MainWindowTestAccess::credentialVault(window)->hasFixedPassword(QStringLiteral("987654321")));
+    extra(2)->consume("@ui phase=stream path=relay\n");
+    ASSERT_TRUE(waitUntil([&] {
+        return ashdesk::MainWindowTestAccess::credentialVault(window)->hasFixedPassword(QStringLiteral("987654321"));
+    }));
+    EXPECT_EQ(window.activeClientCount(), 2);
+    extra(2)->stop();
+    ASSERT_TRUE(waitUntil([&] { return window.activeClientCount() == 1; }));
+
+    // 再连这一台：要密码时先带上存着的固定密码再起一路，不弹框
+    const qsizetype beforeSaved = cores.connections().size();
+    connectTo(QStringLiteral("987 654 321"));
+    ASSERT_TRUE(waitUntil([&] { return extra(4) && extra(4)->ready(); }));
+    EXPECT_EQ(cores.connections().size(), beforeSaved + 2);
+    EXPECT_TRUE(cores.connections().last().contains(QStringLiteral("--password -")));
+    EXPECT_EQ(cores.typed(), (QStringList{QStringLiteral("Summer-2026"), QStringLiteral("Summer-2026")}));
+    EXPECT_TRUE(pwdSheet->isHidden());
+    extra(4)->stop();
+    ASSERT_TRUE(waitUntil([&] { return window.activeClientCount() == 1; }));
+
+    // 对方换了密码：存的那个只试一次（error=20），然后弹框，说存的不对了
+    cores.write("password.txt", "Rotated-2027");
+    const qsizetype beforeRotated = cores.connections().size();
+    connectTo(QStringLiteral("987 654 321"));
+    ASSERT_TRUE(waitUntil([&] { return !pwdSheet->isHidden(); }));
+    EXPECT_EQ(control<QLabel>(window, "passwordReasonText")->text(), QStringLiteral("保存的固定密码已不对，请重新输入"));
+    QTest::qWait(50);
+    EXPECT_EQ(cores.connections().size(), beforeRotated + 2);
+
+    // 第一路的会话这时结束了：第二路的密码框不跟着收起，框里填的也不清
+    control<QLineEdit>(window, "passwordEdit")->setText(QStringLiteral("Rotated-2027"));
+    client1->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client1->busy(); }));
+    QTest::qWait(50);
+    EXPECT_FALSE(pwdSheet->isHidden());
+    EXPECT_EQ(control<QLineEdit>(window, "passwordEdit")->text(), QStringLiteral("Rotated-2027"));
+
+    // 「取消」：不再起，什么都不剩
+    const qsizetype beforeCancel = cores.connections().size();
+    control<QPushButton>(window, "cancelPassword")->click();
+    QTest::qWait(50);
+    EXPECT_TRUE(pwdSheet->isHidden());
+    EXPECT_EQ(cores.connections().size(), beforeCancel);
+    EXPECT_EQ(window.activeClientCount(), 0);
+    window.close();
+}
+
 struct MockSecretsSyncServer {
     struct StoredSecretSlot {
         QByteArray secretIdRaw;

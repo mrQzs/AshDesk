@@ -5449,7 +5449,22 @@ void MainWindow::connectDirect(const Endpoint &endpoint, const QString &password
 
 void MainWindow::connectAgain(const QString &password, const QString &totp) {
     inPasswordRetryFlow_ = true;
-    if (!pendingCrossTarget_.server.isEmpty()) {
+    if (slotRetry_.has_value()) {
+        // 密码框问的是另一路连接（第一路的会话还开着）：照它原来的连法再起一路
+        ClientLaunchMeta target = *std::exchange(slotRetry_, std::nullopt);
+        wipe(target.password);
+        if (!target.crossTarget.server.isEmpty()) {
+            NumberTarget retryTarget = target.crossTarget;
+            retryTarget.password = password;
+            connectToCrossServer(retryTarget, totp, true, target.openInNewWindow);
+        } else if (!target.number.isEmpty()) {
+            connectToNumber({target.number, password}, totp, target.openInNewWindow);
+        } else if (!target.directEndpoint.host.isEmpty()) {
+            connectDirect(target.directEndpoint, password, totp, target.openInNewWindow);
+        } else {
+            connectToAddress(target.address, totp, true, target.openInNewWindow);
+        }
+    } else if (!pendingCrossTarget_.server.isEmpty()) {
         NumberTarget retryTarget = pendingCrossTarget_;
         retryTarget.password = password;
         connectToCrossServer(retryTarget, totp, true);
@@ -5461,6 +5476,45 @@ void MainWindow::connectAgain(const QString &password, const QString &totp) {
         connectToAddress(pendingAddress_, totp, true);
     }
     inPasswordRetryFlow_ = false;
+}
+
+bool MainWindow::retryWithSavedPassword(PasswordReason asked, const QString &targetKey) {
+    if ((asked == PasswordReason::Needed || asked == PasswordReason::Untrusted) && !autoTriedSavedPassword_ &&
+        credentialVault_) {
+        if (const std::optional<QByteArray> saved = credentialVault_->fixedPassword(targetKey);
+            saved.has_value() && !saved->isEmpty()) {
+            autoTriedSavedPassword_ = true;
+            const QString savedPass = QString::fromUtf8(*saved);
+            connectAgain(savedPass, {});
+            return true;
+        }
+    } else if (autoTriedSavedPassword_) {
+        savedPasswordRejected_ = true;
+        pendingRememberFixedPassword_ = false;
+    }
+    return false;
+}
+
+void MainWindow::askPasswordForSlot(PasswordReason asked, ClientLaunchMeta target) {
+    if (asked == PasswordReason::Untrusted && target.number.isEmpty() && target.directEndpoint.host.isEmpty()) {
+        // 按地址用共享密钥连、对方不再信任这台设备：和第一路一样，带上密码时按号码认（--by-number）
+        QString error;
+        parseEndpoint(target.address, options_.port, target.directEndpoint, error);
+    }
+    const QString targetKey = !target.address.isEmpty() ? canonicalTargetKey(target.address) : target.number;
+    clearSlotRetry();
+    slotRetry_ = std::move(target);
+    if (retryWithSavedPassword(asked, targetKey)) return;
+    // 密码不对这一类，刚才的密码作废；要动态码时密码已经对了，留着
+    if (asked != PasswordReason::CodeNeeded && asked != PasswordReason::CodeWrong) wipe(slotRetry_->password);
+    askPassword(asked);
+}
+
+void MainWindow::clearSlotRetry() {
+    if (!slotRetry_.has_value()) return;
+    wipe(slotRetry_->password);
+    wipe(slotRetry_->totp);
+    slotRetry_.reset();
 }
 
 bool MainWindow::canReplaceEndedClient() const {
@@ -5574,13 +5628,18 @@ void MainWindow::launchClientWithMeta(QStringList arguments, const ClientLaunchM
     if (meta.openInNewWindow) {
         appendOpenInWindowOption(arguments, true);
     }
-    if (!client_.busy() || canReplaceEndedClient()) {
-        if (!inPasswordRetryFlow_ && meta.password.isEmpty() && meta.totp.isEmpty()) {
+    // 新起的一次连接（不是问到密码、动态码以后再连的那次）：上一轮试没试过存的密码、勾没勾「记住」都不算了。
+    // 第一路、另一路都这样：同一时间只会有一路在连、一个密码框
+    if (!inPasswordRetryFlow_) {
+        clearSlotRetry();
+        if (meta.password.isEmpty() && meta.totp.isEmpty()) {
             autoTriedSavedPassword_ = false;
             savedPasswordRejected_ = false;
             pendingRememberFixedPassword_ = false;
             pendingRememberTargetKey_.clear();
         }
+    }
+    if (!client_.busy() || canReplaceEndedClient()) {
         pendingCrossTarget_ = meta.crossTarget;
         pendingAddress_ = meta.address;
         pendingNumber_ = meta.number;
@@ -5609,6 +5668,13 @@ void MainWindow::launchClientWithMeta(QStringList arguments, const ClientLaunchM
     slot->lastCode = meta.totp;
     slot->numberTrial = meta.numberTrial;
     slot->outgoingStartUtc = QDateTime::currentSecsSinceEpoch();
+    slot->directEndpoint = meta.directEndpoint;
+    slot->crossTarget = meta.crossTarget;
+    wipe(slot->crossTarget.password);
+    slot->openInNewWindow = meta.openInNewWindow;
+    if (inPasswordRetryFlow_ && std::exchange(pendingRememberFixedPassword_, false)) {
+        slot->rememberKey = std::exchange(pendingRememberTargetKey_, {});
+    }
     extraClients_.append(slot);
 
     connect(slot->process, &CoreProcess::changed, this, &MainWindow::updateProcesses);
@@ -5625,8 +5691,9 @@ void MainWindow::launchClientWithMeta(QStringList arguments, const ClientLaunchM
         if (!slot->lastCode.isEmpty()) {
             slot->process->send(slot->lastCode);
         }
+        // 密码留到连上（stream）或退出：对方接着要动态码时还要带上它，连上时「记住」也要用它
         if (!slot->password.isEmpty()) {
-            slot->process->send(std::exchange(slot->password, {}));
+            slot->process->send(slot->password);
         }
         if (!slot->numberTrial && !slot->address.isEmpty()) {
             deviceBook_.rememberConnect(slot->address, options_.port);
@@ -5761,7 +5828,11 @@ void MainWindow::closeOverlay() {
 }
 
 QString MainWindow::pendingName() const {
-    const QString key = canonicalTargetKey(pendingAddress_);
+    return targetName(pendingAddress_);
+}
+
+QString MainWindow::targetName(const QString &address) const {
+    const QString key = canonicalTargetKey(address);
     if (const DeviceRecord *rec = deviceBook_.findByKey(key)) {
         if (!rec->customName.isEmpty()) return rec->customName;
         if (!rec->remoteName.isEmpty()) return rec->remoteName;
@@ -5997,11 +6068,14 @@ void MainWindow::buildPasswordSheet() {
 
 void MainWindow::askPassword(PasswordReason reason) {
     const bool code = reason == PasswordReason::CodeNeeded || reason == PasswordReason::CodeWrong;
+    // 问的是另一路连接时，目标、刚才的密码都是它的
+    const QString &targetAddress = slotRetry_.has_value() ? slotRetry_->address : pendingAddress_;
+    const QString &previousPassword = slotRetry_.has_value() ? slotRetry_->password : lastPassword_;
     // 要动态码时，带着密码来的密码已经对了，留在框里（遮着）；没带密码的（信任过的设备、共享密钥）只问动态码
-    const bool password = !code || !lastPassword_.isEmpty();
+    const bool password = !code || !previousPassword.isEmpty();
     passwordTitle_->setText(password ? tr("输入密码") : tr("二次验证"));
-    const QString name = pendingName();
-    const QString displayTarget = formatConnectTargetDisplay(pendingAddress_);
+    const QString name = targetName(targetAddress);
+    const QString displayTarget = formatConnectTargetDisplay(targetAddress);
     passwordTarget_->setText(name.isEmpty() ? displayTarget : name + QStringLiteral(" · ") + displayTarget);
     passwordSheet_->setAccessibleName(passwordTitle_->text());
     const auto *note = std::find_if(std::begin(kPasswordNotes), std::end(kPasswordNotes),
@@ -6017,7 +6091,7 @@ void MainWindow::askPassword(PasswordReason reason) {
     passwordNoteText_->setText(noteText);
     passwordNote_->setVisible(noted);
     passwordField_->setVisible(password);
-    passwordEdit_->setText(code ? lastPassword_ : QString());
+    passwordEdit_->setText(code ? previousPassword : QString());
     rememberPasswordCheck_->setChecked(false);
     setStyleFlag(passwordEdit_, "invalid", reason == PasswordReason::Wrong || reason == PasswordReason::Format);
     revealPassword_->setChecked(false);
@@ -6063,7 +6137,10 @@ void MainWindow::submitPassword() {
     if (!submitPassword_->isEnabled()) return;
     const QString password = passwordField_->isHidden() ? QString() : parsePassword(passwordEdit_->text());
     const QString code = codeField_->isHidden() ? QString() : codeInput_->code();
-    const QString targetKey = !pendingAddress_.isEmpty() ? canonicalTargetKey(pendingAddress_) : pendingNumber_;
+    const QString targetKey = slotRetry_.has_value()
+                                  ? (!slotRetry_->address.isEmpty() ? canonicalTargetKey(slotRetry_->address)
+                                                                    : slotRetry_->number)
+                                  : (!pendingAddress_.isEmpty() ? canonicalTargetKey(pendingAddress_) : pendingNumber_);
     pendingRememberFixedPassword_ = !passwordField_->isHidden() && rememberPasswordCheck_ &&
                                     rememberPasswordCheck_->isEnabled() && rememberPasswordCheck_->isChecked() &&
                                     validFixedPassword(password);
@@ -7455,6 +7532,7 @@ void MainWindow::showFailure(FailureReason reason) {
 
 void MainWindow::dismissSheet() {
     closeOverlay();
+    clearSlotRetry();
     forgetCredentials();
     connectingRecordKey_.clear();
     refreshDeviceViews();
@@ -7638,6 +7716,8 @@ void MainWindow::clientMessage(const CoreMessage &message) {
         if (!modalOverlay_->isHidden() && !connectingSlot_) showConnectingPhase();
         if (clientPhase_ == QLatin1String("stream")) {
             streamed_ = true;
+            // 连上了：设备卡片不再显示「连接中」、按钮不再灰着（再点它就是把会话窗口提到前面）
+            if (!std::exchange(connectingRecordKey_, {}).isEmpty()) refreshDeviceViews();
             if (pendingRememberFixedPassword_ && !lastPassword_.isEmpty() && !pendingRememberTargetKey_.isEmpty() &&
                 credentialVault_) {
                 credentialVault_->setFixedPassword(pendingRememberTargetKey_, lastPassword_.toUtf8(), false);
@@ -7927,6 +8007,10 @@ void MainWindow::extraClientMessage(ClientSlot *slot, const CoreMessage &message
                 saveHistoryTsv(outgoingHistoryPath(), outgoingHistory_);
                 rebuildHistoryView(false);
             }
+            if (!slot->rememberKey.isEmpty() && !slot->password.isEmpty() && credentialVault_) {
+                credentialVault_->setFixedPassword(slot->rememberKey, slot->password.toUtf8(), false);
+            }
+            slot->rememberKey.clear();
             wipe(slot->password);
             wipe(slot->lastCode);
             if (connectingSlot_ == slot) {
@@ -9104,8 +9188,14 @@ void MainWindow::clientFinished(int code) {
     // 动态码用一次就作废，再连要新的
     wipe(lastCode_);
     if (std::holds_alternative<std::monostate>(failure)) {
-        forgetCredentials();
-        if (isConnectionSheetVisible()) closeOverlay();
+        if (connectingSlot_ || slotRetry_.has_value()) {
+            // 开着的连接中浮层、密码框是另一路连接的（这一路只是会话结束了）：不收它，也不清它框里填的
+            wipe(lastPassword_);
+            wipe(lastCode_);
+        } else {
+            forgetCredentials();
+            if (isConnectionSheetVisible()) closeOverlay();
+        }
         if (cancelled) {
             // 状态栏空着，不算连接失败
             clientError_.clear();
@@ -9122,6 +9212,8 @@ void MainWindow::clientFinished(int code) {
     clientExit_ = 0;
     showStatus();
     checkDeferredUpdateOnSessionEnd();
+    // 接下来的密码框、失败浮层说的是这一路：另一路刚才的密码框（如果还开着）让给它
+    clearSlotRetry();
     if (const auto *asked = std::get_if<PasswordReason>(&failure)) {
         if (*asked == PasswordReason::Untrusted && pendingNumber_.isEmpty() && pendingDirect_.host.isEmpty()) {
             // 按地址用共享密钥连、对方不再信任这台设备：问到密码或用已存固定密码前按号码认（--by-number）再连
@@ -9129,19 +9221,7 @@ void MainWindow::clientFinished(int code) {
             parseEndpoint(pendingAddress_, options_.port, pendingDirect_, error);
         }
         const QString targetKey = !pendingAddress_.isEmpty() ? canonicalTargetKey(pendingAddress_) : pendingNumber_;
-        if ((*asked == PasswordReason::Needed || *asked == PasswordReason::Untrusted) && !autoTriedSavedPassword_ &&
-            credentialVault_) {
-            if (const std::optional<QByteArray> saved = credentialVault_->fixedPassword(targetKey);
-                saved.has_value() && !saved->isEmpty()) {
-                autoTriedSavedPassword_ = true;
-                const QString savedPass = QString::fromUtf8(*saved);
-                connectAgain(savedPass, {});
-                return;
-            }
-        } else if (autoTriedSavedPassword_) {
-            savedPasswordRejected_ = true;
-            pendingRememberFixedPassword_ = false;
-        }
+        if (retryWithSavedPassword(*asked, targetKey)) return;
         // 密码不对这一类，刚才的密码作废；要动态码时密码已经对了，留着
         if (*asked != PasswordReason::CodeNeeded && *asked != PasswordReason::CodeWrong) wipe(lastPassword_);
         askPassword(*asked);
@@ -9159,6 +9239,8 @@ void MainWindow::clientFinished(int code) {
 
 void MainWindow::extraClientFinished(ClientSlot *slot, int code) {
     if (!slot) return;
+    std::optional<PasswordReason> asked;
+    ClientLaunchMeta retry;
     extraClients_.removeOne(slot);
     if (connectingSlot_ == slot) {
         connectingSlot_ = nullptr;
@@ -9189,7 +9271,22 @@ void MainWindow::extraClientFinished(ClientSlot *slot, int code) {
         saveHistoryTsv(outgoingHistoryPath(), outgoingHistory_);
         rebuildHistoryView(false);
     } else if (!slot->userCancelled && !closing_ && !slot->streamed) {
-        if (!slot->error.isEmpty()) {
+        const bool numbered = !slot->number.isEmpty() || !slot->directEndpoint.host.isEmpty();
+        const ClientFailure failure = classifyClientFailure(code, slot->errorCode, numbered, !slot->lastCode.isEmpty());
+        if (const auto *reason = std::get_if<PasswordReason>(&failure)) {
+            // 要密码、密码不对、要动态码：和第一路一样问（先试存着的固定密码），问到了照原样再起一路
+            asked = *reason;
+            retry.targetKey = slot->targetKey;
+            retry.peerKey = slot->peerKey;
+            retry.address = slot->address;
+            retry.number = slot->number;
+            retry.directEndpoint = slot->directEndpoint;
+            retry.crossTarget = slot->crossTarget;
+            retry.openInNewWindow = slot->openInNewWindow;
+            if (*reason == PasswordReason::CodeNeeded || *reason == PasswordReason::CodeWrong) {
+                retry.password = slot->password;
+            }
+        } else if (!slot->error.isEmpty()) {
             message(slot->error);
         } else if (code != 0) {
             message(tr("连接失败"));
@@ -9204,6 +9301,10 @@ void MainWindow::extraClientFinished(ClientSlot *slot, int code) {
     delete slot;
     updateConnectState();
     checkDeferredUpdateOnSessionEnd();
+    if (asked.has_value()) {
+        askPasswordForSlot(*asked, std::move(retry));
+        return;
+    }
     if (closing_ && activeClientCount() == 0 && (!host_.busy() || host_.attached())) {
         QTimer::singleShot(0, this, [this] { close(); });
     }
