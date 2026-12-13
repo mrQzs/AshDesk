@@ -377,12 +377,12 @@ QStringList clientArguments(const Endpoint &endpoint, const DesktopOptions &opti
 QString signalServer(const DesktopOptions &options) {
     const QString server = options.rendezvous.trimmed();
     // 内置的信令服务器（号码连接设计 §9 第 4 条）
-    return server.isEmpty() ? QStringLiteral("5.253.17.21:44200") : server;
+    return server.isEmpty() ? QStringLiteral("45.89.232.241:44200") : server;
 }
 
 bool isBuiltInServer(QStringView rendezvous) {
     const QString s = rendezvous.toString().trimmed();
-    return s.isEmpty() || s == QLatin1String("5.253.17.21") || s == QLatin1String("5.253.17.21:44200");
+    return s.isEmpty() || s == QLatin1String("45.89.232.241") || s == QLatin1String("45.89.232.241:44200");
 }
 
 QString effectiveServerKey(const DesktopOptions &options) {
@@ -478,7 +478,7 @@ QStringList numberArguments(const NumberTarget &target, const DesktopOptions &op
                             const QString &myNumber, RouteMode route, bool openInNewWindow) {
     QStringList arguments;
     if (target.publicServer) {
-        arguments << QStringLiteral("--connect") << target.number + QStringLiteral("@5.253.17.21:44200");
+        arguments << QStringLiteral("--connect") << target.number + QStringLiteral("@45.89.232.241:44200");
     } else if (!target.server.isEmpty()) {
         arguments << QStringLiteral("--connect") << target.number + u'@' + target.server;
         const bool sameGlobal = (target.server == signalServer(options));
@@ -2201,7 +2201,7 @@ bool parseCrossServerTarget(const QString &text, NumberTarget &target, QString &
 
     if (hostPart.compare(QLatin1String("public"), Qt::CaseInsensitive) == 0) {
         parsed.publicServer = true;
-        parsed.server = QStringLiteral("5.253.17.21:44200");
+        parsed.server = QStringLiteral("45.89.232.241:44200");
     } else {
         Endpoint ep;
         if (!parseEndpoint(hostPart, 44200, ep, error)) {

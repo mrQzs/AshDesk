@@ -244,7 +244,7 @@ function Install-AshService {
 
 function Test-AshBuiltInServer([string]$Endpoint) {
     $s = $Endpoint.Trim()
-    return ([string]::IsNullOrEmpty($s) -or $s -eq '5.253.17.21' -or $s -eq '5.253.17.21:44200')
+    return ([string]::IsNullOrEmpty($s) -or $s -eq '45.89.232.241' -or $s -eq '45.89.232.241:44200')
 }
 
 function Test-AshEndpoint([string]$Endpoint) {
