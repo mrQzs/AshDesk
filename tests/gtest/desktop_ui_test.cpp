@@ -15625,8 +15625,10 @@ TEST(DesktopServerKey, BuiltInServerDisablesKeyFieldAndCustomServerWarnsWhenEmpt
 
         ashdesk::DesktopOptions builtinOpts;
         EXPECT_TRUE(ashdesk::isBuiltInServer(QString()));
-        EXPECT_TRUE(ashdesk::isBuiltInServer(QStringLiteral("5.253.17.21")));
-        EXPECT_TRUE(ashdesk::isBuiltInServer(QStringLiteral("5.253.17.21:44200")));
+        // 内置服务器 2026-12-13 起是 45.89.232.241（用户定）；原来的 5.253.17.21 停了，不再算内置
+        EXPECT_TRUE(ashdesk::isBuiltInServer(QStringLiteral("45.89.232.241")));
+        EXPECT_TRUE(ashdesk::isBuiltInServer(QStringLiteral("45.89.232.241:44200")));
+        EXPECT_FALSE(ashdesk::isBuiltInServer(QStringLiteral("5.253.17.21:44200")));
         EXPECT_FALSE(ashdesk::hostArguments(builtinOpts).contains(QStringLiteral("--server-key")));
         EXPECT_FALSE(ashdesk::numberArguments({QStringLiteral("123456789"), {}}, builtinOpts)
                          .contains(QStringLiteral("--server-key")));
@@ -16137,7 +16139,7 @@ TEST(DesktopCrossServer, CrossServerTargetConnectsOnceWithoutModifyingSavedSetti
     control<QPushButton>(window, "connect")->click();
     ASSERT_TRUE(waitUntil([&] { return cores.connections().size() > beforePub; }));
     const QString connPub = cores.connections().last();
-    EXPECT_TRUE(connPub.contains(QStringLiteral("--connect 987654321@5.253.17.21:44200")));
+    EXPECT_TRUE(connPub.contains(QStringLiteral("--connect 987654321@45.89.232.241:44200")));
     EXPECT_FALSE(connPub.contains(QStringLiteral("--server-key")));
     control<QPushButton>(window, "cancelConnect")->click();
     ASSERT_TRUE(waitUntil([&] { return !control<ashdesk::CoreProcess>(window, "clientCore")->busy(); }));

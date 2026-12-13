@@ -281,7 +281,7 @@ std::optional<QStringList> serviceHostArguments(const DesktopOptions &options, c
 // ---------------- 号码连接（号码连接设计 N3） ----------------
 // 设置里填的信令服务器；没填就是内置的那一台
 QString signalServer(const DesktopOptions &options);
-// 界面按什么算内置服务器（空串、5.253.17.21 或 5.253.17.21:44200），与引擎保持一致
+// 界面按什么算内置服务器（空串、45.89.232.241 或 45.89.232.241:44200），与引擎保持一致
 bool isBuiltInServer(QStringView rendezvous);
 // 自定义服务器模式下返回去掉首尾空白的服务器密钥；内置服务器模式下返回空串（由核心自动使用内置公钥）
 QString effectiveServerKey(const DesktopOptions &options);
