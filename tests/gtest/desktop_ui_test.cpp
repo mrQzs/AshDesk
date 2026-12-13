@@ -19078,8 +19078,10 @@ TEST(DesktopMultiSession, SecondConnectionAsksForItsOwnPasswordAndTriesTheSavedO
     ASSERT_TRUE(remember->isEnabled());
     remember->setChecked(true);
     control<QPushButton>(window, "submitPassword")->click();
-    ASSERT_TRUE(waitUntil([&] { return extra(2) && extra(2)->ready(); }));
-    ASSERT_EQ(cores.connections().size(), beforeAnswer + 1);
+    // ready() 只说进程起来了：等假核心把这次调用、读到的密码记下来
+    ASSERT_TRUE(waitUntil([&] {
+        return extra(2) && extra(2)->ready() && cores.connections().size() == beforeAnswer + 1 && cores.typed().size() == 1;
+    }));
     EXPECT_TRUE(cores.connections().last().startsWith(QStringLiteral("--connect 987654321@")))
         << cores.connections().last().toStdString();
     EXPECT_TRUE(cores.connections().last().contains(QStringLiteral("--password -")));
@@ -19097,8 +19099,9 @@ TEST(DesktopMultiSession, SecondConnectionAsksForItsOwnPasswordAndTriesTheSavedO
     // 再连这一台：要密码时先带上存着的固定密码再起一路，不弹框
     const qsizetype beforeSaved = cores.connections().size();
     connectTo(QStringLiteral("987 654 321"));
-    ASSERT_TRUE(waitUntil([&] { return extra(4) && extra(4)->ready(); }));
-    EXPECT_EQ(cores.connections().size(), beforeSaved + 2);
+    ASSERT_TRUE(waitUntil([&] {
+        return extra(4) && extra(4)->ready() && cores.connections().size() == beforeSaved + 2 && cores.typed().size() == 2;
+    }));
     EXPECT_TRUE(cores.connections().last().contains(QStringLiteral("--password -")));
     EXPECT_EQ(cores.typed(), (QStringList{QStringLiteral("Summer-2026"), QStringLiteral("Summer-2026")}));
     EXPECT_TRUE(pwdSheet->isHidden());
