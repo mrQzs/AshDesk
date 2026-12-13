@@ -30,9 +30,9 @@ namespace ashdesk {
 namespace {
 
 uint8_t loadDefaultDevicePerms(const QSettings &settings) {
-    if (!settings.contains("security/defaultDevicePerms")) return kPermDefaultNewDevice;
+    if (!settings.contains("security/defaultDevicePerms")) return kPermFactoryDefault;
     const QString raw = settings.value("security/defaultDevicePerms").toString().trimmed();
-    if (raw.isEmpty()) return kPermDefaultNewDevice;
+    if (raw.isEmpty()) return kPermFactoryDefault;
     if (raw == QLatin1String("all")) return kPermAll;
     if (raw == QLatin1String("view")) return kPermViewOnly;
     const auto &items = permissionItems();
@@ -42,10 +42,10 @@ uint8_t loadDefaultDevicePerms(const QSettings &settings) {
         const auto it = std::find_if(items.begin(), items.end(), [&](const PermissionItem &item) {
             return key == QLatin1String(item.key);
         });
-        if (it == items.end()) return kPermDefaultNewDevice;
+        if (it == items.end()) return kPermFactoryDefault;
         mask = static_cast<uint8_t>(mask | it->bit);
     }
-    return mask == kPermViewOnly ? kPermDefaultNewDevice : mask;
+    return mask == kPermViewOnly ? kPermFactoryDefault : mask;
 }
 
 } // namespace
@@ -74,7 +74,7 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     options.clipboard = settings.value("security/clipboard", true).toBool();
     options.files = settings.value("security/files", true).toBool();
     options.defaultDevicePerms = loadDefaultDevicePerms(settings);
-    options.allowCurtain = settings.value("security/allowCurtain", false).toBool();
+    options.allowCurtain = settings.value("security/allowCurtain", true).toBool();
     options.grabKeys = std::clamp(settings.value("input/grabKeys", 0).toInt(), 0, 2);
     const QString kbdModeText = settings.value("input/kbdMode", "char").toString().trimmed().toLower();
     options.kbdMode = (kbdModeText == QLatin1String("key")) ? 0 : 1;
@@ -89,7 +89,7 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     options.recordDir = settings.value("quality/recordDir").toString().trimmed();
     options.textTiles = settings.value("quality/textTiles", true).toBool();
     options.yuv444 = settings.value("quality/yuv444", false).toBool();
-    options.hostControl = settings.value("security/hostControl", false).toBool();
+    options.hostControl = settings.value("security/hostControl", true).toBool();
     options.lockAfterSession = settings.value("host/lockAfterSession", false).toBool();
     options.allowForceVirtual = settings.value("host/allowForceVirtual", true).toBool();
     options.language = std::clamp(settings.value("appearance/language", 0).toInt(), 0, 2);
