@@ -213,8 +213,13 @@ private:
     void connectToNumber(const NumberTarget &target, const QString &totp = {}, bool openInNewWindow = false);
     void connectDirect(const Endpoint &endpoint, const QString &password, const QString &totp = {},
                        bool openInNewWindow = false);
-    // 照这次的连法（按号码、按地址按号码认、按地址用共享密钥）再连同一个目标：问到了密码、动态码，或点了「重试」
+    // 照这次的连法（按号码、按地址按号码认、按地址用共享密钥）再连同一个目标：问到了密码、动态码，或点了「重试」。
+    // 密码框问的是另一路连接（slotRetry_）时连它
     void connectAgain(const QString &password, const QString &totp);
+    // 要密码的原因是「要密码」「不再信任」、这一轮还没试过存着的固定密码：带上它再连一次，不弹框，返回 true。
+    // 试过了还是要密码：记下「存的不对了」，密码框里照这个说
+    bool retryWithSavedPassword(PasswordReason asked, const QString &targetKey);
+    void clearSlotRetry();
     bool canReplaceEndedClient() const;
     bool hasConnectingClient() const;
     QString canonicalSessionTargetKey(const QString &raw) const;
@@ -228,6 +233,7 @@ private:
     void closeOverlay();
     // 浮层头上写的目标：“最近”里起的别名或设备列表里的名字，没有就是空的
     QString pendingName() const;
+    QString targetName(const QString &address) const;
     // 连接中浮层（设计稿 MainConnecting.dc.html）：客户端核心起来就打开，报了 stream、退出了或点了「取消」就关
     void buildConnecting();
     void openConnecting();
@@ -288,6 +294,12 @@ private:
         bool outgoingRecorded = false;
         quint64 outgoingSeq = 0;
         qint64 outgoingStartUtc = 0;
+        // 没连上、要密码时照原样再连一次用：按地址按号码认的、跨服务器的目标（它的密码不留在这里），是不是开在新窗口
+        Endpoint directEndpoint;
+        NumberTarget crossTarget;
+        bool openInNewWindow = false;
+        // 密码框里勾了「记住」：连上（stream）时把这一路的密码存成这个目标的固定密码
+        QString rememberKey;
     };
     struct ClientLaunchMeta {
         QString targetKey;
@@ -302,6 +314,8 @@ private:
         bool openInNewWindow = false;
     };
     void launchClientWithMeta(QStringList arguments, const ClientLaunchMeta &meta);
+    // 另一路连接（第一路的会话还开着时起的）没连上、要密码：和第一路一样先试存着的固定密码，不行就弹密码框问它
+    void askPasswordForSlot(PasswordReason asked, ClientLaunchMeta target);
     void handleOpenPageRequest(const QString &page);
     void handleClientPrefMessage(const CoreMessage &message, const QString &peerKey);
     bool handleClientSwitchMessage(CoreProcess *sourceClient, const CoreMessage &message);
@@ -580,6 +594,9 @@ private:
     // 这次连接报过 stream（第一帧上了屏）：那以后核心退出不算没连上，不弹浮层（一次性密码断了线的 25 除外）
     bool streamed_ = false;
     bool inPasswordRetryFlow_ = false;
+    // 密码框问的是另一路连接（第一路的会话还开着）：连谁；要动态码时还有刚才那个对了的密码。
+    // 提交时照它再起一路，点「取消」、第一路自己要问密码时清掉
+    std::optional<ClientLaunchMeta> slotRetry_;
     bool autoTriedSavedPassword_ = false;
     bool savedPasswordRejected_ = false;
     bool pendingRememberFixedPassword_ = false;
