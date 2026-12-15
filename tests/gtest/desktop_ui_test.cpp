@@ -8502,8 +8502,9 @@ TEST(DesktopNetdiag, ItemsFillInAsTheCoreReportsAndTheRendezvousServerIsRemember
         EXPECT_EQ(value("diag-udp"), QStringLiteral("reachable"));
         EXPECT_EQ(iconState("diag-icon-tcp"), ashdesk::DiagStatusIcon::State::Bad);
         EXPECT_EQ(value("diag-tcp"), QStringLiteral("blocked"));
+        // 诊断不去改路由器上的映射：「端口映射」那一项照开关说（这里关着），不用核心报的
         EXPECT_EQ(iconState("diag-icon-portmap"), ashdesk::DiagStatusIcon::State::Bad);
-        EXPECT_EQ(value("diag-portmap"), QStringLiteral("no gateway"));
+        EXPECT_EQ(value("diag-portmap"), QStringLiteral("没开（在「高级设置 → 传输」里可以打开）"));
         EXPECT_EQ(iconState("diag-icon-relay_rtt"), ashdesk::DiagStatusIcon::State::Neutral);
         EXPECT_EQ(value("diag-relay_rtt"), QStringLiteral("—"));
         // 防火墙那一项是界面自己查系统规则得来的，这台机器装没装都要有个明确结果
@@ -9127,7 +9128,7 @@ TEST(DesktopService, SecuritySectionShowsAllFourStatesAndInlineErrorsAndConflict
 
     // 2. 运行中（本目录）
     const QString localSvc = QStringLiteral("\"") + QDir::toNativeSeparators(fakeInstall + "/bin/adrd_svc.exe") + QStringLiteral("\" service");
-    state = {true, true, localSvc};
+    state = {true, true, localSvc, {}};
     ashdesk::MainWindowTestAccess::setServiceTestHooks(window, fakeInstall, [&](const QString &) { return state; });
     EXPECT_EQ(chip->text(), "运行中");
     EXPECT_EQ(chip->property("tone").toString(), "ok");
@@ -9137,7 +9138,7 @@ TEST(DesktopService, SecuritySectionShowsAllFourStatesAndInlineErrorsAndConflict
     EXPECT_TRUE(note->isHidden());
 
     // 3. 已停止（本目录）
-    state = {true, false, localSvc};
+    state = {true, false, localSvc, {}};
     ashdesk::MainWindowTestAccess::setServiceTestHooks(window, fakeInstall, [&](const QString &) { return state; });
     EXPECT_EQ(chip->text(), "已停止");
     EXPECT_EQ(chip->property("tone").toString(), "warn");
@@ -9150,7 +9151,7 @@ TEST(DesktopService, SecuritySectionShowsAllFourStatesAndInlineErrorsAndConflict
 
     // 4. 用的是另一份 AshDesk
     const QString otherSvc = QStringLiteral(R"("D:\Tools\AshDesk\bin\adrd_svc.exe" service)");
-    state = {true, true, otherSvc};
+    state = {true, true, otherSvc, {}};
     ashdesk::MainWindowTestAccess::setServiceTestHooks(window, fakeInstall, [&](const QString &) { return state; });
     EXPECT_EQ(chip->text(), "用的是另一份 AshDesk");
     EXPECT_EQ(chip->property("tone").toString(), "warn");
@@ -9162,7 +9163,7 @@ TEST(DesktopService, SecuritySectionShowsAllFourStatesAndInlineErrorsAndConflict
     EXPECT_EQ(noteText->text(), QStringLiteral("系统服务现在用的是 %1").arg(ashdesk::serviceProgram(otherSvc)));
 
     // 5. 前置密钥/TOTP 冲突拦截：不弹确认框、行内红字提示，调整设置后清除错误
-    state = {false, false, {}};
+    state = {false, false, {}, {}};
     ashdesk::MainWindowTestAccess::setServiceTestHooks(
         window, fakeInstall, [&](const QString &) { return state; },
         [&](const ashdesk::ElevatedCommand &cmd, bool installing, const std::function<void(int)> &done) {
@@ -9296,7 +9297,7 @@ TEST(DesktopService, GlassModalsOfferOnceAndRespectCancelAndStreamNoticeAndEngli
 
     // 卸载确认框与取消/确认
     const QString localSvc = QStringLiteral("\"") + QDir::toNativeSeparators(fakeInstall + "/bin/adrd_svc.exe") + QStringLiteral("\" service");
-    state = {true, true, localSvc};
+    state = {true, true, localSvc, {}};
     ashdesk::MainWindowTestAccess::setServiceTestHooks(
         window, fakeInstall, [&](const QString &) { return state; },
         [&](const ashdesk::ElevatedCommand &cmd, bool installing, const std::function<void(int)> &done) {
@@ -9325,12 +9326,12 @@ TEST(DesktopService, GlassModalsOfferOnceAndRespectCancelAndStreamNoticeAndEngli
     EXPECT_EQ(runnerCalls, 2);
     EXPECT_FALSE(lastInstalling);
     EXPECT_EQ(lastCommand.parameters, "uninstall");
-    state = {false, false, {}};
+    state = {false, false, {}, {}};
     lastDone(0);
 
     // 换成这一份 AshDesk 确认框
     ashdesk::MainWindowTestAccess::setHostStreamingPhase(window, {});
-    state = {true, true, R"("D:\Tools\AshDesk\bin\adrd_svc.exe" service)"};
+    state = {true, true, R"("D:\Tools\AshDesk\bin\adrd_svc.exe" service)", {}};
     ashdesk::MainWindowTestAccess::setServiceTestHooks(
         window, fakeInstall, [&](const QString &) { return state; },
         [&](const ashdesk::ElevatedCommand &cmd, bool installing, const std::function<void(int)> &done) {
@@ -9368,13 +9369,13 @@ TEST(DesktopService, GlassModalsOfferOnceAndRespectCancelAndStreamNoticeAndEngli
     QSettings enSettings(temp.filePath("desktop_en.ini"), QSettings::IniFormat);
     enSettings.setValue("serviceName", "AshDeskTestSvc");
     ashdesk::MainWindow enWindow(enSettings, temp.path(), temp.filePath("data_en"));
-    ashdesk::ServiceInspection enState{true, false, localSvc};
+    ashdesk::ServiceInspection enState{true, false, localSvc, {}};
     ashdesk::MainWindowTestAccess::setServiceTestHooks(enWindow, fakeInstall, [&](const QString &) { return enState; });
     EXPECT_EQ(control<QLabel>(enWindow, "serviceChip")->text(), "Stopped");
     EXPECT_EQ(control<QLabel>(enWindow, "serviceNoteText")->text(), "The system service is installed but not running.");
     EXPECT_EQ(control<QPushButton>(enWindow, "service")->text(), "Install…");
     EXPECT_EQ(control<QPushButton>(enWindow, "serviceUninstall")->text(), "Uninstall…");
-    enState = {true, true, R"("D:\Tools\AshDesk\bin\adrd_svc.exe" service)"};
+    enState = {true, true, R"("D:\Tools\AshDesk\bin\adrd_svc.exe" service)", {}};
     ashdesk::MainWindowTestAccess::setServiceTestHooks(enWindow, fakeInstall, [&](const QString &) { return enState; });
     EXPECT_EQ(control<QLabel>(enWindow, "serviceChip")->text(), "Uses another copy of AshDesk");
     EXPECT_EQ(control<QPushButton>(enWindow, "service")->text(), "Use this copy…");
@@ -15483,6 +15484,759 @@ TEST(DesktopWakeOnLan, AllowWakeOnLanSwitchTogglesPipeCommandAndDisplaysPowerMan
     ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
     window.close();
 }
+
+// ---- 端口映射（落地清单 #13e）：开关在「高级设置 → 传输」，真正的开关存在被控端，界面照被控端报的摆 ----
+
+TEST(DesktopPortMap, OptionDefaultsOffPersistsNeverSyncsAndHostAlwaysGetsPortMapSaved) {
+    ashdesk::DesktopOptions options;
+    EXPECT_FALSE(options.portMap);
+    EXPECT_FALSE(options.portMapAsked);
+    EXPECT_FALSE(options.portMapPending);
+    // 开不开由被控端自己存：开关怎么拨，参数都固定带一个 --port-map-saved，从不带 --port-map 模式（那个会真去碰路由器的指定网关）；
+    // 用户的选择（--port-map-init）只在起本机主机时另加，不进这两份参数：拨开关不该算参数变了、要重启主机或重装服务
+    for (const bool on : {false, true}) {
+        options.portMap = on;
+        options.portMapPending = on;
+        const QStringList host = ashdesk::hostArguments(options);
+        EXPECT_EQ(host.count(QStringLiteral("--port-map-saved")), 1) << on;
+        EXPECT_FALSE(host.contains(QStringLiteral("--port-map"))) << on;
+        EXPECT_FALSE(host.contains(QStringLiteral("--port-map-init"))) << on;
+        const QStringList service = ashdesk::serviceHostArguments(options, QDir::tempPath()).value_or(QStringList{});
+        EXPECT_EQ(service.count(QStringLiteral("--port-map-saved")), 1) << on;
+        EXPECT_FALSE(service.contains(QStringLiteral("--port-map"))) << on;
+        EXPECT_FALSE(service.contains(QStringLiteral("--port-map-init"))) << on;
+    }
+
+    QTemporaryDir temp;
+    ASSERT_TRUE(temp.isValid());
+    const QString ini = temp.filePath(QStringLiteral("desktop.ini"));
+    {
+        QSettings settings(ini, QSettings::IniFormat);
+        ashdesk::DesktopOptions fresh = ashdesk::DesktopOptions::load(settings);
+        EXPECT_FALSE(fresh.portMap);
+        EXPECT_FALSE(fresh.portMapAsked);
+        EXPECT_FALSE(fresh.portMapPending);
+        fresh.portMap = true;
+        fresh.portMapAsked = true;
+        fresh.portMapPending = true;
+        fresh.save(settings);
+    }
+    QSettings reopened(ini, QSettings::IniFormat);
+    const ashdesk::DesktopOptions loaded = ashdesk::DesktopOptions::load(reopened);
+    EXPECT_TRUE(loaded.portMap);
+    EXPECT_TRUE(loaded.portMapAsked);
+    EXPECT_TRUE(loaded.portMapPending);
+
+    // 改的是这台电脑所在的路由器：不跟账号同步，同步过来的值也不认
+    for (const char *key : {"portMap", "portMapAsked", "portMapPending"}) {
+        EXPECT_TRUE(ashdesk::SettingsSyncCodec::isHardExcludedKey(QString::fromLatin1(key))) << key;
+        EXPECT_FALSE(ashdesk::SettingsSyncCodec::exportBasicJson(loaded).contains(QString::fromLatin1(key))) << key;
+        EXPECT_FALSE(ashdesk::SettingsSyncCodec::exportAdvancedJson(loaded).contains(QString::fromLatin1(key))) << key;
+    }
+    ashdesk::DesktopOptions target;
+    QJsonObject basic = ashdesk::SettingsSyncCodec::exportBasicJson(target);
+    QJsonObject advanced = ashdesk::SettingsSyncCodec::exportAdvancedJson(target);
+    for (const char *key : {"portMap", "portMapAsked", "portMapPending"}) {
+        basic.insert(QString::fromLatin1(key), true);
+        advanced.insert(QString::fromLatin1(key), true);
+    }
+    QJsonObject unknown;
+    ashdesk::SettingsSyncCodec::applyBasicJson(basic, target, &unknown);
+    EXPECT_FALSE(unknown.contains(QStringLiteral("portMap")));
+    ashdesk::SettingsSyncCodec::applyAdvancedJson(advanced, target, &unknown);
+    EXPECT_FALSE(unknown.contains(QStringLiteral("portMap")));
+    EXPECT_FALSE(target.portMap);
+    EXPECT_FALSE(target.portMapAsked);
+    EXPECT_FALSE(target.portMapPending);
+}
+
+TEST(DesktopPortMap, SwitchSendsLiveCommandFollowsHostReportsAndShowsState) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath(QStringLiteral("desktop.ini")), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav1")->click();
+    auto *toggle = control<ashdesk::ToggleSwitch>(window, "portMap");
+    auto *note = control<QFrame>(window, "portMapNote");
+    auto *noteText = control<QLabel>(window, "portMapNoteText");
+    auto *messageLabel = control<QLabel>(window, "message");
+    EXPECT_FALSE(toggle->isChecked());
+    EXPECT_TRUE(note->isHidden());
+    EXPECT_TRUE(toggle->isVisible());
+
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    const CoreOutput hostOutput(host);
+    const auto sent = [&](const QString &command) { return commandsSeen(hostOutput.text()).count(command); };
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("主机运行中"); }));
+    ASSERT_EQ(cores.calls().size(), 1);
+    // 本机主机按开关现在的值起来（关）：和系统服务那份 portmap.opt 不是一个账户的，不看它存的
+    EXPECT_TRUE(cores.calls().constFirst().contains(QStringLiteral("--port-map-saved")));
+    EXPECT_TRUE(cores.calls().constFirst().contains(QStringLiteral("--port-map-init off")));
+    host->consume("@ui portmap on=0 state=off\n");
+    EXPECT_FALSE(toggle->isChecked());
+    EXPECT_TRUE(note->isHidden());
+
+    // 拨开：实时发 port-map on，不重启主机，存下用户的选择，也算问过了；主机照这个报回来就对上了
+    toggle->click();
+    ASSERT_TRUE(waitUntil([&] { return sent(QStringLiteral("port-map on")) == 1; }));
+    ASSERT_TRUE(waitUntil([&] { return noteText->text() == QStringLiteral("正在向路由器申请端口…"); }));
+    EXPECT_TRUE(toggle->isChecked());
+    EXPECT_FALSE(note->isHidden());
+    EXPECT_EQ(note->property("tone").toString(), QStringLiteral("info"));
+    EXPECT_EQ(cores.calls().size(), 1);
+    EXPECT_EQ(QApplication::activeModalWidget(), nullptr);
+    EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).portMap);
+    EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).portMapAsked);
+    EXPECT_FALSE(ashdesk::DesktopOptions::load(settings).portMapPending);
+
+    struct Report {
+        const char *line, *text, *tone;
+    };
+    const Report reports[] = {
+        {"@ui portmap on=1 state=ok via=pcp ip=198.51.100.7 port=54785\n",
+         "路由器开了外网端口 198.51.100.7:54785，外面的设备更容易直接连进来", "ok"},
+        {"@ui portmap on=1 state=nat2 via=upnp ip=100.64.0.7 port=44785\n",
+         "路由器开了端口，但它外面还有一层 NAT（外网地址 100.64.0.7），外面的设备多半还是连不进来；可以问问宽带运营商要公网 IP",
+         "warn"},
+        {"@ui portmap on=1 state=fail why=refused\n", "路由器拒绝了映射。连接照常走中转或打洞，每分钟再试一次", "warn"},
+        {"@ui portmap on=1 state=fail why=noresp\n",
+         "路由器没有回应，可能没开 UPnP / NAT-PMP。连接照常走中转或打洞，每分钟再试一次", "warn"},
+        // 不认识的 why 按没回应说
+        {"@ui portmap on=1 state=fail\n", "路由器没有回应，可能没开 UPnP / NAT-PMP。连接照常走中转或打洞，每分钟再试一次", "warn"},
+        {"@ui portmap on=1 state=na\n",
+         "现在的连接方式用不上：要打开「允许用设备代码连接」，并且没用 WebSocket、联网代理或禁用 UDP", "info"},
+        // 以后的版本多报一个状态、没报状态：不认识就不说，不瞎猜
+        {"@ui portmap on=1 state=future\n", "", "info"},
+        {"@ui portmap on=1\n", "", "info"},
+    };
+    const qsizetype before = commandsSeen(hostOutput.text()).size();
+    // 开关和状态那一条滚进视野，截图（设 ASHDESK_UI_SNAPSHOT_DIR 时）看得到
+    for (QWidget *w = toggle->parentWidget(); w; w = w->parentWidget()) {
+        if (auto *scroll = qobject_cast<QScrollArea *>(w)) {
+            scroll->ensureWidgetVisible(note, 0, 160);
+            break;
+        }
+    }
+    for (const Report &r : reports) {
+        host->consume(r.line);
+        EXPECT_TRUE(toggle->isChecked()) << r.line;
+        EXPECT_EQ(noteText->text(), QString::fromUtf8(r.text)) << r.line;
+        EXPECT_EQ(note->isHidden(), !*r.text) << r.line;
+        if (*r.text) EXPECT_EQ(note->property("tone").toString(), QLatin1String(r.tone)) << r.line;
+        if (*r.text) snapshot(window, QStringLiteral("portmap-%1").arg(int(&r - reports)));
+    }
+    // 照报的状态摆开关时不回发命令
+    QTest::qWait(50);
+    EXPECT_EQ(commandsSeen(hostOutput.text()).size(), before);
+
+    // 被控端那边变成关了（别的界面拨的、设置文件坏了按关）：没在等，开关跟着关、存下，不回发
+    host->consume("@ui portmap on=0 state=off\n");
+    EXPECT_FALSE(toggle->isChecked());
+    EXPECT_TRUE(note->isHidden());
+    EXPECT_FALSE(ashdesk::DesktopOptions::load(settings).portMap);
+    QTest::qWait(50);
+    EXPECT_EQ(commandsSeen(hostOutput.text()).size(), before);
+
+    // 存不下来的“开”（同远程控制开关）：主机没开、报 on=0 error=store；开关退回关，底栏说没存下、原因在被控端日志
+    cores.write("portmap-store-fail.txt", "1");
+    toggle->click();
+    ASSERT_TRUE(waitUntil([&] { return sent(QStringLiteral("port-map on")) == 2; }));
+    ASSERT_TRUE(waitUntil([&] { return !toggle->isChecked(); }));
+    EXPECT_EQ(messageLabel->text(), QStringLiteral("端口映射开关没能保存，原因见被控端的日志"));
+    EXPECT_TRUE(note->isHidden());
+    EXPECT_FALSE(ashdesk::DesktopOptions::load(settings).portMap);
+    EXPECT_FALSE(ashdesk::DesktopOptions::load(settings).portMapPending);
+    // 存不下来的“关”：照样关了。本机主机每次按界面的选择起来，不说“重启后会恢复”
+    cores.remove("portmap-store-fail.txt");
+    toggle->click();
+    ASSERT_TRUE(waitUntil([&] { return sent(QStringLiteral("port-map on")) == 3; }));
+    ASSERT_TRUE(waitUntil([&] { return noteText->text() == QStringLiteral("正在向路由器申请端口…"); }));
+    cores.write("portmap-store-fail.txt", "1");
+    toggle->click();
+    ASSERT_TRUE(waitUntil([&] { return sent(QStringLiteral("port-map off")) == 1; }));
+    ASSERT_TRUE(waitUntil([&] { return messageLabel->text() == QStringLiteral("已关闭端口映射，但被控端的设置没能保存，原因见被控端的日志"); }));
+    EXPECT_FALSE(toggle->isChecked());
+    EXPECT_TRUE(note->isHidden());
+    EXPECT_FALSE(ashdesk::DesktopOptions::load(settings).portMap);
+    EXPECT_FALSE(ashdesk::DesktopOptions::load(settings).portMapPending);
+    cores.remove("portmap-store-fail.txt");
+
+    // 快速连拨 7 下（关→开→…→开，共奇数下）：命令按顺序发出去，最后停在最后一下的值，主机报回来后不再变
+    for (int i = 0; i < 7; ++i) toggle->click();
+    ASSERT_TRUE(waitUntil([&] {
+        return sent(QStringLiteral("port-map on")) == 7 && sent(QStringLiteral("port-map off")) == 4;
+    }));
+    ASSERT_TRUE(waitUntil([&] { return noteText->text() == QStringLiteral("正在向路由器申请端口…"); }));
+    QTest::qWait(100);
+    EXPECT_TRUE(toggle->isChecked());
+    EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).portMap);
+    EXPECT_FALSE(ashdesk::DesktopOptions::load(settings).portMapPending);
+    EXPECT_EQ(sent(QStringLiteral("port-map on")), 7);
+    EXPECT_EQ(sent(QStringLiteral("port-map off")), 4);
+
+    // 主机停了：状态那一条收起，开关留着用户的选择
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    EXPECT_TRUE(note->isHidden());
+    EXPECT_TRUE(toggle->isChecked());
+    window.close();
+}
+
+TEST(DesktopPortMap, PendingChoiceIsCarriedToNextHostAndStaleReportsDoNotFlipTheSwitch) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath(QStringLiteral("desktop.ini")), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav1")->click();
+    auto *toggle = control<ashdesk::ToggleSwitch>(window, "portMap");
+    auto *noteText = control<QLabel>(window, "portMapNoteText");
+    auto *note = control<QFrame>(window, "portMapNote");
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    const CoreOutput hostOutput(host);
+    const auto sent = [&](const QString &command) { return commandsSeen(hostOutput.text()).count(command); };
+    const auto pending = [&] { return ashdesk::DesktopOptions::load(settings).portMapPending; };
+
+    // 主机没在跑时拨开：存下选择，记着还没对上（界面关了也记着），命令没处发
+    ASSERT_FALSE(host->busy());
+    toggle->click();
+    EXPECT_TRUE(toggle->isChecked());
+    EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).portMap);
+    EXPECT_TRUE(pending());
+    EXPECT_TRUE(note->isHidden());
+
+    // 主机起来时带着这个选择（--port-map-init on），照它报回来就对上了：不再发命令
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("主机运行中"); }));
+    EXPECT_TRUE(cores.calls().constLast().contains(QStringLiteral("--port-map-init on")));
+    host->consume("@ui portmap on=1 state=trying\n");
+    EXPECT_TRUE(toggle->isChecked());
+    EXPECT_FALSE(pending());
+    QTest::qWait(50);
+    EXPECT_FALSE(hostOutput.text().contains(QStringLiteral("command port-map")));
+
+    // 拨关以后，拨之前就在路上的“开着、映射好了”报上来：开关不弹回去、状态那一条不显示、不再补发；对上以后照常
+    cores.write("portmap-mute.txt", "1");
+    toggle->click();
+    ASSERT_TRUE(waitUntil([&] { return sent(QStringLiteral("port-map off")) == 1; }));
+    host->consume("@ui portmap on=1 state=ok via=pcp ip=198.51.100.7 port=54785\n");
+    EXPECT_FALSE(toggle->isChecked());
+    EXPECT_TRUE(note->isHidden());
+    EXPECT_TRUE(pending());
+    host->consume("@ui portmap on=1 state=fail why=noresp\n");
+    EXPECT_FALSE(toggle->isChecked());
+    EXPECT_TRUE(note->isHidden());
+    QTest::qWait(50);
+    EXPECT_EQ(sent(QStringLiteral("port-map off")), 1);
+    host->consume("@ui portmap on=0 state=off\n");
+    EXPECT_FALSE(toggle->isChecked());
+    EXPECT_FALSE(pending());
+    // 对上以后被控端自己变了（别的界面拨的）：照着摆
+    host->consume("@ui portmap on=1 state=ok via=pcp ip=198.51.100.7 port=54785\n");
+    EXPECT_TRUE(toggle->isChecked());
+    EXPECT_EQ(noteText->text(), QStringLiteral("路由器开了外网端口 198.51.100.7:54785，外面的设备更容易直接连进来"));
+
+    // 空的、乱的报告（on 不是 0 / 1）整行不当真：开关、状态都不动，不发命令
+    for (const char *line : {"@ui portmap\n", "@ui portmap on=yes state=off\n", "@ui portmap on= state=off\n",
+                             "@ui portmap on=10 state=off\n", "@ui portmap state=off\n"}) {
+        host->consume(line);
+        EXPECT_TRUE(toggle->isChecked()) << line;
+        EXPECT_EQ(noteText->text(), QStringLiteral("路由器开了外网端口 198.51.100.7:54785，外面的设备更容易直接连进来")) << line;
+    }
+    QTest::qWait(50);
+    EXPECT_EQ(sent(QStringLiteral("port-map on")), 0);
+    EXPECT_EQ(sent(QStringLiteral("port-map off")), 1);
+
+    // 主机正在停（进程还在、收不了命令）时拨关：命令不发（发了也丢），记着；下一个主机按它起来
+    host->stop();
+    ASSERT_TRUE(host->busy());
+    ASSERT_FALSE(host->ready());
+    toggle->click();
+    EXPECT_FALSE(toggle->isChecked());
+    EXPECT_TRUE(pending());
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    EXPECT_EQ(sent(QStringLiteral("port-map off")), 1);
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("主机运行中"); }));
+    EXPECT_TRUE(cores.calls().constLast().contains(QStringLiteral("--port-map-init off")));
+    // 主机报上来的和选择不一样（真实情况：拨开关时主机正在起，命令没发出去，它还按拨之前的值）：补发一次，等它对上
+    const CoreOutput secondOutput(host);
+    host->consume("@ui portmap on=1 state=trying\n");
+    ASSERT_TRUE(waitUntil([&] { return commandsSeen(secondOutput.text()).count(QStringLiteral("port-map off")) == 1; }));
+    EXPECT_FALSE(toggle->isChecked());
+    host->consume("@ui portmap on=1 state=ok via=pcp ip=198.51.100.7 port=54785\n");
+    QTest::qWait(50);
+    EXPECT_EQ(commandsSeen(secondOutput.text()).count(QStringLiteral("port-map off")), 1);
+    EXPECT_FALSE(toggle->isChecked());
+    EXPECT_TRUE(note->isHidden());
+    host->consume("@ui portmap on=0 state=off\n");
+    EXPECT_FALSE(pending());
+    cores.remove("portmap-mute.txt");
+
+    // 管不了的主机（报 error=unmanaged）：选的是开时说要把系统服务卸载后重新安装，开关留着用户选的；选的是关不说
+    cores.write("portmap-unmanaged.txt", "1");
+    toggle->click();
+    ASSERT_TRUE(waitUntil([&] { return !note->isHidden(); }));
+    EXPECT_TRUE(toggle->isChecked());
+    EXPECT_EQ(noteText->text(),
+              QStringLiteral("系统服务是旧版装的，管不了端口映射：在「高级设置 → 安全」里把系统服务卸载后重新安装才生效"));
+    EXPECT_EQ(note->property("tone").toString(), QStringLiteral("warn"));
+    EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).portMap);
+    EXPECT_TRUE(pending());
+    toggle->click();
+    ASSERT_TRUE(waitUntil([&] { return commandsSeen(secondOutput.text()).count(QStringLiteral("port-map off")) == 2; }));
+    QTest::qWait(50);
+    EXPECT_FALSE(toggle->isChecked());
+    EXPECT_TRUE(note->isHidden());
+    // 这个主机后来报了不带 error 的（管得了了）：提示撤掉
+    cores.remove("portmap-unmanaged.txt");
+    toggle->click();
+    ASSERT_TRUE(waitUntil([&] { return noteText->text() == QStringLiteral("正在向路由器申请端口…"); }));
+    EXPECT_FALSE(pending());
+
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    window.close();
+}
+
+TEST(DesktopPortMap, PunchFailureAsksOnceYesTurnsMappingOnNoIsRemembered) {
+    const FakeCores cores;
+    const QString ini = cores.directory.filePath(QStringLiteral("desktop.ini"));
+    {
+        QSettings settings(ini, QSettings::IniFormat);
+        ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+        window.show();
+        auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+        const CoreOutput hostOutput(host);
+        auto *ask = control<QFrame>(window, "portMapAsk");
+        auto *toggle = control<ashdesk::ToggleSwitch>(window, "portMap");
+        control<QPushButton>(window, "startHost")->click();
+        ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("主机运行中"); }));
+        host->consume("@ui portmap on=0 state=off\n");
+        EXPECT_TRUE(ask->isHidden());
+
+        // 打通了、开着映射、字段缺的、乱的：都不问
+        for (const char *line : {"@ui punch ok=1 portmap=off\n", "@ui punch ok=0 portmap=on\n", "@ui punch ok=0\n",
+                                 "@ui punch portmap=off\n", "@ui punch\n", "@ui punch ok=00 portmap=off\n"}) {
+            host->consume(line);
+            EXPECT_TRUE(ask->isHidden()) << line;
+        }
+        // 没打通、映射关着：主页的主机卡片上问一次；再来一遍也只有这一条
+        host->consume("@ui punch ok=0 portmap=off\n");
+        EXPECT_FALSE(ask->isHidden());
+        control<QPushButton>(window, "nav0")->click();
+        snapshot(window, QStringLiteral("portmap-ask"));
+        host->consume("@ui punch ok=0 portmap=off\n");
+        EXPECT_EQ(window.findChildren<QFrame *>(QStringLiteral("portMapAsk")).size(), 1);
+        EXPECT_TRUE(control<QLabel>(window, "portMapAskText")->text().contains(QStringLiteral("端口映射")));
+        // 问着的时候被控端报映射开了（别的界面打开的）：收起
+        host->consume("@ui portmap on=1 state=trying\n");
+        EXPECT_TRUE(ask->isHidden());
+        EXPECT_TRUE(toggle->isChecked());
+        host->consume("@ui portmap on=0 state=off\n");
+        host->consume("@ui punch ok=0 portmap=off\n");
+        ASSERT_FALSE(ask->isHidden());
+
+        // 「打开端口映射」：和拨开关一样实时发 port-map on，提示收起，记下问过了
+        control<QPushButton>(window, "portMapAskYes")->click();
+        EXPECT_TRUE(ask->isHidden());
+        EXPECT_TRUE(toggle->isChecked());
+        ASSERT_TRUE(waitUntil([&] { return commandsSeen(hostOutput.text()).count(QStringLiteral("port-map on")) == 1; }));
+        EXPECT_EQ(control<QLabel>(window, "message")->text(), QStringLiteral("已打开端口映射；在「高级设置 → 传输」里可以关掉"));
+        EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).portMap);
+        EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).portMapAsked);
+        // 问过了：后来又没打通（比如又关了映射）也不再问
+        host->consume("@ui portmap on=0 state=off\n");
+        host->consume("@ui punch ok=0 portmap=off\n");
+        EXPECT_TRUE(ask->isHidden());
+        host->stop();
+        ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+        window.close();
+    }
+
+    // 新的设置（没问过）：点「不用了」只收起、记下，不发命令、不弹“设置已保存”；重开界面也不再问
+    QFile::remove(ini);
+    {
+        QSettings settings(ini, QSettings::IniFormat);
+        ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+        window.show();
+        auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+        const CoreOutput hostOutput(host);
+        auto *ask = control<QFrame>(window, "portMapAsk");
+        control<QPushButton>(window, "startHost")->click();
+        ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("主机运行中"); }));
+        host->consume("@ui portmap on=0 state=off\n@ui punch ok=0 portmap=off\n");
+        ASSERT_FALSE(ask->isHidden());
+        const QString shown = control<QLabel>(window, "message")->text();
+        control<QPushButton>(window, "portMapAskNo")->click();
+        EXPECT_TRUE(ask->isHidden());
+        EXPECT_EQ(control<QLabel>(window, "message")->text(), shown);
+        EXPECT_FALSE(control<ashdesk::ToggleSwitch>(window, "portMap")->isChecked());
+        QTest::qWait(50);
+        EXPECT_FALSE(hostOutput.text().contains(QStringLiteral("command port-map")));
+        EXPECT_FALSE(ashdesk::DesktopOptions::load(settings).portMap);
+        EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).portMapAsked);
+        host->stop();
+        ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+        window.close();
+    }
+    {
+        QSettings settings(ini, QSettings::IniFormat);
+        ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+        window.show();
+        auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+        host->consume("@ui punch ok=0 portmap=off\n");
+        EXPECT_TRUE(control<QFrame>(window, "portMapAsk")->isHidden());
+        window.close();
+    }
+
+    // 问着的时候自己去设置里拨了开关：提示收起；拨过（开了又关）也算问过，不再问
+    QFile::remove(ini);
+    {
+        QSettings settings(ini, QSettings::IniFormat);
+        ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+        window.show();
+        auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+        auto *ask = control<QFrame>(window, "portMapAsk");
+        host->consume("@ui punch ok=0 portmap=off\n");
+        ASSERT_FALSE(ask->isHidden());
+        control<QPushButton>(window, "nav3")->click();
+        control<QPushButton>(window, "advNav1")->click();
+        auto *toggle = control<ashdesk::ToggleSwitch>(window, "portMap");
+        toggle->click();
+        EXPECT_TRUE(ask->isHidden());
+        toggle->click();
+        EXPECT_FALSE(toggle->isChecked());
+        host->consume("@ui punch ok=0 portmap=off\n");
+        EXPECT_TRUE(ask->isHidden());
+        window.close();
+    }
+}
+
+TEST(DesktopPortMap, ClientRelayHintFollowsRelayPathOnly) {
+    QTemporaryDir directory;
+    QSettings settings(directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, directory.path());
+    window.show();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    auto *status = control<QLabel>(window, "clientStatus");
+    const QString relayHint = QStringLiteral("已连接 · 中转 · 对方打开端口映射后也许能直连");
+
+    // 还在连的时候收到也不提前说
+    client->consume("@ui phase=configure path=relay secure=1 reconnects=0\n@ui path-hint portmap=1\n");
+    EXPECT_EQ(status->text(), QStringLiteral("等待第一帧画面"));
+    client->consume("@ui phase=stream path=relay secure=1 reconnects=0\n");
+    EXPECT_EQ(status->text(), relayHint);
+    // 换到直连：不说了；又回中转：接着说
+    client->consume("@ui stats fps=60 path=direct\n");
+    EXPECT_EQ(status->text(), QStringLiteral("已连接 · 直连"));
+    client->consume("@ui stats fps=60 path=relay\n");
+    EXPECT_EQ(status->text(), relayHint);
+    // TCP 中转、WebSocket 中转：开端口映射也没用，不说
+    client->consume("@ui stats fps=60 path=tcp\n");
+    EXPECT_EQ(status->text(), QStringLiteral("已连接 · TCP 中转"));
+    client->consume("@ui phase=stream path=relay secure=1 reconnects=0 ws=1\n");
+    EXPECT_EQ(status->text(), QStringLiteral("已连接 · WebSocket 中转"));
+    // 乱的、取消的提示
+    client->consume("@ui phase=stream path=relay secure=1 reconnects=0\n@ui path-hint portmap=0\n");
+    EXPECT_EQ(status->text(), QStringLiteral("已连接 · 中转"));
+    client->consume("@ui path-hint\n");
+    EXPECT_EQ(status->text(), QStringLiteral("已连接 · 中转"));
+    client->consume("@ui path-hint portmap=1\n");
+    EXPECT_EQ(status->text(), relayHint);
+
+    struct English {
+        English() { ashdesk::useLanguage(2); }
+        ~English() { ashdesk::useLanguage(1); }
+    } english;
+    client->consume("@ui stats fps=60 path=relay\n");
+    EXPECT_EQ(status->text(), QStringLiteral("Connected · Relay · Port mapping on their side may allow a direct connection"));
+    window.close();
+}
+
+// 上一次连接的“对方开端口映射也许能直连”不带到下一次：取消、连接结束都清掉
+TEST(DesktopPortMap, ClientRelayHintIsClearedWhenTheConnectionEndsOrIsCancelled) {
+    const FakeCores cores;
+    cores.storeKey();
+    cores.write("hold.txt", "1");
+    QSettings settings(cores.directory.filePath(QStringLiteral("desktop.ini")), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    auto *status = control<QLabel>(window, "clientStatus");
+    const QString relayHint = QStringLiteral("已连接 · 中转 · 对方打开端口映射后也许能直连");
+    const auto connectNow = [&] {
+        control<QPushButton>(window, "connect")->click();
+        return waitUntil([&] { return connectingNow(window) == QStringLiteral("正在握手"); });
+    };
+    control<QLineEdit>(window, "address")->setText("192.0.2.9:44100");
+
+    // 连的时候提示过、还没出画面就取消：之后再报走中转也不带着
+    ASSERT_TRUE(connectNow());
+    client->consume("@ui path-hint portmap=1\n");
+    control<QPushButton>(window, "cancelConnect")->click();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    client->consume("@ui phase=stream path=relay secure=1 reconnects=0\n");
+    EXPECT_EQ(status->text(), QStringLiteral("已连接 · 中转"));
+
+    // 连上、走中转、对方提示过：连接结束以后不带着
+    ASSERT_TRUE(connectNow());
+    client->consume("@ui phase=stream path=relay secure=1 reconnects=0\n@ui path-hint portmap=1\n");
+    EXPECT_EQ(status->text(), relayHint);
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
+    client->consume("@ui phase=stream path=relay secure=1 reconnects=0\n");
+    EXPECT_EQ(status->text(), QStringLiteral("已连接 · 中转"));
+    cores.remove("hold.txt");
+    ASSERT_TRUE(waitUntil([&] { return coresIdle(window); }));
+    window.close();
+}
+
+// 网络诊断不去改路由器上的映射（会和被控端那条打架）：「端口映射」那一项照开关和被控端报的状态说
+TEST(DesktopPortMap, NetdiagPortMapItemFollowsTheSwitchAndHostState) {
+    const FakeCores cores;
+    cores.write("netdiag.txt", "@ui diag item=nat ok=1 value=cone\n@ui diag item=portmap ok=0 value=x\n"
+                               "@ui diag item=verdict value=direct level=good reason=direct\n");
+    QSettings settings(cores.directory.filePath(QStringLiteral("desktop.ini")), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav6")->click();
+    auto *start = control<QPushButton>(window, "startNetdiag");
+    const auto run = [&] {
+        start->click();
+        return waitUntil([&] { return start->isEnabled() && start->text() == QStringLiteral("重新诊断"); });
+    };
+    const auto value = [&] { return control<QLabel>(window, "diag-portmap")->text(); };
+    const auto icon = [&] { return control<ashdesk::DiagStatusIcon>(window, "diag-icon-portmap")->state(); };
+
+    ASSERT_TRUE(run());
+    EXPECT_EQ(value(), QStringLiteral("没开（在「高级设置 → 传输」里可以打开）"));
+    EXPECT_EQ(icon(), ashdesk::DiagStatusIcon::State::Bad);
+
+    control<QPushButton>(window, "advNav1")->click();
+    control<ashdesk::ToggleSwitch>(window, "portMap")->click();
+    control<QPushButton>(window, "advNav6")->click();
+    ASSERT_TRUE(run());
+    EXPECT_EQ(value(), QStringLiteral("开着，被控端还没报状态"));
+    EXPECT_EQ(icon(), ashdesk::DiagStatusIcon::State::Bad);
+
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    control<QPushButton>(window, "startHost")->click();
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text() == QStringLiteral("主机运行中"); }));
+    host->consume("@ui portmap on=1 state=ok via=upnp ip=203.0.113.9 port=44100\n");
+    ASSERT_TRUE(run());
+    EXPECT_EQ(value(), QStringLiteral("路由器开了外网端口 203.0.113.9:44100，外面的设备更容易直接连进来"));
+    EXPECT_EQ(icon(), ashdesk::DiagStatusIcon::State::Ok);
+    host->consume("@ui portmap on=1 state=fail why=refused\n");
+    ASSERT_TRUE(run());
+    EXPECT_EQ(value(), QStringLiteral("路由器拒绝了映射。连接照常走中转或打洞，每分钟再试一次"));
+    EXPECT_EQ(icon(), ashdesk::DiagStatusIcon::State::Bad);
+    // 诊断从来不带端口映射的参数：不会去动路由器
+    for (const QString &call : cores.calls()) {
+        if (call.startsWith(QStringLiteral("--netdiag"))) EXPECT_FALSE(call.contains(QStringLiteral("--port-map"))) << call.toStdString();
+    }
+    host->stop();
+    ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
+    // 禁用了 UDP（WebSocket、联网代理、没开设备代码连接同样）：开关开不开都用不上，照实说，不叫用户去开
+    control<QPushButton>(window, "advNav1")->click();
+    control<ashdesk::ToggleSwitch>(window, "portMap")->click();
+    control<ashdesk::ToggleSwitch>(window, "disableUdp")->click();
+    ASSERT_TRUE(ashdesk::DesktopOptions::load(settings).disableUdp);
+    ASSERT_FALSE(ashdesk::DesktopOptions::load(settings).portMap);
+    control<QPushButton>(window, "advNav6")->click();
+    ASSERT_TRUE(run());
+    EXPECT_EQ(value(), QStringLiteral("现在的连接方式用不上：要打开「允许用设备代码连接」，并且没用 WebSocket、联网代理或禁用 UDP"));
+    EXPECT_EQ(icon(), ashdesk::DiagStatusIcon::State::Bad);
+    window.close();
+}
+
+#ifdef Q_OS_WIN
+TEST(DesktopPortMap, ServicePipeCarriesPortMapCommandsReportsAndPunchAsk) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    const QString service = QStringLiteral("AshDeskPortMapSvcTest%1").arg(QCoreApplication::applicationPid());
+    settings.setValue("serviceName", service);
+    QLocalServer server;
+    ASSERT_TRUE(server.listen(service + ".ui"));
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    ASSERT_TRUE(waitUntil([&] { return server.hasPendingConnections(); }));
+    QLocalSocket *pipe = server.nextPendingConnection();
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    ASSERT_TRUE(waitUntil([&] { return host->attached(); }));
+    const auto received = [&](const QByteArray &line) {
+        return waitUntil([&] { return pipe->canReadLine(); }) && pipe->readLine() == line + '\n';
+    };
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "advNav1")->click();
+    auto *toggle = control<ashdesk::ToggleSwitch>(window, "portMap");
+    auto *noteText = control<QLabel>(window, "portMapNoteText");
+    auto *note = control<QFrame>(window, "portMapNote");
+
+    // 服务重放的快照：开着、映射好了。照着摆，不回发
+    pipe->write("@ui portmap on=1 state=ok via=natpmp ip=203.0.113.9 port=44100\n");
+    ASSERT_TRUE(waitUntil([&] { return toggle->isChecked(); }));
+    EXPECT_EQ(noteText->text(), QStringLiteral("路由器开了外网端口 203.0.113.9:44100，外面的设备更容易直接连进来"));
+    pipe->write("@ui portmap on=0 state=off\n");
+    ASSERT_TRUE(waitUntil([&] { return !toggle->isChecked(); }));
+    QTest::qWait(50);
+    EXPECT_FALSE(pipe->canReadLine());
+
+    // 服务重放的“没打通”：问一次（这台的设置里还没问过）；「打开」的命令走服务的管道，不起本地主机
+    pipe->write("@ui punch ok=0 portmap=off\n");
+    ASSERT_TRUE(waitUntil([&] { return !control<QFrame>(window, "portMapAsk")->isHidden(); }));
+    control<QPushButton>(window, "portMapAskYes")->click();
+    EXPECT_TRUE(received("port-map on"));
+    EXPECT_TRUE(toggle->isChecked());
+    EXPECT_TRUE(cores.calls().isEmpty());
+    pipe->write("@ui portmap on=1 state=trying\n");
+    ASSERT_TRUE(waitUntil([&] { return noteText->text() == QStringLiteral("正在向路由器申请端口…"); }));
+
+    // 拨关也走管道
+    toggle->click();
+    EXPECT_TRUE(received("port-map off"));
+    pipe->write("@ui portmap on=0 state=off\n");
+    ASSERT_TRUE(waitUntil([&] { return note->isHidden(); }));
+    EXPECT_FALSE(toggle->isChecked());
+    QTest::qWait(50);
+    EXPECT_FALSE(pipe->canReadLine());
+    EXPECT_TRUE(cores.calls().isEmpty());
+
+    // 服务的代理在重启（agent=0）时拨开：命令不发（发了也丢）；新代理起来报它的状态时补发一次
+    pipe->write("@ui service agent=0\n");
+    ASSERT_TRUE(waitUntil([&] { return note->isHidden(); }));
+    QTest::qWait(50);
+    toggle->click();
+    QTest::qWait(100);
+    EXPECT_FALSE(pipe->canReadLine());
+    EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).portMapPending);
+    pipe->write("@ui service agent=4242\n@ui portmap on=0 state=off\n");
+    EXPECT_TRUE(received("port-map on"));
+    EXPECT_TRUE(toggle->isChecked());
+    pipe->write("@ui portmap on=1 state=trying\n");
+    ASSERT_TRUE(waitUntil([&] { return noteText->text() == QStringLiteral("正在向路由器申请端口…"); }));
+    EXPECT_FALSE(ashdesk::DesktopOptions::load(settings).portMapPending);
+
+    // 经服务存不下来的“关”：照样关了；服务的主机重启后按系统账户那份来，说会恢复
+    toggle->click();
+    EXPECT_TRUE(received("port-map off"));
+    pipe->write("@ui portmap on=0 state=off error=store\n@ui portmap on=0 state=off\n");
+    ASSERT_TRUE(waitUntil([&] {
+        return control<QLabel>(window, "message")->text() == QStringLiteral("已关闭端口映射，但设置没能保存，被控端重启后会恢复");
+    }));
+    EXPECT_FALSE(toggle->isChecked());
+    toggle->click();
+    EXPECT_TRUE(received("port-map on"));
+    pipe->write("@ui portmap on=1 state=trying\n");
+    ASSERT_TRUE(waitUntil([&] { return !ashdesk::DesktopOptions::load(settings).portMapPending; }));
+
+    // 装系统服务（选的是开）。新代理读的是系统账户那份 portmap.opt（多半是关），服务一起来界面就可能接上它，
+    // 它的第一条报告会比安装进程退出还早：发起安装时就记下“还没对上”，报上来不一样就按用户的选择补发，不跟着它关
+    std::function<void(int)> installDone;
+    ashdesk::MainWindowTestAccess::setServiceTestHooks(
+        window, cores.directory.path(), [](const QString &) { return ashdesk::ServiceInspection{}; },
+        [&](const ashdesk::ElevatedCommand &, bool installing, const std::function<void(int)> &done) {
+            if (installing) installDone = done;
+            return true;
+        });
+    const auto install = [&] {
+        installDone = {};
+        control<QPushButton>(window, "service")->click();
+        control<QPushButton>(window, "confirmServiceInstall")->click();
+        return bool(installDone);
+    };
+    ASSERT_TRUE(install());
+    EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).portMapPending);
+    pipe->write("@ui service agent=5151\n@ui portmap on=0 state=off\n");
+    EXPECT_TRUE(received("port-map on"));
+    EXPECT_TRUE(toggle->isChecked());
+    pipe->write("@ui portmap on=1 state=trying\n");
+    ASSERT_TRUE(waitUntil([&] { return !ashdesk::DesktopOptions::load(settings).portMapPending; }));
+    installDone(0);
+    QTest::qWait(50);
+    EXPECT_FALSE(pipe->canReadLine());
+    EXPECT_TRUE(toggle->isChecked());
+    EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).portMap);
+    // 这回新代理在安装进程退出以后才报：一样补发
+    ASSERT_TRUE(install());
+    installDone(0);
+    pipe->write("@ui service agent=6262\n@ui portmap on=0 state=off\n");
+    EXPECT_TRUE(received("port-map on"));
+    EXPECT_TRUE(toggle->isChecked());
+    EXPECT_TRUE(ashdesk::DesktopOptions::load(settings).portMap);
+}
+
+// 接上的是旧版界面装的系统服务（注册表里的主机参数没有 --port-map-saved）：选的是开就马上说要重装，不用等拨开关、不用等它报
+TEST(DesktopPortMap, AttachingToAServiceInstalledWithoutPortMapSavedHintsRightAway) {
+    const FakeCores cores;
+    const QString hint = QStringLiteral("系统服务是旧版装的，管不了端口映射：在「高级设置 → 安全」里把系统服务卸载后重新安装才生效");
+    const QString binPath =
+        QStringLiteral("\"") + QDir::toNativeSeparators(cores.directory.filePath("bin/adrd_svc.exe")) + QStringLiteral("\" service");
+    struct Case {
+        const char *name;
+        QString hostArgs;
+        bool hinted;
+    };
+    const Case cases[] = {
+        {"old", QStringLiteral("--port 44100 --ui-control --rendezvous rdv.example:44200"), true},
+        {"new", QStringLiteral("--port 44100 --ui-control --port-map-saved"), false},
+        // 读不到注册表（没权限、旧版没写 HostArgs）：不知道就不说
+        {"unknown", QString(), false},
+    };
+    for (const Case &c : cases) {
+        SCOPED_TRACE(c.name);
+        QSettings settings(cores.directory.filePath(QStringLiteral("desktop-%1.ini").arg(QLatin1String(c.name))), QSettings::IniFormat);
+        const QString service = QStringLiteral("AshDeskPortMapAttach%1%2").arg(QCoreApplication::applicationPid()).arg(QLatin1String(c.name));
+        settings.setValue("serviceName", service);
+        settings.setValue("network/portMap", true);
+        QLocalServer server;
+        ASSERT_TRUE(server.listen(service + ".ui"));
+        ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+        // 窗口构造完第一次进事件循环才去接服务：在那之前换上假的服务查询
+        ashdesk::MainWindowTestAccess::setServiceTestHooks(window, cores.directory.path(), [&](const QString &) {
+            return ashdesk::ServiceInspection{true, true, binPath, c.hostArgs};
+        });
+        window.show();
+        ASSERT_TRUE(waitUntil([&] { return server.hasPendingConnections(); }));
+        QLocalSocket *pipe = server.nextPendingConnection();
+        auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+        ASSERT_TRUE(waitUntil([&] { return host->attached(); }));
+        control<QPushButton>(window, "nav3")->click();
+        control<QPushButton>(window, "advNav1")->click();
+        auto *toggle = control<ashdesk::ToggleSwitch>(window, "portMap");
+        auto *note = control<QFrame>(window, "portMapNote");
+        auto *noteText = control<QLabel>(window, "portMapNoteText");
+        EXPECT_TRUE(toggle->isChecked());
+        EXPECT_EQ(note->isHidden(), !c.hinted);
+        if (!c.hinted) continue;
+        EXPECT_EQ(noteText->text(), hint);
+        EXPECT_EQ(note->property("tone").toString(), QStringLiteral("warn"));
+        const auto received = [&](const QByteArray &line) {
+            return waitUntil([&] { return pipe->canReadLine(); }) && pipe->readLine() == line + '\n';
+        };
+        // 选的是关：这样的主机本来也不映射，不说
+        toggle->click();
+        EXPECT_TRUE(received("port-map off"));
+        EXPECT_TRUE(note->isHidden());
+        // 再打开：命令照发，提示回来；旧主机回 error=unmanaged，开关留着用户选的
+        toggle->click();
+        EXPECT_TRUE(received("port-map on"));
+        EXPECT_FALSE(note->isHidden());
+        pipe->write("@ui portmap on=0 state=off error=unmanaged\n");
+        QTest::qWait(50);
+        EXPECT_TRUE(toggle->isChecked());
+        EXPECT_EQ(noteText->text(), hint);
+        // 服务的主机断了：不再说（先停掉监听，不让窗口 2 s 一次的重试又接上）
+        server.close();
+        pipe->disconnectFromServer();
+        ASSERT_TRUE(waitUntil([&] { return !host->attached(); }));
+        EXPECT_TRUE(note->isHidden());
+    }
+}
+#endif
 
 TEST(DesktopServerKey, BuiltInServerDisablesKeyFieldAndCustomServerWarnsWhenEmpty) {
     const FakeCores cores;

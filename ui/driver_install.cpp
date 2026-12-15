@@ -4,6 +4,7 @@
 #include <QFileInfo>
 
 #ifdef Q_OS_WIN
+#include <QSettings>
 #include <QWinEventNotifier>
 #include <string>
 #include <vector>
@@ -134,6 +135,9 @@ ServiceInspection inspectService(const QString &name) {
             inspection.running = (status.dwCurrentState == SERVICE_RUNNING);
         }
         CloseServiceHandle(service);
+        const QSettings parameters(QStringLiteral("HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\%1\\Parameters").arg(name),
+                                   QSettings::NativeFormat);
+        inspection.hostArgs = parameters.value(QStringLiteral("HostArgs")).toString();
     }
     CloseServiceHandle(manager);
     return inspection;
