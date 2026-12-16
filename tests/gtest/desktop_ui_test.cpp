@@ -4977,8 +4977,8 @@ TEST(DesktopStatus, SessionAndHostPagesShowWhatTheCoreReports) {
 }
 
 // 本设备卡片被控时：「被控中」下面一行一项——用着虚拟屏、对方的设备名、对方的地址（不带端口）（用户 12-16）。
-// 地址看主机 stats 报的线路：中转时 peer 是中转服务器的地址，不写它；先中转、后打通成直连的只写「直连」；
-// 会话中途重发的 phase=stream（权限变了）带的是那一刻的地址
+// 地址看主机 stats 报的线路：中转时 peer 是中转服务器的地址，不写它；手里的 peer 不是直连时拿到的（先中转后打通、
+// 离开过直连）只写「直连」；会话中途重发的 phase=stream（权限多了）带的是那一刻的地址
 TEST(DesktopStatus, ControlledHostCardListsVirtualScreenPeerAndAddressOnSeparateLines) {
     const FakeCores cores;
     QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
@@ -5005,7 +5005,7 @@ TEST(DesktopStatus, ControlledHostCardListsVirtualScreenPeerAndAddressOnSeparate
     route("direct");
     EXPECT_EQ(lines->text(), QStringLiteral("使用虚拟屏\nLaptop\n192.0.2.7"));
     EXPECT_FALSE(lines->isHidden());
-    // 和「被控中」的字左对齐（样式表的内边距要是盖掉了代码里设的边距，这里就对不上）
+    // 和「被控中」的字左对齐（样式表要是给这几行加了内边距或边框，叠在代码设的边距上，字往右挪，这里就对不上）
     card->layout()->activate();
     EXPECT_EQ(lines->mapTo(card, lines->contentsRect().topLeft()).x(), status->mapTo(card, status->contentsRect().topLeft()).x());
     host->consume("@ui source kind=real\n");
@@ -5028,15 +5028,69 @@ TEST(DesktopStatus, ControlledHostCardListsVirtualScreenPeerAndAddressOnSeparate
     EXPECT_EQ(lines->text(), QStringLiteral("Office\n经 TCP 中转"));
     route("direct");
     EXPECT_EQ(lines->text(), QStringLiteral("Office\n直连"));
-    // 权限变了重发的 phase=stream：带的是现在直连的地址
+    // 权限多了重发的 phase=stream：带的是现在直连的地址
     stream("peer=198.51.100.4:50001 name=Office");
     EXPECT_EQ(lines->text(), QStringLiteral("Office\n198.51.100.4"));
-    // 快速来回切 50 次：停在中转；再回直连，还是这个地址
+    // 快速来回切 50 次，停在中转；再回直连只写「直连」：退回中转是嫌直连慢或换了网，再打通的是新地址
     for (int i = 0; i < 50; ++i) route(i % 2 ? "relay" : "direct");
     EXPECT_EQ(lines->text(), QStringLiteral("Office\n经中转"));
     route("direct");
-    EXPECT_EQ(lines->text(), QStringLiteral("Office\n198.51.100.4"));
+    EXPECT_EQ(lines->text(), QStringLiteral("Office\n直连"));
+    // 走着中转（UDP、TCP）时重发的：带的是中转的地址，不写；之后打通也只写「直连」
+    for (const QByteArray &via : {QByteArray("relay"), QByteArray("tcp")}) {
+        route(via);
+        stream("peer=203.0.113.9:44100 name=Office");
+        EXPECT_EQ(lines->text(), via == "relay" ? QStringLiteral("Office\n经中转") : QStringLiteral("Office\n经 TCP 中转"));
+        route("direct");
+        EXPECT_EQ(lines->text(), QStringLiteral("Office\n直连"));
+    }
+    EXPECT_FALSE(screenTexts(window).join('\n').contains(QStringLiteral("203.0.113.9")));
     host->consume("@ui phase=listening\n");
+
+    // 开流以后线路还没报就重发了：后来的那条 stats 定重发带的地址
+    stream("peer=192.0.2.7:50000 name=Office");
+    stream("peer=192.0.2.9:50002 name=Office");
+    route("direct");
+    EXPECT_EQ(lines->text(), QStringLiteral("Office\n192.0.2.9"));
+    host->consume("@ui phase=listening\n");
+
+    // 不认识的线路：不写线路；之后直连也不知道开流时的地址是不是直连的，只写「直连」
+    stream("peer=192.0.2.7:50000 name=Office");
+    route("satellite");
+    EXPECT_EQ(lines->text(), QStringLiteral("Office"));
+    route("direct");
+    EXPECT_EQ(lines->text(), QStringLiteral("Office\n直连"));
+    host->consume("@ui phase=listening\n");
+
+    // 直连时地址是空的、坏的（缺右括号）：空的不写，坏的去掉方括号照写，不崩
+    stream("peer= name=Office");
+    route("direct");
+    EXPECT_EQ(lines->text(), QStringLiteral("Office"));
+    host->consume("@ui phase=listening\n");
+    stream("peer=[2001:db8::7 name=Office");
+    route("direct");
+    EXPECT_EQ(lines->text(), QStringLiteral("Office\n2001:db8::7"));
+    host->consume("@ui phase=listening\n");
+
+    // 名字只有空白：不空出一行；前后带空白的去掉
+    stream("peer=192.0.2.7:50000 name=\\s\\s");
+    route("direct");
+    EXPECT_EQ(lines->text(), QStringLiteral("192.0.2.7"));
+    host->consume("@ui phase=listening\n");
+    stream("peer=192.0.2.7:50000 name=\\sOffice\\s");
+    route("direct");
+    EXPECT_EQ(lines->text(), QStringLiteral("Office\n192.0.2.7"));
+    host->consume("@ui phase=listening\n");
+
+    // 传文件、转发端口的会话没有画面：紧跟在用过虚拟屏的会话后面（虚拟屏只在开采集时报）也不写「使用虚拟屏」
+    host->consume("@ui source kind=virtual\n");
+    for (const QByteArray &type : {QByteArray("files"), QByteArray("forward")}) {
+        host->consume("@ui phase=stream peer=192.0.2.7:50000 name=Laptop perms=files type=" + type + "\n");
+        route("direct");
+        EXPECT_EQ(lines->text(), QStringLiteral("Laptop\n192.0.2.7"));
+        host->consume("@ui phase=listening\n");
+    }
+    host->consume("@ui source kind=real\n");
 
     // 新会话：上一会话的线路不带过来，从中转开始的照样不写服务器地址
     stream("peer=203.0.113.9:44100 name=Office");
@@ -5050,12 +5104,13 @@ TEST(DesktopStatus, ControlledHostCardListsVirtualScreenPeerAndAddressOnSeparate
     // 最长的设备名（47 字节，没有空格折不了行）：不把卡片撑宽
     stream("peer=192.0.2.7:50000 name=Laptop");
     route("direct");
-    const int shortWidth = card->minimumSizeHint().width();
+    const int shortWidth = card->minimumSizeHint().width(), shortHint = card->sizeHint().width();
     host->consume("@ui phase=listening\n");
     stream("peer=192.0.2.7:50000 name=" + QByteArray(47, 'W'));
     route("direct");
     EXPECT_EQ(lines->text(), QString(47, QLatin1Char('W')) + QStringLiteral("\n192.0.2.7"));
     EXPECT_EQ(card->minimumSizeHint().width(), shortWidth);
+    EXPECT_EQ(card->sizeHint().width(), shortHint);
     host->consume("@ui phase=listening\n");
 
     // 对方没报名字、stats 里没有线路：「被控中」下面不显示
@@ -5063,6 +5118,75 @@ TEST(DesktopStatus, ControlledHostCardListsVirtualScreenPeerAndAddressOnSeparate
     host->consume("@ui stats fps=60 mbps=8.0 rtt_ms=2.0 loss=0.0 perms=control\n");
     EXPECT_EQ(status->text(), QStringLiteral("被控中"));
     EXPECT_TRUE(lines->isHidden());
+    window.close();
+}
+
+// 界面中途接上服务（开机自启、托盘自动更新后重启）：服务先报 service、再补发最近一条 phase。那条可能是开流时发的，之后
+// 先中转后打通、换过网，带的 peer 是中转服务器的或旧的：不写它，只写「直连」；之后实时重发的照写
+TEST(DesktopStatus, ControlledHostCardDoesNotTrustThePhaseReplayedOnAttach) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    auto *lines = control<QLabel>(window, "hostPeerLines");
+    const QByteArray replayed = "@ui phase=stream peer=203.0.113.9:44100 name=Office perms=control type=desktop\n";
+    const QByteArray direct = "@ui stats fps=60 mbps=8.0 rtt_ms=2.0 loss=0.0 path=direct perms=control\n";
+    // 新起的界面：第一条就是补发的
+    host->consume(replayed);
+    host->consume(direct);
+    EXPECT_EQ(lines->text(), QStringLiteral("Office\n直连"));
+    // 本界面看着开流的直连会话写地址；服务换了代理以后补发的不算，上一个代理的线路也不带过来
+    host->consume("@ui phase=listening\n");
+    host->consume("@ui phase=stream peer=198.51.100.7:44100 name=Office perms=control type=desktop\n");
+    host->consume(direct);
+    EXPECT_EQ(lines->text(), QStringLiteral("Office\n198.51.100.7"));
+    host->consume("@ui service agent=4242\n");
+    host->consume(replayed);
+    EXPECT_EQ(lines->text(), QStringLiteral("Office"));
+    host->consume(direct);
+    EXPECT_EQ(lines->text(), QStringLiteral("Office\n直连"));
+    // 之后实时重发的（权限多了）：带的是那一刻的地址，线路是直连
+    host->consume("@ui phase=stream peer=198.51.100.8:44100 name=Office perms=control,files type=desktop\n");
+    EXPECT_EQ(lines->text(), QStringLiteral("Office\n198.51.100.8"));
+    EXPECT_FALSE(screenTexts(window).join('\n').contains(QStringLiteral("203.0.113.9")));
+    window.close();
+}
+
+// 同一个界面进程里服务的管道断了、过一会儿自己接上：断开前是直连会话、写着地址；接上后服务补发的 phase=stream
+// 不按断开前的线路当它是直连的
+TEST(DesktopService, HostCardAfterThePipeReconnectsDoesNotTrustTheReplayedPeer) {
+#ifndef Q_OS_WIN
+    GTEST_SKIP() << "The system service exists only on Windows";
+#endif
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    const QString service = QStringLiteral("AshDeskSvcCard%1").arg(QCoreApplication::applicationPid());
+    settings.setValue("serviceName", service);
+    QLocalServer server;
+    ASSERT_TRUE(server.listen(service + ".ui"));
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    ASSERT_TRUE(waitUntil([&] { return server.hasPendingConnections(); }));
+    QLocalSocket *pipe = server.nextPendingConnection();
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    auto *lines = control<QLabel>(window, "hostPeerLines");
+    ASSERT_TRUE(waitUntil([&] { return host->attached(); }));
+    const QByteArray direct = "@ui stats fps=60 mbps=8.0 rtt_ms=2.0 loss=0.0 path=direct perms=control\n";
+    pipe->write("@ui service agent=4242\n@ui phase=listening\n"
+                "@ui phase=stream peer=198.51.100.7:44100 name=Office perms=control type=desktop\n" + direct);
+    ASSERT_TRUE(waitUntil([&] { return lines->text() == QStringLiteral("Office\n198.51.100.7"); }));
+    pipe->disconnectFromServer();
+    ASSERT_TRUE(waitUntil([&] { return !host->attached(); }));
+    EXPECT_TRUE(lines->isHidden());
+    ASSERT_TRUE(waitUntil([&] { return server.hasPendingConnections(); }));
+    pipe = server.nextPendingConnection();
+    ASSERT_TRUE(waitUntil([&] { return host->attached(); }));
+    pipe->write("@ui service agent=4242\n@ui phase=stream peer=203.0.113.9:44100 name=Office perms=control type=desktop\n");
+    ASSERT_TRUE(waitUntil([&] { return lines->text() == QStringLiteral("Office"); }));
+    pipe->write(direct);
+    ASSERT_TRUE(waitUntil([&] { return lines->text() == QStringLiteral("Office\n直连"); }));
+    EXPECT_FALSE(screenTexts(window).join('\n').contains(QStringLiteral("203.0.113.9")));
     window.close();
 }
 

@@ -7966,6 +7966,8 @@ void MainWindow::extraClientMessage(ClientSlot *slot, const CoreMessage &message
 void MainWindow::hostMessage(const CoreMessage &message) {
     if (message.topic == "phase") {
         const bool wasStream = hostPhase_ == QLatin1String("stream");
+        // 上一条 phase 本界面没看到（刚接上服务，这一条是服务补发的最近一条）：peer 可能是开流时的旧地址，后来换过线路
+        const bool live = !hostPhase_.isEmpty();
         hostPhase_ = message.value("phase");
         if (!wasStream && hostPhase_ == QLatin1String("stream")) {
             hostSessionClock_.restart();
@@ -7975,12 +7977,13 @@ void MainWindow::hostMessage(const CoreMessage &message) {
             hostPaused_ = false;
             hostDurationSec_ = 0;
             hostPath_.clear();
-            hostPeerDirect_ = false;
         }
         if (hostPhase_ == QLatin1String("stream")) {
             hostSessionType_ = message.value("type");
-            // 会话中途重发的（权限变了）：peer 是这一刻线路上的地址
+            // peer 是这一刻线路上的地址。会话中途重发的（权限多了、信任了这台设备）：线路已经知道；本界面看着开流的：
+            // 等紧跟着的那条 stats；中途接上的：线路是空的，只写「直连」
             hostPeerDirect_ = hostPath_ == QLatin1String("direct");
+            hostPeerAwaitPath_ = live && hostPath_.isEmpty();
         }
         hostPeer_ = message.value("peer");
         hostPeerName_ = message.value("name");
@@ -8150,8 +8153,10 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         }
         const QString path = message.value("path");
         if (!path.isEmpty()) {
-            // 这一会话的第一条（开流那一拍紧跟着发）：开流时拿到的 peer 是不是直连的
-            if (hostPath_.isEmpty() && path == QLatin1String("direct")) hostPeerDirect_ = true;
+            // 手里的 peer 是不是直连时拿到的：phase 之后头一条定；之后离开直连就作废——退回中转是嫌直连慢或换了网，
+            // 再打通的是新地址，引擎不为它重发 phase
+            const bool first = std::exchange(hostPeerAwaitPath_, false);
+            hostPeerDirect_ = path == QLatin1String("direct") && (first || hostPeerDirect_);
             hostPath_ = path;
         }
         if (grantedChanged) {
@@ -9409,6 +9414,7 @@ void MainWindow::clearHostSession() {
     switchPrepared_ = false;
     hostPhase_.clear();
     hostSessionType_.clear();
+    hostPath_.clear();
     hostPaused_ = false;
     hostDurationSec_ = 0;
     hostWolPmOk_ = true;
@@ -10302,12 +10308,14 @@ void MainWindow::showStatus() {
     }
     hostDetail_->setText(controlled ? permissionSummary(hostPerms_) : QString());
     hostDetail_->setVisible(controlled);
-    // 被控中下面：用着虚拟屏、对方的设备名、对方的地址（不带端口），一行一项。中转时 peer 是中转服务器的地址，不写它；
-    // 先中转、后来打通成直连的，手里的 peer 还是服务器的，只写「直连」。线路要等 stats 报上来
+    // 被控中下面：用着虚拟屏、对方的设备名、对方的地址（不带端口），一行一项。中转时 peer 是中转服务器的地址（TCP 中转时是
+    // 本机回环上的隧道口），不写它；手里的 peer 不是直连时拿到的（先中转后打通、中途接上服务），只写「直连」。线路要等 stats 报上来。
+    // 虚拟屏只在开采集时报，传文件、转发端口的会话没有画面，紧跟在用过虚拟屏的会话后面也不写
     QStringList peerLines;
     if (controlled) {
-        if (screenSourceState_ == ScreenSourceState::Virtual) peerLines << tr("使用虚拟屏");
-        if (!hostPeerName_.isEmpty()) peerLines << hostPeerName_;
+        const bool screen = hostSessionType_ != QLatin1String("files") && hostSessionType_ != QLatin1String("forward");
+        if (screen && screenSourceState_ == ScreenSourceState::Virtual) peerLines << tr("使用虚拟屏");
+        if (const QString name = hostPeerName_.trimmed(); !name.isEmpty()) peerLines << name;
         if (hostPath_ == QLatin1String("relay")) {
             peerLines << tr("经中转");
         } else if (hostPath_ == QLatin1String("tcp")) {
