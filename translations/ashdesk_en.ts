@@ -2062,7 +2062,7 @@
     </message>
     <message>
         <source>使用虚拟屏</source>
-        <translation>Using a virtual display</translation>
+        <translation>Using a virtual screen</translation>
     </message>
     <message>
         <source>经中转</source>

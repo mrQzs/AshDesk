@@ -4977,8 +4977,9 @@ TEST(DesktopStatus, SessionAndHostPagesShowWhatTheCoreReports) {
 }
 
 // 本设备卡片被控时：「被控中」下面一行一项——用着虚拟屏、对方的设备名、对方的地址（不带端口）（用户 12-16）。
-// 地址看主机 stats 报的线路：中转时 peer 是中转服务器的地址，不写它；手里的 peer 不是直连时拿到的（先中转后打通、
-// 离开过直连）只写「直连」；会话中途重发的 phase=stream（权限多了）带的是那一刻的地址
+// 地址看主机 stats 报的线路：中转时 peer 不是对方的（UDP 中转时是中转服务器的地址，TCP 中转时是本机回环上的隧道口），
+// 不写它；手里的 peer 不是直连时拿到的（先中转后打通、离开过直连）只写「直连」；会话中途重发的 phase=stream（权限多了）
+// 带的是那一刻的地址
 TEST(DesktopStatus, ControlledHostCardListsVirtualScreenPeerAndAddressOnSeparateLines) {
     const FakeCores cores;
     QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
@@ -4987,6 +4988,7 @@ TEST(DesktopStatus, ControlledHostCardListsVirtualScreenPeerAndAddressOnSeparate
     auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
     auto *status = control<QLabel>(window, "hostStatus");
     auto *lines = control<QLabel>(window, "hostPeerLines");
+    auto *pause = control<QPushButton>(window, "pauseHostInput");
     QWidget *card = status->parentWidget();
     const auto stream = [&](const QByteArray &peerAndName) {
         host->consume("@ui phase=stream " + peerAndName + " perms=control type=desktop\n");
@@ -5005,6 +5007,7 @@ TEST(DesktopStatus, ControlledHostCardListsVirtualScreenPeerAndAddressOnSeparate
     route("direct");
     EXPECT_EQ(lines->text(), QStringLiteral("使用虚拟屏\nLaptop\n192.0.2.7"));
     EXPECT_FALSE(lines->isHidden());
+    EXPECT_FALSE(pause->isHidden());
     // 和「被控中」的字左对齐（样式表要是给这几行加了内边距或边框，叠在代码设的边距上，字往右挪，这里就对不上）
     card->layout()->activate();
     EXPECT_EQ(lines->mapTo(card, lines->contentsRect().topLeft()).x(), status->mapTo(card, status->contentsRect().topLeft()).x());
@@ -5020,7 +5023,7 @@ TEST(DesktopStatus, ControlledHostCardListsVirtualScreenPeerAndAddressOnSeparate
     EXPECT_EQ(lines->text(), QStringLiteral("Laptop\n2001:db8::7"));
     host->consume("@ui phase=listening\n");
 
-    // 中转（UDP、TCP）：不写中转服务器的地址
+    // 中转（UDP、TCP）：不写 peer（中转服务器的地址、本机的隧道口）
     stream("peer=203.0.113.9:44100 name=Office");
     route("relay");
     EXPECT_EQ(lines->text(), QStringLiteral("Office\n经中转"));
@@ -5031,7 +5034,7 @@ TEST(DesktopStatus, ControlledHostCardListsVirtualScreenPeerAndAddressOnSeparate
     // 权限多了重发的 phase=stream：带的是现在直连的地址
     stream("peer=198.51.100.4:50001 name=Office");
     EXPECT_EQ(lines->text(), QStringLiteral("Office\n198.51.100.4"));
-    // 快速来回切 50 次，停在中转；再回直连只写「直连」：退回中转是嫌直连慢或换了网，再打通的是新地址
+    // 快速来回切 50 次，停在中转；再回直连只写「直连」：退回中转是嫌直连慢或换了网，再打通的可能是新地址
     for (int i = 0; i < 50; ++i) route(i % 2 ? "relay" : "direct");
     EXPECT_EQ(lines->text(), QStringLiteral("Office\n经中转"));
     route("direct");
@@ -5082,12 +5085,13 @@ TEST(DesktopStatus, ControlledHostCardListsVirtualScreenPeerAndAddressOnSeparate
     EXPECT_EQ(lines->text(), QStringLiteral("Office\n192.0.2.7"));
     host->consume("@ui phase=listening\n");
 
-    // 传文件、转发端口的会话没有画面：紧跟在用过虚拟屏的会话后面（虚拟屏只在开采集时报）也不写「使用虚拟屏」
+    // 传文件、转发端口的会话没有画面：紧跟在用过虚拟屏的会话后面（虚拟屏只在开采集时报）也不写「使用虚拟屏」，也没有暂停键鼠
     host->consume("@ui source kind=virtual\n");
     for (const QByteArray &type : {QByteArray("files"), QByteArray("forward")}) {
         host->consume("@ui phase=stream peer=192.0.2.7:50000 name=Laptop perms=files type=" + type + "\n");
         route("direct");
         EXPECT_EQ(lines->text(), QStringLiteral("Laptop\n192.0.2.7"));
+        EXPECT_TRUE(pause->isHidden());
         host->consume("@ui phase=listening\n");
     }
     host->consume("@ui source kind=real\n");
@@ -5136,7 +5140,7 @@ TEST(DesktopStatus, ControlledHostCardDoesNotTrustThePhaseReplayedOnAttach) {
     host->consume(replayed);
     host->consume(direct);
     EXPECT_EQ(lines->text(), QStringLiteral("Office\n直连"));
-    // 本界面看着开流的直连会话写地址；服务换了代理以后补发的不算，上一个代理的线路也不带过来
+    // 本界面看着开流的直连会话写地址；界面重新接上服务（服务先报 service、再补发）以后补发的不算，接上之前的线路也不带过来
     host->consume("@ui phase=listening\n");
     host->consume("@ui phase=stream peer=198.51.100.7:44100 name=Office perms=control type=desktop\n");
     host->consume(direct);
@@ -5149,6 +5153,20 @@ TEST(DesktopStatus, ControlledHostCardDoesNotTrustThePhaseReplayedOnAttach) {
     // 之后实时重发的（权限多了）：带的是那一刻的地址，线路是直连
     host->consume("@ui phase=stream peer=198.51.100.8:44100 name=Office perms=control,files type=desktop\n");
     EXPECT_EQ(lines->text(), QStringLiteral("Office\n198.51.100.8"));
+    // 实时的 phase=stream 之后、头一条 stats 之前重新接上服务：补发的那条不接着等 stats
+    host->consume("@ui phase=listening\n");
+    host->consume("@ui phase=stream peer=198.51.100.9:44100 name=Office perms=control type=desktop\n");
+    host->consume("@ui service agent=4242\n");
+    host->consume(replayed);
+    host->consume(direct);
+    EXPECT_EQ(lines->text(), QStringLiteral("Office\n直连"));
+    // 快速重复：接连 5 次接上服务、补发，之后才报直连
+    for (int i = 0; i < 5; ++i) {
+        host->consume("@ui service agent=4242\n");
+        host->consume(replayed);
+    }
+    host->consume(direct);
+    EXPECT_EQ(lines->text(), QStringLiteral("Office\n直连"));
     EXPECT_FALSE(screenTexts(window).join('\n').contains(QStringLiteral("203.0.113.9")));
     window.close();
 }
@@ -5177,8 +5195,8 @@ TEST(DesktopService, HostCardAfterThePipeReconnectsDoesNotTrustTheReplayedPeer) 
                 "@ui phase=stream peer=198.51.100.7:44100 name=Office perms=control type=desktop\n" + direct);
     ASSERT_TRUE(waitUntil([&] { return lines->text() == QStringLiteral("Office\n198.51.100.7"); }));
     pipe->disconnectFromServer();
-    ASSERT_TRUE(waitUntil([&] { return !host->attached(); }));
-    EXPECT_TRUE(lines->isHidden());
+    // 等那几行收起，不等 attached() 变假：界面 2 s 后自己重连，轮询的空档里可能已经接回去了
+    ASSERT_TRUE(waitUntil([&] { return lines->isHidden(); }));
     ASSERT_TRUE(waitUntil([&] { return server.hasPendingConnections(); }));
     pipe = server.nextPendingConnection();
     ASSERT_TRUE(waitUntil([&] { return host->attached(); }));
@@ -5207,12 +5225,12 @@ TEST(DesktopStatus, ControlledHostCardLinesAreTranslated) {
     host->consume("@ui phase=stream peer=203.0.113.9:44100 name=Office perms=control type=desktop\n");
     EXPECT_EQ(control<QLabel>(window, "hostStatus")->text(), QStringLiteral("Being controlled"));
     host->consume(stats.arg(QStringLiteral("relay")).toUtf8());
-    EXPECT_EQ(lines->text(), QStringLiteral("Using a virtual display\nOffice\nVia relay"));
+    EXPECT_EQ(lines->text(), QStringLiteral("Using a virtual screen\nOffice\nVia relay"));
     expectNoChinese(screenTexts(window));
     host->consume(stats.arg(QStringLiteral("tcp")).toUtf8());
-    EXPECT_EQ(lines->text(), QStringLiteral("Using a virtual display\nOffice\nVia TCP relay"));
+    EXPECT_EQ(lines->text(), QStringLiteral("Using a virtual screen\nOffice\nVia TCP relay"));
     host->consume(stats.arg(QStringLiteral("direct")).toUtf8());
-    EXPECT_EQ(lines->text(), QStringLiteral("Using a virtual display\nOffice\nDirect"));
+    EXPECT_EQ(lines->text(), QStringLiteral("Using a virtual screen\nOffice\nDirect"));
     expectNoChinese(screenTexts(window));
     window.close();
 }

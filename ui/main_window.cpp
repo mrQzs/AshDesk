@@ -7981,7 +7981,7 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         if (hostPhase_ == QLatin1String("stream")) {
             hostSessionType_ = message.value("type");
             // peer 是这一刻线路上的地址。会话中途重发的（权限多了、信任了这台设备）：线路已经知道；本界面看着开流的：
-            // 等紧跟着的那条 stats；中途接上的：线路是空的，只写「直连」
+            // 等之后头一条 stats（通常同一拍到，上一场会话的 stats 不到 1 s 前时最多晚 1 s）；中途接上的：线路是空的，只写「直连」
             hostPeerDirect_ = hostPath_ == QLatin1String("direct");
             hostPeerAwaitPath_ = live && hostPath_.isEmpty();
         }
@@ -8154,7 +8154,7 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         const QString path = message.value("path");
         if (!path.isEmpty()) {
             // 手里的 peer 是不是直连时拿到的：phase 之后头一条定；之后离开直连就作废——退回中转是嫌直连慢或换了网，
-            // 再打通的是新地址，引擎不为它重发 phase
+            // 再打通的可能是新地址，引擎不为它重发 phase
             const bool first = std::exchange(hostPeerAwaitPath_, false);
             hostPeerDirect_ = path == QLatin1String("direct") && (first || hostPeerDirect_);
             hostPath_ = path;
@@ -10311,9 +10311,9 @@ void MainWindow::showStatus() {
     // 被控中下面：用着虚拟屏、对方的设备名、对方的地址（不带端口），一行一项。中转时 peer 是中转服务器的地址（TCP 中转时是
     // 本机回环上的隧道口），不写它；手里的 peer 不是直连时拿到的（先中转后打通、中途接上服务），只写「直连」。线路要等 stats 报上来。
     // 虚拟屏只在开采集时报，传文件、转发端口的会话没有画面，紧跟在用过虚拟屏的会话后面也不写
+    const bool screen = hostSessionType_ != QLatin1String("files") && hostSessionType_ != QLatin1String("forward");
     QStringList peerLines;
     if (controlled) {
-        const bool screen = hostSessionType_ != QLatin1String("files") && hostSessionType_ != QLatin1String("forward");
         if (screen && screenSourceState_ == ScreenSourceState::Virtual) peerLines << tr("使用虚拟屏");
         if (const QString name = hostPeerName_.trimmed(); !name.isEmpty()) peerLines << name;
         if (hostPath_ == QLatin1String("relay")) {
@@ -10358,8 +10358,7 @@ void MainWindow::showStatus() {
     sessionPermsBtn_->setVisible(controlled);
     if (pauseHostInputBtn_) {
         pauseHostInputBtn_->setText(hostPaused_ ? tr("恢复对方键鼠") : tr("暂停对方键鼠"));
-        pauseHostInputBtn_->setVisible(controlled && hostSessionType_ != QLatin1String("files") &&
-                                       hostSessionType_ != QLatin1String("forward"));
+        pauseHostInputBtn_->setVisible(controlled && screen);
     }
     if (controlled) {
         refreshSessionPermDialog();

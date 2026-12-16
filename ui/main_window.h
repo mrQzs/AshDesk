@@ -680,7 +680,7 @@ private:
     int clientExit_ = 0;
     QString hostPhase_, hostPeer_, hostPeerName_, hostSessionType_;
     // 主机 stats 里的线路（direct / relay / tcp）；hostPeerDirect_：手里的 hostPeer_ 是在直连时拿到的（中转时它是服务器的地址，
-    // TCP 中转时是本机回环上的隧道口）；hostPeerAwaitPath_：hostPeer_ 是本界面看着发来的，下一条 stats 的线路定它是不是直连的
+    // TCP 中转时是本机回环上的隧道口）；hostPeerAwaitPath_：hostPeer_ 是本界面看着发来、当时还不知道线路的，之后头一条 stats 的线路定它是不是直连的
     QString hostPath_;
     bool hostPeerDirect_ = false;
     bool hostPeerAwaitPath_ = false;
