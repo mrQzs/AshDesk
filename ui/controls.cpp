@@ -285,13 +285,13 @@ ToggleSwitch::ToggleSwitch(const QString &text, QWidget *parent)
         update();
     });
     connect(this, &QCheckBox::toggled, this, [this](bool on) {
+        const qreal from = drawnAt(!on);   // 改之前画着的地方
         motion_->stop();
         if (!isVisible() || reduceMotion()) {
-            position_ = on ? 1 : 0;
             update();
             return;
         }
-        motion_->setStartValue(position_);
+        motion_->setStartValue(from);
         motion_->setEndValue(on ? 1.0 : 0.0);
         motion_->start();
     });
@@ -299,11 +299,17 @@ ToggleSwitch::ToggleSwitch(const QString &text, QWidget *parent)
 
 void ToggleSwitch::snap() {
     motion_->stop();
-    position_ = isChecked() ? 1 : 0;
     update();
 }
 
 bool ToggleSwitch::animating() const { return motion_->state() == QAbstractAnimation::Running; }
+
+qreal ToggleSwitch::knobPosition() const { return drawnAt(isChecked()); }
+
+qreal ToggleSwitch::drawnAt(bool checked) const {
+    const qreal target = checked ? 1.0 : 0.0;
+    return animating() && motion_->endValue().toReal() == target ? position_ : target;
+}
 
 QSize ToggleSwitch::sizeHint() const {
     const QFontMetrics metrics = fontMetrics();
@@ -331,13 +337,14 @@ void ToggleSwitch::paintEvent(QPaintEvent *) {
     QColor off = colors.color(QPalette::WindowText);
     off.setAlphaF(.26f);
     const QColor on = colors.color(QPalette::Highlight);
-    const float amount = float(position_);
+    const qreal knobAt = knobPosition();
+    const float amount = float(knobAt);
     const auto mix = [amount](float from, float to) { return from + (to - from) * amount; };
     painter.setPen(Qt::NoPen);
     painter.setBrush(QColor::fromRgbF(mix(off.redF(), on.redF()), mix(off.greenF(), on.greenF()),
                                       mix(off.blueF(), on.blueF()), mix(off.alphaF(), on.alphaF())));
     painter.drawRoundedRect(bar, kTrackHeight / 2, kTrackHeight / 2);
-    const QPointF knob(bar.left() + kTrackHeight / 2 + position_ * (kTrackWidth - kTrackHeight), bar.center().y());
+    const QPointF knob(bar.left() + kTrackHeight / 2 + knobAt * (kTrackWidth - kTrackHeight), bar.center().y());
     painter.setBrush(QColor(0, 0, 0, 56));
     painter.drawEllipse(knob + QPointF(0, 1), kKnob / 2 + .5, kKnob / 2 + .5);
     painter.setBrush(Qt::white);

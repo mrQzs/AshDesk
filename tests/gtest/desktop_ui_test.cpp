@@ -3595,6 +3595,149 @@ TEST(DesktopWidgets, ReduceMotionSnapsSwitchesImmediatelyDisablesUiEffectsAndPer
     reopened.close();
 }
 
+// 挡着信号改开关（会话权限面板就是这样同步的）：toggled 不发、动画不跟，滑块照样画在现在的状态上。以前画的是上一次
+// toggled 时的位置：面板上开着的权限全显示成灰的，点一下反而收回了权限
+TEST(DesktopWidgets, SwitchDrawsItsStateWhenChangedWithSignalsBlocked) {
+    ASSERT_FALSE(ashdesk::reduceMotion());
+    QWidget page;
+    page.resize(320, 120);
+    auto *subject = new ashdesk::ToggleSwitch(QStringLiteral("控制"), &page);
+    auto *onRef = new ashdesk::ToggleSwitch(QStringLiteral("控制"), &page);
+    auto *offRef = new ashdesk::ToggleSwitch(QStringLiteral("控制"), &page);
+    for (auto *s : {subject, onRef, offRef}) s->resize(300, 36);
+    onRef->move(0, 40);
+    offRef->move(0, 80);
+    onRef->setChecked(true);
+    onRef->snap();   // 参照图要停在「开」那头，不靠藏着时直接到位（那条在最后单独断言）
+    page.show();
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(&page));
+    // 按 1:1 逻辑像素画（同 TOTP 二维码那条：grab() 跟着本机的显示缩放出图）
+    const auto image = [](ashdesk::ToggleSwitch *s) {
+        QPixmap canvas(s->size());
+        canvas.setDevicePixelRatio(1.0);
+        canvas.fill(Qt::transparent);
+        s->render(&canvas);
+        return canvas.toImage();
+    };
+    ASSERT_FALSE(image(onRef) == image(offRef));
+    const auto setBlocked = [subject](bool on) {
+        const QSignalBlocker block(subject);
+        subject->setChecked(on);
+    };
+
+    setBlocked(true);
+    EXPECT_FALSE(subject->animating());
+    EXPECT_DOUBLE_EQ(subject->knobPosition(), 1.0);
+    EXPECT_TRUE(image(subject) == image(onRef));
+    setBlocked(false);
+    EXPECT_DOUBLE_EQ(subject->knobPosition(), 0.0);
+    EXPECT_TRUE(image(subject) == image(offRef));
+    {   // setCheckState 里 Qt 挡着刷新调 setChecked，不经 checkStateSet：另一条路
+        const QSignalBlocker block(subject);
+        subject->setCheckState(Qt::Checked);
+    }
+    EXPECT_DOUBLE_EQ(subject->knobPosition(), 1.0);
+    EXPECT_TRUE(image(subject) == image(onRef));
+
+    // 挡着信号设成开以后点一下：变关，从画着的「开」那头滑过去
+    QTest::mouseClick(subject, Qt::LeftButton);
+    EXPECT_FALSE(subject->isChecked());
+    EXPECT_TRUE(subject->animating());
+    EXPECT_GT(subject->knobPosition(), 0.5);
+    ASSERT_TRUE(waitUntil([&] { return !subject->animating(); }));
+    EXPECT_DOUBLE_EQ(subject->knobPosition(), 0.0);
+
+    // 不挡信号滑向 on，停在中途：还在滑，离两头都有距离（0.05–0.95），下面按「画在哪一头」区分对错。
+    // 一次滑 140 ms，慢机器上可能一下滑完：挡着信号退回去重来
+    const auto slideToMiddle = [&](bool on) {
+        for (int attempt = 0; attempt < 5; ++attempt) {
+            setBlocked(!on);
+            subject->snap();
+            subject->setChecked(on);
+            const bool settled = waitUntil([&] {
+                const qreal at = subject->knobPosition();
+                return !subject->animating() || (at > 0.05 && at < 0.95);
+            });
+            if (settled && subject->animating()) return true;
+        }
+        return false;
+    };
+
+    // 滑到一半被挡着信号改回去：立刻画在改后的那头（不画动画走到的地方）；
+    // 紧接着不挡信号改回来：从画着的那头起滑（不从那段还在后台跑的动画走到的地方起）
+    ASSERT_TRUE(slideToMiddle(true));
+    setBlocked(false);
+    EXPECT_DOUBLE_EQ(subject->knobPosition(), 0.0);
+    EXPECT_TRUE(image(subject) == image(offRef));
+    subject->setChecked(true);
+    EXPECT_TRUE(subject->animating());
+    EXPECT_DOUBLE_EQ(subject->knobPosition(), 0.0);
+    ASSERT_TRUE(waitUntil([&] { return !subject->animating(); }));
+    EXPECT_DOUBLE_EQ(subject->knobPosition(), 1.0);
+
+    // 滑到一半不挡信号反向：从画着的地方往回滑，不先跳到另一头
+    ASSERT_TRUE(slideToMiddle(true));
+    const qreal middle = subject->knobPosition();
+    subject->setChecked(false);
+    EXPECT_TRUE(subject->animating());
+    EXPECT_DOUBLE_EQ(subject->knobPosition(), middle);
+    ASSERT_TRUE(waitUntil([&] { return !subject->animating(); }));
+    EXPECT_DOUBLE_EQ(subject->knobPosition(), 0.0);
+
+    // 挡着信号改回去以后那段动画在后台接着跑完：画面一直在改后的那头
+    ASSERT_TRUE(slideToMiddle(true));
+    setBlocked(false);
+    for (int tick = 0; tick < 100 && subject->animating(); ++tick) {
+        EXPECT_DOUBLE_EQ(subject->knobPosition(), 0.0) << tick;
+        QTest::qWait(10);
+    }
+    EXPECT_FALSE(subject->animating());
+    EXPECT_DOUBLE_EQ(subject->knobPosition(), 0.0);
+    EXPECT_TRUE(image(subject) == image(offRef));
+
+    // 不挡信号照常滑
+    subject->setChecked(true);
+    EXPECT_TRUE(subject->animating());
+    EXPECT_LT(subject->knobPosition(), 1.0);
+    ASSERT_TRUE(waitUntil([&] { return !subject->animating(); }));
+    EXPECT_DOUBLE_EQ(subject->knobPosition(), 1.0);
+
+    // 快速改 60 次，改动落在滑的不同进度上（每次先等 0、15、30、45 ms）。不挡信号改了状态：从画着的地方接着滑；
+    // 挡着信号改成和正在滑的方向相反：立刻画在新状态上；不在滑：就在现在的状态上
+    bool slidingTo = subject->isChecked();
+    for (int i = 0; i < 60; ++i) {
+        QTest::qWait(i % 4 * 15);
+        const bool was = subject->isChecked();
+        const bool on = i % 5 == 4 ? was : !was;   // 每 5 次有 1 次不改
+        const bool blocked = i % 3 == 1;
+        const qreal before = subject->knobPosition();
+        if (blocked) {
+            setBlocked(on);
+        } else {
+            subject->setChecked(on);
+            if (on != was) slidingTo = on;
+        }
+        const qreal at = subject->knobPosition();
+        EXPECT_GE(at, 0.0) << i;
+        EXPECT_LE(at, 1.0) << i;
+        if (!blocked && on != was) { EXPECT_DOUBLE_EQ(at, before) << i; }
+        if (!subject->animating() || slidingTo != on) { EXPECT_DOUBLE_EQ(at, on ? 1.0 : 0.0) << i; }
+    }
+    ASSERT_TRUE(waitUntil([&] { return !subject->animating(); }));
+    EXPECT_DOUBLE_EQ(subject->knobPosition(), subject->isChecked() ? 1.0 : 0.0);
+    EXPECT_TRUE(image(subject) == image(subject->isChecked() ? onRef : offRef));
+
+    // 藏起来的开关不滑：滑到一半时藏起来，再不挡信号改，立刻停、画在新状态那头；再显示出来也还在那头
+    ASSERT_TRUE(slideToMiddle(true));
+    subject->hide();
+    subject->setChecked(false);
+    EXPECT_FALSE(subject->animating());
+    EXPECT_DOUBLE_EQ(subject->knobPosition(), 0.0);
+    subject->show();
+    EXPECT_FALSE(subject->animating());
+    EXPECT_TRUE(image(subject) == image(offRef));
+}
+
 // 侧栏和设置子导航的按钮：设计稿的尺寸，读屏名就是按钮上的字。导航用到的图标都画得出东西，不认识的名字给空图标
 TEST(DesktopWidgets, NavButtonsKeepTheDesignSizeAndReadOutTheirText) {
     ashdesk::NavButton rail(QStringLiteral("主页"), "home", ashdesk::NavButton::Shape::Rail);
@@ -10931,6 +11074,12 @@ TEST(DesktopHostPermissions, SessionPermissionsDialogAllowsLiveGrantRevokeAndEnf
     sessionBtn->click();
     ASSERT_TRUE(dlg->isVisible());
     EXPECT_EQ(dlg->accessibleName(), QStringLiteral("Studio Mac 这次会话的权限"));
+    // 面板挡着信号同步开关：滑块也要画在对的那头（以前开着的也画成关，全是灰的）
+    for (const char *key : {"control", "clipboard", "audio", "files"}) {
+        auto *toggle = dlg->findChild<ashdesk::ToggleSwitch *>(QStringLiteral("sessionPerm-") + QLatin1String(key));
+        ASSERT_NE(toggle, nullptr) << key;
+        EXPECT_DOUBLE_EQ(toggle->knobPosition(), toggle->isChecked() ? 1.0 : 0.0) << key;
+    }
     EXPECT_TRUE(dlg->findChild<QCheckBox *>("sessionPerm-control")->isChecked());
     EXPECT_TRUE(dlg->findChild<QCheckBox *>("sessionPerm-clipboard")->isChecked());
     EXPECT_TRUE(dlg->findChild<QCheckBox *>("sessionPerm-audio")->isChecked());
@@ -10940,9 +11089,22 @@ TEST(DesktopHostPermissions, SessionPermissionsDialogAllowsLiveGrantRevokeAndEnf
     EXPECT_FALSE(curtainToggle->isEnabled());
     EXPECT_EQ(curtainToggle->toolTip(), QStringLiteral("已在设置中关闭「允许对方开隐私幕布」"));
 
-    // 临时放开原本不在默认权限里的 files，并等待 @ui session-perm 即时更新
-    dlg->findChild<QCheckBox *>("sessionPerm-files")->click();
+    // 放开 files 没成（核心报回的集合里没有它，或者先到了一条旧状态）：开关正往开那头滑，立刻画回关，不滑完再跳回来。
+    // 报回时一定还在滑、已经离开起点：滑完了才报回的话，测不出画的位置看不看动画朝哪滑
+    auto *filesToggle = dlg->findChild<ashdesk::ToggleSwitch *>("sessionPerm-files");
+    // 刚打开的面板先画完：第一次绘制排在点下之后的话，事件循环卡在它上面，等轮到查的时候开关已经滑完了
+    QCoreApplication::processEvents();
+    filesToggle->click();
+    ASSERT_TRUE(waitUntil([&] { return filesToggle->animating() && filesToggle->knobPosition() > 0.2; }));
+    host->consume("@ui session-perm perms=control,clipboard,audio\n");
+    EXPECT_FALSE(filesToggle->isChecked());
+    EXPECT_DOUBLE_EQ(filesToggle->knobPosition(), 0.0);
+    EXPECT_EQ(hostDetail->text(), QStringLiteral("控制、剪贴板、声音"));
     ASSERT_TRUE(waitUntil([&] { return hostOutput.text().contains("command perm +files"); }));
+
+    // 临时放开原本不在默认权限里的 files，并等待 @ui session-perm 即时更新
+    filesToggle->click();
+    ASSERT_TRUE(waitUntil([&] { return hostOutput.text().count("command perm +files") == 2; }));
     host->consume("@ui session-perm perms=control,files,clipboard,audio\n");
     EXPECT_TRUE(dlg->findChild<QCheckBox *>("sessionPerm-files")->isChecked());
     EXPECT_EQ(hostDetail->text(), QStringLiteral("控制、传文件、剪贴板、声音"));
