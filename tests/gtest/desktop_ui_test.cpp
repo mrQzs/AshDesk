@@ -5779,7 +5779,7 @@ TEST(DesktopPairing, PairActionsRestartTheHostAndShowTheCodeUntilPairingEnds) {
     const QStringList defaultArgs = ashdesk::hostArguments(options);
     EXPECT_FALSE(defaultArgs.contains("--pair"));
     for (const QString &arg : defaultArgs) {
-        if (arg.startsWith("--pair")) EXPECT_EQ(arg, "--pair-perm");
+        if (arg.startsWith("--pair")) { EXPECT_EQ(arg, "--pair-perm"); }
     }
     EXPECT_TRUE(ashdesk::hostArguments(options, ashdesk::Pairing::Device).contains("--pair"));
     EXPECT_TRUE(ashdesk::hostArguments(options, ashdesk::Pairing::Temporary).contains("--pair-temp"));
