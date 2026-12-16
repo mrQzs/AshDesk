@@ -284,7 +284,7 @@ RenameDeviceSheet::RenameDeviceSheet(QWidget *parent) : QWidget(parent) {
         // 只截刚打进来的那段（光标前），光标后的原样留着：满了以后从中间插入不吃掉末尾
         const int cursor = nameEdit_->cursorPosition();
         const QString tail = text.mid(cursor);
-        const QString head = capAtGrapheme(text.left(cursor), std::max(0, kMaxDeviceAliasLen - int(tail.size())));
+        const QString head = capAtGrapheme(text.left(cursor), kMaxDeviceAliasLen - tail.size());
         nameEdit_->setText(head + tail);   // 再进来一次时已经不超了
         nameEdit_->setCursorPosition(int(head.size()));
     });
@@ -303,7 +303,7 @@ void RenameDeviceSheet::resetForOpen(const DeviceRecord &record, const QStringLi
                               : QCoreApplication::translate("ashdesk", "名称"));
     groupLabel_->setVisible(!label);
     groupCombo_->setVisible(!label);
-    DeviceRecord unlabeled = record;   // 去掉标签后真正显示的标题（只连进来过的是机器名，不是设备代码）
+    DeviceRecord unlabeled = record;   // 去掉标签后真正显示的标题（只连进来过的是机器名，不是 displayId 的「已配对设备」）
     unlabeled.customName.clear();
     // 只连进来过的设备 displayId 是固定的「已配对设备」：标签表单上写机器名，看得出是哪台
     idLabel_->setText(label && record.isInboundOnly() ? unlabeled.labelOrId() : record.displayId());

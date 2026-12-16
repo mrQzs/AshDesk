@@ -14587,6 +14587,13 @@ TEST(DesktopRecentMenu, RightClickMenuItemsFollowEntryPageAndRoute) {
     EXPECT_EQ(shownMenuItems(menu), (QStringList{"rowMenuOpenWindowBtn", "rowMenuRelayBtn", "rowMenuCopyBtn",
                                                  "rowMenuRenameBtn", "rowMenuRemoveBtn"}));
     menu->hide();
+    // 地址的 ⋯：上面那组只有「在新窗口中连接」一项（地址没有中转），后面照样有一条分隔线
+    ASSERT_NE(all->moreButton(ip), nullptr);
+    all->moreButton(ip)->click();
+    QTest::qWait(10);
+    EXPECT_EQ(shownMenuLayout(menu), (QStringList{"rowMenuOpenWindowBtn", "-", "rowMenuCopyBtn", "rowMenuRenameBtn", "-",
+                                                  "rowMenuRemoveBtn"}));
+    menu->hide();
     // 只连进来过的那台的 ⋯：上面那组一项都没有，不以分隔线开头（「在新窗口中连接」改成有目标才出以后，开头曾剩一条线）；
     // 移除前照旧有一条（配对状态由核心报，这里没起核心，所以没有「撤销配对」）
     const QString phoneKey = QStringLiteral("dev:ffeeddccbbaa99887766554433221100");
@@ -15166,7 +15173,7 @@ TEST(DesktopRecentMenu, ConnectViaRelayIsOneShot) {
         for (auto *core : window.findChildren<ashdesk::CoreProcess *>()) {
             if (core->objectName().startsWith(QStringLiteral("extraClientCore_")) && core->ready()) slotCore = core;
         }
-        return slotCore != nullptr;
+        return slotCore != nullptr && cores.connections().size() == 4;
     }));
     slotCore->consume("@ui phase=stream path=relay secure=1 reconnects=0\n");
     message->clear();
@@ -19667,7 +19674,8 @@ TEST(DesktopDeviceSync, PassiveConnectionTimestampDoesNotTriggerFalseConflict) {
     EXPECT_EQ(after->syncVersion, 3u);
 }
 
-// 已知的短处，记下现在的行为（怎么改等用户定，改了行为就改这条）：本机「从最近连接中删除」只清连接时间、不推；
+// 已知的短处，记下现在的行为（怎么改等用户定，改了行为就改这条）：本机「从最近连接中删除」只清连接时间、不推
+// （收藏、手动加的、有标签或分组、配对过的才只清时间，只因为连过才在列表里的整条删，见 forgetRecentDevice；这一条用收藏）；
 // 别的设备改了这一条（这里是标签）推上来的整条记录带着它那边的连接时间，拉下来取较大的那个，清掉的又回到「最近连接」
 TEST(DesktopDeviceSync, KnownGapClearedRecentReturnsWhenAnotherDeviceEditsTheRecord) {
     MockSyncDevicesHttpServer mock;
@@ -19680,6 +19688,7 @@ TEST(DesktopDeviceSync, KnownGapClearedRecentReturnsWhenAnotherDeviceEditsTheRec
     book.rememberConnect(key, 44100, 1700005000);
     auto *rec = book.findMutableByKey(key);
     ASSERT_NE(rec, nullptr);
+    rec->favorite = true;
     rec->syncVersion = 2;
     rec->syncKeyEpoch = 1;
     rec->clearSyncDirty();
@@ -19692,6 +19701,7 @@ TEST(DesktopDeviceSync, KnownGapClearedRecentReturnsWhenAnotherDeviceEditsTheRec
     remoteRec.key = key;
     remoteRec.connectTarget = key;
     remoteRec.customName = QStringLiteral("RenderBox-V2");
+    remoteRec.favorite = true;
     remoteRec.lastConnectedAt = 1700001000;
     const QByteArray idRaw = ashdesk::DeviceSyncEngine::computeRecordIdRaw(kCfg, remoteRec.key);
     const QByteArray ct = ashdesk::DeviceSyncEngine::encryptDevicePayload(
@@ -19721,6 +19731,7 @@ TEST(DesktopDeviceSync, KnownGapClearedRecentReturnsWhenAnotherDeviceEditsTheRec
     const auto *after = book.findByKey(key);
     ASSERT_NE(after, nullptr);
     EXPECT_EQ(after->customName, QStringLiteral("RenderBox-V2"));
+    EXPECT_TRUE(after->favorite);
     EXPECT_EQ(after->lastConnectedAt, 1700001000);   // 回到了最近连接
 }
 
