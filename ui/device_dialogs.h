@@ -73,6 +73,8 @@ public:
 signals:
     void canceled();
     void renameSaved(const QString &key, const QString &customName, const QString &group);
+    // 自定义标签：只有标签，分组由接收方按存的那一刻的记录定（表单开着时同步可能改了分组）
+    void labelSaved(const QString &key, const QString &label);
 
 private:
     void updateSaveEnabled();

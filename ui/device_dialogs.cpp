@@ -27,7 +27,6 @@ namespace {
 constexpr int kSheetMaxWidthPx = 420;
 constexpr int kRowMenuWidthPx = 196;
 constexpr int kFlipMarginPx = 8;
-constexpr int kMaxDeviceAliasLen = 64;
 
 void repolish(QWidget *widget) {
     if (!widget) return;
@@ -242,12 +241,14 @@ RenameDeviceSheet::RenameDeviceSheet(QWidget *parent) : QWidget(parent) {
     vl->addWidget(idLabel_);
 
     nameLabel_ = new QLabel(QCoreApplication::translate("ashdesk", "名称"));
+    nameLabel_->setObjectName(QStringLiteral("renNameLabel"));
     nameLabel_->setTextFormat(Qt::PlainText);
     vl->addWidget(nameLabel_);
 
     nameEdit_ = new QLineEdit;
     nameEdit_->setObjectName(QStringLiteral("renNameEdit"));
-    nameEdit_->setMaxLength(kMaxDeviceAliasLen);
+    // 64 个单元的上限在下面按字形截（maxLength 按单元截会截开表情、国旗）；这里只挡一次贴进来特别长的
+    nameEdit_->setMaxLength(kMaxDeviceAliasLen * 4);
     vl->addWidget(nameEdit_);
 
     groupLabel_ = new QLabel(QCoreApplication::translate("ashdesk", "分组"));
@@ -278,6 +279,13 @@ RenameDeviceSheet::RenameDeviceSheet(QWidget *parent) : QWidget(parent) {
     actions->addWidget(saveBtn_);
     vl->addLayout(actions);
 
+    connect(nameEdit_, &QLineEdit::textChanged, this, [this](const QString &text) {
+        const QString capped = capAtGrapheme(text, kMaxDeviceAliasLen);
+        if (capped.size() == text.size()) return;
+        const int cursor = std::min(nameEdit_->cursorPosition(), int(capped.size()));
+        nameEdit_->setText(capped);   // 再进来一次时已经不超了
+        nameEdit_->setCursorPosition(cursor);
+    });
     connect(nameEdit_, &QLineEdit::textChanged, this, &RenameDeviceSheet::updateSaveEnabled);
     connect(nameEdit_, &QLineEdit::returnPressed, this, &RenameDeviceSheet::submit);
 }
@@ -288,15 +296,18 @@ void RenameDeviceSheet::resetForOpen(const DeviceRecord &record, const QStringLi
     const bool label = purpose == Purpose::Label;
     titleLabel_->setText(label ? QCoreApplication::translate("ashdesk", "自定义标签")
                                : QCoreApplication::translate("ashdesk", "重命名与分组"));
-    nameLabel_->setText(label ? QCoreApplication::translate("ashdesk", "标签")
+    // 「标签」带注释：同一上下文里快捷键分类也叫「标签」（标签页，译 Tabs），不分开就共用那一条译文
+    nameLabel_->setText(label ? QCoreApplication::translate("ashdesk", "标签", "设备的自定义标签")
                               : QCoreApplication::translate("ashdesk", "名称"));
     groupLabel_->setVisible(!label);
     groupCombo_->setVisible(!label);
     idLabel_->setText(record.displayId());
     // 标签只填用户自己起的：对方的机器名不当标签
     nameEdit_->setText(label ? record.customName : record.displayName());
+    DeviceRecord unlabeled = record;   // 占位写去掉标签后真正显示的标题（只连进来过的是机器名，不是设备代码）
+    unlabeled.customName.clear();
     nameEdit_->setPlaceholderText(
-        label ? QCoreApplication::translate("ashdesk", "不填就显示 %1").arg(record.displayId()) : QString());
+        label ? QCoreApplication::translate("ashdesk", "不填就显示 %1").arg(unlabeled.labelOrId()) : QString());
     nameEdit_->selectAll();
 
     groupCombo_->clear();
@@ -322,6 +333,10 @@ void RenameDeviceSheet::updateSaveEnabled() {
 void RenameDeviceSheet::submit() {
     const QString trimmed = nameEdit_->text().trimmed();
     if (targetKey_.isEmpty() || (trimmed.isEmpty() && purpose_ != Purpose::Label)) return;
+    if (purpose_ == Purpose::Label) {
+        emit labelSaved(targetKey_, trimmed);
+        return;
+    }
     emit renameSaved(targetKey_, trimmed, groupCombo_->currentData().toString());
 }
 
@@ -397,8 +412,10 @@ void DeviceRowMenu::populate(const DeviceRecord &record, const DeviceRowMenuOpti
         addItem(QStringLiteral("rowMenuConnectBtn"), QCoreApplication::translate("ashdesk", "连接"), false,
                 [this, key] { emit connectRequested(key); });
     }
-    addItem(QStringLiteral("rowMenuOpenWindowBtn"), QCoreApplication::translate("ashdesk", "在新窗口中连接"), false,
-            [this, key] { emit openInNewWindowRequested(key); });
+    if (hasTarget) {   // 没有连接目标（只连进来过的）点了也连不上
+        addItem(QStringLiteral("rowMenuOpenWindowBtn"), QCoreApplication::translate("ashdesk", "在新窗口中连接"), false,
+                [this, key] { emit openInNewWindowRequested(key); });
+    }
     if (options.canRelay) {
         addItem(QStringLiteral("rowMenuRelayBtn"), QCoreApplication::translate("ashdesk", "通过中转连接"), false,
                 [this, key] { emit connectViaRelayRequested(key); });

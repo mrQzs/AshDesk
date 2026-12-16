@@ -5173,6 +5173,9 @@ void MainWindow::openHistoryPopup() {
             if (chosen == openWindow) {
                 address_->setText(fill);
                 sessionViewOnly_ = connectViewOnly_ ? connectViewOnly_->isChecked() : options_.viewOnly;
+                // 线路照首页的（同 submitAddress）：上一次「通过中转连接」只管那一次，不留到这里
+                const bool forcedRelay = isProxyActive(options_) || options_.useWebSocket || options_.disableUdp;
+                activeRoute_ = forcedRelay ? RouteMode::Auto : sessionRoute_;
                 connectToAddress(fill, {}, false, true);
             } else if (chosen == viaRelay) {
                 connectToRecordKey(key, true, false, RouteMode::RelayOnly);
@@ -6803,15 +6806,25 @@ void MainWindow::buildSecuritySheets() {
         renameDeviceDialog_ = new RenameDeviceSheet;
         layout->addWidget(renameDeviceDialog_);
         connect(renameDeviceDialog_, &RenameDeviceSheet::canceled, this, &MainWindow::closeOverlay);
-        connect(renameDeviceDialog_, &RenameDeviceSheet::renameSaved, this,
-                [this](const QString &key, const QString &customName, const QString &group) {
-                    deviceBook_.renameAndGroup(key, customName, group);
-                    deviceBook_.save(settings_);
-                    closeOverlay();
-                    refreshDeviceViews();
-                    if (settings_.status() != QSettings::NoError) {
-                        message(tr("保存失败，请检查配置目录权限"));
+        const auto saveNameAndGroup = [this](const QString &key, const QString &customName, const QString &group) {
+            deviceBook_.renameAndGroup(key, customName, group);
+            deviceBook_.save(settings_);
+            closeOverlay();
+            refreshDeviceViews();
+            if (settings_.status() != QSettings::NoError) {
+                message(tr("保存失败，请检查配置目录权限"));
+            }
+        };
+        connect(renameDeviceDialog_, &RenameDeviceSheet::renameSaved, this, saveNameAndGroup);
+        connect(renameDeviceDialog_, &RenameDeviceSheet::labelSaved, this,
+                [this, saveNameAndGroup](const QString &key, const QString &label) {
+                    const DeviceRecord *rec = deviceBook_.findByKey(key);
+                    if (!rec) {   // 表单开着时这条被删了
+                        closeOverlay();
+                        return;
                     }
+                    const QString group = rec->group;   // 存的这一刻的分组，不是打开表单时的
+                    saveNameAndGroup(key, label, group);
                 });
     }
 
@@ -11271,10 +11284,18 @@ QString MainWindow::canonicalTargetKey(const QString &raw) const {
 
 void MainWindow::connectToRecordKey(const QString &key, bool fromHome, bool openInNewWindow,
                                     std::optional<RouteMode> route) {
-    if (hasConnectingClient()) return;
+    // 「通过中转连接」多半是嫌直连不好：没换成线路时说一声，不然只是把已有的窗口切到前面，看不出这次没走中转
+    const bool viaRelay = route == RouteMode::RelayOnly;
+    if (hasConnectingClient()) {
+        if (viaRelay) message(tr("正在连接，等这次连接完成或取消后再走中转"));
+        return;
+    }
     const DeviceRecord *rec = deviceBook_.findByKey(key);
     if (!rec || rec->connectTarget.isEmpty()) return;
-    if (!openInNewWindow && focusExistingClient(canonicalSessionTargetKey(rec->connectTarget))) return;
+    if (!openInNewWindow && focusExistingClient(canonicalSessionTargetKey(rec->connectTarget))) {
+        if (viaRelay) message(tr("已经连着这台设备了：要走中转，先断开再连"));
+        return;
+    }
     const auto proceed = [this, target = rec->connectTarget, fromHome, openInNewWindow, route]() {
         if (hasConnectingClient()) return;
         address_->setText(target);

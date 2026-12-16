@@ -13214,6 +13214,18 @@ TEST(DeviceBookTest, ValidatesGroupsEnforcesMaxLengthReservedNameAndAtomicRename
     EXPECT_TRUE(book.findByKey(QStringLiteral("482113905"))->group.isEmpty());
 }
 
+TEST(DeviceBookTest, CustomNameIsCappedByTheBookItself) {
+    // 设备簿自己也截，不只靠输入框（输入框先截到 64、存的时候去首尾空白，从界面到不了这里）：
+    // 超过 64 个单元的截在字形边界上，截在空格后面时不留尾部空白
+    ashdesk::DeviceBook book;
+    const QString code = QStringLiteral("482113905");
+    book.upsertManual(code, 44100, QStringLiteral("OfficePC"), {});
+    ASSERT_TRUE(book.renameAndGroup(code, QString(63, u'm') + QStringLiteral(" mmm"), {}));
+    EXPECT_EQ(book.findByKey(code)->customName, QString(63, u'm'));
+    ASSERT_TRUE(book.renameAndGroup(code, QString(62, u'f') + QStringLiteral("🇨🇳"), {}));
+    EXPECT_EQ(book.findByKey(code)->customName, QString(62, u'f'));
+}
+
 TEST(DeviceBookTest, PairedRevokeGuardFailsFastWhenServiceAgentZeroAndEnforcesTimeoutAndFailClosed) {
     EXPECT_EQ(ashdesk::kRevokeTimeoutMs, 10000);
 
@@ -14189,32 +14201,27 @@ static void seedDeviceBook(const QString &iniPath, const std::function<void(ashd
     ASSERT_TRUE(book.save(save));
 }
 
-// 地址栏历史里的右键菜单是 QMenu::exec（模态）：右键之前先排一个定时器，等菜单弹出来看有没有这一项（*found）；
-// choose 时选中它、回车，否则关掉菜单。查「不该有」的项传 choose = false：真冒出来了也不点，不然会连出去，
-// 测试最后关窗口时停在「停止核心进程并退出？」的确认框上（隐藏桌面上没人点）。
-// 定时器挂在 owner（窗口）上：测试中途断言失败退出时跟着窗口删掉，不会写已经出了作用域的 *found。
+// 地址栏历史里的右键菜单是 QMenu::exec（模态、同步）：先排一个定时器再右键 row，菜单弹出来时在它的嵌套事件循环里
+// 看有没有这一项（返回值）；choose 时选中它、回车，否则关掉菜单。查「不该有」的项传 choose = false：真冒出来了也不点，
+// 不然会连出去，测试最后关窗口时停在「停止核心进程并退出？」的确认框上（隐藏桌面上没人点）。
+// 右键返回时菜单已经关了，定时器在栈上跟着销毁：菜单没弹出来时它不会留到后面，去写别处的变量、关下一个菜单。
 // 给了 texts 就顺带记下菜单里各项的文字（不含分隔线）
-static void chooseInNextPopupMenu(QObject *owner, const char *actionName, bool *found, bool choose = true,
-                                  QStringList *texts = nullptr) {
-    *found = false;
+static bool rightClickHistoryMenu(QWidget *row, const char *actionName, bool choose = true, QStringList *texts = nullptr) {
+    bool found = false;
     if (texts) texts->clear();
-    auto *timer = new QTimer(owner);
-    timer->setInterval(10);
-    QObject::connect(timer, &QTimer::timeout, timer,
-                     [timer, name = QString::fromLatin1(actionName), found, choose, texts, tries = 0]() mutable {
+    QTimer timer;
+    timer.setInterval(10);
+    QObject::connect(&timer, &QTimer::timeout, &timer, [&timer, name = QString::fromLatin1(actionName), &found, choose, texts] {
         auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
-        if (!menu && ++tries <= 300) return;
-        // 先停：在菜单的嵌套事件循环里 deleteLater 要等那一层退出才删，这之间别再去动下一个菜单
-        timer->stop();
-        timer->deleteLater();
         if (!menu) return;
+        timer.stop();
         if (texts) {
             for (const QAction *item : menu->actions()) {
                 if (!item->isSeparator()) *texts << item->text();
             }
         }
         QAction *action = menu->findChild<QAction *>(name);
-        *found = action != nullptr;
+        found = action != nullptr;
         if (action && choose) {
             menu->setActiveAction(action);
             QTest::keyClick(menu, Qt::Key_Return);
@@ -14222,7 +14229,9 @@ static void chooseInNextPopupMenu(QObject *owner, const char *actionName, bool *
             menu->close();
         }
     });
-    timer->start();
+    timer.start();
+    rightClick(row);
+    return found;
 }
 
 // 视图：行和卡片上右键（落在名字、按钮上也算：它们不处理右键，冒到行上）发 contextMenuRequested，带上能不能连；
@@ -14312,6 +14321,16 @@ TEST(DesktopRecentMenu, RecentShowsLabelElseCodeWithDetailLine) {
         book.updateOnlineState(QStringLiteral("615309274"), true, QStringLiteral("NAS"), 1765000002);
         book.rememberConnect(QStringLiteral("555666777"), 44100, 1765000001);
         book.updateOnlineState(QStringLiteral("555666777"), true, QStringLiteral("555 666 777"), 1765000001);
+        // 只连进来过的已配对设备：没有设备代码、没有地址（displayId 是固定的「已配对设备」），收藏了就在首页「收藏」里
+        const QString phone = QStringLiteral("ffeeddccbbaa99887766554433221100");
+        const QString tablet = QStringLiteral("0123456789abcdef0123456789abcdef");
+        book.applyEnginePaired({ashdesk::PairedState{phone, QStringLiteral("Phone"), 0x01u, 1762500000, true, 0, false},
+                                ashdesk::PairedState{tablet, QStringLiteral("Tablet"), 0x01u, 1762500001, true, 0, false}});
+        book.updateOnlineState(QStringLiteral("dev:") + phone, false, QStringLiteral("Phone"), 0);
+        book.updateOnlineState(QStringLiteral("dev:") + tablet, false, QStringLiteral("Tablet"), 0);
+        book.renameAndGroup(QStringLiteral("dev:") + tablet, QStringLiteral("客厅平板"), {});
+        book.setFavorite(QStringLiteral("dev:") + phone, true);
+        book.setFavorite(QStringLiteral("dev:") + tablet, true);
     });
     QSettings settings(iniPath, QSettings::IniFormat);
     ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
@@ -14319,6 +14338,10 @@ TEST(DesktopRecentMenu, RecentShowsLabelElseCodeWithDetailLine) {
     ASSERT_TRUE(QTest::qWaitForWindowExposed(&window));
     auto *home = control<ashdesk::DeviceCollectionView>(window, "homeDevices");
     ASSERT_EQ(home->itemCount(), 5);
+    const auto spokenName = [](const ashdesk::DeviceCollectionView *view, const char *button) {
+        const auto *found = view->findChild<QPushButton *>(QLatin1String(button));
+        return found ? found->accessibleName() : QStringLiteral("（没有 %1）").arg(QLatin1String(button));
+    };
     const auto title = [home](const char *suffix) {
         return control<QLabel>(*home, qPrintable(QStringLiteral("deviceName-") + QLatin1String(suffix)))->text();
     };
@@ -14336,30 +14359,59 @@ TEST(DesktopRecentMenu, RecentShowsLabelElseCodeWithDetailLine) {
     EXPECT_EQ(detail("615309274")->text(), QStringLiteral("615 309 274"));
     EXPECT_EQ(title("555666777"), QStringLiteral("555 666 777"));
     EXPECT_TRUE(detail("555666777")->isHidden());
-    // 第二行藏着也照占高：行和行一样高（每次重新找行：探测在线状态回来会重建列表）
-    const auto rowHeights = [home] {
-        const QWidget *withDetail = home->rowWidget(QStringLiteral("482113905"));
-        const QWidget *withoutDetail = home->rowWidget(QStringLiteral("192.0.2.9:44100"));
-        return std::pair{withDetail ? withDetail->height() : -1, withoutDetail ? withoutDetail->height() : -2};
+    // 读屏：行尾按钮（首页是「连接」和星标，没有 ⋯）的朗读名用同一个标题，5 行都查
+    EXPECT_EQ(spokenName(home, "deviceConnect-482113905"), QStringLiteral("连接 482 113 905"));
+    EXPECT_EQ(spokenName(home, "deviceConnect-987654321"), QStringLiteral("连接 办公机"));
+    EXPECT_EQ(spokenName(home, "deviceConnect-192_0_2_9_44100"), QStringLiteral("连接 192.0.2.9:44100"));
+    EXPECT_EQ(spokenName(home, "deviceConnect-615309274"), QStringLiteral("连接 ") + longLabel);
+    EXPECT_EQ(spokenName(home, "deviceConnect-555666777"), QStringLiteral("连接 555 666 777"));
+    EXPECT_EQ(spokenName(home, "deviceStar-987654321"), QStringLiteral("收藏 办公机"));
+    // 第二行藏着也照占高：5 行一样高（每次重新找行：探测在线状态回来会重建列表）
+    const QStringList keys{QStringLiteral("482113905"), QStringLiteral("987654321"), QStringLiteral("192.0.2.9:44100"),
+                           QStringLiteral("615309274"), QStringLiteral("555666777")};
+    const auto rowHeights = [home, &keys] {
+        QList<int> heights;
+        for (const QString &key : keys) {
+            const QWidget *row = home->rowWidget(key);
+            heights << (row ? row->height() : -1);
+        }
+        return heights;
     };
-    EXPECT_TRUE(waitUntil([&] { return rowHeights().first > 0 && rowHeights().first == rowHeights().second; }))
-        << rowHeights().first << " / " << rowHeights().second;
+    EXPECT_TRUE(waitUntil([&] {
+        const QList<int> h = rowHeights();
+        return h.first() > 0 && h.count(h.first()) == h.size();
+    })) << QDebug::toString(rowHeights()).toStdString();
 
-    // 卡片：标题同列表
+    // 卡片：标题、朗读名同列表
     control<QPushButton>(window, "homeViewGrid")->click();
     QTest::qWait(20);
     EXPECT_EQ(title("482113905"), QStringLiteral("482 113 905"));
     EXPECT_EQ(title("987654321"), QStringLiteral("办公机"));
+    EXPECT_EQ(spokenName(home, "deviceConnect-987654321"), QStringLiteral("连接 办公机"));
+    EXPECT_EQ(spokenName(home, "deviceStar-615309274"), QStringLiteral("收藏 ") + longLabel);
     control<QPushButton>(window, "homeViewList")->click();
     QTest::qWait(20);
 
-    // 设备页照旧
+    // 「收藏」：只连进来过的那两台，没标签的写机器名（以前是两台都叫「已配对设备」），有标签的下面一行写机器名
+    control<QPushButton>(window, "homeTabFav")->click();
+    ASSERT_TRUE(waitUntil([&] { return home->itemCount() == 2; }));
+    EXPECT_EQ(title("dev_ffeeddccbbaa99887766554433221100"), QStringLiteral("Phone"));
+    EXPECT_TRUE(detail("dev_ffeeddccbbaa99887766554433221100")->isHidden());
+    EXPECT_EQ(spokenName(home, "deviceStar-dev_ffeeddccbbaa99887766554433221100"), QStringLiteral("取消收藏 Phone"));
+    EXPECT_EQ(home->findChild<QPushButton *>("deviceConnect-dev_ffeeddccbbaa99887766554433221100"), nullptr);   // 没有连接目标
+    EXPECT_EQ(title("dev_0123456789abcdef0123456789abcdef"), QStringLiteral("客厅平板"));
+    EXPECT_EQ(detail("dev_0123456789abcdef0123456789abcdef")->text(), QStringLiteral("Tablet"));
+    control<QPushButton>(window, "homeTabRecent")->click();
+    ASSERT_TRUE(waitUntil([&] { return home->itemCount() == 5; }));
+
+    // 设备页照旧（标题是机器名）
     control<QPushButton>(window, "nav1")->click();
     control<QPushButton>(window, "devTabAll")->click();
     auto *all = control<ashdesk::DeviceCollectionView>(window, "allDevices");
-    ASSERT_TRUE(waitUntil([&] { return all->itemCount() == 5; }));
+    ASSERT_TRUE(waitUntil([&] { return all->itemCount() == 7; }));
     EXPECT_EQ(control<QLabel>(*all, "deviceName-482113905")->text(), QStringLiteral("Workstation"));
     EXPECT_EQ(control<QLabel>(*all, "deviceName-987654321")->text(), QStringLiteral("办公机"));
+    EXPECT_EQ(spokenName(all, "deviceMore-482113905"), QStringLiteral("Workstation 的更多操作"));
 
     // 地址栏的历史：同首页，最新的 5 台
     control<QPushButton>(window, "nav0")->click();
@@ -14391,6 +14443,11 @@ TEST(DesktopRecentMenu, RightClickMenuItemsFollowEntryPageAndRoute) {
         book.rememberConnect(QStringLiteral("192.0.2.9"), 44100, 1765000002);
         book.rememberConnect(QStringLiteral("987654321"), 44100, 1765000001);
         book.setFavorite(QStringLiteral("987654321"), true);
+        // 只连进来过的已配对设备：没有连接目标
+        const QString phone = QStringLiteral("ffeeddccbbaa99887766554433221100");
+        book.applyEnginePaired({ashdesk::PairedState{phone, QStringLiteral("Phone"), 0x01u, 1762500000, true, 0, false}});
+        book.updateOnlineState(QStringLiteral("dev:") + phone, false, QStringLiteral("Phone"), 0);
+        book.setFavorite(QStringLiteral("dev:") + phone, true);
     });
     QSettings settings(iniPath, QSettings::IniFormat);
     ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
@@ -14405,16 +14462,35 @@ TEST(DesktopRecentMenu, RightClickMenuItemsFollowEntryPageAndRoute) {
                                  "rowMenuLabelBtn", "rowMenuFavoriteBtn", "rowMenuForgetRecentBtn"};
     ASSERT_EQ(home->itemCount(), 3);
 
-    // 设备代码：在名字上右键。菜单左上角在鼠标处（下面放不下时翻到上面，底边在鼠标处）
+    // 设备代码：在名字上右键。菜单左上角在鼠标处
     const QPoint at = rightClick(control<QLabel>(*home, "deviceName-482113905"));
     ASSERT_TRUE(menu->isVisible());
     EXPECT_EQ(shownMenuItems(menu), codeRecent);
     EXPECT_EQ(shownMenuItem(menu, "rowMenuCopyBtn")->text(), QStringLiteral("复制设备代码"));
     EXPECT_EQ(shownMenuItem(menu, "rowMenuFavoriteBtn")->text(), QStringLiteral("收藏"));
-    EXPECT_EQ(menu->x(), at.x());
-    EXPECT_EQ(menu->isFlippedUp() ? menu->geometry().bottom() + 1 : menu->y(), at.y());
+    EXPECT_FALSE(menu->isFlippedUp());
+    EXPECT_EQ(menu->pos(), at);
     QTest::keyClick(menu, Qt::Key_Escape);
     EXPECT_FALSE(menu->isVisible());
+
+    // 靠底：在视口最下面右键，下面放不下，翻到上面，底边在鼠标处
+    QWidget *viewport = home->scrollArea()->viewport();
+    QWidget *codeRow = home->rowWidget(code);
+    const QPoint low = rightClick(codeRow, QContextMenuEvent::Mouse,
+                                  codeRow->mapFrom(viewport, QPoint(viewport->width() / 2, viewport->height() - 4)));
+    ASSERT_TRUE(menu->isVisible());
+    EXPECT_TRUE(menu->isFlippedUp());
+    EXPECT_EQ(menu->geometry().bottom() + 1, low.y());
+    EXPECT_EQ(menu->x(), low.x());
+    menu->hide();
+    // 贴着屏幕右缘右键：横向夹回屏幕里（离边 4 px），不出屏
+    const QRect avail = window.screen()->availableGeometry();
+    const QPoint edgeAt(avail.right() - 10, codeRow->mapToGlobal(codeRow->rect().center()).y());
+    const QPoint edge = rightClick(codeRow, QContextMenuEvent::Mouse, codeRow->mapFromGlobal(edgeAt));
+    ASSERT_TRUE(menu->isVisible());
+    EXPECT_EQ(menu->geometry().right(), avail.right() - 5) << avail.right() << " " << edge.x();
+    EXPECT_LT(menu->x(), edge.x());
+    menu->hide();
 
     // 地址：没有「通过中转连接」，复制的是地址
     rightClick(home->rowWidget(ip));
@@ -14437,11 +14513,22 @@ TEST(DesktopRecentMenu, RightClickMenuItemsFollowEntryPageAndRoute) {
 
     // 「收藏」页：没有「从最近连接中删除」
     control<QPushButton>(window, "homeTabFav")->click();
-    ASSERT_TRUE(waitUntil([&] { return home->itemCount() == 2; }));
+    ASSERT_TRUE(waitUntil([&] { return home->itemCount() == 3; }));
     rightClick(home->rowWidget(QStringLiteral("987654321")));
     EXPECT_EQ(shownMenuItems(menu), (QStringList{"rowMenuConnectBtn", "rowMenuOpenWindowBtn", "rowMenuRelayBtn",
                                                  "rowMenuCopyBtn", "rowMenuLabelBtn", "rowMenuFavoriteBtn"}));
     menu->hide();
+    // 只连进来过的（没有连接目标，行上不能连）：连接、在新窗口中连接、中转、复制都不出，只剩标签和收藏
+    rightClick(home->rowWidget(QStringLiteral("dev:ffeeddccbbaa99887766554433221100")));
+    ASSERT_TRUE(menu->isVisible());
+    EXPECT_EQ(shownMenuItems(menu), (QStringList{"rowMenuLabelBtn", "rowMenuFavoriteBtn"}));
+    // 它的标签表单：占位写不填时真正显示的机器名，不是「已配对设备」
+    shownMenuItem(menu, "rowMenuLabelBtn")->click();
+    auto *sheet = control<ashdesk::RenameDeviceSheet>(window, "renameDeviceSheet");
+    ASSERT_TRUE(sheet->isVisible());
+    EXPECT_EQ(control<QLineEdit>(*sheet, "renNameEdit")->placeholderText(), QStringLiteral("不填就显示 Phone"));
+    control<QPushButton>(*sheet, "cancelRenBtn")->click();
+    EXPECT_FALSE(sheet->isVisible());
     control<QPushButton>(window, "homeTabRecent")->click();
     ASSERT_TRUE(waitUntil([&] { return home->itemCount() == 3; }));
 
@@ -14572,11 +14659,29 @@ TEST(DesktopRecentMenu, CustomLabelSetsClearsTrimsAndKeepsGroup) {
     EXPECT_EQ(edit->text().size(), 64);
     save->click();
     EXPECT_EQ(book.findByKey(code)->customName, QString(64, QLatin1Char('x')));
-    // 表情（两个单元）跨在第 64 个上：只留得下前一半，存的时候连这半个一起去掉
-    openLabel();
-    edit->setText(QString(63, QLatin1Char('y')) + QStringLiteral("🏠"));
-    save->click();
-    EXPECT_EQ(book.findByKey(code)->customName, QString(63, QLatin1Char('y')));
+    // 截在字形边界上，输入框里就不留半个：表情（两个单元）跨在第 64 个上、国旗（两个区域指示符，四个单元）、
+    // ZWJ 组合的一家人（八个单元）跨过 64 都整个去掉；截在空格后面时存的时候去掉尾部空白
+    const QString flag = QStringLiteral("🇨🇳");
+    const QString family = QStringLiteral("👨‍👩‍👧");
+    ASSERT_EQ(flag.size(), 4);
+    ASSERT_EQ(family.size(), 8);
+    const struct {
+        QString typed, shown, saved;
+    } cuts[] = {
+        {QString(63, QLatin1Char('y')) + QStringLiteral("🏠"), QString(63, QLatin1Char('y')), QString(63, QLatin1Char('y'))},
+        {QString(62, QLatin1Char('f')) + flag, QString(62, QLatin1Char('f')), QString(62, QLatin1Char('f'))},
+        {QString(58, QLatin1Char('g')) + family, QString(58, QLatin1Char('g')), QString(58, QLatin1Char('g'))},
+        {QString(60, QLatin1Char('k')) + flag, QString(60, QLatin1Char('k')) + flag, QString(60, QLatin1Char('k')) + flag},
+        {QString(62, QLatin1Char('h')) + QStringLiteral(" 🏠"), QString(62, QLatin1Char('h')) + u' ',
+         QString(62, QLatin1Char('h'))},
+    };
+    for (const auto &cut : cuts) {
+        openLabel();
+        edit->setText(cut.typed);
+        EXPECT_EQ(edit->text(), cut.shown) << cut.typed.toStdString();
+        save->click();
+        EXPECT_EQ(book.findByKey(code)->customName, cut.saved) << cut.typed.toStdString();
+    }
     // 表情整个放得下：原样
     openLabel();
     edit->setText(QString(62, QLatin1Char('z')) + QStringLiteral("🏠"));
@@ -14588,6 +14693,17 @@ TEST(DesktopRecentMenu, CustomLabelSetsClearsTrimsAndKeepsGroup) {
     control<QPushButton>(*sheet, "cancelRenBtn")->click();
     EXPECT_FALSE(sheet->isVisible());
     EXPECT_EQ(book.findByKey(code)->customName, QString(62, QLatin1Char('z')) + QStringLiteral("🏠"));
+
+    // 表单开着时同步改了这条的分组：存标签时用改过的分组，不用打开表单时的（以前会改回「公司」再推上去）
+    ASSERT_TRUE(book.addGroup(QStringLiteral("家里")));
+    openLabel();
+    ASSERT_TRUE(book.renameAndGroup(code, book.findByKey(code)->customName, QStringLiteral("家里")));
+    edit->setText(QStringLiteral("书房"));
+    save->click();
+    EXPECT_FALSE(sheet->isVisible());
+    EXPECT_EQ(book.findByKey(code)->customName, QStringLiteral("书房"));
+    EXPECT_EQ(book.findByKey(code)->group, QStringLiteral("家里"));
+    ASSERT_TRUE(book.renameAndGroup(code, QStringLiteral("书房"), QStringLiteral("公司")));
 
     // 设备页的「重命名与分组」：同一张表单换回原样（标题、分组、名字空着不能存）
     control<QPushButton>(window, "nav1")->click();
@@ -14607,6 +14723,16 @@ TEST(DesktopRecentMenu, CustomLabelSetsClearsTrimsAndKeepsGroup) {
     save->click();
     EXPECT_EQ(book.findByKey(code)->customName, QStringLiteral("工作站"));
     EXPECT_EQ(book.findByKey(code)->group, QStringLiteral("公司"));
+
+    // 标签表单开着时这条被删了（同步删的、别处删的）：存的时候只关表单，不把它又建回来
+    control<QPushButton>(window, "nav0")->click();
+    ASSERT_TRUE(waitUntil([&] { return home->rowWidget(code) != nullptr; }));
+    openLabel();
+    ASSERT_TRUE(book.removeRecord(code));
+    edit->setText(QStringLiteral("没了"));
+    save->click();
+    EXPECT_FALSE(sheet->isVisible());
+    EXPECT_EQ(book.findByKey(code), nullptr);
     window.close();
 }
 
@@ -14703,7 +14829,7 @@ TEST(DesktopRecentMenu, ForgetRecentDropsConnectOnlyEntriesAndKeepsTheRest) {
         EXPECT_EQ(reloaded.records().size(), 4);
     }
 
-    // 正在连着时删：先右键「连接」连上（启动时记进最近连接），再删
+    // 正在连着时删：先在地址栏填设备代码、点「连接」连上（启动时记进最近连接），再删
     control<QPushButton>(window, "nav0")->click();
     control<QLineEdit>(window, "address")->setText(QStringLiteral("482 113 905"));
     control<QPushButton>(window, "connect")->click();
@@ -14744,6 +14870,80 @@ TEST(DesktopRecentMenu, ForgetRecentKeepsEntryWhenWakeCleanupFails) {
     ASSERT_NE(rec, nullptr);
     EXPECT_GT(rec->lastConnectedAt, 0);
     EXPECT_EQ(home->itemCount(), 1);
+    window.close();
+}
+
+// 存盘失败（配置文件只读）：收藏过的只清连接时间那一支，提示「设备保存失败」，不说已经删了
+TEST(DesktopRecentMenu, ForgetRecentReportsSaveFailure) {
+    const FakeCores cores;
+    const QString iniPath = cores.directory.filePath(QStringLiteral("desktop.ini"));
+    const QString code = QStringLiteral("482113905");
+    seedDeviceBook(iniPath, [&code](ashdesk::DeviceBook &book) {
+        book.rememberConnect(code, 44100, 1765000001);
+        book.setFavorite(code, true);
+    });
+    QSettings settings(iniPath, QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(&window));
+    auto *home = control<ashdesk::DeviceCollectionView>(window, "homeDevices");
+    auto *menu = control<ashdesk::DeviceRowMenu>(window, "deviceRowMenu");
+    settings.sync();
+    ASSERT_EQ(settings.status(), QSettings::NoError);
+    const struct Writable {
+        QString path;
+        ~Writable() { QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadUser | QFile::WriteUser); }
+    } writable{iniPath};
+    ASSERT_TRUE(QFile::setPermissions(iniPath, QFile::ReadOwner | QFile::ReadUser));
+    rightClick(home->rowWidget(code));
+    QPushButton *item = shownMenuItem(menu, "rowMenuForgetRecentBtn");
+    ASSERT_NE(item, nullptr);
+    item->click();
+    EXPECT_EQ(control<QLabel>(window, "message")->text(), QStringLiteral("设备保存失败"));
+    const ashdesk::DeviceRecord *rec = ashdesk::MainWindowTestAccess::deviceBook(window).findByKey(code);
+    ASSERT_NE(rec, nullptr);
+    EXPECT_EQ(rec->lastConnectedAt, 0);   // 内存里清了，只是没写进文件
+    EXPECT_TRUE(rec->favorite);
+    window.close();
+}
+
+// 菜单开着时这条被删了（同步删的、别处删的）：再点菜单里哪一项都不连、不弹表单、不提示，也不把它又建回来。
+// 每一项各用一条，菜单都在删之前弹出来
+TEST(DesktopRecentMenu, MenuItemsDoNothingOnceTheEntryIsGone) {
+    const QStringList items{"rowMenuConnectBtn", "rowMenuOpenWindowBtn", "rowMenuRelayBtn", "rowMenuCopyBtn",
+                            "rowMenuLabelBtn", "rowMenuFavoriteBtn", "rowMenuForgetRecentBtn"};
+    QStringList codes;
+    for (qsizetype i = 0; i < items.size(); ++i) codes << QStringLiteral("48211390%1").arg(i + 1);
+    const FakeCores cores;
+    const QString iniPath = cores.directory.filePath(QStringLiteral("desktop.ini"));
+    seedDeviceBook(iniPath, [&codes](ashdesk::DeviceBook &book) {
+        for (qsizetype i = 0; i < codes.size(); ++i) book.rememberConnect(codes[i], 44100, 1765000001 + i);
+    });
+    QSettings settings(iniPath, QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(&window));
+    auto *home = control<ashdesk::DeviceCollectionView>(window, "homeDevices");
+    auto *menu = control<ashdesk::DeviceRowMenu>(window, "deviceRowMenu");
+    auto *message = control<QLabel>(window, "message");
+    auto *sheet = control<ashdesk::RenameDeviceSheet>(window, "renameDeviceSheet");
+    ashdesk::DeviceBook &book = ashdesk::MainWindowTestAccess::deviceBook(window);
+    for (qsizetype i = 0; i < items.size(); ++i) {
+        const QByteArray name = items[i].toLatin1();
+        QWidget *row = home->rowWidget(codes[i]);
+        ASSERT_NE(row, nullptr) << name.constData();
+        rightClick(row);
+        QPushButton *item = shownMenuItem(menu, name.constData());
+        ASSERT_NE(item, nullptr) << name.constData();
+        message->clear();
+        ASSERT_TRUE(book.removeRecord(codes[i]));
+        item->click();
+        EXPECT_TRUE(cores.connections().isEmpty()) << name.constData();
+        EXPECT_FALSE(sheet->isVisible()) << name.constData();
+        EXPECT_TRUE(message->text().isEmpty()) << name.constData() << " " << message->text().toStdString();
+        EXPECT_EQ(book.findByKey(codes[i]), nullptr) << name.constData();
+        menu->hide();
+    }
     window.close();
 }
 
@@ -14789,6 +14989,15 @@ TEST(DesktopRecentMenu, ConnectViaRelayIsOneShot) {
     clickMenu("rowMenuConnectBtn");
     ASSERT_TRUE(waitUntil([&] { return cores.connections().size() == 2 && client->ready(); }));
     EXPECT_FALSE(cores.connections().last().contains(QStringLiteral("--no-direct")));
+    // 正在连这台时点「通过中转连接」：不另起连接，说一声（以前不出声）
+    auto *message = control<QLabel>(window, "message");
+    clickMenu("rowMenuRelayBtn");
+    EXPECT_EQ(message->text(), QStringLiteral("正在连接，等这次连接完成或取消后再走中转"));
+    // 连上了再点：只把这个会话切到前面，提示先断开（consume 当场处理，streamed_ 已经置上）
+    client->consume("@ui phase=stream path=direct secure=1 reconnects=0\n");
+    clickMenu("rowMenuRelayBtn");
+    EXPECT_EQ(message->text(), QStringLiteral("已经连着这台设备了：要走中转，先断开再连"));
+    EXPECT_EQ(cores.connections().size(), 2);
     finish();
 
     // 地址栏的历史：右键「通过中转连接」
@@ -14804,13 +15013,26 @@ TEST(DesktopRecentMenu, ConnectViaRelayIsOneShot) {
         if (row->isVisibleTo(popup) && row->accessibleName() == QStringLiteral("482 113 905")) historyRow = row;
     }
     ASSERT_NE(historyRow, nullptr);
-    bool chosen = false;
-    chooseInNextPopupMenu(&window, "historyConnectViaRelay", &chosen);
-    rightClick(historyRow);
-    ASSERT_TRUE(chosen);
+    ASSERT_TRUE(rightClickHistoryMenu(historyRow, "historyConnectViaRelay"));
     ASSERT_TRUE(waitUntil([&] { return cores.connections().size() == 3 && client->ready(); }));
     EXPECT_TRUE(cores.connections().last().contains(QStringLiteral("--no-direct")));
     EXPECT_FALSE(popup->isVisible());
+    finish();
+
+    // 中转之后接着从历史点「在新窗口中连接」：线路回到首页的「自动」（以前这一支不设线路，沿用了上一次的中转）
+    address->clear();
+    QTest::mouseClick(address, Qt::LeftButton);
+    ASSERT_TRUE(popup->isVisible());
+    historyRow = nullptr;
+    for (QPushButton *row : popup->findChildren<QPushButton *>("historyItem")) {
+        if (row->isVisibleTo(popup) && row->accessibleName() == QStringLiteral("482 113 905")) historyRow = row;
+    }
+    ASSERT_NE(historyRow, nullptr);
+    ASSERT_TRUE(rightClickHistoryMenu(historyRow, "historyConnectNewWindow"));
+    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() == 4 && client->ready(); }));
+    EXPECT_TRUE(cores.connections().last().contains(QStringLiteral("--open-in window"))) << cores.connections().last().toStdString();
+    EXPECT_FALSE(cores.connections().last().contains(QStringLiteral("--no-direct")));
+    EXPECT_TRUE(routeAuto->isChecked());
     finish();
 
     // 地址（IP）那条的历史菜单里没有「通过中转连接」（地址栏空着点下去才开历史）
@@ -14823,17 +15045,62 @@ TEST(DesktopRecentMenu, ConnectViaRelayIsOneShot) {
     }
     ASSERT_NE(ipRow, nullptr);
     // 先证明这一行右键确实弹出了菜单（有「复制」），不然下面的「没有」是白得的
-    bool copyOffered = false;
-    chooseInNextPopupMenu(&window, "historyCopyId", &copyOffered, false);
-    rightClick(ipRow);
-    ASSERT_TRUE(copyOffered);
+    ASSERT_TRUE(rightClickHistoryMenu(ipRow, "historyCopyId", false));
     ASSERT_TRUE(popup->isVisible());
-    bool relayOffered = false;
-    chooseInNextPopupMenu(&window, "historyConnectViaRelay", &relayOffered, false);
-    rightClick(ipRow);
-    EXPECT_FALSE(relayOffered);
-    EXPECT_EQ(cores.connections().size(), 3);
+    EXPECT_FALSE(rightClickHistoryMenu(ipRow, "historyConnectViaRelay", false));
+    EXPECT_EQ(cores.connections().size(), 4);
     QTest::keyClick(address, Qt::Key_Escape);
+    window.close();
+}
+
+// 别的服务器上的设备（设备代码@服务器?key=…，带了密钥不用确认）：右键「通过中转连接」走 connectToCrossServer，同样带 --no-direct；
+// 正在连、已经连着时再点只提示（英文下跑，两句提示都有译文）
+TEST(DesktopRecentMenu, ConnectViaRelayWorksForOtherServerTargets) {
+    const struct Chinese {
+        ~Chinese() { ashdesk::useLanguage(1); }
+    } restore;
+    ashdesk::useLanguage(2);
+    const FakeCores cores;
+    cores.write("known.txt", "trusted\n");
+    cores.write("hold.txt", "1");
+    const QString iniPath = cores.directory.filePath(QStringLiteral("desktop.ini"));
+    QString key;
+    seedDeviceBook(iniPath, [&key](ashdesk::DeviceBook &book) {
+        key = book.rememberConnect(
+            QStringLiteral("615309274@sig.example.net:21116?key=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"),
+            44100, 1765000001);
+    });
+    ASSERT_FALSE(key.isEmpty());
+    QSettings settings(iniPath, QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(&window));
+    auto *home = control<ashdesk::DeviceCollectionView>(window, "homeDevices");
+    auto *menu = control<ashdesk::DeviceRowMenu>(window, "deviceRowMenu");
+    auto *client = control<ashdesk::CoreProcess>(window, "clientCore");
+    rightClick(home->rowWidget(key));
+    QPushButton *relay = shownMenuItem(menu, "rowMenuRelayBtn");
+    ASSERT_NE(relay, nullptr);
+    relay->click();
+    ASSERT_TRUE(waitUntil([&] { return cores.connections().size() == 1 && client->ready(); }));
+    const QString args = cores.connections().last();
+    EXPECT_TRUE(args.contains(QStringLiteral("--no-direct"))) << args.toStdString();
+    EXPECT_TRUE(args.contains(QStringLiteral("615309274")) && args.contains(QStringLiteral("sig.example.net"))) << args.toStdString();
+    auto *message = control<QLabel>(window, "message");
+    const auto relayAgain = [&] {
+        rightClick(home->rowWidget(key));
+        QPushButton *item = shownMenuItem(menu, "rowMenuRelayBtn");
+        ASSERT_NE(item, nullptr);
+        item->click();
+    };
+    relayAgain();
+    EXPECT_EQ(message->text(), QStringLiteral("A connection is in progress. Use the relay after it completes or is cancelled."));
+    client->consume("@ui phase=stream path=direct secure=1 reconnects=0\n");
+    relayAgain();
+    EXPECT_EQ(message->text(), QStringLiteral("Already connected to this device. Disconnect first to connect via relay."));
+    EXPECT_EQ(cores.connections().size(), 1);
+    client->stop();
+    ASSERT_TRUE(waitUntil([&] { return !client->busy(); }));
     window.close();
 }
 
@@ -14882,6 +15149,8 @@ TEST(DesktopRecentMenu, EnglishMenusLabelSheetAndForgetNoteAreTranslated) {
     auto *sheet = control<ashdesk::RenameDeviceSheet>(window, "renameDeviceSheet");
     ASSERT_TRUE(sheet->isVisible());
     EXPECT_EQ(control<QLabel>(*sheet, "renameDeviceTitle")->text(), QStringLiteral("Custom label"));
+    // 字段名：「标签」和快捷键分类（标签页，Tabs）同字，要按注释分开译；不是中文，「没有中文」那条查不出来
+    EXPECT_EQ(control<QLabel>(*sheet, "renNameLabel")->text(), QStringLiteral("Label"));
     EXPECT_EQ(control<QLineEdit>(*sheet, "renNameEdit")->placeholderText(), QStringLiteral("Leave blank to show 482 113 905"));
     expectNoChinese(screenTexts(*sheet));
     control<QPushButton>(*sheet, "cancelRenBtn")->click();
@@ -14898,10 +15167,7 @@ TEST(DesktopRecentMenu, EnglishMenusLabelSheetAndForgetNoteAreTranslated) {
         EXPECT_TRUE(popup->isVisible());
         for (QPushButton *row : popup->findChildren<QPushButton *>("historyItem")) {
             if (!row->isVisibleTo(popup) || row->accessibleName() != shown) continue;
-            bool opened = false;
-            chooseInNextPopupMenu(&window, "historyCopyId", &opened, false, &texts);
-            rightClick(row);
-            EXPECT_TRUE(opened) << shown.toStdString();
+            EXPECT_TRUE(rightClickHistoryMenu(row, "historyCopyId", false, &texts)) << shown.toStdString();
         }
         QTest::keyClick(address, Qt::Key_Escape);
         return texts;
@@ -14921,7 +15187,8 @@ TEST(DesktopRecentMenu, EnglishMenusLabelSheetAndForgetNoteAreTranslated) {
 }
 
 // 「复制设备代码 / 复制地址」：剪贴板里是列表上看到的那串（设备代码按 3 位分组），提示一句；地址栏历史的菜单同样。
-// 要读写剪贴板：在隐藏桌面上的 windows 平台不跑（和用户共用剪贴板），换 offscreen 平台（列在 verify12/ui-clip.txt）。
+// 别的服务器上的设备（设备代码@服务器?key=…）：复制的也是看到的那串，不带服务器的访问密钥。
+// 会改系统剪贴板：在自己正用着的桌面上跑会冲掉剪贴板里的东西，可以换 QT_QPA_PLATFORM=offscreen 跑。
 // 中文、英文各走一遍：提示有译文
 TEST(DesktopRecentMenu, CopyPutsCodeOrAddressOnClipboard) {
     const struct Chinese {
@@ -14933,10 +15200,15 @@ TEST(DesktopRecentMenu, CopyPutsCodeOrAddressOnClipboard) {
         const QString codeNote = english ? QStringLiteral("Device code copied") : QStringLiteral("设备代码已复制");
         const FakeCores cores;
         const QString iniPath = cores.directory.filePath(QStringLiteral("desktop.ini"));
-        seedDeviceBook(iniPath, [](ashdesk::DeviceBook &book) {
-            book.rememberConnect(QStringLiteral("482113905"), 44100, 1765000002);
-            book.rememberConnect(QStringLiteral("192.0.2.9"), 44100, 1765000001);
+        QString crossKey;
+        seedDeviceBook(iniPath, [&crossKey](ashdesk::DeviceBook &book) {
+            book.rememberConnect(QStringLiteral("482113905"), 44100, 1765000003);
+            book.rememberConnect(QStringLiteral("192.0.2.9"), 44100, 1765000002);
+            crossKey = book.rememberConnect(
+                QStringLiteral("615309274@sig.example.net:21116?key=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"),
+                44100, 1765000001);
         });
+        ASSERT_FALSE(crossKey.isEmpty());
         QSettings settings(iniPath, QSettings::IniFormat);
         ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
         window.show();
@@ -14950,7 +15222,8 @@ TEST(DesktopRecentMenu, CopyPutsCodeOrAddressOnClipboard) {
             QString note;
         } cases[]{{QStringLiteral("482113905"), QStringLiteral("482 113 905"), codeNote},
                   {QStringLiteral("192.0.2.9:44100"), QStringLiteral("192.0.2.9:44100"),
-                   english ? QStringLiteral("Address copied") : QStringLiteral("地址已复制")}};
+                   english ? QStringLiteral("Address copied") : QStringLiteral("地址已复制")},
+                  {crossKey, QStringLiteral("615 309 274@sig.example.net:21116"), codeNote}};
         for (const auto &c : cases) {
             QGuiApplication::clipboard()->setText(QStringLiteral("旧的"));
             rightClick(home->rowWidget(c.key));
@@ -14971,10 +15244,7 @@ TEST(DesktopRecentMenu, CopyPutsCodeOrAddressOnClipboard) {
             if (row->isVisibleTo(popup) && row->accessibleName() == QStringLiteral("482 113 905")) historyRow = row;
         }
         ASSERT_NE(historyRow, nullptr) << language;
-        bool chosen = false;
-        chooseInNextPopupMenu(&window, "historyCopyId", &chosen);
-        rightClick(historyRow);
-        ASSERT_TRUE(chosen) << language;
+        ASSERT_TRUE(rightClickHistoryMenu(historyRow, "historyCopyId")) << language;
         EXPECT_EQ(QGuiApplication::clipboard()->text(), QStringLiteral("482 113 905")) << language;
         EXPECT_EQ(message->text(), codeNote) << language;
         window.close();

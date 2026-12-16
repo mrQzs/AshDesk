@@ -1046,6 +1046,11 @@
         <translation>Custom label</translation>
     </message>
     <message>
+        <source>标签</source>
+        <comment>设备的自定义标签</comment>
+        <translation>Label</translation>
+    </message>
+    <message>
         <source>不填就显示 %1</source>
         <translation>Leave blank to show %1</translation>
     </message>
@@ -4263,6 +4268,14 @@ Log file: %3</translation>
     <message>
         <source>登录已过期，请重新登录</source>
         <translation>Session expired. Sign in again.</translation>
+    </message>
+    <message>
+        <source>正在连接，等这次连接完成或取消后再走中转</source>
+        <translation>A connection is in progress. Use the relay after it completes or is cancelled.</translation>
+    </message>
+    <message>
+        <source>已经连着这台设备了：要走中转，先断开再连</source>
+        <translation>Already connected to this device. Disconnect first to connect via relay.</translation>
     </message>
     <message>
         <source>地址已复制</source>

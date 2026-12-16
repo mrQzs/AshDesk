@@ -19,6 +19,10 @@ namespace ashdesk {
 class DeviceBook;
 
 inline constexpr qsizetype kMaxGroupNameLength = 20;
+inline constexpr int kMaxDeviceAliasLen = 64;   // 自定义名字、标签：UTF-16 单元，按字形边界截（capAtGrapheme）
+
+// 截到 maxUnits 个 UTF-16 单元以内的最后一个字形边界：表情、国旗、ZWJ 组合表情不截开（按单元截会留下半个）
+QString capAtGrapheme(const QString &text, qsizetype maxUnits);
 inline constexpr qsizetype kMaxDeviceGroups = 64;
 inline constexpr qsizetype kMaxRecentTransient = 12;
 inline constexpr int kRevokeTimeoutMs = 10000;
@@ -106,9 +110,13 @@ struct DeviceRecord {
     }
     QString displayId() const;
     QString displayName() const;
-    // 最近连接（首页列表、地址栏的历史）的标题：有自定义标签用标签，没有就是设备代码或地址
-    QString labelOrId() const { return customName.isEmpty() ? displayId() : customName; }
-    // 标题下面那行：有标签时是设备代码或地址；没有时是对方的机器名，不知道就空
+    // 最近连接（首页列表、地址栏的历史）的标题：有自定义标签用标签，没有就是设备代码或地址；
+    // 只连进来过的已配对设备两样都没有（displayId 是固定的「已配对设备」），用对方的机器名
+    QString labelOrId() const {
+        if (!customName.isEmpty()) return customName;
+        return isInboundOnly() ? displayName() : displayId();
+    }
+    // 标题下面那行：有标签时是设备代码或地址（只连进来过的是机器名）；没有时是对方的机器名，和标题一样或不知道就空
     QString labelDetail() const;
     int gradientSlot() const;
 };

@@ -5,6 +5,7 @@
 #include <QHostAddress>
 #include <QRegularExpression>
 #include <QSet>
+#include <QTextBoundaryFinder>
 #include <QTimer>
 #include <QUuid>
 #include <algorithm>
@@ -188,6 +189,14 @@ void writeGroupArray(QSettings &settings, const QString &keyName, const QStringL
 
 } // namespace
 
+QString capAtGrapheme(const QString &text, qsizetype maxUnits) {
+    if (text.size() <= maxUnits) return text;
+    QTextBoundaryFinder graphemes(QTextBoundaryFinder::Grapheme, text);
+    graphemes.setPosition(maxUnits);
+    const qsizetype cut = graphemes.isAtBoundary() ? maxUnits : graphemes.toPreviousBoundary();
+    return text.left(std::max<qsizetype>(cut, 0));
+}
+
 QString DeviceRecord::displayId() const {
     if (isInboundOnly()) {
         return QCoreApplication::translate("ashdesk", "已配对设备");
@@ -210,9 +219,10 @@ QString DeviceRecord::displayName() const {
 }
 
 QString DeviceRecord::labelDetail() const {
-    if (!customName.isEmpty()) return displayId();
-    const QString machine = displayName();
-    return machine == displayId() ? QString() : machine;
+    const QString machine =
+        !remoteName.isEmpty() ? remoteName : (paired && !paired->engineName.isEmpty() ? paired->engineName : QString());
+    if (!customName.isEmpty()) return isInboundOnly() && !machine.isEmpty() ? machine : displayId();
+    return machine == labelOrId() ? QString() : machine;
 }
 
 int DeviceRecord::gradientSlot() const {
@@ -578,9 +588,8 @@ bool DeviceBook::setFavorite(const QString &key, bool favorite) {
 bool DeviceBook::renameAndGroup(const QString &key, const QString &customName, const QString &group) {
     DeviceRecord *rec = findMutableByKey(key);
     if (!rec) return false;
-    QString cleanName = customName.trimmed().left(64);
-    // 截在表情这类两个 UTF-16 单元的字中间时不留半个（输入框按单元截到 64，也会留下半个）
-    if (!cleanName.isEmpty() && cleanName.back().isHighSurrogate()) cleanName.chop(1);
+    // 截完再去尾部空白（截在空格后面时）
+    const QString cleanName = capAtGrapheme(customName.trimmed(), kMaxDeviceAliasLen).trimmed();
     const QString cleanGroup = normalizeSanitizedGroup(group);
     if (!cleanGroup.isEmpty() && ensureGroupRegistered(cleanGroup)) {
         setGroupsDirtyWithNewMutation();
