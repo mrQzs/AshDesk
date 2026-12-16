@@ -221,8 +221,8 @@ QString DeviceRecord::displayName() const {
 QString DeviceRecord::labelDetail() const {
     const QString machine =
         !remoteName.isEmpty() ? remoteName : (paired && !paired->engineName.isEmpty() ? paired->engineName : QString());
-    if (!customName.isEmpty()) return isInboundOnly() && !machine.isEmpty() ? machine : displayId();
-    return machine == labelOrId() ? QString() : machine;
+    const QString detail = customName.isEmpty() ? machine : ((isInboundOnly() && !machine.isEmpty()) ? machine : displayId());
+    return detail == labelOrId() ? QString() : detail;
 }
 
 int DeviceRecord::gradientSlot() const {

@@ -218,7 +218,8 @@ private:
     bool canReplaceEndedClient() const;
     bool hasConnectingClient() const;
     QString canonicalSessionTargetKey(const QString &raw) const;
-    bool focusExistingClient(const QString &targetKey);
+    // 连着这台的会话窗口切到前面；relayed 给了就报那个会话现在是不是走中转（UDP、TCP、WebSocket）
+    bool focusExistingClient(const QString &targetKey, bool *relayed = nullptr);
     void registerSessionTarget(CoreProcess *source, const QString &resolvedTargetKey);
     QStringList withLocalHostOptions(QStringList arguments, bool numberConnection) const;
     void launchClient(const QStringList &arguments);

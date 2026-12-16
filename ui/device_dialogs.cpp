@@ -280,11 +280,13 @@ RenameDeviceSheet::RenameDeviceSheet(QWidget *parent) : QWidget(parent) {
     vl->addLayout(actions);
 
     connect(nameEdit_, &QLineEdit::textChanged, this, [this](const QString &text) {
-        const QString capped = capAtGrapheme(text, kMaxDeviceAliasLen);
-        if (capped.size() == text.size()) return;
-        const int cursor = std::min(nameEdit_->cursorPosition(), int(capped.size()));
-        nameEdit_->setText(capped);   // 再进来一次时已经不超了
-        nameEdit_->setCursorPosition(cursor);
+        if (text.size() <= kMaxDeviceAliasLen) return;
+        // 只截刚打进来的那段（光标前），光标后的原样留着：满了以后从中间插入不吃掉末尾
+        const int cursor = nameEdit_->cursorPosition();
+        const QString tail = text.mid(cursor);
+        const QString head = capAtGrapheme(text.left(cursor), std::max(0, kMaxDeviceAliasLen - int(tail.size())));
+        nameEdit_->setText(head + tail);   // 再进来一次时已经不超了
+        nameEdit_->setCursorPosition(int(head.size()));
     });
     connect(nameEdit_, &QLineEdit::textChanged, this, &RenameDeviceSheet::updateSaveEnabled);
     connect(nameEdit_, &QLineEdit::returnPressed, this, &RenameDeviceSheet::submit);
@@ -301,11 +303,12 @@ void RenameDeviceSheet::resetForOpen(const DeviceRecord &record, const QStringLi
                               : QCoreApplication::translate("ashdesk", "名称"));
     groupLabel_->setVisible(!label);
     groupCombo_->setVisible(!label);
-    idLabel_->setText(record.displayId());
+    DeviceRecord unlabeled = record;   // 去掉标签后真正显示的标题（只连进来过的是机器名，不是设备代码）
+    unlabeled.customName.clear();
+    // 只连进来过的设备 displayId 是固定的「已配对设备」：标签表单上写机器名，看得出是哪台
+    idLabel_->setText(label && record.isInboundOnly() ? unlabeled.labelOrId() : record.displayId());
     // 标签只填用户自己起的：对方的机器名不当标签
     nameEdit_->setText(label ? record.customName : record.displayName());
-    DeviceRecord unlabeled = record;   // 占位写去掉标签后真正显示的标题（只连进来过的是机器名，不是设备代码）
-    unlabeled.customName.clear();
     nameEdit_->setPlaceholderText(
         label ? QCoreApplication::translate("ashdesk", "不填就显示 %1").arg(unlabeled.labelOrId()) : QString());
     nameEdit_->selectAll();
@@ -421,7 +424,7 @@ void DeviceRowMenu::populate(const DeviceRecord &record, const DeviceRowMenuOpti
                 [this, key] { emit connectViaRelayRequested(key); });
     }
 
-    addSeparator();
+    if (itemsLayout_->count() > 0) addSeparator();   // 没有连接目标的上面一项都没有：菜单不以分隔线开头
 
     if (hasTarget) {
         addItem(QStringLiteral("rowMenuCopyBtn"),

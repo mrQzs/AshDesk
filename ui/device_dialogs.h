@@ -101,7 +101,7 @@ struct DeviceRowMenuOptions {
     bool inRecent = false;         // 「从最近连接中删除」
 };
 
-// 行尾「⋯」和右键的液态玻璃弹出菜单（宽 168 px），按滚动视口底部剩余空间自动向上翻转防裁剪。
+// 行尾「⋯」和右键的液态玻璃弹出菜单（宽 196 px），按滚动视口底部剩余空间自动向上翻转防裁剪。
 class DeviceRowMenu final : public QWidget {
     Q_OBJECT
 public:

@@ -5531,12 +5531,16 @@ QString MainWindow::canonicalSessionTargetKey(const QString &raw) const {
     return canonicalTargetKey(raw).toLower();
 }
 
-bool MainWindow::focusExistingClient(const QString &targetKey) {
+bool MainWindow::focusExistingClient(const QString &targetKey, bool *relayed) {
     if (targetKey.isEmpty()) return false;
+    const auto viaRelay = [](const QString &path, bool ws) {
+        return ws || path == QLatin1String("relay") || path == QLatin1String("tcp");
+    };
     if (client_.busy() && streamed_ &&
         (primaryClientTargetKey_ == targetKey || primaryClientTargetAliases_.contains(targetKey))) {
         client_.send(QStringLiteral("focus"));
         client_.allowForeground();
+        if (relayed) *relayed = viaRelay(clientPath_, clientWs_);
         return true;
     }
     for (ClientSlot *slot : extraClients_) {
@@ -5544,6 +5548,7 @@ bool MainWindow::focusExistingClient(const QString &targetKey) {
             (slot->targetKey == targetKey || slot->targetAliases.contains(targetKey))) {
             slot->process->send(QStringLiteral("focus"));
             slot->process->allowForeground();
+            if (relayed) *relayed = viaRelay(slot->path, slot->ws);
             return true;
         }
     }
@@ -11292,8 +11297,10 @@ void MainWindow::connectToRecordKey(const QString &key, bool fromHome, bool open
     }
     const DeviceRecord *rec = deviceBook_.findByKey(key);
     if (!rec || rec->connectTarget.isEmpty()) return;
-    if (!openInNewWindow && focusExistingClient(canonicalSessionTargetKey(rec->connectTarget))) {
-        if (viaRelay) message(tr("已经连着这台设备了：要走中转，先断开再连"));
+    bool relayed = false;
+    if (!openInNewWindow && focusExistingClient(canonicalSessionTargetKey(rec->connectTarget), &relayed)) {
+        // 已经走着中转的只切到前面就是要的
+        if (viaRelay && !relayed) message(tr("已经连着这台设备了：要走中转，先断开再连"));
         return;
     }
     const auto proceed = [this, target = rec->connectTarget, fromHome, openInNewWindow, route]() {
