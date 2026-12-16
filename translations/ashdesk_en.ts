@@ -1042,6 +1042,42 @@
         <translation>e.g. 482 113 905 or 192.168.1.23</translation>
     </message>
     <message>
+        <source>自定义标签</source>
+        <translation>Custom label</translation>
+    </message>
+    <message>
+        <source>不填就显示 %1</source>
+        <translation>Leave blank to show %1</translation>
+    </message>
+    <message>
+        <source>通过中转连接</source>
+        <translation>Connect via relay</translation>
+    </message>
+    <message>
+        <source>复制设备代码</source>
+        <translation>Copy device code</translation>
+    </message>
+    <message>
+        <source>复制地址</source>
+        <translation>Copy address</translation>
+    </message>
+    <message>
+        <source>自定义标签…</source>
+        <translation>Custom label…</translation>
+    </message>
+    <message>
+        <source>取消收藏</source>
+        <translation>Remove from favorites</translation>
+    </message>
+    <message>
+        <source>收藏</source>
+        <translation>Add to favorites</translation>
+    </message>
+    <message>
+        <source>从最近连接中删除</source>
+        <translation>Remove from recent connections</translation>
+    </message>
+    <message>
         <source>撤销配对</source>
         <translation>Revoke pairing</translation>
     </message>
@@ -2381,6 +2417,22 @@
     <message>
         <source>日志里的密钥和 IP 地址已去掉；崩溃转储、主机名和设备名仍在，不要公开发布</source>
         <translation>Keys and IP addresses are removed from logs; crash dumps, host names and device names remain — do not post publicly.</translation>
+    </message>
+    <message>
+        <source>通过中转连接</source>
+        <translation>Connect via relay</translation>
+    </message>
+    <message>
+        <source>复制地址</source>
+        <translation>Copy address</translation>
+    </message>
+    <message>
+        <source>自定义标签…</source>
+        <translation>Custom label…</translation>
+    </message>
+    <message>
+        <source>从最近连接中删除</source>
+        <translation>Remove from recent connections</translation>
     </message>
     <message>
         <source>临时密码或固定密码</source>
@@ -4211,6 +4263,14 @@ Log file: %3</translation>
     <message>
         <source>登录已过期，请重新登录</source>
         <translation>Session expired. Sign in again.</translation>
+    </message>
+    <message>
+        <source>地址已复制</source>
+        <translation>Address copied</translation>
+    </message>
+    <message>
+        <source>已从最近连接中删除「%1」</source>
+        <translation>Removed “%1” from recent connections</translation>
     </message>
     <message>
         <source>更换账号服务器？</source>

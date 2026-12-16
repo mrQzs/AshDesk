@@ -209,6 +209,12 @@ QString DeviceRecord::displayName() const {
     return displayId();
 }
 
+QString DeviceRecord::labelDetail() const {
+    if (!customName.isEmpty()) return displayId();
+    const QString machine = displayName();
+    return machine == displayId() ? QString() : machine;
+}
+
 int DeviceRecord::gradientSlot() const {
     const QByteArray hash = QCryptographicHash::hash(key.toUtf8(), QCryptographicHash::Sha256);
     if (hash.isEmpty()) return 0;
@@ -572,7 +578,9 @@ bool DeviceBook::setFavorite(const QString &key, bool favorite) {
 bool DeviceBook::renameAndGroup(const QString &key, const QString &customName, const QString &group) {
     DeviceRecord *rec = findMutableByKey(key);
     if (!rec) return false;
-    const QString cleanName = customName.trimmed().left(64);
+    QString cleanName = customName.trimmed().left(64);
+    // 截在表情这类两个 UTF-16 单元的字中间时不留半个（输入框按单元截到 64，也会留下半个）
+    if (!cleanName.isEmpty() && cleanName.back().isHighSurrogate()) cleanName.chop(1);
     const QString cleanGroup = normalizeSanitizedGroup(group);
     if (!cleanGroup.isEmpty() && ensureGroupRegistered(cleanGroup)) {
         setGroupsDirtyWithNewMutation();
@@ -588,6 +596,14 @@ bool DeviceBook::renameAndGroup(const QString &key, const QString &customName, c
     if (bits != 0) rec->markDirty(bits);
     emit changed();
     if (bits != 0) emit syncMutationOccurred();
+    return true;
+}
+
+bool DeviceBook::clearLastConnected(const QString &key) {
+    DeviceRecord *rec = findMutableByKey(key);
+    if (!rec || rec->lastConnectedAt == 0) return false;
+    rec->lastConnectedAt = 0;
+    emit changed();
     return true;
 }
 

@@ -280,6 +280,8 @@ QString effectiveServerKey(const DesktopOptions &options);
 // 认用户输入的号码：数字之间可以有空格和连字符，全角数字当半角。返回 1 = 是号码（number 收到 9 位半角数字）；
 // 0 = 含别的字符，按地址处理；-1 = 只有数字和分隔符，但不是 9 位或以 0 开头
 int parseNumber(const QString &text, QString &number);
+// 设备簿里的连接目标是设备代码（含「代码@服务器」），不是 IP 地址
+bool isDeviceCodeTarget(const QString &connectTarget);
 // 临时密码位数只认 6、8（默认）、10 位纯数字（7、9、11+ 位在本地即拒绝）
 constexpr inline bool isTempPasswordDigits(qsizetype count) noexcept { return count == 6 || count == 8 || count == 10; }
 // 123456789 → “123 456 789”；482917 → “482 917”；12345678 → “1234 5678”；4829173560 → “4829 1735 60”

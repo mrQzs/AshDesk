@@ -402,6 +402,11 @@ int parseNumber(const QString &text, QString &number) {
     return 1;
 }
 
+bool isDeviceCodeTarget(const QString &connectTarget) {
+    QString number;
+    return connectTarget.contains(u'@') || parseNumber(connectTarget, number) > 0;
+}
+
 QString groupDigits(const QString &digits) {
     const qsizetype group = (digits.size() == 6 || digits.size() == kNumberDigits) ? kNumberGroup : kPasswordGroup;
     QString grouped;

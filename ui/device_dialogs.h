@@ -58,12 +58,16 @@ private:
 
 // DS-24 / D-4 「重命名与分组」液态玻璃模态表单（宽 420 px）：
 // 支持修改别名（最大 64 字符，去首尾空白为空时禁用保存）及分配单一分组。
+// Label：最近连接右键的「自定义标签」，只改名字（可留空＝清掉标签），不显示分组，分组原样带回。
 class RenameDeviceSheet final : public QWidget {
     Q_OBJECT
 public:
+    enum class Purpose { RenameAndGroup, Label };
+
     explicit RenameDeviceSheet(QWidget *parent = nullptr);
 
-    void resetForOpen(const DeviceRecord &record, const QStringList &groups);
+    void resetForOpen(const DeviceRecord &record, const QStringList &groups,
+                      Purpose purpose = Purpose::RenameAndGroup);
     QWidget *defaultFocusWidget() const;
 
 signals:
@@ -75,24 +79,47 @@ private:
     void submit();
 
     QString targetKey_;
+    Purpose purpose_ = Purpose::RenameAndGroup;
+    QLabel *titleLabel_ = nullptr;
     QLabel *idLabel_ = nullptr;
+    QLabel *nameLabel_ = nullptr;
     QLineEdit *nameEdit_ = nullptr;
+    QLabel *groupLabel_ = nullptr;
     QComboBox *groupCombo_ = nullptr;
     QPushButton *cancelBtn_ = nullptr;
     QPushButton *saveBtn_ = nullptr;
 };
 
-// 行尾「⋯」液态玻璃弹出菜单（宽 168 px），按滚动视口底部剩余空间自动向上翻转防裁剪。
+struct DeviceRowMenuOptions {
+    bool connect = false;          // 顶上「连接」（右键打开时；⋯ 旁边就是连接按钮，不重复）
+    bool showPermissions = false;  // 设备页窄屏：权限按钮收进菜单
+    bool hasSavedPassword = false;
+    bool canRelay = false;         // 「通过中转连接」：只对设备代码，线路没被代理 / WebSocket / 禁 UDP 锁成中转
+    bool quick = false;            // 首页、地址栏历史：自定义标签、收藏；没有设备页的配对和移除
+    bool inRecent = false;         // 「从最近连接中删除」
+};
+
+// 行尾「⋯」和右键的液态玻璃弹出菜单（宽 168 px），按滚动视口底部剩余空间自动向上翻转防裁剪。
 class DeviceRowMenu final : public QWidget {
     Q_OBJECT
 public:
     explicit DeviceRowMenu(QWidget *parent = nullptr);
 
-    void openForRecord(const DeviceRecord &record, bool showPermissions, QWidget *anchorButton,
-                       QWidget *viewportWidget = nullptr, bool hasSavedPassword = false);
+    // ⋯：贴着按钮下沿右对齐
+    void openForRecord(const DeviceRecord &record, const DeviceRowMenuOptions &options, QWidget *anchorButton,
+                       QWidget *viewportWidget = nullptr);
+    // 右键：左上角在鼠标处
+    void openAt(const DeviceRecord &record, const DeviceRowMenuOptions &options, const QPoint &globalPos,
+                QWidget *viewportWidget);
     bool isFlippedUp() const { return flippedUp_; }
 
 signals:
+    void connectRequested(const QString &key);
+    void connectViaRelayRequested(const QString &key);
+    void copyIdRequested(const QString &key);
+    void labelRequested(const QString &key);
+    void favoriteRequested(const QString &key, bool favorite);
+    void removeFromRecentRequested(const QString &key);
     void openInNewWindowRequested(const QString &key);
     void renameRequested(const QString &key);
     void permissionsRequested(const QString &key);
@@ -106,6 +133,11 @@ protected:
     void keyPressEvent(QKeyEvent *event) override;
 
 private:
+    void populate(const DeviceRecord &record, const DeviceRowMenuOptions &options, QWidget *windowWidget,
+                  QWidget *viewportWidget);
+    // 视口（没有就窗口）里锚点下面放得下就开在下面，否则翻到锚点上面；x 夹在屏幕可用区里
+    void place(int x, int anchorBottom, int anchorTop, int gap, const QPoint &screenProbe, QWidget *viewportWidget);
+
     GlassPanel *panel_ = nullptr;
     QVBoxLayout *itemsLayout_ = nullptr;
     bool flippedUp_ = false;

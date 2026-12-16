@@ -106,6 +106,10 @@ struct DeviceRecord {
     }
     QString displayId() const;
     QString displayName() const;
+    // 最近连接（首页列表、地址栏的历史）的标题：有自定义标签用标签，没有就是设备代码或地址
+    QString labelOrId() const { return customName.isEmpty() ? displayId() : customName; }
+    // 标题下面那行：有标签时是设备代码或地址；没有时是对方的机器名，不知道就空
+    QString labelDetail() const;
     int gradientSlot() const;
 };
 
@@ -193,6 +197,8 @@ public:
     QString addFromLan(const QString &code, const QString &ipPort, const QString &machineName, int defaultPort = 44100);
     bool setFavorite(const QString &key, bool favorite);
     bool renameAndGroup(const QString &key, const QString &customName, const QString &group);
+    // 从最近连接里拿掉（只清时间，不标同步：时间按两边较大的合并，推上去也抹不掉别处的）
+    bool clearLastConnected(const QString &key);
     bool updateOnlineState(const QString &key, bool online, const QString &remoteName,
                            qint64 nowUnix = QDateTime::currentSecsSinceEpoch());
     bool updateWakeInfo(const QString &key, bool wakeAllowed, const QString &macAddress, const QString &subnetCidr);
