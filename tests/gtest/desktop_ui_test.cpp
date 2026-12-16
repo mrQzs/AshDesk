@@ -4958,17 +4958,138 @@ TEST(DesktopStatus, SessionAndHostPagesShowWhatTheCoreReports) {
     host->consume("@ui phase=negotiate\n");
     EXPECT_EQ(hostStatus->text(), QStringLiteral("正在连接"));
     host->consume(QStringLiteral("@ui phase=stream peer=192.0.2.7:50000 name=书房\\s笔记本 perms=control,files,clipboard\n").toUtf8());
-    EXPECT_EQ(hostStatus->text(), QStringLiteral("被控中 · 书房 笔记本 · 192.0.2.7:50000"));
+    auto *hostPeerLines = control<QLabel>(window, "hostPeerLines");
+    EXPECT_EQ(hostStatus->text(), QStringLiteral("被控中"));
+    EXPECT_EQ(hostPeerLines->text(), QStringLiteral("书房 笔记本"));   // 地址等 stats 报了线路再写
     EXPECT_EQ(hostDetail->text(), QStringLiteral("控制、传文件、剪贴板"));
     EXPECT_EQ(window.findChild<QLabel *>("hostStats"), nullptr);
     host->consume("@ui stats fps=60 mbps=35.29 rtt_ms=0.2 loss=0.0 path=direct enc=4 cap=3 perms=view curtain=0 blocked=0\n");
     EXPECT_FALSE(screenTexts(window).join('\n').contains("35.29"));
     EXPECT_EQ(hostDetail->text(), QStringLiteral("仅看画面"));
+    EXPECT_EQ(hostPeerLines->text(), QStringLiteral("书房 笔记本\n192.0.2.7"));
     EXPECT_TRUE(hostOutput.text().isEmpty());
     host->consume("@ui phase=listening\n");
     EXPECT_EQ(hostStatus->text(), QStringLiteral("主机运行中"));
     EXPECT_TRUE(hostDetail->isHidden());
+    EXPECT_TRUE(hostPeerLines->isHidden());
     EXPECT_FALSE(screenTexts(window).join('\n').contains("35.29"));
+    window.close();
+}
+
+// 本设备卡片被控时：「被控中」下面一行一项——用着虚拟屏、对方的设备名、对方的地址（不带端口）（用户 12-16）。
+// 地址看主机 stats 报的线路：中转时 peer 是中转服务器的地址，不写它；先中转、后打通成直连的只写「直连」；
+// 会话中途重发的 phase=stream（权限变了）带的是那一刻的地址
+TEST(DesktopStatus, ControlledHostCardListsVirtualScreenPeerAndAddressOnSeparateLines) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    auto *status = control<QLabel>(window, "hostStatus");
+    auto *lines = control<QLabel>(window, "hostPeerLines");
+    QWidget *card = status->parentWidget();
+    const auto stream = [&](const QByteArray &peerAndName) {
+        host->consume("@ui phase=stream " + peerAndName + " perms=control type=desktop\n");
+    };
+    const auto route = [&](const QByteArray &path) {
+        host->consume("@ui stats fps=60 mbps=8.0 rtt_ms=2.0 loss=0.0 path=" + path + " perms=control\n");
+    };
+
+    host->consume("@ui phase=listening\n");
+    EXPECT_TRUE(lines->isHidden());
+    // 直连、用着虚拟屏：地址等 stats 报了线路再写
+    host->consume("@ui source kind=virtual\n");
+    stream("peer=192.0.2.7:50000 name=Laptop");
+    EXPECT_EQ(status->text(), QStringLiteral("被控中"));
+    EXPECT_EQ(lines->text(), QStringLiteral("使用虚拟屏\nLaptop"));
+    route("direct");
+    EXPECT_EQ(lines->text(), QStringLiteral("使用虚拟屏\nLaptop\n192.0.2.7"));
+    EXPECT_FALSE(lines->isHidden());
+    // 和「被控中」的字左对齐（样式表的内边距要是盖掉了代码里设的边距，这里就对不上）
+    card->layout()->activate();
+    EXPECT_EQ(lines->mapTo(card, lines->contentsRect().topLeft()).x(), status->mapTo(card, status->contentsRect().topLeft()).x());
+    host->consume("@ui source kind=real\n");
+    EXPECT_EQ(lines->text(), QStringLiteral("Laptop\n192.0.2.7"));
+    host->consume("@ui phase=listening\n");
+    EXPECT_TRUE(lines->isHidden());
+    EXPECT_EQ(status->text(), QStringLiteral("主机运行中"));
+
+    // IPv6：去掉方括号和端口
+    stream("peer=[2001:db8::7]:50000 name=Laptop");
+    route("direct");
+    EXPECT_EQ(lines->text(), QStringLiteral("Laptop\n2001:db8::7"));
+    host->consume("@ui phase=listening\n");
+
+    // 中转（UDP、TCP）：不写中转服务器的地址
+    stream("peer=203.0.113.9:44100 name=Office");
+    route("relay");
+    EXPECT_EQ(lines->text(), QStringLiteral("Office\n经中转"));
+    route("tcp");
+    EXPECT_EQ(lines->text(), QStringLiteral("Office\n经 TCP 中转"));
+    route("direct");
+    EXPECT_EQ(lines->text(), QStringLiteral("Office\n直连"));
+    // 权限变了重发的 phase=stream：带的是现在直连的地址
+    stream("peer=198.51.100.4:50001 name=Office");
+    EXPECT_EQ(lines->text(), QStringLiteral("Office\n198.51.100.4"));
+    // 快速来回切 50 次：停在中转；再回直连，还是这个地址
+    for (int i = 0; i < 50; ++i) route(i % 2 ? "relay" : "direct");
+    EXPECT_EQ(lines->text(), QStringLiteral("Office\n经中转"));
+    route("direct");
+    EXPECT_EQ(lines->text(), QStringLiteral("Office\n198.51.100.4"));
+    host->consume("@ui phase=listening\n");
+
+    // 新会话：上一会话的线路不带过来，从中转开始的照样不写服务器地址
+    stream("peer=203.0.113.9:44100 name=Office");
+    EXPECT_EQ(lines->text(), QStringLiteral("Office"));
+    route("relay");
+    route("direct");
+    EXPECT_EQ(lines->text(), QStringLiteral("Office\n直连"));
+    EXPECT_FALSE(screenTexts(window).join('\n').contains(QStringLiteral("203.0.113.9")));
+    host->consume("@ui phase=listening\n");
+
+    // 最长的设备名（47 字节，没有空格折不了行）：不把卡片撑宽
+    stream("peer=192.0.2.7:50000 name=Laptop");
+    route("direct");
+    const int shortWidth = card->minimumSizeHint().width();
+    host->consume("@ui phase=listening\n");
+    stream("peer=192.0.2.7:50000 name=" + QByteArray(47, 'W'));
+    route("direct");
+    EXPECT_EQ(lines->text(), QString(47, QLatin1Char('W')) + QStringLiteral("\n192.0.2.7"));
+    EXPECT_EQ(card->minimumSizeHint().width(), shortWidth);
+    host->consume("@ui phase=listening\n");
+
+    // 对方没报名字、stats 里没有线路：「被控中」下面不显示
+    stream("peer=192.0.2.8:50000 name=");
+    host->consume("@ui stats fps=60 mbps=8.0 rtt_ms=2.0 loss=0.0 perms=control\n");
+    EXPECT_EQ(status->text(), QStringLiteral("被控中"));
+    EXPECT_TRUE(lines->isHidden());
+    window.close();
+}
+
+// 英文界面：被控时卡片上那几行也是英文
+TEST(DesktopStatus, ControlledHostCardLinesAreTranslated) {
+    const struct English {
+        English() { ashdesk::useLanguage(2); }
+        ~English() { ashdesk::useLanguage(1); }
+    } english;
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    auto *lines = control<QLabel>(window, "hostPeerLines");
+    const QString stats = QStringLiteral("@ui stats fps=60 mbps=8.0 rtt_ms=2.0 loss=0.0 path=%1 perms=control\n");
+    host->consume("@ui source kind=virtual\n");
+    host->consume("@ui phase=stream peer=203.0.113.9:44100 name=Office perms=control type=desktop\n");
+    EXPECT_EQ(control<QLabel>(window, "hostStatus")->text(), QStringLiteral("Being controlled"));
+    host->consume(stats.arg(QStringLiteral("relay")).toUtf8());
+    EXPECT_EQ(lines->text(), QStringLiteral("Using a virtual display\nOffice\nVia relay"));
+    expectNoChinese(screenTexts(window));
+    host->consume(stats.arg(QStringLiteral("tcp")).toUtf8());
+    EXPECT_EQ(lines->text(), QStringLiteral("Using a virtual display\nOffice\nVia TCP relay"));
+    host->consume(stats.arg(QStringLiteral("direct")).toUtf8());
+    EXPECT_EQ(lines->text(), QStringLiteral("Using a virtual display\nOffice\nDirect"));
+    expectNoChinese(screenTexts(window));
     window.close();
 }
 
@@ -5093,7 +5214,8 @@ TEST(DesktopService, HostRunByTheServiceIsShownAndDrivenThroughItsPipe) {
     ASSERT_TRUE(waitUntil([&] { return hostStatus->text() == QStringLiteral("主机没在运行，别人连不进来"); }));
     EXPECT_TRUE(startHost->isHidden());
     pipe->write("@ui service agent=4242\n@ui phase=stream peer=192.0.2.7:50000 name=Laptop perms=control,files\n");
-    ASSERT_TRUE(waitUntil([&] { return hostStatus->text() == QStringLiteral("被控中 · Laptop · 192.0.2.7:50000"); }));
+    ASSERT_TRUE(waitUntil([&] { return hostStatus->text() == QStringLiteral("被控中"); }));
+    EXPECT_EQ(control<QLabel>(window, "hostPeerLines")->text(), QStringLiteral("Laptop"));
     host->send(QStringLiteral("perm -files"));
     EXPECT_TRUE(received("perm -files"));
     if (auto *disconnect = window.findChild<QAction *>("trayDisconnect")) {
@@ -12881,7 +13003,8 @@ TEST(DesktopUpdate, TrayMinimizedAutoAppliesWithoutPromptAndServiceDisconnectFlu
     auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
     ASSERT_TRUE(waitUntil([&] { return host->attached(); }));
     pipe->write("@ui service agent=4242\n@ui phase=stream peer=192.0.2.7:50000 name=Laptop perms=control\n");
-    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostStatus")->text().contains(QStringLiteral("Laptop")); }));
+    ASSERT_TRUE(waitUntil([&] { return control<QLabel>(window, "hostPeerLines")->text() == QStringLiteral("Laptop"); }));
+    EXPECT_EQ(control<QLabel>(window, "hostStatus")->text(), QStringLiteral("被控中"));
 
     control<QLineEdit>(window, "address")->setText(QStringLiteral("192.0.2.9:44100"));
     control<QPushButton>(window, "connect")->click();
@@ -14898,13 +15021,14 @@ TEST(DesktopTray, MidSessionPermissionGrantSyncsToTrayMenu) {
 
     host->consume("@ui phase=stream peer=192.0.2.7:50000 name=Laptop perms=control type=desktop\n");
     EXPECT_EQ(permissions->actions().size(), 1);
-    EXPECT_EQ(control<QLabel>(window, "hostStatus")->text(), QStringLiteral("被控中 · Laptop · 192.0.2.7:50000"));
+    EXPECT_EQ(control<QLabel>(window, "hostStatus")->text(), QStringLiteral("被控中"));
     EXPECT_EQ(control<QLabel>(window, "hostDetail")->text(), QStringLiteral("控制"));
     auto *pauseBtn = control<QPushButton>(window, "pauseHostInput");
-    auto *permsBtn = control<QPushButton>(window, "hostPermsPanel");
     EXPECT_TRUE(pauseBtn->isVisible());
     EXPECT_EQ(pauseBtn->text(), QStringLiteral("暂停对方键鼠"));
-    EXPECT_TRUE(permsBtn->isVisible());
+    // 「查看权限面板」去掉了（用户 12-16：点了没用）：权限在「这次会话的权限…」里改
+    EXPECT_EQ(window.findChild<QPushButton *>("hostPermsPanel"), nullptr);
+    EXPECT_TRUE(control<QPushButton>(window, "sessionPermsBtn")->isVisible());
 
     host->consume("@ui stats fps=60 mbps=12.0 rtt_ms=1.0 loss=0.0 path=direct enc=1 cap=1 perms=control,files paused=1 dur=65\n");
     ASSERT_EQ(permissions->actions().size(), 2);
@@ -14917,10 +15041,8 @@ TEST(DesktopTray, MidSessionPermissionGrantSyncsToTrayMenu) {
     EXPECT_EQ(control<QLabel>(window, "hostDetail")->text(), QStringLiteral("控制、传文件"));
 
     pauseBtn->click();
-    permsBtn->click();
-    ASSERT_TRUE(waitUntil([&] {
-        return hostOutput.text().contains("command pause toggle") && hostOutput.text().contains("command hbar perms");
-    }));
+    ASSERT_TRUE(waitUntil([&] { return hostOutput.text().contains("command pause toggle"); }));
+    EXPECT_FALSE(hostOutput.text().contains("hbar perms"));
 
     host->stop();
     ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));

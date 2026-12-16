@@ -1452,16 +1452,13 @@ QWidget *MainWindow::buildHome() {
     trustDevice_ = button(tr("信任这台设备"), "trustDevice");
     sessionPermsBtn_ = button(tr("这次会话的权限…"), "sessionPermsBtn");
     pauseHostInputBtn_ = button(tr("暂停对方键鼠"), "pauseHostInput");
-    hostPermsPanelBtn_ = button(tr("查看权限面板"), "hostPermsPanel");
     hostActions->addWidget(trustDevice_);
     hostActions->addWidget(sessionPermsBtn_);
     hostActions->addWidget(pauseHostInputBtn_);
-    hostActions->addWidget(hostPermsPanelBtn_);
     card->addLayout(hostActions);
     trustDevice_->hide();
     sessionPermsBtn_->hide();
     pauseHostInputBtn_->hide();
-    hostPermsPanelBtn_->hide();
 
     auto *state = new QHBoxLayout;
     state->setContentsMargins(0, 0, 0, 0);
@@ -1481,12 +1478,18 @@ QWidget *MainWindow::buildHome() {
     state->addStretch(1);
     state->addWidget(hostCardLink_, 0, Qt::AlignVCenter);
     card->addLayout(state);
+    // 被控中下面一行一项，和状态字左对齐。对方的设备名最长 47 字节，不带空格时折不了行：横向不占宽，超出的截掉，不撑宽窗口
+    hostPeerLines_ = label({}, "hostPeerLines");
+    hostPeerLines_->setProperty("role", "subtitle");
+    hostPeerLines_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    hostPeerLines_->setContentsMargins(hostStatusDot_->minimumWidth() + state->spacing(), 0, 0, 0);
+    hostPeerLines_->hide();
+    card->addWidget(hostPeerLines_);
 
     connect(startHost_, &QPushButton::clicked, this, [this] { startHost(Pairing::None); });
     connect(trustDevice_, &QPushButton::clicked, this, &MainWindow::trustPeer);
     connect(sessionPermsBtn_, &QPushButton::clicked, this, &MainWindow::openSessionPermissionsDialog);
     connect(pauseHostInputBtn_, &QPushButton::clicked, this, [this] { host_.send(QStringLiteral("pause toggle")); });
-    connect(hostPermsPanelBtn_, &QPushButton::clicked, this, [this] { host_.send(QStringLiteral("hbar perms")); });
     connect(hostCardLink_, &QPushButton::clicked, this, [this] {
         openAdvancedSection(hostCardLinkTarget_ == HostCardLinkTarget::Security ? AdvancedSection::Security
                                                                                : AdvancedSection::Permissions);
@@ -7971,9 +7974,13 @@ void MainWindow::hostMessage(const CoreMessage &message) {
             hostSessionType_.clear();
             hostPaused_ = false;
             hostDurationSec_ = 0;
+            hostPath_.clear();
+            hostPeerDirect_ = false;
         }
         if (hostPhase_ == QLatin1String("stream")) {
             hostSessionType_ = message.value("type");
+            // 会话中途重发的（权限变了）：peer 是这一刻线路上的地址
+            hostPeerDirect_ = hostPath_ == QLatin1String("direct");
         }
         hostPeer_ = message.value("peer");
         hostPeerName_ = message.value("name");
@@ -8140,6 +8147,12 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         }
         if (message.values.contains("dur")) {
             hostDurationSec_ = message.value("dur").toULongLong();
+        }
+        const QString path = message.value("path");
+        if (!path.isEmpty()) {
+            // 这一会话的第一条（开流那一拍紧跟着发）：开流时拿到的 peer 是不是直连的
+            if (hostPath_.isEmpty() && path == QLatin1String("direct")) hostPeerDirect_ = true;
+            hostPath_ = path;
         }
         if (grantedChanged) {
             listSessionPermissions();
@@ -10227,7 +10240,7 @@ void MainWindow::showStatus() {
         hostCardLink_->show();
     } else if (controlled) {
         hostStatusDot_->setState(HostStatusDot::State::Ok);
-        hostStatus_->setText(tr("被控中 · %1 · %2").arg(hostPeerName_, hostPeer_));
+        hostStatus_->setText(tr("被控中"));
         hostModeChip_->hide();
         startHost_->hide();
         hostCardLinkTarget_ = HostCardLinkTarget::Permissions;
@@ -10289,6 +10302,30 @@ void MainWindow::showStatus() {
     }
     hostDetail_->setText(controlled ? permissionSummary(hostPerms_) : QString());
     hostDetail_->setVisible(controlled);
+    // 被控中下面：用着虚拟屏、对方的设备名、对方的地址（不带端口），一行一项。中转时 peer 是中转服务器的地址，不写它；
+    // 先中转、后来打通成直连的，手里的 peer 还是服务器的，只写「直连」。线路要等 stats 报上来
+    QStringList peerLines;
+    if (controlled) {
+        if (screenSourceState_ == ScreenSourceState::Virtual) peerLines << tr("使用虚拟屏");
+        if (!hostPeerName_.isEmpty()) peerLines << hostPeerName_;
+        if (hostPath_ == QLatin1String("relay")) {
+            peerLines << tr("经中转");
+        } else if (hostPath_ == QLatin1String("tcp")) {
+            peerLines << tr("经 TCP 中转");
+        } else if (hostPath_ == QLatin1String("direct") && !hostPeerDirect_) {
+            peerLines << tr("直连");
+        } else if (hostPath_ == QLatin1String("direct")) {
+            QString address = hostPeer_;
+            if (address.startsWith(u'[')) {
+                address = address.mid(1, address.indexOf(u']') - 1);   // [IPv6]:端口
+            } else if (address.count(u':') == 1) {
+                address.truncate(address.indexOf(u':'));
+            }
+            if (!address.isEmpty()) peerLines << address;
+        }
+    }
+    hostPeerLines_->setText(peerLines.join(QLatin1Char('\n')));
+    hostPeerLines_->setVisible(!peerLines.isEmpty());
     if (hostSessionDuration_) {
         const quint64 secs =
             hostDurationSec_ > 0
@@ -10315,9 +10352,6 @@ void MainWindow::showStatus() {
         pauseHostInputBtn_->setText(hostPaused_ ? tr("恢复对方键鼠") : tr("暂停对方键鼠"));
         pauseHostInputBtn_->setVisible(controlled && hostSessionType_ != QLatin1String("files") &&
                                        hostSessionType_ != QLatin1String("forward"));
-    }
-    if (hostPermsPanelBtn_) {
-        hostPermsPanelBtn_->setVisible(controlled);
     }
     if (controlled) {
         refreshSessionPermDialog();

@@ -2057,6 +2057,26 @@
         <translation>Revoke permissions…</translation>
     </message>
     <message>
+        <source>被控中</source>
+        <translation>Being controlled</translation>
+    </message>
+    <message>
+        <source>使用虚拟屏</source>
+        <translation>Using a virtual display</translation>
+    </message>
+    <message>
+        <source>经中转</source>
+        <translation>Via relay</translation>
+    </message>
+    <message>
+        <source>经 TCP 中转</source>
+        <translation>Via TCP relay</translation>
+    </message>
+    <message>
+        <source>直连</source>
+        <translation>Direct</translation>
+    </message>
+    <message>
         <source>%1 正在控制 · %2</source>
         <translation>%1 controlling · %2</translation>
     </message>
@@ -2913,10 +2933,6 @@
     <message>
         <source>连接失败：%1</source>
         <translation>Connection failed: %1</translation>
-    </message>
-    <message>
-        <source>被控中 · %1 · %2</source>
-        <translation>Being controlled · %1 · %2</translation>
     </message>
     <message>
         <source>主机运行中</source>
@@ -4089,10 +4105,6 @@
     <message>
         <source>恢复对方键鼠</source>
         <translation>Resume remote input</translation>
-    </message>
-    <message>
-        <source>查看权限面板</source>
-        <translation>Open permissions panel</translation>
     </message>
     <message>
         <source>时长 %1</source>
