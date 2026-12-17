@@ -707,6 +707,11 @@ private:
     // 客户端核心上一次的退出码，重新启动时归零：不是 0 时状态栏留着它退出的原因
     int clientExit_ = 0;
     QString hostPhase_, hostPeer_, hostPeerName_, hostSessionType_;
+    // 主机 stats 里的线路（direct / relay / tcp）；hostPeerDirect_：手里的 hostPeer_ 是在直连时拿到的（中转时它是服务器的地址，
+    // TCP 中转时是本机回环上的隧道口）；hostPeerAwaitPath_：hostPeer_ 是本界面看着发来、当时还不知道线路的，之后头一条 stats 的线路定它是不是直连的
+    QString hostPath_;
+    bool hostPeerDirect_ = false;
+    bool hostPeerAwaitPath_ = false;
     QString pendingSwitchId_;
     QPointer<CoreProcess> pendingSwitchClient_;
     bool switchPrepared_ = false;
@@ -1224,6 +1229,7 @@ private:
     HostStatusDot *hostStatusDot_ = nullptr;
     QLabel *clientStatus_ = nullptr;
     QLabel *hostStatus_ = nullptr;
+    QLabel *hostPeerLines_ = nullptr;
     QLabel *hostModeChip_ = nullptr;
     enum class HostCardLinkTarget { Permissions, Security };
     HostCardLinkTarget hostCardLinkTarget_ = HostCardLinkTarget::Permissions;
@@ -1244,7 +1250,6 @@ private:
     QPushButton *trustDevice_ = nullptr;
     QPushButton *sessionPermsBtn_ = nullptr;
     QPushButton *pauseHostInputBtn_ = nullptr;
-    QPushButton *hostPermsPanelBtn_ = nullptr;
     QPushButton *setFixed_ = nullptr;
     QPushButton *clearFixed_ = nullptr;
     QPushButton *totpSetup_ = nullptr;
