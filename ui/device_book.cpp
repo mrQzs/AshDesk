@@ -5,6 +5,7 @@
 #include <QHostAddress>
 #include <QRegularExpression>
 #include <QSet>
+#include <QTextBoundaryFinder>
 #include <QTimer>
 #include <QUuid>
 #include <algorithm>
@@ -188,6 +189,14 @@ void writeGroupArray(QSettings &settings, const QString &keyName, const QStringL
 
 } // namespace
 
+QString capAtGrapheme(const QString &text, qsizetype maxUnits) {
+    if (text.size() <= maxUnits) return text;
+    QTextBoundaryFinder graphemes(QTextBoundaryFinder::Grapheme, text);
+    graphemes.setPosition(maxUnits);
+    const qsizetype cut = graphemes.isAtBoundary() ? maxUnits : graphemes.toPreviousBoundary();
+    return text.left(std::max<qsizetype>(cut, 0));
+}
+
 QString DeviceRecord::displayId() const {
     if (isInboundOnly()) {
         return QCoreApplication::translate("ashdesk", "已配对设备");
@@ -207,6 +216,13 @@ QString DeviceRecord::displayName() const {
     if (!remoteName.isEmpty()) return remoteName;
     if (paired && !paired->engineName.isEmpty()) return paired->engineName;
     return displayId();
+}
+
+QString DeviceRecord::labelDetail() const {
+    const QString machine =
+        !remoteName.isEmpty() ? remoteName : (paired && !paired->engineName.isEmpty() ? paired->engineName : QString());
+    const QString detail = customName.isEmpty() ? machine : ((isInboundOnly() && !machine.isEmpty()) ? machine : displayId());
+    return detail == labelOrId() ? QString() : detail;
 }
 
 int DeviceRecord::gradientSlot() const {
@@ -572,7 +588,8 @@ bool DeviceBook::setFavorite(const QString &key, bool favorite) {
 bool DeviceBook::renameAndGroup(const QString &key, const QString &customName, const QString &group) {
     DeviceRecord *rec = findMutableByKey(key);
     if (!rec) return false;
-    const QString cleanName = customName.trimmed().left(64);
+    // 截完再去尾部空白（截在空格后面时）
+    const QString cleanName = capAtGrapheme(customName.trimmed(), kMaxDeviceAliasLen).trimmed();
     const QString cleanGroup = normalizeSanitizedGroup(group);
     if (!cleanGroup.isEmpty() && ensureGroupRegistered(cleanGroup)) {
         setGroupsDirtyWithNewMutation();
@@ -588,6 +605,14 @@ bool DeviceBook::renameAndGroup(const QString &key, const QString &customName, c
     if (bits != 0) rec->markDirty(bits);
     emit changed();
     if (bits != 0) emit syncMutationOccurred();
+    return true;
+}
+
+bool DeviceBook::clearLastConnected(const QString &key) {
+    DeviceRecord *rec = findMutableByKey(key);
+    if (!rec || rec->lastConnectedAt == 0) return false;
+    rec->lastConnectedAt = 0;
+    emit changed();
     return true;
 }
 

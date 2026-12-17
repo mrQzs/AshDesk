@@ -223,7 +223,8 @@ private:
     bool canReplaceEndedClient() const;
     bool hasConnectingClient() const;
     QString canonicalSessionTargetKey(const QString &raw) const;
-    bool focusExistingClient(const QString &targetKey);
+    // 连着这台的会话窗口切到前面；relayed 给了就报那个会话现在是不是走中转（UDP、TCP、WebSocket）
+    bool focusExistingClient(const QString &targetKey, bool *relayed = nullptr);
     void registerSessionTarget(CoreProcess *source, const QString &resolvedTargetKey);
     QStringList withLocalHostOptions(QStringList arguments, bool numberConnection) const;
     void launchClient(const QStringList &arguments);
@@ -426,10 +427,20 @@ private:
     void updateGroupFilterButton();
     void openManageGroupsDialog();
     void openRowMoreMenu(const QString &key, const QPoint &globalPos, QWidget *anchorButton);
+    void openRowContextMenu(DeviceCollectionView *view, const QString &key, const QPoint &globalPos, bool canConnect);
+    DeviceRowMenuOptions rowMenuOptions(const DeviceRecord &record) const;
     void promptRenameAndGroup(const QString &key);
+    void promptCustomLabel(const QString &key);
+    void openRenameSheet(const QString &key, RenameDeviceSheet::Purpose purpose);
     void promptUnpairDevice(const QString &key);
     void promptRemoveDevice(const QString &key);
-    void connectToRecordKey(const QString &key, bool fromHome, bool openInNewWindow = false);
+    // 不带配对的一条从设备簿里删掉：先让核心忘掉它的唤醒凭据，成功了才删，失败就留着并提示
+    void removeUnpairedDevice(const QString &key, const QString &doneMessage);
+    void forgetRecentDevice(const QString &key);
+    void copyDeviceId(const QString &key);
+    // route：这一次连接用的线路（右键「通过中转连接」）；不给就按首页的线路选择（不是首页时自动）
+    void connectToRecordKey(const QString &key, bool fromHome, bool openInNewWindow = false,
+                            std::optional<RouteMode> route = std::nullopt);
     QString canonicalTargetKey(const QString &raw) const;
     void commitBitrateIfChanged();
     void updateQualityServiceNote();

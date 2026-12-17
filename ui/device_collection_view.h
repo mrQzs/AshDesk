@@ -81,6 +81,8 @@ signals:
     void favoriteToggled(const QString &key, bool favorite);
     void permissionsRequested(const QString &key);
     void moreRequested(const QString &key, const QPoint &globalPos, QWidget *anchorButton);
+    // 行或卡片上点右键（键盘的菜单键：行中间）。canConnect 同双击：有目标、对方没关远程控制、行没在忙
+    void contextMenuRequested(const QString &key, const QPoint &globalPos, bool canConnect);
     void lanAddRequested(const QString &key);
     void wakeRequested(const QString &key);
     void wakeDetailsRequested(const QString &key);
@@ -97,6 +99,8 @@ private:
     QString formatStatusText(const DeviceItem &item) const;
     QString formatStatusTooltip(const DeviceItem &item) const;
     QString formatSubtitle(const DeviceItem &item) const;
+    // 首页：有自定义标签用标签，没有用设备代码；设备页照旧（标签、机器名、设备代码依次）
+    QString titleFor(const DeviceRecord &record) const;
 
     Mode mode_ = Mode::FullDevices;
     ViewMode viewMode_ = ViewMode::List;

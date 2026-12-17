@@ -1677,6 +1677,10 @@ QWidget *MainWindow::buildHome() {
         refreshDeviceViews();
     });
     connect(homeDevicesView_, &DeviceCollectionView::moreRequested, this, &MainWindow::openRowMoreMenu);
+    connect(homeDevicesView_, &DeviceCollectionView::contextMenuRequested, this,
+            [this](const QString &key, const QPoint &at, bool canConnect) {
+        openRowContextMenu(homeDevicesView_, key, at, canConnect);
+    });
     return page;
 }
 
@@ -1746,6 +1750,20 @@ QWidget *MainWindow::buildDevices() {
         const bool inHome = pages_ && pages_->currentIndex() == kHomePage;
         connectToRecordKey(key, inHome, true);
     });
+    connect(deviceRowMenu_, &DeviceRowMenu::connectRequested, this, [this](const QString &key) {
+        connectToRecordKey(key, pages_ && pages_->currentIndex() == kHomePage);
+    });
+    connect(deviceRowMenu_, &DeviceRowMenu::connectViaRelayRequested, this, [this](const QString &key) {
+        connectToRecordKey(key, pages_ && pages_->currentIndex() == kHomePage, false, RouteMode::RelayOnly);
+    });
+    connect(deviceRowMenu_, &DeviceRowMenu::copyIdRequested, this, &MainWindow::copyDeviceId);
+    connect(deviceRowMenu_, &DeviceRowMenu::labelRequested, this, &MainWindow::promptCustomLabel);
+    connect(deviceRowMenu_, &DeviceRowMenu::favoriteRequested, this, [this](const QString &key, bool favorite) {
+        deviceBook_.setFavorite(key, favorite);
+        deviceBook_.save(settings_);
+        refreshDeviceViews();
+    });
+    connect(deviceRowMenu_, &DeviceRowMenu::removeFromRecentRequested, this, &MainWindow::forgetRecentDevice);
     connect(deviceRowMenu_, &DeviceRowMenu::renameRequested, this, &MainWindow::promptRenameAndGroup);
     connect(deviceRowMenu_, &DeviceRowMenu::permissionsRequested, this, [this](const QString &key) {
         const DeviceRecord *rec = deviceBook_.findByKey(key);
@@ -1859,6 +1877,10 @@ QWidget *MainWindow::buildDevices() {
         openDevicePermissionsDialog(rec->paired->id, rec->displayName(), formatPermSpec(rec->paired->permsMask));
     });
     connect(devicesView_, &DeviceCollectionView::moreRequested, this, &MainWindow::openRowMoreMenu);
+    connect(devicesView_, &DeviceCollectionView::contextMenuRequested, this,
+            [this](const QString &key, const QPoint &at, bool canConnect) {
+        openRowContextMenu(devicesView_, key, at, canConnect);
+    });
     return page;
 }
 
@@ -5127,15 +5149,16 @@ void MainWindow::openHistoryPopup() {
         auto *name = label({}, "historyName");
         name->setWordWrap(false);
         line->addWidget(name, 1);
-        // 没起别名的那行只写一遍地址
+        // 同首页的最近连接：有标签写标签，没有写设备代码或地址；后面是标签下的设备代码，或者对方的机器名
         const QString targetText = entry.displayId();
-        const QString title = entry.displayName();
+        const QString title = entry.labelOrId();
+        const QString detailText = entry.labelDetail();
         QString spoken = title;
-        if (title != targetText) {
-            auto *detail = label(targetText, "historyDetail");
+        if (!detailText.isEmpty()) {
+            auto *detail = label(detailText, "historyDetail");
             detail->setWordWrap(false);
             line->addWidget(detail);
-            spoken += QStringLiteral(" · ") + targetText;
+            spoken += QStringLiteral(" · ") + detailText;
         }
         row->setAccessibleName(spoken);
         for (QWidget *part : row->findChildren<QWidget *>()) part->setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -5148,15 +5171,41 @@ void MainWindow::openHistoryPopup() {
             address_->setFocus();
         });
         row->setContextMenuPolicy(Qt::CustomContextMenu);
-        connect(row, &QWidget::customContextMenuRequested, this, [this, row, fill](const QPoint &pos) {
+        connect(row, &QWidget::customContextMenuRequested, this, [this, row, fill, key = entry.key](const QPoint &pos) {
+            const DeviceRecord *rec = deviceBook_.findByKey(key);
+            if (!rec) return;
             QMenu menu(this);
-            QAction *openWindow = menu.addAction(tr("在新窗口中连接"));
-            openWindow->setObjectName(QStringLiteral("historyConnectNewWindow"));
-            if (menu.exec(row->mapToGlobal(pos)) == openWindow) {
-                closeHistoryPopup();
+            menu.setObjectName(QStringLiteral("historyMenu"));
+            const auto add = [&menu](const QString &text, const char *name) {
+                QAction *action = menu.addAction(text);
+                action->setObjectName(QLatin1String(name));
+                return action;
+            };
+            QAction *openWindow = add(tr("在新窗口中连接"), "historyConnectNewWindow");
+            QAction *viaRelay = rowMenuOptions(*rec).canRelay ? add(tr("通过中转连接"), "historyConnectViaRelay") : nullptr;
+            menu.addSeparator();
+            QAction *copy = add(isDeviceCodeTarget(rec->connectTarget) ? tr("复制设备代码") : tr("复制地址"), "historyCopyId");
+            QAction *labelIt = add(tr("自定义标签…"), "historyLabel");
+            menu.addSeparator();
+            QAction *forget = add(tr("从最近连接中删除"), "historyForget");
+            QAction *chosen = menu.exec(row->mapToGlobal(pos));
+            if (!chosen) return;
+            closeHistoryPopup();
+            if (chosen == openWindow) {
                 address_->setText(fill);
                 sessionViewOnly_ = connectViewOnly_ ? connectViewOnly_->isChecked() : options_.viewOnly;
+                // 线路照首页的（同 submitAddress）：上一次「通过中转连接」只管那一次，不留到这里
+                const bool forcedRelay = isProxyActive(options_) || options_.useWebSocket || options_.disableUdp;
+                activeRoute_ = forcedRelay ? RouteMode::Auto : sessionRoute_;
                 connectToAddress(fill, {}, false, true);
+            } else if (chosen == viaRelay) {
+                connectToRecordKey(key, true, false, RouteMode::RelayOnly);
+            } else if (chosen == copy) {
+                copyDeviceId(key);
+            } else if (chosen == labelIt) {
+                promptCustomLabel(key);
+            } else if (chosen == forget) {
+                forgetRecentDevice(key);
             }
         });
     }
@@ -5557,12 +5606,16 @@ QString MainWindow::canonicalSessionTargetKey(const QString &raw) const {
     return canonicalTargetKey(raw).toLower();
 }
 
-bool MainWindow::focusExistingClient(const QString &targetKey) {
+bool MainWindow::focusExistingClient(const QString &targetKey, bool *relayed) {
     if (targetKey.isEmpty()) return false;
+    const auto viaRelay = [](const QString &path, bool ws) {
+        return ws || path == QLatin1String("relay") || path == QLatin1String("tcp");
+    };
     if (client_.busy() && streamed_ &&
         (primaryClientTargetKey_ == targetKey || primaryClientTargetAliases_.contains(targetKey))) {
         client_.send(QStringLiteral("focus"));
         client_.allowForeground();
+        if (relayed) *relayed = viaRelay(clientPath_, clientWs_);
         return true;
     }
     for (ClientSlot *slot : extraClients_) {
@@ -5570,6 +5623,7 @@ bool MainWindow::focusExistingClient(const QString &targetKey) {
             (slot->targetKey == targetKey || slot->targetAliases.contains(targetKey))) {
             slot->process->send(QStringLiteral("focus"));
             slot->process->allowForeground();
+            if (relayed) *relayed = viaRelay(slot->path, slot->ws);
             return true;
         }
     }
@@ -6855,15 +6909,25 @@ void MainWindow::buildSecuritySheets() {
         renameDeviceDialog_ = new RenameDeviceSheet;
         layout->addWidget(renameDeviceDialog_);
         connect(renameDeviceDialog_, &RenameDeviceSheet::canceled, this, &MainWindow::closeOverlay);
-        connect(renameDeviceDialog_, &RenameDeviceSheet::renameSaved, this,
-                [this](const QString &key, const QString &customName, const QString &group) {
-                    deviceBook_.renameAndGroup(key, customName, group);
-                    deviceBook_.save(settings_);
-                    closeOverlay();
-                    refreshDeviceViews();
-                    if (settings_.status() != QSettings::NoError) {
-                        message(tr("保存失败，请检查配置目录权限"));
+        const auto saveNameAndGroup = [this](const QString &key, const QString &customName, const QString &group) {
+            deviceBook_.renameAndGroup(key, customName, group);
+            deviceBook_.save(settings_);
+            closeOverlay();
+            refreshDeviceViews();
+            if (settings_.status() != QSettings::NoError) {
+                message(tr("保存失败，请检查配置目录权限"));
+            }
+        };
+        connect(renameDeviceDialog_, &RenameDeviceSheet::renameSaved, this, saveNameAndGroup);
+        connect(renameDeviceDialog_, &RenameDeviceSheet::labelSaved, this,
+                [this, saveNameAndGroup](const QString &key, const QString &label) {
+                    const DeviceRecord *rec = deviceBook_.findByKey(key);
+                    if (!rec) {   // 表单开着时这条被删了
+                        closeOverlay();
+                        return;
                     }
+                    const QString group = rec->group;   // 存的这一刻的分组，不是打开表单时的
+                    saveNameAndGroup(key, label, group);
                 });
     }
 
@@ -11345,17 +11409,28 @@ QString MainWindow::canonicalTargetKey(const QString &raw) const {
     return norm.valid ? norm.key : raw.trimmed();
 }
 
-void MainWindow::connectToRecordKey(const QString &key, bool fromHome, bool openInNewWindow) {
-    if (hasConnectingClient()) return;
+void MainWindow::connectToRecordKey(const QString &key, bool fromHome, bool openInNewWindow,
+                                    std::optional<RouteMode> route) {
+    // 「通过中转连接」多半是嫌直连不好：没换成线路时说一声，不然只是把已有的窗口切到前面，看不出这次没走中转
+    const bool viaRelay = route == RouteMode::RelayOnly;
+    if (hasConnectingClient()) {
+        if (viaRelay) message(tr("正在连接，等这次连接完成或取消后再走中转"));
+        return;
+    }
     const DeviceRecord *rec = deviceBook_.findByKey(key);
     if (!rec || rec->connectTarget.isEmpty()) return;
-    if (!openInNewWindow && focusExistingClient(canonicalSessionTargetKey(rec->connectTarget))) return;
-    const auto proceed = [this, target = rec->connectTarget, fromHome, openInNewWindow]() {
+    bool relayed = false;
+    if (!openInNewWindow && focusExistingClient(canonicalSessionTargetKey(rec->connectTarget), &relayed)) {
+        // 已经走着中转的只切到前面就是要的
+        if (viaRelay && !relayed) message(tr("已经连着这台设备了：要走中转，先断开再连"));
+        return;
+    }
+    const auto proceed = [this, target = rec->connectTarget, fromHome, openInNewWindow, route]() {
         if (hasConnectingClient()) return;
         address_->setText(target);
         sessionViewOnly_ = fromHome ? connectViewOnly_->isChecked() : options_.viewOnly;
         const bool forcedRelay = isProxyActive(options_) || options_.useWebSocket || options_.disableUdp;
-        activeRoute_ = (!forcedRelay && fromHome) ? sessionRoute_ : RouteMode::Auto;
+        activeRoute_ = forcedRelay ? RouteMode::Auto : route.value_or(fromHome ? sessionRoute_ : RouteMode::Auto);
         connectToAddress(target, {}, true, openInNewWindow);
     };
     if (!confirmConnectIfBusy(rec->displayName(), probeAddress(rec->connectTarget), proceed)) {
@@ -11598,26 +11673,82 @@ void MainWindow::openManageGroupsDialog() {
     }
 }
 
+DeviceRowMenuOptions MainWindow::rowMenuOptions(const DeviceRecord &record) const {
+    DeviceRowMenuOptions options;
+    options.hasSavedPassword = credentialVault_ && credentialVault_->hasFixedPassword(record.key);
+    // 代理、WebSocket、禁 UDP 时本来就只走中转；按 IP 直连的没有中转可走（同首页「仅中转」）
+    const bool forcedRelay = isProxyActive(options_) || options_.useWebSocket || options_.disableUdp;
+    options.canRelay = !forcedRelay && isDeviceCodeTarget(record.connectTarget);
+    return options;
+}
+
 void MainWindow::openRowMoreMenu(const QString &key, const QPoint &, QWidget *anchorButton) {
     const DeviceRecord *rec = deviceBook_.findByKey(key);
     if (!rec || !deviceRowMenu_) return;
     const bool inDevices = devicesView_ && anchorButton && devicesView_->isAncestorOf(anchorButton);
-    const bool showPermissions = inDevices && devicesView_->isNarrowMode();
+    DeviceRowMenuOptions options = rowMenuOptions(*rec);
+    options.showPermissions = inDevices && devicesView_->isNarrowMode();
     QWidget *viewport = inDevices ? devicesView_->scrollArea()->viewport()
                                   : (homeDevicesView_ ? homeDevicesView_->scrollArea()->viewport() : nullptr);
-    const bool hasSaved = credentialVault_ && credentialVault_->hasFixedPassword(rec->key);
-    deviceRowMenu_->openForRecord(*rec, showPermissions, anchorButton, viewport, hasSaved);
+    deviceRowMenu_->openForRecord(*rec, options, anchorButton, viewport);
+}
+
+void MainWindow::openRowContextMenu(DeviceCollectionView *view, const QString &key, const QPoint &globalPos,
+                                    bool canConnect) {
+    const DeviceRecord *rec = deviceBook_.findByKey(key);
+    if (!rec || !deviceRowMenu_ || !view) return;
+    DeviceRowMenuOptions options = rowMenuOptions(*rec);
+    options.connect = canConnect;
+    options.canRelay = options.canRelay && canConnect;
+    if (view == homeDevicesView_) {
+        options.quick = true;
+        options.inRecent = homeTab_ == 0 && rec->lastConnectedAt > 0;
+    } else {
+        options.showPermissions = view->isNarrowMode();
+    }
+    deviceRowMenu_->openAt(*rec, options, globalPos, view->scrollArea()->viewport());
 }
 
 void MainWindow::promptRenameAndGroup(const QString &key) {
+    openRenameSheet(key, RenameDeviceSheet::Purpose::RenameAndGroup);
+}
+
+void MainWindow::promptCustomLabel(const QString &key) { openRenameSheet(key, RenameDeviceSheet::Purpose::Label); }
+
+void MainWindow::openRenameSheet(const QString &key, RenameDeviceSheet::Purpose purpose) {
     if (closing_ || !renameDeviceSheet_ || !renameDeviceDialog_) return;
     const DeviceRecord *rec = deviceBook_.findByKey(key);
     if (!rec) return;
-    renameDeviceDialog_->resetForOpen(*rec, deviceBook_.groups());
+    renameDeviceDialog_->resetForOpen(*rec, deviceBook_.groups(), purpose);
     showSheet(renameDeviceSheet_);
     if (QWidget *focusTarget = renameDeviceDialog_->defaultFocusWidget()) {
         focusTarget->setFocus(Qt::OtherFocusReason);
     }
+}
+
+void MainWindow::copyDeviceId(const QString &key) {
+    const DeviceRecord *rec = deviceBook_.findByKey(key);
+    if (!rec || rec->connectTarget.isEmpty()) return;
+    QGuiApplication::clipboard()->setText(rec->displayId());
+    message(isDeviceCodeTarget(rec->connectTarget) ? tr("设备代码已复制") : tr("地址已复制"));
+}
+
+void MainWindow::forgetRecentDevice(const QString &key) {
+    const DeviceRecord *rec = deviceBook_.findByKey(key);
+    if (!rec || rec->lastConnectedAt == 0) return;
+    const QString done = tr("已从最近连接中删除「%1」").arg(rec->labelOrId());
+    DeviceRecord rest = *rec;
+    rest.lastConnectedAt = 0;
+    // 只因为连过才在列表里的，整条删掉（同「从列表移除」）；收藏、手动加的、有标签或分组、配对过的只清时间
+    if (!rest.hasPersistentIdentity() && !rest.paired) {
+        removeUnpairedDevice(key, done);
+        return;
+    }
+    deviceBook_.clearLastConnected(key);
+    deviceBook_.save(settings_);
+    refreshDeviceViews();
+    syncProbeTargets(false);
+    message(settings_.status() == QSettings::NoError ? done : tr("设备保存失败"));
 }
 
 void MainWindow::promptUnpairDevice(const QString &key) {
@@ -11695,24 +11826,32 @@ void MainWindow::promptRemoveDevice(const QString &key) {
                 });
             return;
         }
-        runCoreTool(coreProgram(false), forgetWakeArgs, {}, [self, key, displayName, paired, targetAddr](int code) {
-            if (!self) return;
-            if (code != 0) {
-                self->message(tr("唤醒凭据清理失败，设备仍保留"));
-                return;
-            }
-            if (!targetAddr.isEmpty()) self->probeController_.removeTarget(targetAddr);
-            self->wakeController_.clearSession(key);
-            self->deviceBook_.removeRecord(key);
-            self->deviceBook_.save(self->settings_);
-            self->refreshDeviceViews();
-            self->syncProbeTargets(false);
-            self->message(self->settings_.status() == QSettings::NoError ? tr("已移除「%1」").arg(displayName)
-                                                                         : tr("设备保存失败"));
-        });
+        removeUnpairedDevice(key, tr("已移除「%1」").arg(displayName));
     };
     showSheet(dangerConfirmSheet_);
     dangerConfirmDialog_->cancelButton()->setFocus(Qt::OtherFocusReason);
+}
+
+void MainWindow::removeUnpairedDevice(const QString &key, const QString &doneMessage) {
+    const DeviceRecord *rec = deviceBook_.findByKey(key);
+    if (!rec) return;
+    const QString targetAddr = rec->connectTarget.isEmpty() ? QString() : probeAddress(rec->connectTarget);
+    const QPointer<MainWindow> self(this);
+    runCoreTool(coreProgram(false), wakeForgetArguments(rec->connectTarget, dataDirectory_), {},
+                [self, key, targetAddr, doneMessage](int code) {
+        if (!self) return;
+        if (code != 0) {
+            self->message(tr("唤醒凭据清理失败，设备仍保留"));
+            return;
+        }
+        if (!targetAddr.isEmpty()) self->probeController_.removeTarget(targetAddr);
+        self->wakeController_.clearSession(key);
+        self->deviceBook_.removeRecord(key);
+        self->deviceBook_.save(self->settings_);
+        self->refreshDeviceViews();
+        self->syncProbeTargets(false);
+        self->message(self->settings_.status() == QSettings::NoError ? doneMessage : tr("设备保存失败"));
+    });
 }
 
 void MainWindow::exportDiagnostics() {
