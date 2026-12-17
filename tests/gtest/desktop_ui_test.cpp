@@ -5195,7 +5195,7 @@ TEST(DesktopService, HostCardAfterThePipeReconnectsDoesNotTrustTheReplayedPeer) 
                 "@ui phase=stream peer=198.51.100.7:44100 name=Office perms=control type=desktop\n" + direct);
     ASSERT_TRUE(waitUntil([&] { return lines->text() == QStringLiteral("Office\n198.51.100.7"); }));
     pipe->disconnectFromServer();
-    // 等那几行收起，不等 attached() 变假：界面 2 s 后自己重连，轮询的空档里可能已经接回去了
+    // 等那几行收起，不等 attached() 变假：界面每 2 s 试一次重连，断开时正赶上就马上接回去，轮询的空档里可能已经接上了
     ASSERT_TRUE(waitUntil([&] { return lines->isHidden(); }));
     ASSERT_TRUE(waitUntil([&] { return server.hasPendingConnections(); }));
     pipe = server.nextPendingConnection();
