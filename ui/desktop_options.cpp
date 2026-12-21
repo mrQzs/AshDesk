@@ -30,9 +30,9 @@ namespace ashdesk {
 namespace {
 
 uint8_t loadDefaultDevicePerms(const QSettings &settings) {
-    if (!settings.contains("security/defaultDevicePerms")) return kPermDefaultNewDevice;
+    if (!settings.contains("security/defaultDevicePerms")) return kPermFactoryDefault;
     const QString raw = settings.value("security/defaultDevicePerms").toString().trimmed();
-    if (raw.isEmpty()) return kPermDefaultNewDevice;
+    if (raw.isEmpty()) return kPermFactoryDefault;
     if (raw == QLatin1String("all")) return kPermAll;
     if (raw == QLatin1String("view")) return kPermViewOnly;
     const auto &items = permissionItems();
@@ -42,10 +42,10 @@ uint8_t loadDefaultDevicePerms(const QSettings &settings) {
         const auto it = std::find_if(items.begin(), items.end(), [&](const PermissionItem &item) {
             return key == QLatin1String(item.key);
         });
-        if (it == items.end()) return kPermDefaultNewDevice;
+        if (it == items.end()) return kPermFactoryDefault;
         mask = static_cast<uint8_t>(mask | it->bit);
     }
-    return mask == kPermViewOnly ? kPermDefaultNewDevice : mask;
+    return mask == kPermViewOnly ? kPermFactoryDefault : mask;
 }
 
 } // namespace
@@ -66,7 +66,7 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     options.port = std::clamp(settings.value("network/port", 44100).toInt(), 1, 65535);
     options.fps = std::clamp(settings.value("quality/fps", 60).toInt(), 30, 144);
     options.bitrate = std::clamp(settings.value("quality/bitrate", 30).toInt(), 5, 100);
-    options.qualityPreset = std::clamp(settings.value("quality/preset", 1).toInt(), 0, 2);
+    options.qualityPreset = std::clamp(settings.value("quality/preset", 1).toInt(), 0, kQualityPresetLast);
     options.audio = settings.value("audio/enabled", true).toBool();
     options.microphone = settings.value("audio/microphone", false).toBool();
     options.audioDevice = settings.value("audio/device").toString().trimmed();
@@ -74,7 +74,7 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     options.clipboard = settings.value("security/clipboard", true).toBool();
     options.files = settings.value("security/files", true).toBool();
     options.defaultDevicePerms = loadDefaultDevicePerms(settings);
-    options.allowCurtain = settings.value("security/allowCurtain", false).toBool();
+    options.allowCurtain = settings.value("security/allowCurtain", true).toBool();
     options.grabKeys = std::clamp(settings.value("input/grabKeys", 0).toInt(), 0, 2);
     const QString kbdModeText = settings.value("input/kbdMode", "char").toString().trimmed().toLower();
     options.kbdMode = (kbdModeText == QLatin1String("key")) ? 0 : 1;
@@ -89,7 +89,7 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     options.recordDir = settings.value("quality/recordDir").toString().trimmed();
     options.textTiles = settings.value("quality/textTiles", true).toBool();
     options.yuv444 = settings.value("quality/yuv444", false).toBool();
-    options.hostControl = settings.value("security/hostControl", false).toBool();
+    options.hostControl = settings.value("security/hostControl", true).toBool();
     options.lockAfterSession = settings.value("host/lockAfterSession", false).toBool();
     options.allowForceVirtual = settings.value("host/allowForceVirtual", true).toBool();
     options.language = std::clamp(settings.value("appearance/language", 0).toInt(), 0, 2);
@@ -323,8 +323,8 @@ void addClientOptions(QStringList &arguments, const DesktopOptions &options, con
     if (!options.recordDir.trimmed().isEmpty()) {
         arguments << QStringLiteral("--record-dir") << QDir::toNativeSeparators(options.recordDir.trimmed());
     }
-    constexpr std::array<const char *, 3> kQualityPresets{"clear", "balanced", "smooth"};
-    arguments << "--preset" << kQualityPresets[static_cast<size_t>(std::clamp(options.qualityPreset, 0, 2))];
+    constexpr std::array<const char *, kQualityPresetLast + 1> kQualityPresets{"clear", "balanced", "smooth", "jizhen", "max", "ultra"};
+    arguments << "--preset" << kQualityPresets[static_cast<size_t>(std::clamp(options.qualityPreset, 0, kQualityPresetLast))];
     if (!options.audio) arguments << "--no-audio";
     if (options.microphone) arguments << "--mic";
     if (!options.audioDevice.trimmed().isEmpty()) arguments << "--audio-device" << options.audioDevice.trimmed();
@@ -377,12 +377,12 @@ QStringList clientArguments(const Endpoint &endpoint, const DesktopOptions &opti
 QString signalServer(const DesktopOptions &options) {
     const QString server = options.rendezvous.trimmed();
     // 内置的信令服务器（号码连接设计 §9 第 4 条）
-    return server.isEmpty() ? QStringLiteral("5.253.17.21:44200") : server;
+    return server.isEmpty() ? QStringLiteral("45.89.232.241:44200") : server;
 }
 
 bool isBuiltInServer(QStringView rendezvous) {
     const QString s = rendezvous.toString().trimmed();
-    return s.isEmpty() || s == QLatin1String("5.253.17.21") || s == QLatin1String("5.253.17.21:44200");
+    return s.isEmpty() || s == QLatin1String("45.89.232.241") || s == QLatin1String("45.89.232.241:44200");
 }
 
 QString effectiveServerKey(const DesktopOptions &options) {
@@ -400,6 +400,11 @@ int parseNumber(const QString &text, QString &number) {
     }
     number = digits;
     return 1;
+}
+
+bool isDeviceCodeTarget(const QString &connectTarget) {
+    QString number;
+    return connectTarget.contains(u'@') || parseNumber(connectTarget, number) > 0;
 }
 
 QString groupDigits(const QString &digits) {
@@ -478,7 +483,7 @@ QStringList numberArguments(const NumberTarget &target, const DesktopOptions &op
                             const QString &myNumber, RouteMode route, bool openInNewWindow) {
     QStringList arguments;
     if (target.publicServer) {
-        arguments << QStringLiteral("--connect") << target.number + QStringLiteral("@5.253.17.21:44200");
+        arguments << QStringLiteral("--connect") << target.number + QStringLiteral("@45.89.232.241:44200");
     } else if (!target.server.isEmpty()) {
         arguments << QStringLiteral("--connect") << target.number + u'@' + target.server;
         const bool sameGlobal = (target.server == signalServer(options));
@@ -1314,7 +1319,7 @@ const QList<ShortcutRowSpec> &shortcutCatalog() {
          QStringLiteral("CA+S"), QStringLiteral("CA+S"), ShortcutKind::Key, 0, false, false},
         {QStringLiteral("focus"), {}, {}, QStringLiteral("把焦点移到工具栏（Esc 回到画面）"),
          QStringLiteral("CA+T"), QStringLiteral("CA+T"), ShortcutKind::Key, 0, false, false},
-        {QStringLiteral("preset"), {}, {}, QStringLiteral("画质：清晰 / 均衡 / 流畅"),
+        {QStringLiteral("preset"), {}, {}, QStringLiteral("画质：高清 / 清晰 / 流畅"),
          QStringLiteral("CAS+DIGITS"), QStringLiteral("CAS+DIGITS"), ShortcutKind::Digits, 3, false, false},
         {QStringLiteral("zoom"), {}, {}, QStringLiteral("放大或缩小画面"),
          QStringLiteral("CA+WHEEL"), QStringLiteral("CA+WHEEL"), ShortcutKind::Wheel, 0, false, false},
@@ -2201,7 +2206,7 @@ bool parseCrossServerTarget(const QString &text, NumberTarget &target, QString &
 
     if (hostPart.compare(QLatin1String("public"), Qt::CaseInsensitive) == 0) {
         parsed.publicServer = true;
-        parsed.server = QStringLiteral("5.253.17.21:44200");
+        parsed.server = QStringLiteral("45.89.232.241:44200");
     } else {
         Endpoint ep;
         if (!parseEndpoint(hostPart, 44200, ep, error)) {

@@ -610,6 +610,8 @@ QFrame#route QPushButton:checked, QFrame#authentication QPushButton:checked, QFr
 QFrame#route QPushButton:disabled, QFrame#authentication QPushButton:disabled, QFrame[role=segmented] QPushButton:disabled, QFrame[role=segmentedFlat] QPushButton:disabled { color: @faint; }
 QFrame#route QPushButton[focusVisible=true], QFrame#authentication QPushButton[focusVisible=true], QFrame[role=segmented] QPushButton[focusVisible=true], QFrame[role=segmentedFlat] QPushButton[focusVisible=true] { border: 2px solid @ring; padding: 0 10px; min-height: 26px; max-height: 26px; }
 QFrame[role=segmentedFlat] QPushButton[focusVisible=true] { padding: 0 9px; min-height: 24px; max-height: 24px; }
+QFrame[role=segmentedFlat][dense=true] QPushButton { padding: 0 6px; }
+QFrame[role=segmentedFlat][dense=true] QPushButton[focusVisible=true] { padding: 0 4px; }
 QSlider#bitrate::groove:horizontal { height: 4px; border-radius: 2px; background: @strong; }
 QSlider#bitrate::sub-page:horizontal { height: 4px; border-radius: 2px; background: @accent; }
 QSlider#bitrate::handle:horizontal { width: 16px; height: 16px; margin: -6px 0; border-radius: 8px; background: @segment; border: 2px solid @accent; }
@@ -1452,16 +1454,13 @@ QWidget *MainWindow::buildHome() {
     trustDevice_ = button(tr("信任这台设备"), "trustDevice");
     sessionPermsBtn_ = button(tr("这次会话的权限…"), "sessionPermsBtn");
     pauseHostInputBtn_ = button(tr("暂停对方键鼠"), "pauseHostInput");
-    hostPermsPanelBtn_ = button(tr("查看权限面板"), "hostPermsPanel");
     hostActions->addWidget(trustDevice_);
     hostActions->addWidget(sessionPermsBtn_);
     hostActions->addWidget(pauseHostInputBtn_);
-    hostActions->addWidget(hostPermsPanelBtn_);
     card->addLayout(hostActions);
     trustDevice_->hide();
     sessionPermsBtn_->hide();
     pauseHostInputBtn_->hide();
-    hostPermsPanelBtn_->hide();
 
     auto *state = new QHBoxLayout;
     state->setContentsMargins(0, 0, 0, 0);
@@ -1481,12 +1480,18 @@ QWidget *MainWindow::buildHome() {
     state->addStretch(1);
     state->addWidget(hostCardLink_, 0, Qt::AlignVCenter);
     card->addLayout(state);
+    // 被控中下面一行一项，和状态字左对齐。对方的设备名最长 47 字节，不带空格时折不了行：横向不占宽，超出的截掉，不撑宽窗口
+    hostPeerLines_ = label({}, "hostPeerLines");
+    hostPeerLines_->setProperty("role", "subtitle");
+    hostPeerLines_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    hostPeerLines_->setContentsMargins(hostStatusDot_->minimumWidth() + state->spacing(), 0, 0, 0);
+    hostPeerLines_->hide();
+    card->addWidget(hostPeerLines_);
 
     connect(startHost_, &QPushButton::clicked, this, [this] { startHost(Pairing::None); });
     connect(trustDevice_, &QPushButton::clicked, this, &MainWindow::trustPeer);
     connect(sessionPermsBtn_, &QPushButton::clicked, this, &MainWindow::openSessionPermissionsDialog);
     connect(pauseHostInputBtn_, &QPushButton::clicked, this, [this] { host_.send(QStringLiteral("pause toggle")); });
-    connect(hostPermsPanelBtn_, &QPushButton::clicked, this, [this] { host_.send(QStringLiteral("hbar perms")); });
     connect(hostCardLink_, &QPushButton::clicked, this, [this] {
         openAdvancedSection(hostCardLinkTarget_ == HostCardLinkTarget::Security ? AdvancedSection::Security
                                                                                : AdvancedSection::Permissions);
@@ -1675,6 +1680,10 @@ QWidget *MainWindow::buildHome() {
         refreshDeviceViews();
     });
     connect(homeDevicesView_, &DeviceCollectionView::moreRequested, this, &MainWindow::openRowMoreMenu);
+    connect(homeDevicesView_, &DeviceCollectionView::contextMenuRequested, this,
+            [this](const QString &key, const QPoint &at, bool canConnect) {
+        openRowContextMenu(homeDevicesView_, key, at, canConnect);
+    });
     return page;
 }
 
@@ -1744,6 +1753,20 @@ QWidget *MainWindow::buildDevices() {
         const bool inHome = pages_ && pages_->currentIndex() == kHomePage;
         connectToRecordKey(key, inHome, true);
     });
+    connect(deviceRowMenu_, &DeviceRowMenu::connectRequested, this, [this](const QString &key) {
+        connectToRecordKey(key, pages_ && pages_->currentIndex() == kHomePage);
+    });
+    connect(deviceRowMenu_, &DeviceRowMenu::connectViaRelayRequested, this, [this](const QString &key) {
+        connectToRecordKey(key, pages_ && pages_->currentIndex() == kHomePage, false, RouteMode::RelayOnly);
+    });
+    connect(deviceRowMenu_, &DeviceRowMenu::copyIdRequested, this, &MainWindow::copyDeviceId);
+    connect(deviceRowMenu_, &DeviceRowMenu::labelRequested, this, &MainWindow::promptCustomLabel);
+    connect(deviceRowMenu_, &DeviceRowMenu::favoriteRequested, this, [this](const QString &key, bool favorite) {
+        deviceBook_.setFavorite(key, favorite);
+        deviceBook_.save(settings_);
+        refreshDeviceViews();
+    });
+    connect(deviceRowMenu_, &DeviceRowMenu::removeFromRecentRequested, this, &MainWindow::forgetRecentDevice);
     connect(deviceRowMenu_, &DeviceRowMenu::renameRequested, this, &MainWindow::promptRenameAndGroup);
     connect(deviceRowMenu_, &DeviceRowMenu::permissionsRequested, this, [this](const QString &key) {
         const DeviceRecord *rec = deviceBook_.findByKey(key);
@@ -1857,6 +1880,10 @@ QWidget *MainWindow::buildDevices() {
         openDevicePermissionsDialog(rec->paired->id, rec->displayName(), formatPermSpec(rec->paired->permsMask));
     });
     connect(devicesView_, &DeviceCollectionView::moreRequested, this, &MainWindow::openRowMoreMenu);
+    connect(devicesView_, &DeviceCollectionView::contextMenuRequested, this,
+            [this](const QString &key, const QPoint &at, bool canConnect) {
+        openRowContextMenu(devicesView_, key, at, canConnect);
+    });
     return page;
 }
 
@@ -2078,12 +2105,24 @@ QWidget *MainWindow::buildBasicSettings() {
     QVBoxLayout *clientGroup = settingsGroup(quality, "qualityClientGroup", tr("控制别人时"), &qualityClientGroup_);
     const SegmentedControl presetSeg = makeSegmentedControl(
         QStringLiteral("qualityPreset"), tr("画质预设"),
-        {{0, tr("清晰"), QStringLiteral("presetClear"), {}},
-         {1, tr("均衡"), QStringLiteral("presetBalanced"), {}},
-         {2, tr("流畅"), QStringLiteral("presetSmooth"), {}}},
+        {{4, tr("极清"), QStringLiteral("presetMax"), {}},   // 从高到低排；号见 DesktopOptions::qualityPreset
+         {5, tr("超清"), QStringLiteral("presetUltra"), {}},
+         {0, tr("高清"), QStringLiteral("presetClear"), {}},
+         {1, tr("清晰"), QStringLiteral("presetBalanced"), {}},
+         {2, tr("流畅"), QStringLiteral("presetSmooth"), {}},
+         {3, tr("极帧"), QStringLiteral("presetJizhen"), {}}},
         options_.qualityPreset, true);
     qualityPresetGroup_ = presetSeg.group;
-    settingsRow(clientGroup, tr("画质预设"), presetSeg.frame);
+    presetSeg.frame->setProperty("dense", true);   // 六档：按钮左右留白收窄，英文在设置子导航还在左边的窄窗口（760 起）里才放得下
+    // 同 settingsRow，只是六档在英文、窄窗口里和名字放不进一行：窄了名字在上、按钮在下（setNarrowMode）
+    qualityPresetRow_ = new QBoxLayout(QBoxLayout::LeftToRight);
+    qualityPresetRow_->setSpacing(16);
+    auto *presetName = label(tr("画质预设"), "qualityPresetName");
+    presetName->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    presetName->setBuddy(presetSeg.frame);
+    qualityPresetRow_->addWidget(presetName, 1, Qt::AlignVCenter);
+    qualityPresetRow_->addWidget(presetSeg.frame, 0, Qt::AlignLeft);
+    clientGroup->addLayout(qualityPresetRow_);
 
     qualityPresetNote_ = label(qualityPresetDescription(options_.qualityPreset), "qualityPresetNote");
     qualityPresetNote_->setProperty("role", "subtitle");
@@ -4256,7 +4295,7 @@ void MainWindow::saveOptions() {
         if (ok && customFps >= 30 && customFps <= 144) options_.fps = customFps;
     }
     options_.bitrate = bitrateSlider_->value();
-    if (const int presetId = qualityPresetGroup_->checkedId(); presetId >= 0 && presetId <= 2) {
+    if (const int presetId = qualityPresetGroup_->checkedId(); presetId >= 0 && presetId <= kQualityPresetLast) {
         options_.qualityPreset = presetId;
     }
     options_.audio = audio_->isChecked();
@@ -4384,6 +4423,9 @@ void MainWindow::updateQualityServiceNote() {
 QString MainWindow::qualityPresetDescription(int preset) const {
     if (preset == 0) return tr("画质优先，网速不够时帧率先降");
     if (preset == 2) return tr("帧率优先，网速不够时画质先降");
+    if (preset == 3) return tr("黑白画面，最省流量，文字照样清楚");
+    if (preset == 4) return tr("不限码率，画面最好，适合局域网");
+    if (preset == 5) return tr("码率上限更高，适合网速快的时候");
     return tr("画质和帧率兼顾");
 }
 
@@ -4773,6 +4815,11 @@ void MainWindow::applyResponsiveLayout() {
 void MainWindow::setNarrowMode(bool narrow) {
     narrowWindow_ = narrow;
     homeTop_->setDirection(narrow ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    if (qualityPresetRow_) {
+        qualityPresetRow_->setDirection(narrow ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+        qualityPresetRow_->setSpacing(narrow ? 6 : 16);
+        qualityPresetRow_->setStretch(0, narrow ? 0 : 1);   // 竖排时名字不伸长：不然整页多出来的高度都给了它
+    }
     const bool deviceNarrow = width() < kDeviceNarrowBreakpointPx;
     if (homeDevicesView_) homeDevicesView_->setNarrowMode(deviceNarrow);
     if (devicesView_) devicesView_->setNarrowMode(deviceNarrow);
@@ -5106,15 +5153,16 @@ void MainWindow::openHistoryPopup() {
         auto *name = label({}, "historyName");
         name->setWordWrap(false);
         line->addWidget(name, 1);
-        // 没起别名的那行只写一遍地址
+        // 同首页的最近连接：有标签写标签，没有写设备代码或地址；后面是标签下的设备代码，或者对方的机器名
         const QString targetText = entry.displayId();
-        const QString title = entry.displayName();
+        const QString title = entry.labelOrId();
+        const QString detailText = entry.labelDetail();
         QString spoken = title;
-        if (title != targetText) {
-            auto *detail = label(targetText, "historyDetail");
+        if (!detailText.isEmpty()) {
+            auto *detail = label(detailText, "historyDetail");
             detail->setWordWrap(false);
             line->addWidget(detail);
-            spoken += QStringLiteral(" · ") + targetText;
+            spoken += QStringLiteral(" · ") + detailText;
         }
         row->setAccessibleName(spoken);
         for (QWidget *part : row->findChildren<QWidget *>()) part->setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -5127,15 +5175,41 @@ void MainWindow::openHistoryPopup() {
             address_->setFocus();
         });
         row->setContextMenuPolicy(Qt::CustomContextMenu);
-        connect(row, &QWidget::customContextMenuRequested, this, [this, row, fill](const QPoint &pos) {
+        connect(row, &QWidget::customContextMenuRequested, this, [this, row, fill, key = entry.key](const QPoint &pos) {
+            const DeviceRecord *rec = deviceBook_.findByKey(key);
+            if (!rec) return;
             QMenu menu(this);
-            QAction *openWindow = menu.addAction(tr("在新窗口中连接"));
-            openWindow->setObjectName(QStringLiteral("historyConnectNewWindow"));
-            if (menu.exec(row->mapToGlobal(pos)) == openWindow) {
-                closeHistoryPopup();
+            menu.setObjectName(QStringLiteral("historyMenu"));
+            const auto add = [&menu](const QString &text, const char *name) {
+                QAction *action = menu.addAction(text);
+                action->setObjectName(QLatin1String(name));
+                return action;
+            };
+            QAction *openWindow = add(tr("在新窗口中连接"), "historyConnectNewWindow");
+            QAction *viaRelay = rowMenuOptions(*rec).canRelay ? add(tr("通过中转连接"), "historyConnectViaRelay") : nullptr;
+            menu.addSeparator();
+            QAction *copy = add(isDeviceCodeTarget(rec->connectTarget) ? tr("复制设备代码") : tr("复制地址"), "historyCopyId");
+            QAction *labelIt = add(tr("自定义标签…"), "historyLabel");
+            menu.addSeparator();
+            QAction *forget = add(tr("从最近连接中删除"), "historyForget");
+            QAction *chosen = menu.exec(row->mapToGlobal(pos));
+            if (!chosen) return;
+            closeHistoryPopup();
+            if (chosen == openWindow) {
                 address_->setText(fill);
                 sessionViewOnly_ = connectViewOnly_ ? connectViewOnly_->isChecked() : options_.viewOnly;
+                // 线路照首页的（同 submitAddress）：上一次「通过中转连接」只管那一次，不留到这里
+                const bool forcedRelay = isProxyActive(options_) || options_.useWebSocket || options_.disableUdp;
+                activeRoute_ = forcedRelay ? RouteMode::Auto : sessionRoute_;
                 connectToAddress(fill, {}, false, true);
+            } else if (chosen == viaRelay) {
+                connectToRecordKey(key, true, false, RouteMode::RelayOnly);
+            } else if (chosen == copy) {
+                copyDeviceId(key);
+            } else if (chosen == labelIt) {
+                promptCustomLabel(key);
+            } else if (chosen == forget) {
+                forgetRecentDevice(key);
             }
         });
     }
@@ -5428,7 +5502,22 @@ void MainWindow::connectDirect(const Endpoint &endpoint, const QString &password
 
 void MainWindow::connectAgain(const QString &password, const QString &totp) {
     inPasswordRetryFlow_ = true;
-    if (!pendingCrossTarget_.server.isEmpty()) {
+    if (slotRetry_.has_value()) {
+        // 密码框问的是另一路连接（第一路的会话还开着）：照它原来的连法再起一路
+        ClientLaunchMeta target = *std::exchange(slotRetry_, std::nullopt);
+        wipe(target.password);
+        if (!target.crossTarget.server.isEmpty()) {
+            NumberTarget retryTarget = target.crossTarget;
+            retryTarget.password = password;
+            connectToCrossServer(retryTarget, totp, true, target.openInNewWindow);
+        } else if (!target.number.isEmpty()) {
+            connectToNumber({target.number, password}, totp, target.openInNewWindow);
+        } else if (!target.directEndpoint.host.isEmpty()) {
+            connectDirect(target.directEndpoint, password, totp, target.openInNewWindow);
+        } else {
+            connectToAddress(target.address, totp, true, target.openInNewWindow);
+        }
+    } else if (!pendingCrossTarget_.server.isEmpty()) {
         NumberTarget retryTarget = pendingCrossTarget_;
         retryTarget.password = password;
         connectToCrossServer(retryTarget, totp, true);
@@ -5440,6 +5529,45 @@ void MainWindow::connectAgain(const QString &password, const QString &totp) {
         connectToAddress(pendingAddress_, totp, true);
     }
     inPasswordRetryFlow_ = false;
+}
+
+bool MainWindow::retryWithSavedPassword(PasswordReason asked, const QString &targetKey) {
+    if ((asked == PasswordReason::Needed || asked == PasswordReason::Untrusted) && !autoTriedSavedPassword_ &&
+        credentialVault_) {
+        if (const std::optional<QByteArray> saved = credentialVault_->fixedPassword(targetKey);
+            saved.has_value() && !saved->isEmpty()) {
+            autoTriedSavedPassword_ = true;
+            const QString savedPass = QString::fromUtf8(*saved);
+            connectAgain(savedPass, {});
+            return true;
+        }
+    } else if (autoTriedSavedPassword_) {
+        savedPasswordRejected_ = true;
+        pendingRememberFixedPassword_ = false;
+    }
+    return false;
+}
+
+void MainWindow::askPasswordForSlot(PasswordReason asked, ClientLaunchMeta target) {
+    if (asked == PasswordReason::Untrusted && target.number.isEmpty() && target.directEndpoint.host.isEmpty()) {
+        // 按地址用共享密钥连、对方不再信任这台设备：和第一路一样，带上密码时按号码认（--by-number）
+        QString error;
+        parseEndpoint(target.address, options_.port, target.directEndpoint, error);
+    }
+    const QString targetKey = !target.address.isEmpty() ? canonicalTargetKey(target.address) : target.number;
+    clearSlotRetry();
+    slotRetry_ = std::move(target);
+    if (retryWithSavedPassword(asked, targetKey)) return;
+    // 密码不对这一类，刚才的密码作废；要动态码时密码已经对了，留着
+    if (asked != PasswordReason::CodeNeeded && asked != PasswordReason::CodeWrong) wipe(slotRetry_->password);
+    askPassword(asked);
+}
+
+void MainWindow::clearSlotRetry() {
+    if (!slotRetry_.has_value()) return;
+    wipe(slotRetry_->password);
+    wipe(slotRetry_->totp);
+    slotRetry_.reset();
 }
 
 bool MainWindow::canReplaceEndedClient() const {
@@ -5482,12 +5610,16 @@ QString MainWindow::canonicalSessionTargetKey(const QString &raw) const {
     return canonicalTargetKey(raw).toLower();
 }
 
-bool MainWindow::focusExistingClient(const QString &targetKey) {
+bool MainWindow::focusExistingClient(const QString &targetKey, bool *relayed) {
     if (targetKey.isEmpty()) return false;
+    const auto viaRelay = [](const QString &path, bool ws) {
+        return ws || path == QLatin1String("relay") || path == QLatin1String("tcp");
+    };
     if (client_.busy() && streamed_ &&
         (primaryClientTargetKey_ == targetKey || primaryClientTargetAliases_.contains(targetKey))) {
         client_.send(QStringLiteral("focus"));
         client_.allowForeground();
+        if (relayed) *relayed = viaRelay(clientPath_, clientWs_);
         return true;
     }
     for (ClientSlot *slot : extraClients_) {
@@ -5495,6 +5627,7 @@ bool MainWindow::focusExistingClient(const QString &targetKey) {
             (slot->targetKey == targetKey || slot->targetAliases.contains(targetKey))) {
             slot->process->send(QStringLiteral("focus"));
             slot->process->allowForeground();
+            if (relayed) *relayed = viaRelay(slot->path, slot->ws);
             return true;
         }
     }
@@ -5553,13 +5686,18 @@ void MainWindow::launchClientWithMeta(QStringList arguments, const ClientLaunchM
     if (meta.openInNewWindow) {
         appendOpenInWindowOption(arguments, true);
     }
-    if (!client_.busy() || canReplaceEndedClient()) {
-        if (!inPasswordRetryFlow_ && meta.password.isEmpty() && meta.totp.isEmpty()) {
+    // 新起的一次连接（不是问到密码、动态码以后再连的那次）：上一轮试没试过存的密码、勾没勾「记住」都不算了。
+    // 第一路、另一路都这样：同一时间只会有一路在连、一个密码框
+    if (!inPasswordRetryFlow_) {
+        clearSlotRetry();
+        if (meta.password.isEmpty() && meta.totp.isEmpty()) {
             autoTriedSavedPassword_ = false;
             savedPasswordRejected_ = false;
             pendingRememberFixedPassword_ = false;
             pendingRememberTargetKey_.clear();
         }
+    }
+    if (!client_.busy() || canReplaceEndedClient()) {
         pendingCrossTarget_ = meta.crossTarget;
         pendingAddress_ = meta.address;
         pendingNumber_ = meta.number;
@@ -5588,6 +5726,13 @@ void MainWindow::launchClientWithMeta(QStringList arguments, const ClientLaunchM
     slot->lastCode = meta.totp;
     slot->numberTrial = meta.numberTrial;
     slot->outgoingStartUtc = QDateTime::currentSecsSinceEpoch();
+    slot->directEndpoint = meta.directEndpoint;
+    slot->crossTarget = meta.crossTarget;
+    wipe(slot->crossTarget.password);
+    slot->openInNewWindow = meta.openInNewWindow;
+    if (inPasswordRetryFlow_ && std::exchange(pendingRememberFixedPassword_, false)) {
+        slot->rememberKey = std::exchange(pendingRememberTargetKey_, {});
+    }
     extraClients_.append(slot);
 
     connect(slot->process, &CoreProcess::changed, this, &MainWindow::updateProcesses);
@@ -5604,8 +5749,9 @@ void MainWindow::launchClientWithMeta(QStringList arguments, const ClientLaunchM
         if (!slot->lastCode.isEmpty()) {
             slot->process->send(slot->lastCode);
         }
+        // 密码留到连上（stream）或退出：对方接着要动态码时还要带上它，连上时「记住」也要用它
         if (!slot->password.isEmpty()) {
-            slot->process->send(std::exchange(slot->password, {}));
+            slot->process->send(slot->password);
         }
         if (!slot->numberTrial && !slot->address.isEmpty()) {
             deviceBook_.rememberConnect(slot->address, options_.port);
@@ -5740,7 +5886,11 @@ void MainWindow::closeOverlay() {
 }
 
 QString MainWindow::pendingName() const {
-    const QString key = canonicalTargetKey(pendingAddress_);
+    return targetName(pendingAddress_);
+}
+
+QString MainWindow::targetName(const QString &address) const {
+    const QString key = canonicalTargetKey(address);
     if (const DeviceRecord *rec = deviceBook_.findByKey(key)) {
         if (!rec->customName.isEmpty()) return rec->customName;
         if (!rec->remoteName.isEmpty()) return rec->remoteName;
@@ -5976,11 +6126,14 @@ void MainWindow::buildPasswordSheet() {
 
 void MainWindow::askPassword(PasswordReason reason) {
     const bool code = reason == PasswordReason::CodeNeeded || reason == PasswordReason::CodeWrong;
+    // 问的是另一路连接时，目标、刚才的密码都是它的
+    const QString &targetAddress = slotRetry_.has_value() ? slotRetry_->address : pendingAddress_;
+    const QString &previousPassword = slotRetry_.has_value() ? slotRetry_->password : lastPassword_;
     // 要动态码时，带着密码来的密码已经对了，留在框里（遮着）；没带密码的（信任过的设备、共享密钥）只问动态码
-    const bool password = !code || !lastPassword_.isEmpty();
+    const bool password = !code || !previousPassword.isEmpty();
     passwordTitle_->setText(password ? tr("输入密码") : tr("二次验证"));
-    const QString name = pendingName();
-    const QString displayTarget = formatConnectTargetDisplay(pendingAddress_);
+    const QString name = targetName(targetAddress);
+    const QString displayTarget = formatConnectTargetDisplay(targetAddress);
     passwordTarget_->setText(name.isEmpty() ? displayTarget : name + QStringLiteral(" · ") + displayTarget);
     passwordSheet_->setAccessibleName(passwordTitle_->text());
     const auto *note = std::find_if(std::begin(kPasswordNotes), std::end(kPasswordNotes),
@@ -5996,7 +6149,7 @@ void MainWindow::askPassword(PasswordReason reason) {
     passwordNoteText_->setText(noteText);
     passwordNote_->setVisible(noted);
     passwordField_->setVisible(password);
-    passwordEdit_->setText(code ? lastPassword_ : QString());
+    passwordEdit_->setText(code ? previousPassword : QString());
     rememberPasswordCheck_->setChecked(false);
     setStyleFlag(passwordEdit_, "invalid", reason == PasswordReason::Wrong || reason == PasswordReason::Format);
     revealPassword_->setChecked(false);
@@ -6042,7 +6195,10 @@ void MainWindow::submitPassword() {
     if (!submitPassword_->isEnabled()) return;
     const QString password = passwordField_->isHidden() ? QString() : parsePassword(passwordEdit_->text());
     const QString code = codeField_->isHidden() ? QString() : codeInput_->code();
-    const QString targetKey = !pendingAddress_.isEmpty() ? canonicalTargetKey(pendingAddress_) : pendingNumber_;
+    const QString targetKey = slotRetry_.has_value()
+                                  ? (!slotRetry_->address.isEmpty() ? canonicalTargetKey(slotRetry_->address)
+                                                                    : slotRetry_->number)
+                                  : (!pendingAddress_.isEmpty() ? canonicalTargetKey(pendingAddress_) : pendingNumber_);
     pendingRememberFixedPassword_ = !passwordField_->isHidden() && rememberPasswordCheck_ &&
                                     rememberPasswordCheck_->isEnabled() && rememberPasswordCheck_->isChecked() &&
                                     validFixedPassword(password);
@@ -6757,15 +6913,25 @@ void MainWindow::buildSecuritySheets() {
         renameDeviceDialog_ = new RenameDeviceSheet;
         layout->addWidget(renameDeviceDialog_);
         connect(renameDeviceDialog_, &RenameDeviceSheet::canceled, this, &MainWindow::closeOverlay);
-        connect(renameDeviceDialog_, &RenameDeviceSheet::renameSaved, this,
-                [this](const QString &key, const QString &customName, const QString &group) {
-                    deviceBook_.renameAndGroup(key, customName, group);
-                    deviceBook_.save(settings_);
-                    closeOverlay();
-                    refreshDeviceViews();
-                    if (settings_.status() != QSettings::NoError) {
-                        message(tr("保存失败，请检查配置目录权限"));
+        const auto saveNameAndGroup = [this](const QString &key, const QString &customName, const QString &group) {
+            deviceBook_.renameAndGroup(key, customName, group);
+            deviceBook_.save(settings_);
+            closeOverlay();
+            refreshDeviceViews();
+            if (settings_.status() != QSettings::NoError) {
+                message(tr("保存失败，请检查配置目录权限"));
+            }
+        };
+        connect(renameDeviceDialog_, &RenameDeviceSheet::renameSaved, this, saveNameAndGroup);
+        connect(renameDeviceDialog_, &RenameDeviceSheet::labelSaved, this,
+                [this, saveNameAndGroup](const QString &key, const QString &label) {
+                    const DeviceRecord *rec = deviceBook_.findByKey(key);
+                    if (!rec) {   // 表单开着时这条被删了
+                        closeOverlay();
+                        return;
                     }
+                    const QString group = rec->group;   // 存的这一刻的分组，不是打开表单时的
+                    saveNameAndGroup(key, label, group);
                 });
     }
 
@@ -7434,6 +7600,7 @@ void MainWindow::showFailure(FailureReason reason) {
 
 void MainWindow::dismissSheet() {
     closeOverlay();
+    clearSlotRetry();
     forgetCredentials();
     connectingRecordKey_.clear();
     refreshDeviceViews();
@@ -7617,6 +7784,8 @@ void MainWindow::clientMessage(const CoreMessage &message) {
         if (!modalOverlay_->isHidden() && !connectingSlot_) showConnectingPhase();
         if (clientPhase_ == QLatin1String("stream")) {
             streamed_ = true;
+            // 连上了：设备卡片不再显示「连接中」、按钮不再灰着（再点它就是把会话窗口提到前面）
+            if (!std::exchange(connectingRecordKey_, {}).isEmpty()) refreshDeviceViews();
             if (pendingRememberFixedPassword_ && !lastPassword_.isEmpty() && !pendingRememberTargetKey_.isEmpty() &&
                 credentialVault_) {
                 credentialVault_->setFixedPassword(pendingRememberTargetKey_, lastPassword_.toUtf8(), false);
@@ -7906,6 +8075,10 @@ void MainWindow::extraClientMessage(ClientSlot *slot, const CoreMessage &message
                 saveHistoryTsv(outgoingHistoryPath(), outgoingHistory_);
                 rebuildHistoryView(false);
             }
+            if (!slot->rememberKey.isEmpty() && !slot->password.isEmpty() && credentialVault_) {
+                credentialVault_->setFixedPassword(slot->rememberKey, slot->password.toUtf8(), false);
+            }
+            slot->rememberKey.clear();
             wipe(slot->password);
             wipe(slot->lastCode);
             if (connectingSlot_ == slot) {
@@ -7963,6 +8136,8 @@ void MainWindow::extraClientMessage(ClientSlot *slot, const CoreMessage &message
 void MainWindow::hostMessage(const CoreMessage &message) {
     if (message.topic == "phase") {
         const bool wasStream = hostPhase_ == QLatin1String("stream");
+        // 上一条 phase 本界面没看到（刚接上服务，这一条是服务补发的最近一条）：peer 可能是开流时的旧地址，后来换过线路
+        const bool live = !hostPhase_.isEmpty();
         hostPhase_ = message.value("phase");
         if (!wasStream && hostPhase_ == QLatin1String("stream")) {
             hostSessionClock_.restart();
@@ -7971,9 +8146,14 @@ void MainWindow::hostMessage(const CoreMessage &message) {
             hostSessionType_.clear();
             hostPaused_ = false;
             hostDurationSec_ = 0;
+            hostPath_.clear();
         }
         if (hostPhase_ == QLatin1String("stream")) {
             hostSessionType_ = message.value("type");
+            // peer 是这一刻线路上的地址。会话中途重发的（权限多了、信任了这台设备）：线路已经知道；本界面看着开流的：
+            // 等之后头一条 stats（通常同一拍到，上一场会话的 stats 不到 1 s 前时最多晚 1 s）；中途接上的：线路是空的，只写「直连」
+            hostPeerDirect_ = hostPath_ == QLatin1String("direct");
+            hostPeerAwaitPath_ = live && hostPath_.isEmpty();
         }
         hostPeer_ = message.value("peer");
         hostPeerName_ = message.value("name");
@@ -8140,6 +8320,14 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         }
         if (message.values.contains("dur")) {
             hostDurationSec_ = message.value("dur").toULongLong();
+        }
+        const QString path = message.value("path");
+        if (!path.isEmpty()) {
+            // 手里的 peer 是不是直连时拿到的：phase 之后头一条定；之后离开直连就作废——退回中转是嫌直连慢或换了网，
+            // 再打通的可能是新地址，引擎不为它重发 phase
+            const bool first = std::exchange(hostPeerAwaitPath_, false);
+            hostPeerDirect_ = path == QLatin1String("direct") && (first || hostPeerDirect_);
+            hostPath_ = path;
         }
         if (grantedChanged) {
             listSessionPermissions();
@@ -9083,8 +9271,14 @@ void MainWindow::clientFinished(int code) {
     // 动态码用一次就作废，再连要新的
     wipe(lastCode_);
     if (std::holds_alternative<std::monostate>(failure)) {
-        forgetCredentials();
-        if (isConnectionSheetVisible()) closeOverlay();
+        if (connectingSlot_ || slotRetry_.has_value()) {
+            // 开着的连接中浮层、密码框是另一路连接的（这一路只是会话结束了）：不收它，也不清它框里填的
+            wipe(lastPassword_);
+            wipe(lastCode_);
+        } else {
+            forgetCredentials();
+            if (isConnectionSheetVisible()) closeOverlay();
+        }
         if (cancelled) {
             // 状态栏空着，不算连接失败
             clientError_.clear();
@@ -9101,6 +9295,8 @@ void MainWindow::clientFinished(int code) {
     clientExit_ = 0;
     showStatus();
     checkDeferredUpdateOnSessionEnd();
+    // 接下来的密码框、失败浮层说的是这一路：另一路刚才的密码框（如果还开着）让给它
+    clearSlotRetry();
     if (const auto *asked = std::get_if<PasswordReason>(&failure)) {
         if (*asked == PasswordReason::Untrusted && pendingNumber_.isEmpty() && pendingDirect_.host.isEmpty()) {
             // 按地址用共享密钥连、对方不再信任这台设备：问到密码或用已存固定密码前按号码认（--by-number）再连
@@ -9108,19 +9304,7 @@ void MainWindow::clientFinished(int code) {
             parseEndpoint(pendingAddress_, options_.port, pendingDirect_, error);
         }
         const QString targetKey = !pendingAddress_.isEmpty() ? canonicalTargetKey(pendingAddress_) : pendingNumber_;
-        if ((*asked == PasswordReason::Needed || *asked == PasswordReason::Untrusted) && !autoTriedSavedPassword_ &&
-            credentialVault_) {
-            if (const std::optional<QByteArray> saved = credentialVault_->fixedPassword(targetKey);
-                saved.has_value() && !saved->isEmpty()) {
-                autoTriedSavedPassword_ = true;
-                const QString savedPass = QString::fromUtf8(*saved);
-                connectAgain(savedPass, {});
-                return;
-            }
-        } else if (autoTriedSavedPassword_) {
-            savedPasswordRejected_ = true;
-            pendingRememberFixedPassword_ = false;
-        }
+        if (retryWithSavedPassword(*asked, targetKey)) return;
         // 密码不对这一类，刚才的密码作废；要动态码时密码已经对了，留着
         if (*asked != PasswordReason::CodeNeeded && *asked != PasswordReason::CodeWrong) wipe(lastPassword_);
         askPassword(*asked);
@@ -9138,6 +9322,8 @@ void MainWindow::clientFinished(int code) {
 
 void MainWindow::extraClientFinished(ClientSlot *slot, int code) {
     if (!slot) return;
+    std::optional<PasswordReason> asked;
+    ClientLaunchMeta retry;
     extraClients_.removeOne(slot);
     if (connectingSlot_ == slot) {
         connectingSlot_ = nullptr;
@@ -9168,7 +9354,22 @@ void MainWindow::extraClientFinished(ClientSlot *slot, int code) {
         saveHistoryTsv(outgoingHistoryPath(), outgoingHistory_);
         rebuildHistoryView(false);
     } else if (!slot->userCancelled && !closing_ && !slot->streamed) {
-        if (!slot->error.isEmpty()) {
+        const bool numbered = !slot->number.isEmpty() || !slot->directEndpoint.host.isEmpty();
+        const ClientFailure failure = classifyClientFailure(code, slot->errorCode, numbered, !slot->lastCode.isEmpty());
+        if (const auto *reason = std::get_if<PasswordReason>(&failure)) {
+            // 要密码、密码不对、要动态码：和第一路一样问（先试存着的固定密码），问到了照原样再起一路
+            asked = *reason;
+            retry.targetKey = slot->targetKey;
+            retry.peerKey = slot->peerKey;
+            retry.address = slot->address;
+            retry.number = slot->number;
+            retry.directEndpoint = slot->directEndpoint;
+            retry.crossTarget = slot->crossTarget;
+            retry.openInNewWindow = slot->openInNewWindow;
+            if (*reason == PasswordReason::CodeNeeded || *reason == PasswordReason::CodeWrong) {
+                retry.password = slot->password;
+            }
+        } else if (!slot->error.isEmpty()) {
             message(slot->error);
         } else if (code != 0) {
             message(tr("连接失败"));
@@ -9183,6 +9384,10 @@ void MainWindow::extraClientFinished(ClientSlot *slot, int code) {
     delete slot;
     updateConnectState();
     checkDeferredUpdateOnSessionEnd();
+    if (asked.has_value()) {
+        askPasswordForSlot(*asked, std::move(retry));
+        return;
+    }
     if (closing_ && activeClientCount() == 0 && (!host_.busy() || host_.attached())) {
         QTimer::singleShot(0, this, [this] { close(); });
     }
@@ -9396,6 +9601,7 @@ void MainWindow::clearHostSession() {
     switchPrepared_ = false;
     hostPhase_.clear();
     hostSessionType_.clear();
+    hostPath_.clear();
     hostPaused_ = false;
     hostDurationSec_ = 0;
     hostWolPmOk_ = true;
@@ -10227,7 +10433,7 @@ void MainWindow::showStatus() {
         hostCardLink_->show();
     } else if (controlled) {
         hostStatusDot_->setState(HostStatusDot::State::Ok);
-        hostStatus_->setText(tr("被控中 · %1 · %2").arg(hostPeerName_, hostPeer_));
+        hostStatus_->setText(tr("被控中"));
         hostModeChip_->hide();
         startHost_->hide();
         hostCardLinkTarget_ = HostCardLinkTarget::Permissions;
@@ -10289,6 +10495,32 @@ void MainWindow::showStatus() {
     }
     hostDetail_->setText(controlled ? permissionSummary(hostPerms_) : QString());
     hostDetail_->setVisible(controlled);
+    // 被控中下面：用着虚拟屏、对方的设备名、对方的地址（不带端口），一行一项。中转时 peer 是中转服务器的地址（TCP 中转时是
+    // 本机回环上的隧道口），不写它；手里的 peer 不是直连时拿到的（先中转后打通、中途接上服务），只写「直连」。线路要等 stats 报上来。
+    // 虚拟屏只在开采集时报，传文件、转发端口的会话没有画面，紧跟在用过虚拟屏的会话后面也不写
+    const bool screen = hostSessionType_ != QLatin1String("files") && hostSessionType_ != QLatin1String("forward");
+    QStringList peerLines;
+    if (controlled) {
+        if (screen && screenSourceState_ == ScreenSourceState::Virtual) peerLines << tr("使用虚拟屏");
+        if (const QString name = hostPeerName_.trimmed(); !name.isEmpty()) peerLines << name;
+        if (hostPath_ == QLatin1String("relay")) {
+            peerLines << tr("经中转");
+        } else if (hostPath_ == QLatin1String("tcp")) {
+            peerLines << tr("经 TCP 中转");
+        } else if (hostPath_ == QLatin1String("direct") && !hostPeerDirect_) {
+            peerLines << tr("直连");
+        } else if (hostPath_ == QLatin1String("direct")) {
+            QString address = hostPeer_;
+            if (address.startsWith(u'[')) {
+                address = address.mid(1, address.indexOf(u']') - 1);   // [IPv6]:端口
+            } else if (address.count(u':') == 1) {
+                address.truncate(address.indexOf(u':'));
+            }
+            if (!address.isEmpty()) peerLines << address;
+        }
+    }
+    hostPeerLines_->setText(peerLines.join(QLatin1Char('\n')));
+    hostPeerLines_->setVisible(!peerLines.isEmpty());
     if (hostSessionDuration_) {
         const quint64 secs =
             hostDurationSec_ > 0
@@ -10313,11 +10545,7 @@ void MainWindow::showStatus() {
     sessionPermsBtn_->setVisible(controlled);
     if (pauseHostInputBtn_) {
         pauseHostInputBtn_->setText(hostPaused_ ? tr("恢复对方键鼠") : tr("暂停对方键鼠"));
-        pauseHostInputBtn_->setVisible(controlled && hostSessionType_ != QLatin1String("files") &&
-                                       hostSessionType_ != QLatin1String("forward"));
-    }
-    if (hostPermsPanelBtn_) {
-        hostPermsPanelBtn_->setVisible(controlled);
+        pauseHostInputBtn_->setVisible(controlled && screen);
     }
     if (controlled) {
         refreshSessionPermDialog();
@@ -11223,17 +11451,28 @@ QString MainWindow::canonicalTargetKey(const QString &raw) const {
     return norm.valid ? norm.key : raw.trimmed();
 }
 
-void MainWindow::connectToRecordKey(const QString &key, bool fromHome, bool openInNewWindow) {
-    if (hasConnectingClient()) return;
+void MainWindow::connectToRecordKey(const QString &key, bool fromHome, bool openInNewWindow,
+                                    std::optional<RouteMode> route) {
+    // 「通过中转连接」多半是嫌直连不好：没换成线路时说一声，不然只是把已有的窗口切到前面，看不出这次没走中转
+    const bool viaRelay = route == RouteMode::RelayOnly;
+    if (hasConnectingClient()) {
+        if (viaRelay) message(tr("正在连接，等这次连接完成或取消后再走中转"));
+        return;
+    }
     const DeviceRecord *rec = deviceBook_.findByKey(key);
     if (!rec || rec->connectTarget.isEmpty()) return;
-    if (!openInNewWindow && focusExistingClient(canonicalSessionTargetKey(rec->connectTarget))) return;
-    const auto proceed = [this, target = rec->connectTarget, fromHome, openInNewWindow]() {
+    bool relayed = false;
+    if (!openInNewWindow && focusExistingClient(canonicalSessionTargetKey(rec->connectTarget), &relayed)) {
+        // 已经走着中转的只切到前面就是要的
+        if (viaRelay && !relayed) message(tr("已经连着这台设备了：要走中转，先断开再连"));
+        return;
+    }
+    const auto proceed = [this, target = rec->connectTarget, fromHome, openInNewWindow, route]() {
         if (hasConnectingClient()) return;
         address_->setText(target);
         sessionViewOnly_ = fromHome ? connectViewOnly_->isChecked() : options_.viewOnly;
         const bool forcedRelay = isProxyActive(options_) || options_.useWebSocket || options_.disableUdp;
-        activeRoute_ = (!forcedRelay && fromHome) ? sessionRoute_ : RouteMode::Auto;
+        activeRoute_ = forcedRelay ? RouteMode::Auto : route.value_or(fromHome ? sessionRoute_ : RouteMode::Auto);
         connectToAddress(target, {}, true, openInNewWindow);
     };
     if (!confirmConnectIfBusy(rec->displayName(), probeAddress(rec->connectTarget), proceed)) {
@@ -11476,26 +11715,82 @@ void MainWindow::openManageGroupsDialog() {
     }
 }
 
+DeviceRowMenuOptions MainWindow::rowMenuOptions(const DeviceRecord &record) const {
+    DeviceRowMenuOptions options;
+    options.hasSavedPassword = credentialVault_ && credentialVault_->hasFixedPassword(record.key);
+    // 代理、WebSocket、禁 UDP 时本来就只走中转；按 IP 直连的没有中转可走（同首页「仅中转」）
+    const bool forcedRelay = isProxyActive(options_) || options_.useWebSocket || options_.disableUdp;
+    options.canRelay = !forcedRelay && isDeviceCodeTarget(record.connectTarget);
+    return options;
+}
+
 void MainWindow::openRowMoreMenu(const QString &key, const QPoint &, QWidget *anchorButton) {
     const DeviceRecord *rec = deviceBook_.findByKey(key);
     if (!rec || !deviceRowMenu_) return;
     const bool inDevices = devicesView_ && anchorButton && devicesView_->isAncestorOf(anchorButton);
-    const bool showPermissions = inDevices && devicesView_->isNarrowMode();
+    DeviceRowMenuOptions options = rowMenuOptions(*rec);
+    options.showPermissions = inDevices && devicesView_->isNarrowMode();
     QWidget *viewport = inDevices ? devicesView_->scrollArea()->viewport()
                                   : (homeDevicesView_ ? homeDevicesView_->scrollArea()->viewport() : nullptr);
-    const bool hasSaved = credentialVault_ && credentialVault_->hasFixedPassword(rec->key);
-    deviceRowMenu_->openForRecord(*rec, showPermissions, anchorButton, viewport, hasSaved);
+    deviceRowMenu_->openForRecord(*rec, options, anchorButton, viewport);
+}
+
+void MainWindow::openRowContextMenu(DeviceCollectionView *view, const QString &key, const QPoint &globalPos,
+                                    bool canConnect) {
+    const DeviceRecord *rec = deviceBook_.findByKey(key);
+    if (!rec || !deviceRowMenu_ || !view) return;
+    DeviceRowMenuOptions options = rowMenuOptions(*rec);
+    options.connect = canConnect;
+    options.canRelay = options.canRelay && canConnect;
+    if (view == homeDevicesView_) {
+        options.quick = true;
+        options.inRecent = homeTab_ == 0 && rec->lastConnectedAt > 0;
+    } else {
+        options.showPermissions = view->isNarrowMode();
+    }
+    deviceRowMenu_->openAt(*rec, options, globalPos, view->scrollArea()->viewport());
 }
 
 void MainWindow::promptRenameAndGroup(const QString &key) {
+    openRenameSheet(key, RenameDeviceSheet::Purpose::RenameAndGroup);
+}
+
+void MainWindow::promptCustomLabel(const QString &key) { openRenameSheet(key, RenameDeviceSheet::Purpose::Label); }
+
+void MainWindow::openRenameSheet(const QString &key, RenameDeviceSheet::Purpose purpose) {
     if (closing_ || !renameDeviceSheet_ || !renameDeviceDialog_) return;
     const DeviceRecord *rec = deviceBook_.findByKey(key);
     if (!rec) return;
-    renameDeviceDialog_->resetForOpen(*rec, deviceBook_.groups());
+    renameDeviceDialog_->resetForOpen(*rec, deviceBook_.groups(), purpose);
     showSheet(renameDeviceSheet_);
     if (QWidget *focusTarget = renameDeviceDialog_->defaultFocusWidget()) {
         focusTarget->setFocus(Qt::OtherFocusReason);
     }
+}
+
+void MainWindow::copyDeviceId(const QString &key) {
+    const DeviceRecord *rec = deviceBook_.findByKey(key);
+    if (!rec || rec->connectTarget.isEmpty()) return;
+    QGuiApplication::clipboard()->setText(rec->displayId());
+    message(isDeviceCodeTarget(rec->connectTarget) ? tr("设备代码已复制") : tr("地址已复制"));
+}
+
+void MainWindow::forgetRecentDevice(const QString &key) {
+    const DeviceRecord *rec = deviceBook_.findByKey(key);
+    if (!rec || rec->lastConnectedAt == 0) return;
+    const QString done = tr("已从最近连接中删除「%1」").arg(rec->labelOrId());
+    DeviceRecord rest = *rec;
+    rest.lastConnectedAt = 0;
+    // 只因为连过才在列表里的，整条删掉（同「从列表移除」）；收藏、手动加的、有标签或分组、配对过的只清时间
+    if (!rest.hasPersistentIdentity() && !rest.paired) {
+        removeUnpairedDevice(key, done);
+        return;
+    }
+    deviceBook_.clearLastConnected(key);
+    deviceBook_.save(settings_);
+    refreshDeviceViews();
+    syncProbeTargets(false);
+    message(settings_.status() == QSettings::NoError ? done : tr("设备保存失败"));
 }
 
 void MainWindow::promptUnpairDevice(const QString &key) {
@@ -11573,24 +11868,32 @@ void MainWindow::promptRemoveDevice(const QString &key) {
                 });
             return;
         }
-        runCoreTool(coreProgram(false), forgetWakeArgs, {}, [self, key, displayName, paired, targetAddr](int code) {
-            if (!self) return;
-            if (code != 0) {
-                self->message(tr("唤醒凭据清理失败，设备仍保留"));
-                return;
-            }
-            if (!targetAddr.isEmpty()) self->probeController_.removeTarget(targetAddr);
-            self->wakeController_.clearSession(key);
-            self->deviceBook_.removeRecord(key);
-            self->deviceBook_.save(self->settings_);
-            self->refreshDeviceViews();
-            self->syncProbeTargets(false);
-            self->message(self->settings_.status() == QSettings::NoError ? tr("已移除「%1」").arg(displayName)
-                                                                         : tr("设备保存失败"));
-        });
+        removeUnpairedDevice(key, tr("已移除「%1」").arg(displayName));
     };
     showSheet(dangerConfirmSheet_);
     dangerConfirmDialog_->cancelButton()->setFocus(Qt::OtherFocusReason);
+}
+
+void MainWindow::removeUnpairedDevice(const QString &key, const QString &doneMessage) {
+    const DeviceRecord *rec = deviceBook_.findByKey(key);
+    if (!rec) return;
+    const QString targetAddr = rec->connectTarget.isEmpty() ? QString() : probeAddress(rec->connectTarget);
+    const QPointer<MainWindow> self(this);
+    runCoreTool(coreProgram(false), wakeForgetArguments(rec->connectTarget, dataDirectory_), {},
+                [self, key, targetAddr, doneMessage](int code) {
+        if (!self) return;
+        if (code != 0) {
+            self->message(tr("唤醒凭据清理失败，设备仍保留"));
+            return;
+        }
+        if (!targetAddr.isEmpty()) self->probeController_.removeTarget(targetAddr);
+        self->wakeController_.clearSession(key);
+        self->deviceBook_.removeRecord(key);
+        self->deviceBook_.save(self->settings_);
+        self->refreshDeviceViews();
+        self->syncProbeTargets(false);
+        self->message(self->settings_.status() == QSettings::NoError ? doneMessage : tr("设备保存失败"));
+    });
 }
 
 void MainWindow::exportDiagnostics() {

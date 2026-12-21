@@ -55,7 +55,9 @@ public:
     void snap();
     // 给测试看的
     bool animating() const;
-    qreal knobPosition() const { return position_; }
+    // 滑块画在哪（0 关、1 开）：正朝现在的状态滑时是动画走到的位置，否则就是现在的状态。挡着信号 setChecked /
+    // setCheckState 时 toggled 不发、动画不跟，也按现在的状态画
+    qreal knobPosition() const;
 
 protected:
     bool hitButton(const QPoint &position) const override;
@@ -63,9 +65,11 @@ protected:
 
 private:
     QRectF track() const;
+    // 状态是 checked 时滑块画在哪：正朝它滑就是动画走到的地方，否则就在它那头
+    qreal drawnAt(bool checked) const;
 
     QVariantAnimation *motion_;
-    qreal position_ = 0;
+    qreal position_ = 0;   // 动画走到哪，只在滑的时候用
 };
 
 // 减少动态效果（设置 → 外观）：开着时开关不滑、直接到位，Qt 自带的菜单、下拉框、提示的弹出和淡入也关掉

@@ -407,8 +407,8 @@
         <translation>Move focus to the toolbar (Esc returns to the screen)</translation>
     </message>
     <message>
-        <source>画质：清晰 / 均衡 / 流畅</source>
-        <translation>Quality: Sharp / Balanced / Smooth</translation>
+        <source>画质：高清 / 清晰 / 流畅</source>
+        <translation>Quality: High / Standard / Smooth</translation>
     </message>
     <message>
         <source>放大或缩小画面</source>
@@ -1042,6 +1042,47 @@
         <translation>e.g. 482 113 905 or 192.168.1.23</translation>
     </message>
     <message>
+        <source>自定义标签</source>
+        <translation>Custom label</translation>
+    </message>
+    <message>
+        <source>标签</source>
+        <comment>设备的自定义标签</comment>
+        <translation>Label</translation>
+    </message>
+    <message>
+        <source>不填就显示 %1</source>
+        <translation>Leave blank to show %1</translation>
+    </message>
+    <message>
+        <source>通过中转连接</source>
+        <translation>Connect via relay</translation>
+    </message>
+    <message>
+        <source>复制设备代码</source>
+        <translation>Copy device code</translation>
+    </message>
+    <message>
+        <source>复制地址</source>
+        <translation>Copy address</translation>
+    </message>
+    <message>
+        <source>自定义标签…</source>
+        <translation>Custom label…</translation>
+    </message>
+    <message>
+        <source>取消收藏</source>
+        <translation>Remove from favorites</translation>
+    </message>
+    <message>
+        <source>收藏</source>
+        <translation>Add to favorites</translation>
+    </message>
+    <message>
+        <source>从最近连接中删除</source>
+        <translation>Remove from recent connections</translation>
+    </message>
+    <message>
         <source>撤销配对</source>
         <translation>Revoke pairing</translation>
     </message>
@@ -1430,16 +1471,28 @@
         <translation>Simplified Chinese</translation>
     </message>
     <message>
-        <source>清晰</source>
-        <translation>Clear</translation>
+        <source>高清</source>
+        <translation>High</translation>
     </message>
     <message>
         <source>流畅</source>
         <translation>Smooth</translation>
     </message>
     <message>
-        <source>均衡</source>
-        <translation>Balanced</translation>
+        <source>极帧</source>
+        <translation>Mono saver</translation>
+    </message>
+    <message>
+        <source>极清</source>
+        <translation>Max</translation>
+    </message>
+    <message>
+        <source>超清</source>
+        <translation>Ultra</translation>
+    </message>
+    <message>
+        <source>清晰</source>
+        <translation>Standard</translation>
     </message>
     <message>
         <source>不使用</source>
@@ -2057,6 +2110,26 @@
         <translation>Revoke permissions…</translation>
     </message>
     <message>
+        <source>被控中</source>
+        <translation>Being controlled</translation>
+    </message>
+    <message>
+        <source>使用虚拟屏</source>
+        <translation>Using a virtual screen</translation>
+    </message>
+    <message>
+        <source>经中转</source>
+        <translation>Via relay</translation>
+    </message>
+    <message>
+        <source>经 TCP 中转</source>
+        <translation>Via TCP relay</translation>
+    </message>
+    <message>
+        <source>直连</source>
+        <translation>Direct</translation>
+    </message>
+    <message>
         <source>%1 正在控制 · %2</source>
         <translation>%1 controlling · %2</translation>
     </message>
@@ -2381,6 +2454,22 @@
     <message>
         <source>日志里的密钥和 IP 地址已去掉；崩溃转储、主机名和设备名仍在，不要公开发布</source>
         <translation>Keys and IP addresses are removed from logs; crash dumps, host names and device names remain — do not post publicly.</translation>
+    </message>
+    <message>
+        <source>通过中转连接</source>
+        <translation>Connect via relay</translation>
+    </message>
+    <message>
+        <source>复制地址</source>
+        <translation>Copy address</translation>
+    </message>
+    <message>
+        <source>自定义标签…</source>
+        <translation>Custom label…</translation>
+    </message>
+    <message>
+        <source>从最近连接中删除</source>
+        <translation>Remove from recent connections</translation>
     </message>
     <message>
         <source>临时密码或固定密码</source>
@@ -2915,10 +3004,6 @@
         <translation>Connection failed: %1</translation>
     </message>
     <message>
-        <source>被控中 · %1 · %2</source>
-        <translation>Being controlled · %1 · %2</translation>
-    </message>
-    <message>
         <source>主机运行中</source>
         <translation>Host running</translation>
     </message>
@@ -3346,16 +3431,28 @@
         <translation>Quality preset</translation>
     </message>
     <message>
-        <source>清晰</source>
-        <translation>Clear</translation>
+        <source>极清</source>
+        <translation>Max</translation>
     </message>
     <message>
-        <source>均衡</source>
-        <translation>Balanced</translation>
+        <source>超清</source>
+        <translation>Ultra</translation>
+    </message>
+    <message>
+        <source>高清</source>
+        <translation>High</translation>
+    </message>
+    <message>
+        <source>清晰</source>
+        <translation>Standard</translation>
     </message>
     <message>
         <source>流畅</source>
         <translation>Smooth</translation>
+    </message>
+    <message>
+        <source>极帧</source>
+        <translation>Mono saver</translation>
     </message>
     <message>
         <source>画质优先，网速不够时帧率先降</source>
@@ -3368,6 +3465,18 @@
     <message>
         <source>帧率优先，网速不够时画质先降</source>
         <translation>Frame rate first. On a slow network the quality drops first.</translation>
+    </message>
+    <message>
+        <source>黑白画面，最省流量，文字照样清楚</source>
+        <translation>Black and white. Uses the least data, and text stays sharp.</translation>
+    </message>
+    <message>
+        <source>不限码率，画面最好，适合局域网</source>
+        <translation>No bitrate cap. The best picture, for a local network.</translation>
+    </message>
+    <message>
+        <source>码率上限更高，适合网速快的时候</source>
+        <translation>A higher bitrate cap, for a fast network.</translation>
     </message>
     <message>
         <source>省流</source>
@@ -4091,10 +4200,6 @@
         <translation>Resume remote input</translation>
     </message>
     <message>
-        <source>查看权限面板</source>
-        <translation>Open permissions panel</translation>
-    </message>
-    <message>
         <source>时长 %1</source>
         <translation>Duration %1</translation>
     </message>
@@ -4211,6 +4316,22 @@ Log file: %3</translation>
     <message>
         <source>登录已过期，请重新登录</source>
         <translation>Session expired. Sign in again.</translation>
+    </message>
+    <message>
+        <source>正在连接，等这次连接完成或取消后再走中转</source>
+        <translation>A connection is in progress. Use the relay after it completes or is cancelled.</translation>
+    </message>
+    <message>
+        <source>已经连着这台设备了：要走中转，先断开再连</source>
+        <translation>Already connected to this device. Disconnect first to connect via relay.</translation>
+    </message>
+    <message>
+        <source>地址已复制</source>
+        <translation>Address copied</translation>
+    </message>
+    <message>
+        <source>已从最近连接中删除「%1」</source>
+        <translation>Removed “%1” from recent connections</translation>
     </message>
     <message>
         <source>更换账号服务器？</source>

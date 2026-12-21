@@ -16,9 +16,14 @@
 namespace ashdesk {
 
 inline constexpr uint8_t kPermViewOnly = 0x00u;
-inline constexpr uint8_t kPermDefaultNewDevice = 0x0Du;   // 控制 | 剪贴板 | 声音（新设备默认权限）
+// 控制 | 剪贴板 | 声音：主机不带 --pair-perm 时引擎给新设备的权限（等于它就不传参数），也是「自定义」的起始勾选
+inline constexpr uint8_t kPermDefaultNewDevice = 0x0Du;
 inline constexpr uint8_t kPermAll = 0xFFu;
+// 新设备出厂默认全部权限（2026-12-13 定）
+inline constexpr uint8_t kPermFactoryDefault = kPermAll;
 inline constexpr int kPermissionCount = 8;
+// 画质预设（quality/preset）的最大号，见 DesktopOptions::qualityPreset
+inline constexpr int kQualityPresetLast = 5;
 
 enum class ShortcutPlatform { Windows, Mac };
 enum class ShortcutKind { Key, Digits, Wheel, MiddleClick, SingleRightMod };
@@ -68,7 +73,9 @@ struct DesktopOptions {
     int port = 44100;
     int fps = 60;
     int bitrate = 30;
-    // 控制别人时画质预设（quality/preset）：0 = 清晰，1 = 均衡（默认），2 = 流畅
+    // 控制别人时画质预设（quality/preset）。号按加进来的先后排，不按高低：以前存的、同步来的 0–3 意思不变。
+    // 0 = 高清（码率上限 30M），1 = 清晰（15M，默认），2 = 流畅（6M），3 = 极帧（黑白、最省流量；对方做不了时客户端自己退成省流），
+    // 4 = 极清（不限码率），5 = 超清（60M）。12-13 以前 0、1、2 叫清晰 / 均衡 / 流畅，只是改了名字。
     int qualityPreset = 1;
     bool audio = true;
     bool microphone = false;
@@ -77,10 +84,10 @@ struct DesktopOptions {
     QString audioDeviceName;
     bool clipboard = true;
     bool files = true;   /* 文件复制粘贴默认开（用户实测默认关导致主机→客户端粘贴无反应） */
-    // 新通过配对/密码连入的设备的默认权限（0x0D = 控制、剪贴板、声音），存在 security/defaultDevicePerms
-    uint8_t defaultDevicePerms = kPermDefaultNewDevice;
-    // 允许对方开隐私幕布：默认关（关掉时给主机传 --no-curtain 全局屏蔽）
-    bool allowCurtain = false;
+    // 新通过配对/密码连入的设备的默认权限，存在 security/defaultDevicePerms
+    uint8_t defaultDevicePerms = kPermFactoryDefault;
+    // 允许对方开隐私幕布：默认开（关掉时给主机传 --no-curtain 全局屏蔽）
+    bool allowCurtain = true;
     // 控制别人时系统快捷键去向（input/grabKeys）：0 = 仅全屏时给对方，1 = 对方，2 = 本机
     int grabKeys = 0;
     // 控制别人时键盘映射模式（input/kbdMode）：1 = 按字符（默认），0 = 按键位
@@ -98,7 +105,8 @@ struct DesktopOptions {
     // 全彩 4:4:4（控制别人时，客户端带 --yuv444）。默认关：要两边的显卡都支持，码率也高。
     // 设置页的开关等设计稿补上再加；会话里可以在工具栏临时开关
     bool yuv444 = false;
-    bool hostControl = false;
+    // 允许键盘与鼠标控制：默认开；关掉时主机不带 --inject，所有设备都只能看
+    bool hostControl = true;
     // 会话结束后锁定这台电脑（--lock-on-end），默认关
     bool lockAfterSession = false;
     // 无头与虚拟屏生命周期由主机按需自动管理（B2-01）：界面保留命令行兼容能力，不暴露手动开关
@@ -273,13 +281,15 @@ std::optional<QStringList> serviceHostArguments(const DesktopOptions &options, c
 // ---------------- 号码连接（号码连接设计 N3） ----------------
 // 设置里填的信令服务器；没填就是内置的那一台
 QString signalServer(const DesktopOptions &options);
-// 界面按什么算内置服务器（空串、5.253.17.21 或 5.253.17.21:44200），与引擎保持一致
+// 界面按什么算内置服务器（空串、45.89.232.241 或 45.89.232.241:44200），与引擎保持一致
 bool isBuiltInServer(QStringView rendezvous);
 // 自定义服务器模式下返回去掉首尾空白的服务器密钥；内置服务器模式下返回空串（由核心自动使用内置公钥）
 QString effectiveServerKey(const DesktopOptions &options);
 // 认用户输入的号码：数字之间可以有空格和连字符，全角数字当半角。返回 1 = 是号码（number 收到 9 位半角数字）；
 // 0 = 含别的字符，按地址处理；-1 = 只有数字和分隔符，但不是 9 位或以 0 开头
 int parseNumber(const QString &text, QString &number);
+// 设备簿里的连接目标是设备代码（含「代码@服务器」），不是 IP 地址
+bool isDeviceCodeTarget(const QString &connectTarget);
 // 临时密码位数只认 6、8（默认）、10 位纯数字（7、9、11+ 位在本地即拒绝）
 constexpr inline bool isTempPasswordDigits(qsizetype count) noexcept { return count == 6 || count == 8 || count == 10; }
 // 123456789 → “123 456 789”；482917 → “482 917”；12345678 → “1234 5678”；4829173560 → “4829 1735 60”

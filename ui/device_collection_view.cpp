@@ -3,6 +3,7 @@
 #include "controls.h"
 
 #include <QByteArray>
+#include <QContextMenuEvent>
 #include <QCoreApplication>
 #include <QFrame>
 #include <QGridLayout>
@@ -528,6 +529,18 @@ bool DeviceCollectionView::eventFilter(QObject *watched, QEvent *event) {
             }
         }
     }
+    // 行上的字、按钮自己不处理右键，事件冒到行或卡片上。局域网发现的条目没有菜单；行在忙（撤销配对还没回来）时也没有，同 ⋯
+    if (event->type() == QEvent::ContextMenu) {
+        auto *w = qobject_cast<QWidget *>(watched);
+        const QString targetKey = w ? w->property("deviceKey").toString() : QString();
+        if (!targetKey.isEmpty() && !w->property("lanEntry").toBool() && !w->property("actionBusy").toBool()) {
+            const auto *menuEvent = static_cast<QContextMenuEvent *>(event);
+            const QPoint at = menuEvent->reason() == QContextMenuEvent::Keyboard ? w->mapToGlobal(w->rect().center())
+                                                                                : menuEvent->globalPos();
+            emit contextMenuRequested(targetKey, at, w->property("canConnect").toBool());
+            return true;
+        }
+    }
     return QWidget::eventFilter(watched, event);
 }
 
@@ -586,12 +599,14 @@ void DeviceCollectionView::rebuild() {
 
 QWidget *DeviceCollectionView::buildListRow(const DeviceItem &item, const QString &suffix) {
     const DeviceRecord &rec = item.record;
+    const QString title = titleFor(rec);
     auto *row = new QFrame;
     row->setObjectName(QStringLiteral("deviceRow-") + suffix);
     row->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     row->setProperty("deviceKey", rec.key);
     row->setProperty("canConnect", !rec.connectTarget.isEmpty() && !item.closedByPeer);
     row->setProperty("actionBusy", item.actionBusy);
+    row->setProperty("lanEntry", item.lanEntry);
     row->setProperty("role", mode_ == Mode::FullDevices ? QStringLiteral("dvRow") : QStringLiteral("dlRow"));
     row->installEventFilter(this);
 
@@ -610,7 +625,7 @@ QWidget *DeviceCollectionView::buildListRow(const DeviceItem &item, const QStrin
 
     auto *nameCol = new QVBoxLayout;
     nameCol->setSpacing(2);
-    auto *nameLabel = new QLabel(rec.displayName());
+    auto *nameLabel = new QLabel(title);
     nameLabel->setObjectName(QStringLiteral("deviceName-") + suffix);
     nameLabel->setTextFormat(Qt::PlainText);
     nameLabel->setMinimumWidth(0);
@@ -620,12 +635,17 @@ QWidget *DeviceCollectionView::buildListRow(const DeviceItem &item, const QStrin
     nameLabel->setFont(boldFont);
     nameCol->addWidget(nameLabel);
 
-    auto *subLabel = new QLabel(formatSubtitle(item));
+    // 首页没标签、也不知道机器名时第二行没东西可写（不把设备代码再写一遍）：藏起来但照占一行高，行和行一样高
+    const QString subtitle = formatSubtitle(item);
+    auto *subLabel = new QLabel(subtitle.isEmpty() ? title : subtitle);
     subLabel->setObjectName(QStringLiteral("deviceSubtitle-") + suffix);
     subLabel->setTextFormat(Qt::PlainText);
     subLabel->setProperty("role", QStringLiteral("subtitle"));
     subLabel->setMinimumWidth(0);
-    subLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    QSizePolicy subPolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    subPolicy.setRetainSizeWhenHidden(true);
+    subLabel->setSizePolicy(subPolicy);
+    if (subtitle.isEmpty()) subLabel->hide();
     nameCol->addWidget(subLabel);
 
     if (mode_ == Mode::FullDevices && item.showTrustLine && !item.trustText.isEmpty()) {
@@ -694,7 +714,7 @@ QWidget *DeviceCollectionView::buildListRow(const DeviceItem &item, const QStrin
             permBtn->setCursor(Qt::PointingHandCursor);
             permBtn->setToolTip(permTip);
             permBtn->setAccessibleName(
-                QCoreApplication::translate("ashdesk", "%1 的权限：%2").arg(rec.displayName(), permTip));
+                QCoreApplication::translate("ashdesk", "%1 的权限：%2").arg(title, permTip));
             permBtn->setEnabled(!item.actionBusy);
             connect(permBtn, &QPushButton::clicked, this, [this, key = rec.key] { emit permissionsRequested(key); });
             hl->addWidget(permBtn, 0, Qt::AlignVCenter);
@@ -726,7 +746,7 @@ QWidget *DeviceCollectionView::buildListRow(const DeviceItem &item, const QStrin
             addBtn->setIconSize(QSize(16, 16));
             addBtn->setFixedSize(32, 32);
             addBtn->setToolTip(QCoreApplication::translate("ashdesk", "加入列表"));
-            addBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "把 %1 加入列表").arg(rec.displayName()));
+            addBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "把 %1 加入列表").arg(title));
             connect(addBtn, &QPushButton::clicked, this, [this, key = rec.key] { emit lanAddRequested(key); });
             actions->addWidget(addBtn, 0, Qt::AlignVCenter);
         }
@@ -741,10 +761,9 @@ QWidget *DeviceCollectionView::buildListRow(const DeviceItem &item, const QStrin
         starBtn->setIconSize(QSize(16, 16));
         starBtn->setFixedSize(32, 28);
         starBtn->setEnabled(!item.actionBusy);
-        const QString name = rec.displayName();
         starBtn->setAccessibleName(
-            rec.favorite ? QCoreApplication::translate("ashdesk", "取消收藏 %1").arg(name)
-                         : QCoreApplication::translate("ashdesk", "收藏 %1").arg(name));
+            rec.favorite ? QCoreApplication::translate("ashdesk", "取消收藏 %1").arg(title)
+                         : QCoreApplication::translate("ashdesk", "收藏 %1").arg(title));
         starBtn->setToolTip(starBtn->accessibleName());
         connect(starBtn, &QPushButton::clicked, this, [this, key = rec.key](bool checked) {
             emit favoriteToggled(key, checked);
@@ -764,18 +783,18 @@ QWidget *DeviceCollectionView::buildListRow(const DeviceItem &item, const QStrin
             connBtn->setIcon(makeSpinnerIcon(textColor_));
             connBtn->setIconSize(QSize(14, 14));
             connBtn->setEnabled(false);
-            connBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "正在唤醒 %1").arg(rec.displayName()));
+            connBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "正在唤醒 %1").arg(title));
         } else if (item.wakeUiState == WakeUiState::Failed) {
             connBtn->setText(QCoreApplication::translate("ashdesk", "重试"));
             connBtn->setEnabled(!item.actionBusy);
-            connBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "重新唤醒 %1").arg(rec.displayName()));
+            connBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "重新唤醒 %1").arg(title));
             connect(connBtn, &QPushButton::clicked, this, [this, key = rec.key] { emit wakeRequested(key); });
         } else if (item.wakeAvailable && item.onlineState == OnlineState::Offline) {
             connBtn->setText(QCoreApplication::translate("ashdesk", "唤醒"));
             connBtn->setIcon(lineIcon(QStringLiteral("zap"), textColor_));
             connBtn->setIconSize(QSize(14, 14));
             connBtn->setEnabled(!item.waking && !item.actionBusy);
-            connBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "唤醒 %1").arg(rec.displayName()));
+            connBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "唤醒 %1").arg(title));
             connect(connBtn, &QPushButton::clicked, this, [this, key = rec.key] { emit wakeRequested(key); });
         } else {
             connBtn->setText(item.connecting ? QCoreApplication::translate("ashdesk", "连接中")
@@ -790,7 +809,7 @@ QWidget *DeviceCollectionView::buildListRow(const DeviceItem &item, const QStrin
             connBtn->setAccessibleName(
                 (item.connecting ? QCoreApplication::translate("ashdesk", "正在连接 %1")
                                  : QCoreApplication::translate("ashdesk", "连接 %1"))
-                    .arg(rec.displayName()));
+                    .arg(title));
             connect(connBtn, &QPushButton::clicked, this, [this, key = rec.key] { emit connectRequested(key); });
         }
         actions->addWidget(connBtn, 0, Qt::AlignVCenter);
@@ -811,7 +830,7 @@ QWidget *DeviceCollectionView::buildListRow(const DeviceItem &item, const QStrin
             moreBtn->setIconSize(QSize(16, 16));
             moreBtn->setFixedSize(32, 28);
             moreBtn->setEnabled(!item.actionBusy);
-            moreBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "%1 的更多操作").arg(rec.displayName()));
+            moreBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "%1 的更多操作").arg(title));
             moreBtn->setToolTip(moreBtn->accessibleName());
             connect(moreBtn, &QPushButton::clicked, this, [this, moreBtn, key = rec.key] {
                 emit moreRequested(key, moreBtn->mapToGlobal(QPoint(moreBtn->width(), moreBtn->height())), moreBtn);
@@ -830,12 +849,14 @@ QWidget *DeviceCollectionView::buildListRow(const DeviceItem &item, const QStrin
 
 QWidget *DeviceCollectionView::buildCardTile(const DeviceItem &item, const QString &suffix) {
     const DeviceRecord &rec = item.record;
+    const QString title = titleFor(rec);
     auto *tile = new QFrame;
     tile->setObjectName(QStringLiteral("deviceCard-") + suffix);
     tile->setProperty("role", QStringLiteral("content"));
     tile->setProperty("deviceKey", rec.key);
     tile->setProperty("canConnect", !rec.connectTarget.isEmpty() && !item.closedByPeer);
     tile->setProperty("actionBusy", item.actionBusy);
+    tile->setProperty("lanEntry", item.lanEntry);
     tile->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     tile->installEventFilter(this);
 
@@ -858,7 +879,7 @@ QWidget *DeviceCollectionView::buildCardTile(const DeviceItem &item, const QStri
     dot->setToolTip(statusTip);
     meta->addWidget(dot, 0, Qt::AlignVCenter);
 
-    auto *nameLabel = new QLabel(rec.displayName());
+    auto *nameLabel = new QLabel(title);
     nameLabel->setObjectName(QStringLiteral("deviceName-") + suffix);
     nameLabel->setTextFormat(Qt::PlainText);
     nameLabel->setMinimumWidth(0);
@@ -880,8 +901,8 @@ QWidget *DeviceCollectionView::buildCardTile(const DeviceItem &item, const QStri
         starBtn->setFixedSize(26, 24);
         starBtn->setEnabled(!item.actionBusy);
         starBtn->setAccessibleName(
-            rec.favorite ? QCoreApplication::translate("ashdesk", "取消收藏 %1").arg(rec.displayName())
-                         : QCoreApplication::translate("ashdesk", "收藏 %1").arg(rec.displayName()));
+            rec.favorite ? QCoreApplication::translate("ashdesk", "取消收藏 %1").arg(title)
+                         : QCoreApplication::translate("ashdesk", "收藏 %1").arg(title));
         connect(starBtn, &QPushButton::clicked, this, [this, key = rec.key](bool checked) {
             emit favoriteToggled(key, checked);
         });
@@ -906,18 +927,18 @@ QWidget *DeviceCollectionView::buildCardTile(const DeviceItem &item, const QStri
                 connBtn->setIcon(makeSpinnerIcon(textColor_));
                 connBtn->setIconSize(QSize(14, 14));
                 connBtn->setEnabled(false);
-                connBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "正在唤醒 %1").arg(rec.displayName()));
+                connBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "正在唤醒 %1").arg(title));
             } else if (item.wakeUiState == WakeUiState::Failed) {
                 connBtn->setText(QCoreApplication::translate("ashdesk", "重试"));
                 connBtn->setEnabled(!item.actionBusy);
-                connBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "重新唤醒 %1").arg(rec.displayName()));
+                connBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "重新唤醒 %1").arg(title));
                 connect(connBtn, &QPushButton::clicked, this, [this, key = rec.key] { emit wakeRequested(key); });
             } else if (item.wakeAvailable && item.onlineState == OnlineState::Offline) {
                 connBtn->setText(QCoreApplication::translate("ashdesk", "唤醒"));
                 connBtn->setIcon(lineIcon(QStringLiteral("zap"), textColor_));
                 connBtn->setIconSize(QSize(14, 14));
                 connBtn->setEnabled(!item.waking && !item.actionBusy);
-                connBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "唤醒 %1").arg(rec.displayName()));
+                connBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "唤醒 %1").arg(title));
                 connect(connBtn, &QPushButton::clicked, this, [this, key = rec.key] { emit wakeRequested(key); });
             } else {
                 connBtn->setText(item.connecting ? QCoreApplication::translate("ashdesk", "连接中")
@@ -928,9 +949,9 @@ QWidget *DeviceCollectionView::buildCardTile(const DeviceItem &item, const QStri
                     connBtn->setIcon(makeSpinnerIcon(textColor_));
                     connBtn->setIconSize(QSize(14, 14));
                     connBtn->setAccessibleName(
-                        QCoreApplication::translate("ashdesk", "正在连接 %1").arg(rec.displayName()));
+                        QCoreApplication::translate("ashdesk", "正在连接 %1").arg(title));
                 } else {
-                    connBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "连接 %1").arg(rec.displayName()));
+                    connBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "连接 %1").arg(title));
                 }
                 connBtn->setEnabled(!item.connecting && !item.actionBusy && !item.closedByPeer);
                 connect(connBtn, &QPushButton::clicked, this, [this, key = rec.key] { emit connectRequested(key); });
@@ -949,7 +970,7 @@ QWidget *DeviceCollectionView::buildCardTile(const DeviceItem &item, const QStri
             moreBtn->setIconSize(QSize(15, 15));
             moreBtn->setFixedSize(28, 28);
             moreBtn->setEnabled(!item.actionBusy);
-            moreBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "%1 的更多操作").arg(rec.displayName()));
+            moreBtn->setAccessibleName(QCoreApplication::translate("ashdesk", "%1 的更多操作").arg(title));
             moreBtn->setToolTip(moreBtn->accessibleName());
             connect(moreBtn, &QPushButton::clicked, this, [this, moreBtn, key = rec.key] {
                 emit moreRequested(key, moreBtn->mapToGlobal(QPoint(moreBtn->width(), moreBtn->height())), moreBtn);
@@ -1006,9 +1027,14 @@ QString DeviceCollectionView::formatStatusTooltip(const DeviceItem &item) const 
     return {};
 }
 
+QString DeviceCollectionView::titleFor(const DeviceRecord &record) const {
+    return mode_ == Mode::HomeQuickAccess ? record.labelOrId() : record.displayName();
+}
+
 QString DeviceCollectionView::formatSubtitle(const DeviceItem &item) const {
     if (!item.subtitleOverride.isEmpty()) return item.subtitleOverride;
     const DeviceRecord &rec = item.record;
+    if (mode_ == Mode::HomeQuickAccess) return rec.labelDetail();
     QString base = rec.displayId();
     // Review M1: surface differing self-reported engineName so heuristic bindings stay transparent
     if (rec.paired && !rec.paired->engineName.isEmpty() &&

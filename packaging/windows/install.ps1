@@ -34,7 +34,7 @@ param(
     # Install adrd_svc: LocalSystem, automatic start. It starts adrd_host with -ServiceHostArgs in the
     # console session (before logon, on the lock screen and on UAC prompts) and restarts it when it exits.
     [switch]$Service,
-    [string]$ServiceHostArgs = '--inject --control-indicator',
+    [string]$ServiceHostArgs = '--inject --control-indicator --pair-perm all',
     # Pre-seed server configuration (ashcfg1_..., "host=...,key=...", or path to a .ashcfg/.json/.ini file <= 64 KiB).
     [string]$Config = '',
     # Let the service press Ctrl+Alt+Del for the client (sets the SoftwareSASGeneration policy).
@@ -244,7 +244,7 @@ function Install-AshService {
 
 function Test-AshBuiltInServer([string]$Endpoint) {
     $s = $Endpoint.Trim()
-    return ([string]::IsNullOrEmpty($s) -or $s -eq '5.253.17.21' -or $s -eq '5.253.17.21:44200')
+    return ([string]::IsNullOrEmpty($s) -or $s -eq '45.89.232.241' -or $s -eq '45.89.232.241:44200')
 }
 
 function Test-AshEndpoint([string]$Endpoint) {
