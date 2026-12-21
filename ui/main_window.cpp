@@ -2118,8 +2118,9 @@ QWidget *MainWindow::buildBasicSettings() {
     qualityPresetRow_ = new QBoxLayout(QBoxLayout::LeftToRight);
     qualityPresetRow_->setSpacing(16);
     auto *presetName = label(tr("画质预设"), "qualityPresetName");
+    presetName->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     presetName->setBuddy(presetSeg.frame);
-    qualityPresetRow_->addWidget(presetName, 1);
+    qualityPresetRow_->addWidget(presetName, 1, Qt::AlignVCenter);
     qualityPresetRow_->addWidget(presetSeg.frame, 0, Qt::AlignLeft);
     clientGroup->addLayout(qualityPresetRow_);
 
