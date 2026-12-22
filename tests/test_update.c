@@ -225,6 +225,23 @@ static void test_url_policy(void) {
     CHECK(!upd_url_allowed(NULL));
 }
 
+static void test_proxy_config_policy(void) {
+    upd_http_proxy_cfg cfg;
+    CHECK(upd_http_proxy_select(NULL, &cfg) && cfg.use_named_proxy == 0 && cfg.proxy[0] == 0);
+    CHECK(upd_http_proxy_select(L"", &cfg) && cfg.use_named_proxy == 0 && cfg.proxy[0] == 0);
+    CHECK(upd_http_proxy_select(L"127.0.0.1:8080", &cfg) && cfg.use_named_proxy == 1 && !wcscmp(cfg.proxy, L"127.0.0.1:8080"));
+    CHECK(upd_http_proxy_select(L"http=127.0.0.1:3128", &cfg) && cfg.use_named_proxy == 1 &&
+          !wcscmp(cfg.proxy, L"http=127.0.0.1:3128"));
+    CHECK(!upd_http_proxy_select(L"127.0.0.1:8080", NULL));
+    CHECK(!upd_http_proxy_select(L"127.0.0.1", &cfg));
+    CHECK(!upd_http_proxy_select(L":8080", &cfg));
+    CHECK(!upd_http_proxy_select(L"127.0.0.1:", &cfg));
+    CHECK(!upd_http_proxy_select(L"127.0.0.1:0", &cfg));
+    CHECK(!upd_http_proxy_select(L"127.0.0.1:65536", &cfg));
+    CHECK(!upd_http_proxy_select(L"127.0.0.1:80 80", &cfg));
+    CHECK(!upd_http_proxy_select(L"127.0.0.1:80\n", &cfg));
+}
+
 typedef struct {
     char path[128];
     int status;
@@ -361,6 +378,119 @@ static void http_stop(local_http *srv) {
     if (srv->th) { WaitForSingleObject(srv->th, 5000); CloseHandle(srv->th); }
     if (srv->lsock && srv->lsock != INVALID_SOCKET) closesocket(srv->lsock);
     DeleteCriticalSection(&srv->lock);
+    WSACleanup();
+}
+
+typedef struct {
+    SOCKET lsock;
+    uint16_t port;
+    volatile LONG stop;
+    volatile LONG mode_407;
+    volatile LONG hits;
+    volatile LONG abs_uri_hits;
+    HANDLE th;
+} local_proxy;
+
+static int send_all(SOCKET s, const char *buf, int len) {
+    int off = 0;
+    while (off < len) {
+        int n = send(s, buf + off, len - off, 0);
+        if (n <= 0) return 0;
+        off += n;
+    }
+    return 1;
+}
+
+static DWORD WINAPI proxy_thread(LPVOID arg) {
+    local_proxy *px = (local_proxy *)arg;
+    while (!px->stop) {
+        fd_set rfds;
+        TIMEVAL tv = {0, 50000};
+        FD_ZERO(&rfds);
+        FD_SET(px->lsock, &rfds);
+        if (select(0, &rfds, NULL, NULL, &tv) <= 0) continue;
+        SOCKET cs = accept(px->lsock, NULL, NULL);
+        if (cs == INVALID_SOCKET) continue;
+        char req[4096];
+        int nr = recv(cs, req, (int)sizeof req - 1, 0);
+        if (nr > 0) {
+            req[nr] = 0;
+            InterlockedIncrement(&px->hits);
+            char *sp1 = strchr(req, ' '), *sp2 = sp1 ? strchr(sp1 + 1, ' ') : NULL;
+            char target[512] = "";
+            if (sp1 && sp2 && (size_t)(sp2 - (sp1 + 1)) < sizeof target) {
+                memcpy(target, sp1 + 1, (size_t)(sp2 - (sp1 + 1)));
+                target[sp2 - (sp1 + 1)] = 0;
+            }
+            if (!strncmp(target, "http://", 7)) InterlockedIncrement(&px->abs_uri_hits);
+            if (InterlockedCompareExchange(&px->mode_407, 0, 0) != 0) {
+                static const char r407[] =
+                    "HTTP/1.1 407 Proxy Authentication Required\r\n"
+                    "Proxy-Authenticate: Basic realm=\"ashdesk-test\"\r\n"
+                    "Content-Length: 0\r\n"
+                    "Connection: close\r\n\r\n";
+                (void)send_all(cs, r407, (int)(sizeof r407 - 1u));
+            } else if (!strncmp(target, "http://127.0.0.1:", 17) || !strncmp(target, "http://192.0.2.1:", 17)) {
+                const char *hp = strchr(target + 7, ':');
+                char *slash = strchr(target + 7, '/');
+                unsigned long up_port = hp ? strtoul(hp + 1, NULL, 10) : 0ul;
+                const char *up_path = slash ? slash : "/";
+                SOCKET us = (up_port > 0ul && up_port <= 65535ul) ? socket(AF_INET, SOCK_STREAM, IPPROTO_TCP) : INVALID_SOCKET;
+                if (us != INVALID_SOCKET) {
+                    struct sockaddr_in dst;
+                    memset(&dst, 0, sizeof dst);
+                    dst.sin_family = AF_INET;
+                    dst.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+                    dst.sin_port = htons((u_short)up_port);
+                    char fwd[1024];
+                    int fl = snprintf(fwd, sizeof fwd, "GET %s HTTP/1.1\r\nHost: 127.0.0.1:%lu\r\nConnection: close\r\n\r\n",
+                                      up_path, up_port);
+                    if (connect(us, (struct sockaddr *)&dst, sizeof dst) == 0 && fl > 0 && send_all(us, fwd, fl)) {
+                        char relay[8192];
+                        int rn;
+                        while ((rn = recv(us, relay, (int)sizeof relay, 0)) > 0) {
+                            if (!send_all(cs, relay, rn)) break;
+                        }
+                    }
+                    closesocket(us);
+                }
+            } else {
+                static const char r502[] = "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                (void)send_all(cs, r502, (int)(sizeof r502 - 1u));
+            }
+        }
+        shutdown(cs, SD_SEND);
+        closesocket(cs);
+    }
+    return 0;
+}
+
+static int proxy_start(local_proxy *px) {
+    WSADATA wsa;
+    struct sockaddr_in addr;
+    int alen = (int)sizeof addr;
+    memset(px, 0, sizeof *px);
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return 0;
+    px->lsock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (px->lsock == INVALID_SOCKET) { WSACleanup(); return 0; }
+    memset(&addr, 0, sizeof addr);
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(px->lsock, (struct sockaddr *)&addr, sizeof addr) != 0 || listen(px->lsock, 8) != 0 ||
+        getsockname(px->lsock, (struct sockaddr *)&addr, &alen) != 0) {
+        closesocket(px->lsock);
+        WSACleanup();
+        return 0;
+    }
+    px->port = ntohs(addr.sin_port);
+    px->th = CreateThread(NULL, 0, proxy_thread, px, 0, NULL);
+    return px->th != NULL;
+}
+
+static void proxy_stop(local_proxy *px) {
+    InterlockedExchange(&px->stop, 1);
+    if (px->th) { WaitForSingleObject(px->th, 5000); CloseHandle(px->th); }
+    if (px->lsock && px->lsock != INVALID_SOCKET) closesocket(px->lsock);
     WSACleanup();
 }
 
@@ -766,6 +896,80 @@ static void test_updater_processes(const wchar_t *prod_upd, const wchar_t *test_
     CHECK(run_capture(test_upd, args, out, sizeof out, &code) && code == 1);
     CHECK(read_pe_ver(app_host, &v) && v.part[0] == 0 && v.part[1] == 1 && v.part[2] == 0);
 
+    /* 7. 本地隔离 HTTP 代理（127.0.0.1，目标用 RFC 5737 测试地址 192.0.2.1 防 WinHTTP 绕过回环）：代理转发（check + stage）、302 重定向拦截、407 鉴权失败与正式版忽略测试环境变量 */
+    {
+        local_proxy px;
+        wchar_t px_env[64], px_stage[MAX_PATH], px_stage_zip[MAX_PATH], px_log[MAX_PATH];
+        char px_pkg_url[128], px_redir_url[128], log_txt[4096];
+        CHECK(proxy_start(&px));
+        swprintf(px_env, ARRAYSIZE(px_env), L"127.0.0.1:%u", (unsigned)px.port);
+        CHECK(SetEnvironmentVariableW(L"ASHDESK_UPDATE_TEST_PROXY", px_env));
+        snprintf(px_pkg_url, sizeof px_pkg_url, "http://192.0.2.1:%u/pkg.zip", (unsigned)srv.port);
+        snprintf(px_redir_url, sizeof px_redir_url, "http://192.0.2.1:%u/redir.zip", (unsigned)srv.port);
+
+        build_manifest_and_sig("0.2.0", NULL, px_pkg_url, len_good, sha_good, man, sizeof man, &mlen, sig);
+        http_set_route(&srv, "/manifest.json", 200, NULL, man, mlen);
+        http_set_route(&srv, "/manifest.json.sig", 200, NULL, sig, 64);
+        http_set_route(&srv, "/pkg.zip", 200, NULL, zip_good, len_good);
+
+        swprintf(px_log, MAX_PATH, L"%ls\\upd_proxy.log", work);
+        swprintf(args, ARRAYSIZE(args), L"check --manifest http://192.0.2.1:%u/manifest.json --install-dir \"%ls\" --log \"%ls\"",
+                 (unsigned)srv.port, app, px_log);
+        CHECK(run_capture(test_upd, args, out, sizeof out, &code) && code == 0 && !strcmp(out, "available 0.2.0 0.1.0\n"));
+
+        swprintf(px_stage, MAX_PATH, L"%ls\\stage_proxy", work);
+        swprintf(args, ARRAYSIZE(args), L"stage --manifest http://192.0.2.1:%u/manifest.json --out-dir \"%ls\" --install-dir \"%ls\" --log \"%ls\"",
+                 (unsigned)srv.port, px_stage, app, px_log);
+        CHECK(run_capture(test_upd, args, out, sizeof out, &code) && code == 0 && strstr(out, "staged 0.2.0\n") != NULL);
+        CHECK(InterlockedCompareExchange(&px.hits, 0, 0) >= 5);
+        CHECK(InterlockedCompareExchange(&px.abs_uri_hits, 0, 0) == InterlockedCompareExchange(&px.hits, 0, 0));
+        CHECK(http_route_hits(&srv, "/pkg.zip") == 1);
+
+        /* 经代理转发 302 重定向：必须继续拦截（exit 1） */
+        build_manifest_and_sig("0.2.0", NULL, px_redir_url, len_good, sha_good, man, sizeof man, &mlen, sig);
+        http_set_route(&srv, "/manifest.json", 200, NULL, man, mlen);
+        http_set_route(&srv, "/manifest.json.sig", 200, NULL, sig, 64);
+        http_set_route(&srv, "/redir.zip", 302, "http://192.168.1.5/evil.zip", "", 0);
+        swprintf(px_stage, MAX_PATH, L"%ls\\stage_proxy_redir", work);
+        swprintf(args, ARRAYSIZE(args), L"stage --manifest http://192.0.2.1:%u/manifest.json --out-dir \"%ls\" --install-dir \"%ls\" --log \"%ls\"",
+                 (unsigned)srv.port, px_stage, app, px_log);
+        CHECK(run_capture(test_upd, args, out, sizeof out, &code) && code == 1);
+
+        /* 代理返回 407 Proxy Authentication Required：干净失败（exit 1），不留坏包并记录 HTTP 407 */
+        build_manifest_and_sig("0.2.0", NULL, px_pkg_url, len_good, sha_good, man, sizeof man, &mlen, sig);
+        http_set_route(&srv, "/manifest.json", 200, NULL, man, mlen);
+        http_set_route(&srv, "/manifest.json.sig", 200, NULL, sig, 64);
+        InterlockedExchange(&px.mode_407, 1);
+        swprintf(args, ARRAYSIZE(args), L"check --manifest http://192.0.2.1:%u/manifest.json --install-dir \"%ls\" --log \"%ls\"",
+                 (unsigned)srv.port, app, px_log);
+        CHECK(run_capture(test_upd, args, out, sizeof out, &code) && code == 1);
+        swprintf(px_stage, MAX_PATH, L"%ls\\stage_proxy_407", work);
+        swprintf(args, ARRAYSIZE(args), L"stage --manifest http://192.0.2.1:%u/manifest.json --out-dir \"%ls\" --install-dir \"%ls\" --log \"%ls\"",
+                 (unsigned)srv.port, px_stage, app, px_log);
+        CHECK(run_capture(test_upd, args, out, sizeof out, &code) && code == 1);
+        swprintf(px_stage_zip, MAX_PATH, L"%ls\\package.zip", px_stage);
+        CHECK(GetFileAttributesW(px_stage_zip) == INVALID_FILE_ATTRIBUTES);
+        {
+            FILE *lf = _wfopen(px_log, L"rb");
+            size_t ln = lf ? fread(log_txt, 1, sizeof log_txt - 1u, lf) : 0u;
+            if (lf) fclose(lf);
+            log_txt[ln] = 0;
+            CHECK(strstr(log_txt, "HTTP 407") != NULL);
+        }
+
+        /* 正式版 ashdesk_update.exe 不受测试环境变量 ASHDESK_UPDATE_TEST_PROXY 影响（不命中模拟代理，仍按正式公钥拒绝） */
+        {
+            const LONG hits_before = InterlockedCompareExchange(&px.hits, 0, 0);
+            swprintf(args, ARRAYSIZE(args), L"check --manifest http://127.0.0.1:%u/manifest.json --install-dir \"%ls\" --log \"%ls\"",
+                     (unsigned)srv.port, app, px_log);
+            CHECK(run_capture(prod_upd, args, out, sizeof out, &code) && code == 3);
+            CHECK(InterlockedCompareExchange(&px.hits, 0, 0) == hits_before);
+        }
+
+        SetEnvironmentVariableW(L"ASHDESK_UPDATE_TEST_PROXY", NULL);
+        proxy_stop(&px);
+    }
+
     wait_dir_idle(app, 5000);
     free(zip_good);
     free(zip_bad);
@@ -804,6 +1008,7 @@ int main(void) {
     test_package();
     test_pubkey_header();
     test_url_policy();
+    test_proxy_config_policy();
     CHECK(prod_upd && test_upd && host_v1 && host_v2);
     if (prod_upd && test_upd && host_v1 && host_v2) test_updater_processes(prod_upd, test_upd, host_v1, host_v2);
     if (argv) LocalFree(argv);
