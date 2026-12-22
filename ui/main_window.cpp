@@ -5282,8 +5282,7 @@ QString MainWindow::effectiveLocalNumber() const {
         return clean;
     }
     if (inspectCurrentService().installed) {
-        const QString programData = qEnvironmentVariable("ProgramData");
-        const QString serviceDir = programData.isEmpty() ? QString() : QDir(programData).filePath(QStringLiteral("AshDesk"));
+        const QString serviceDir = serviceDataDirectory();
         if (!serviceDir.isEmpty()) {
             const QString num = readValidNumberFile(QDir(serviceDir).filePath(QStringLiteral("number.txt")));
             if (!num.isEmpty()) return num;
@@ -8533,13 +8532,47 @@ void MainWindow::driverInstalled(const QString &driver, int code) {
     }
 }
 
+QString MainWindow::serviceDataDirectory() const {
+    QString pd = qEnvironmentVariable("ASHDESK_PROGRAMDATA");
+    if (pd.isEmpty()) pd = qEnvironmentVariable("ProgramData");
+    return pd.isEmpty() ? QString() : QDir(pd).filePath(QStringLiteral("AshDesk"));
+}
+
+bool MainWindow::syncServiceSecretsIfInstalled() {
+    if (!inspectCurrentService().installed) return false;
+    const QString installDir = effectiveInstallDirectory();
+    const QString svcDir = serviceDataDirectory();
+    if (installDir.isEmpty() || svcDir.isEmpty() || dataDirectory_.isEmpty()) return false;
+    ElevatedCommand cmd;
+    cmd.program = QDir::toNativeSeparators(QDir(installDir).filePath(QStringLiteral("bin/adrd_host.exe")));
+    cmd.parameters = QStringLiteral("--migrate-service-secrets --from-dir %1 --data-dir %2")
+                         .arg(quotedArgument(QDir::toNativeSeparators(dataDirectory_)),
+                              quotedArgument(QDir::toNativeSeparators(QDir(svcDir).filePath(QStringLiteral("secrets")))));
+    const QPointer<MainWindow> self(this);
+    auto onDone = [self](int code) {
+        if (self && code != 0) {
+            self->message(tr("系统服务未同步新凭据；如需立即生效，请在系统服务页面重新安装。"));
+        }
+    };
+#ifdef ASHDESK_BUILD_TESTS
+    if (serviceSecretsSyncRunner_) {
+        const bool started = serviceSecretsSyncRunner_(cmd, std::move(onDone));
+        if (!started) message(tr("系统服务未同步新凭据；如需立即生效，请在系统服务页面重新安装。"));
+        return started;
+    }
+    if (serviceInspector_) return true;
+#endif
+    const bool started = runElevated(cmd, this, std::move(onDone));
+    if (!started) message(tr("系统服务未同步新凭据；如需立即生效，请在系统服务页面重新安装。"));
+    return started;
+}
+
 void MainWindow::offerService() {
     if (settings_.value("service/offered", false).toBool() || effectiveInstallDirectory().isEmpty() || inspectCurrentService().installed) {
         return;
     }
-    const QString programData = qEnvironmentVariable("ProgramData");
-    if (!serviceHostArguments(options_, programData.isEmpty() ? QString() : QDir(programData).filePath(QStringLiteral("AshDesk")))) {
-        qDebug("offerService: skipped prompt because serviceHostArguments is unavailable for current security settings");
+    if (!serviceHostArguments(options_, serviceDataDirectory(), hostStore().storedKey)) {
+        qDebug("offerService: skipped prompt because serviceHostArguments is unavailable for current environment");
         return;
     }
     settings_.setValue("service/offered", true);
@@ -8548,6 +8581,7 @@ void MainWindow::offerService() {
 
 void MainWindow::openServiceInstallSheet() {
     QString body = tr("锁屏、登录界面、重启后没人登录时，别人都能连进来。需要管理员授权一次。");
+    body += QStringLiteral(" ") + tr("还会把你账户里的共享密钥、二次验证密钥等凭据复制并迁移到仅系统服务与管理员可读的本机受控目录（原账户副本保留，取消或失败会回滚）。");
     if (host_.busy() && !host_.attached() && hostPhase_ == QLatin1String("stream")) {
         body += QStringLiteral(" ") + tr("安装会先结束当前的远程协助会话。");
     }
@@ -8558,11 +8592,10 @@ void MainWindow::openServiceInstallSheet() {
 }
 
 void MainWindow::installService() {
-    const QString programData = qEnvironmentVariable("ProgramData");
     const std::optional<QStringList> arguments =
-        serviceHostArguments(options_, programData.isEmpty() ? QString() : QDir(programData).filePath(QStringLiteral("AshDesk")));
+        serviceHostArguments(options_, serviceDataDirectory(), hostStore().storedKey);
     if (!arguments) {
-        serviceError_ = tr("系统服务读不到你账户里存的共享密钥和二次验证密钥，不能安装。改用设备代码连接或密钥文件，关掉二次验证后再装。");
+        serviceError_ = tr("找不到系统服务的数据目录，不能安装系统服务。");
         showService();
         return;
     }
@@ -8571,11 +8604,10 @@ void MainWindow::installService() {
 
 void MainWindow::performServiceInstall() {
     closeOverlay();
-    const QString programData = qEnvironmentVariable("ProgramData");
     const std::optional<QStringList> arguments =
-        serviceHostArguments(options_, programData.isEmpty() ? QString() : QDir(programData).filePath(QStringLiteral("AshDesk")));
+        serviceHostArguments(options_, serviceDataDirectory(), hostStore().storedKey);
     if (!arguments) {
-        serviceError_ = tr("系统服务读不到你账户里存的共享密钥和二次验证密钥，不能安装。改用设备代码连接或密钥文件，关掉二次验证后再装。");
+        serviceError_ = tr("找不到系统服务的数据目录，不能安装系统服务。");
         showService();
         return;
     }
@@ -8589,16 +8621,20 @@ void MainWindow::performServiceInstall() {
 }
 
 void MainWindow::launchServiceInstall() {
-    const QString programData = qEnvironmentVariable("ProgramData");
     const std::optional<QStringList> arguments =
-        serviceHostArguments(options_, programData.isEmpty() ? QString() : QDir(programData).filePath(QStringLiteral("AshDesk")));
+        serviceHostArguments(options_, serviceDataDirectory(), hostStore().storedKey);
     if (!arguments) {
-        serviceError_ = tr("系统服务读不到你账户里存的共享密钥和二次验证密钥，不能安装。改用设备代码连接或密钥文件，关掉二次验证后再装。");
+        serviceError_ = tr("找不到系统服务的数据目录，不能安装系统服务。");
         showService();
         return;
     }
     serviceError_.clear();
-    serviceBusy_ = runServiceElevated(serviceInstallCommand(effectiveInstallDirectory(), *arguments), true);
+    ElevatedCommand cmd = serviceInstallCommand(effectiveInstallDirectory(), *arguments);
+    if (!dataDirectory_.isEmpty()) {
+        cmd.parameters += QStringLiteral(" -MigrateSecretsFrom %1")
+                              .arg(quotedArgument(QDir::toNativeSeparators(dataDirectory_)));
+    }
+    serviceBusy_ = runServiceElevated(cmd, true);
     message(serviceBusy_ ? tr("正在安装系统服务…") : tr("系统服务没有安装"));
     if (!serviceBusy_) {
         goOnline();
@@ -8649,16 +8685,16 @@ void MainWindow::serviceChanged(bool installing, int code) {
 
 // 服务装在别的目录（以前的绿色包）：装的命令同一条，install.ps1 先卸掉旧的再照这一份装
 void MainWindow::switchService(const QString &commandLine) {
-    const QString programData = qEnvironmentVariable("ProgramData");
     const std::optional<QStringList> arguments =
-        serviceHostArguments(options_, programData.isEmpty() ? QString() : QDir(programData).filePath(QStringLiteral("AshDesk")));
+        serviceHostArguments(options_, serviceDataDirectory(), hostStore().storedKey);
     if (!arguments) {
-        serviceError_ = tr("系统服务读不到你账户里存的共享密钥和二次验证密钥，不能安装。改用设备代码连接或密钥文件，关掉二次验证后再装。");
+        serviceError_ = tr("找不到系统服务的数据目录，不能安装系统服务。");
         showService();
         return;
     }
     const QString there = QDir::toNativeSeparators(serviceProgram(commandLine));
     QString body = tr("系统服务现在用的是另一份 AshDesk（%1）。需要管理员授权。").arg(there);
+    body += QStringLiteral(" ") + tr("还会把你账户里的共享密钥、二次验证密钥等凭据复制并迁移到仅系统服务与管理员可读的本机受控目录（原账户副本保留，取消或失败会回滚）。");
     if (host_.busy() && !host_.attached() && hostPhase_ == QLatin1String("stream")) {
         body += QStringLiteral(" ") + tr("安装会先结束当前的远程协助会话。");
     }
@@ -11434,7 +11470,10 @@ void MainWindow::commitProxyPassword(const QString &secret) {
                 }
             }
             if (clearing) self->message(tr("已清除代理密码"));
-            else self->message(tr("设置已保存"));
+            else {
+                self->syncServiceSecretsIfInstalled();
+                self->message(tr("设置已保存"));
+            }
         } else {
             self->message(*errState == QLatin1String("range") ? tr("代理密码过长") : tr("代理密码保存失败"));
         }
@@ -12104,6 +12143,7 @@ void MainWindow::finishTotpKey() {
     } else if (message_->text().isEmpty()) {
         message(tr("二次验证密钥已更新"));
     }
+    syncServiceSecretsIfInstalled();
 }
 
 void MainWindow::message(const QString &text) {
@@ -12892,6 +12932,7 @@ void MainWindow::applyCloudProxySecretToCore(const QByteArray &secretUtf8, bool 
         }
         self->updateProxyUiState();
         self->syncHostSettings();
+        if (**setState) self->syncServiceSecretsIfInstalled();
     });
     if (!tool->start(clientProg, {QStringLiteral("--proxy-secret-set"), QDir::toNativeSeparators(dataDirectory_),
                                   QStringLiteral("--ui-control")})) {
@@ -12903,10 +12944,14 @@ void MainWindow::applyCloudPskToCore(const QByteArray &pskRaw) {
     if (pskRaw.isEmpty()) return;
     const QString clientProg = coreProgram(false);
     if (!QFileInfo(clientProg).isExecutable()) return;
+    const QPointer<MainWindow> self(this);
     auto *tool = new CoreProcess(this);
     const QString pskHex = QString::fromLatin1(pskRaw.toHex());
     connect(tool, &CoreProcess::launched, tool, [tool, pskHex] { tool->send(pskHex); });
-    connect(tool, &CoreProcess::finished, tool, &QObject::deleteLater);
+    connect(tool, &CoreProcess::finished, this, [self, tool](int code) {
+        tool->deleteLater();
+        if (self && code == 0) self->syncServiceSecretsIfInstalled();
+    });
     if (!tool->start(clientProg, {QStringLiteral("--psk-import"), QDir::toNativeSeparators(dataDirectory_),
                                   QStringLiteral("-"), QStringLiteral("--ui-control")})) {
         tool->deleteLater();

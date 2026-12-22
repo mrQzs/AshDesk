@@ -2828,6 +2828,18 @@
         <translation>Others can connect at the lock screen, the sign-in screen, and after a restart with no one signed in. Requires administrator approval once.</translation>
     </message>
     <message>
+        <source>还会把你账户里的共享密钥、二次验证密钥等凭据复制并迁移到仅系统服务与管理员可读的本机受控目录（原账户副本保留，取消或失败会回滚）。</source>
+        <translation>Shared keys, two-step keys, and other stored credentials in your account will also be copied to a machine-protected folder readable only by the system service and administrators (your account copies remain intact, and canceling or failing rolls back cleanly).</translation>
+    </message>
+    <message>
+        <source>找不到系统服务的数据目录，不能安装系统服务。</source>
+        <translation>Could not locate the system service data folder, so the system service cannot be installed.</translation>
+    </message>
+    <message>
+        <source>系统服务未同步新凭据；如需立即生效，请在系统服务页面重新安装。</source>
+        <translation>The new credentials were not synced to the system service. To apply them immediately, reinstall the service from the System Service section.</translation>
+    </message>
+    <message>
         <source>装好以后，本机的设备代码会换成服务的设备代码。</source>
         <translation>After installing, this computer&apos;s device code changes to the service&apos;s device code.</translation>
     </message>

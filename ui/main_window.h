@@ -340,6 +340,8 @@ private:
     void serviceChanged(bool installing, int code);
     void showService();
     QString effectiveInstallDirectory() const;
+    QString serviceDataDirectory() const;
+    bool syncServiceSecretsIfInstalled();
     ServiceInspection inspectCurrentService() const;
     bool isServiceFromHere(const QString &commandLine) const;
     bool runServiceElevated(const ElevatedCommand &command, bool installing);
@@ -759,6 +761,7 @@ private:
     QString serviceInstallDirOverride_;
     std::function<ServiceInspection(const QString &)> serviceInspector_;
     std::function<bool(const ElevatedCommand &, bool, const std::function<void(int)> &)> serviceElevatedRunner_;
+    std::function<bool(const ElevatedCommand &, const std::function<void(int)> &)> serviceSecretsSyncRunner_;
     std::function<void(const QUrl &)> externalUrlOpener_;
     std::function<bool(const QString &, const QStringList &, bool)> updateApplyLauncher_;
 #endif

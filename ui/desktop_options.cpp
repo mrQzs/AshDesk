@@ -980,15 +980,16 @@ QStringList hostArguments(const DesktopOptions &options, Pairing pairing, const 
     return arguments;
 }
 
-std::optional<QStringList> serviceHostArguments(const DesktopOptions &options, const QString &directory) {
-    const QDir data(directory);
-    QStringList arguments = hostArguments(options, Pairing::None, HostStore{false, QDir::toNativeSeparators(data.filePath("number.txt"))});
-    if (directory.isEmpty() || arguments.contains("--psk-stored") || arguments.contains("--totp") ||
-        arguments.contains("--proxy-pass-stored")) {
+std::optional<QStringList> serviceHostArguments(const DesktopOptions &options, const QString &directory, bool storedKey) {
+    if (directory.isEmpty()) {
         return std::nullopt;
     }
+    const QDir data(directory);
+    QStringList arguments =
+        hostArguments(options, Pairing::None, HostStore{storedKey, QDir::toNativeSeparators(data.filePath("number.txt"))});
     arguments.removeAll("--ui-control");
-    return arguments << "--log" << QDir::toNativeSeparators(data.filePath("host.log"));
+    return arguments << "--data-dir" << QDir::toNativeSeparators(data.filePath("secrets"))
+                     << "--log" << QDir::toNativeSeparators(data.filePath("host.log"));
 }
 
 static bool upgradeSettings(const QString &fileName);

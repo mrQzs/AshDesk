@@ -274,9 +274,9 @@ struct HostStore {
 // 允许转发到不合规（手改过配置文件）时不带 --forward-allow：带了主机起不来，不带就是一个都不允许
 QStringList hostArguments(const DesktopOptions &options, Pairing pairing = Pairing::None, const HostStore &store = {});
 // 装成系统服务时服务里那个主机的参数：同 hostArguments，号码文件和日志放在 directory（SYSTEM 用的 ProgramData\AshDesk），
-// --ui-control 由服务自己加。服务里的主机是 SYSTEM，读不到这个账户加密存的共享密钥和二次验证密钥：
-// 设置要用它们（不开号码连接又用存着的共享密钥、开了二次验证）时没法装，返回 nullopt
-std::optional<QStringList> serviceHostArguments(const DesktopOptions &options, const QString &directory);
+// 加密凭据统一放在 <directory>\secrets（由 --data-dir 指定）；--ui-control 由服务自己加
+std::optional<QStringList> serviceHostArguments(const DesktopOptions &options, const QString &directory,
+                                                bool storedKey = false);
 
 // ---------------- 号码连接（号码连接设计 N3） ----------------
 // 设置里填的信令服务器；没填就是内置的那一台

@@ -128,6 +128,17 @@ struct MainWindowTestAccess {
         window.serviceElevatedRunner_ = std::move(runner);
         window.showService();
     }
+    static void setServiceSecretsSyncRunner(
+        MainWindow &window,
+        std::function<bool(const ElevatedCommand &, const std::function<void(int)> &)> runner) {
+        window.serviceSecretsSyncRunner_ = std::move(runner);
+    }
+    static QString serviceDataDirectory(const MainWindow &window) {
+        return window.serviceDataDirectory();
+    }
+    static bool syncServiceSecretsIfInstalled(MainWindow &window) {
+        return window.syncServiceSecretsIfInstalled();
+    }
     static void setHostStreamingPhase(MainWindow &window, const QString &phase) {
         window.hostPhase_ = phase;
     }
@@ -9408,11 +9419,15 @@ TEST(DesktopService, HostArgumentsKeepTheSettingsButLiveInTheServiceDirectory) {
     // 和界面自己起的主机一样，只是 --ui-control 由服务加、号码和日志在服务的目录里
     QStringList expected = ashdesk::hostArguments(options, ashdesk::Pairing::None, {false, R"(C:\ProgramData\AshDesk\number.txt)"});
     expected.removeAll("--ui-control");
-    expected << "--log" << R"(C:\ProgramData\AshDesk\host.log)";
+    expected << "--data-dir" << R"(C:\ProgramData\AshDesk\secrets)" << "--log" << R"(C:\ProgramData\AshDesk\host.log)";
     EXPECT_EQ(service, expected);
     EXPECT_TRUE(service.contains("--inject"));
     EXPECT_TRUE(service.contains("--password"));
     EXPECT_FALSE(service.contains("--psk-stored"));
+    EXPECT_TRUE(service.contains("--data-dir"));
+    const QStringList withStored = ashdesk::serviceHostArguments(options, directory, true).value_or(QStringList{});
+    EXPECT_TRUE(withStored.contains("--psk-stored"));
+    EXPECT_TRUE(withStored.contains("--data-dir"));
     // 密钥文件 SYSTEM 也读得到
     options.authentication = 1;
     options.keyFile = QDir::fromNativeSeparators(R"(C:\My Keys\k.txt)");
@@ -9421,20 +9436,30 @@ TEST(DesktopService, HostArgumentsKeepTheSettingsButLiveInTheServiceDirectory) {
     EXPECT_EQ(keyed.value(keyed.indexOf("--psk-file") + 1), QFileInfo(options.keyFile).absoluteFilePath());
 }
 
-TEST(DesktopService, SettingsTheServiceCannotReadAreRefused) {
-    ashdesk::DesktopOptions options;
+TEST(DesktopService, MachineStoreAllowsStoredCredentialsAndRejectsEmptyDirectory) {
     const QString directory = QDir::fromNativeSeparators(R"(C:\ProgramData\AshDesk)");
-    // 不开号码连接、用存在这个账户里的共享密钥
+    ashdesk::DesktopOptions options;
+    // M5 (BUG-P0-6): 机器作用域服务目录 + Copy-on-Install 迁移后，不再拒绝账户内保存的凭据
     options.numberHost = false;
     options.authentication = 0;
-    EXPECT_FALSE(ashdesk::serviceHostArguments(options, directory));
-    // 二次验证密钥也存在这个账户里
+    const auto pskArgs = ashdesk::serviceHostArguments(options, directory);
+    ASSERT_TRUE(pskArgs.has_value());
+    EXPECT_TRUE(pskArgs->contains(QStringLiteral("--psk-stored")));
+    EXPECT_TRUE(pskArgs->contains(QStringLiteral("--data-dir")));
+    // 二次验证密钥和代理密码也随 --data-dir 迁移到本机受控目录
     options.numberHost = true;
     options.totp = 1;
-    EXPECT_FALSE(ashdesk::serviceHostArguments(options, directory));
-    options.totp = 0;
-    EXPECT_TRUE(ashdesk::serviceHostArguments(options, directory));
-    // 找不到 ProgramData
+    options.proxyType = 1;
+    options.proxyAddress = QStringLiteral("127.0.0.1:1080");
+    options.proxyUsername = QStringLiteral("alice");
+    options.proxyPasswordSaved = true;
+    const auto fullArgs = ashdesk::serviceHostArguments(options, directory, true);
+    ASSERT_TRUE(fullArgs.has_value());
+    EXPECT_TRUE(fullArgs->contains(QStringLiteral("--totp")));
+    EXPECT_TRUE(fullArgs->contains(QStringLiteral("--proxy-pass-stored")));
+    EXPECT_TRUE(fullArgs->contains(QStringLiteral("--psk-stored")));
+    EXPECT_TRUE(fullArgs->contains(QStringLiteral("--data-dir")));
+    // 找不到 ProgramData 才返回 nullopt
     EXPECT_FALSE(ashdesk::serviceHostArguments(options, {}));
 }
 
@@ -9596,8 +9621,9 @@ TEST(DesktopService, SecuritySectionShowsAllFourStatesAndInlineErrorsAndConflict
     EXPECT_EQ(note->property("tone").toString(), "info");
     EXPECT_EQ(noteText->text(), QStringLiteral("系统服务现在用的是 %1").arg(ashdesk::serviceProgram(otherSvc)));
 
-    // 5. 前置密钥/TOTP 冲突拦截：不弹确认框、行内红字提示，调整设置后清除错误
+    // 5. M5 凭据随装服迁移：开启二次验证 / 关闭设备代码连接仍可弹框提示迁移并带 -MigrateSecretsFrom 安装；取消 UAC 时完整回滚
     state = {false, false, {}};
+    bool allowElevated = false;
     ashdesk::MainWindowTestAccess::setServiceTestHooks(
         window, fakeInstall, [&](const QString &) { return state; },
         [&](const ashdesk::ElevatedCommand &cmd, bool installing, const std::function<void(int)> &done) {
@@ -9605,24 +9631,28 @@ TEST(DesktopService, SecuritySectionShowsAllFourStatesAndInlineErrorsAndConflict
             lastCommand = cmd;
             lastInstalling = installing;
             pendingDone = done;
-            return true;
+            return allowElevated;
         });
     control<QComboBox>(window, "totp")->setCurrentIndex(1);
-    primaryBtn->click();
-    EXPECT_TRUE(installDlg->isHidden());
-    EXPECT_FALSE(runnerCalled);
-    EXPECT_FALSE(note->isHidden());
-    EXPECT_EQ(note->property("tone").toString(), "err");
-    EXPECT_TRUE(noteText->text().contains("系统服务读不到你账户里存的共享密钥和二次验证密钥，不能安装"));
-
-    control<QComboBox>(window, "totp")->setCurrentIndex(0);
-    EXPECT_TRUE(note->isHidden());
-
     control<QCheckBox>(window, "numberHost")->setChecked(false);
     primaryBtn->click();
+    ASSERT_FALSE(installDlg->isHidden());
+    {
+        const QList<QLabel *> labels = installDlg->findChildren<QLabel *>();
+        EXPECT_TRUE(std::any_of(labels.begin(), labels.end(), [](const QLabel *l) {
+            return l->text().contains("本机受控目录") && l->text().contains("原账户副本保留");
+        }));
+    }
+    // 模拟 UAC 取消（runServiceElevated 返回 false）：状态不残留在忙碌态，runner 收到 -MigrateSecretsFrom 与 -Service
+    control<QPushButton>(*installDlg, "confirmServiceInstall")->click();
     EXPECT_TRUE(installDlg->isHidden());
-    EXPECT_FALSE(note->isHidden());
-    EXPECT_EQ(note->property("tone").toString(), "err");
+    EXPECT_TRUE(runnerCalled);
+    EXPECT_TRUE(lastCommand.parameters.contains("-MigrateSecretsFrom"));
+    EXPECT_TRUE(lastCommand.parameters.contains("-Service"));
+    EXPECT_TRUE(primaryBtn->isEnabled());
+    runnerCalled = false;
+    allowElevated = true;
+    control<QComboBox>(window, "totp")->setCurrentIndex(0);
     control<QCheckBox>(window, "numberHost")->setChecked(true);
     EXPECT_TRUE(note->isHidden());
 
@@ -9633,6 +9663,7 @@ TEST(DesktopService, SecuritySectionShowsAllFourStatesAndInlineErrorsAndConflict
     EXPECT_TRUE(installDlg->isHidden());
     ASSERT_TRUE(runnerCalled);
     EXPECT_TRUE(lastInstalling);
+    EXPECT_TRUE(lastCommand.parameters.contains("-MigrateSecretsFrom"));
     ASSERT_TRUE(pendingDone);
     pendingDone(1603);
     EXPECT_FALSE(note->isHidden());
@@ -9680,14 +9711,8 @@ TEST(DesktopService, GlassModalsOfferOnceAndRespectCancelAndStreamNoticeAndEngli
     auto *uninstallDlg = control<QWidget>(window, "serviceUninstallConfirm");
     auto *switchDlg = control<QWidget>(window, "serviceSwitchConfirm");
 
-    // 冲突设置下 offerService() 跳过且不置 service/offered
+    // M5: 开启二次验证时首次 offerService() 也正常弹出玻璃确认框（提示迁移至本机受控目录且原副本保留，不含“号码”术语）
     control<QComboBox>(window, "totp")->setCurrentIndex(1);
-    window.offerService();
-    EXPECT_TRUE(installDlg->isHidden());
-    EXPECT_FALSE(settings.value("service/offered", false).toBool());
-
-    // 合规后首次 offerService() 弹出玻璃确认框，且不再含“号码”术语
-    control<QComboBox>(window, "totp")->setCurrentIndex(0);
     window.offerService();
     ASSERT_FALSE(installDlg->isHidden());
     EXPECT_TRUE(settings.value("service/offered", false).toBool());
@@ -9698,11 +9723,14 @@ TEST(DesktopService, GlassModalsOfferOnceAndRespectCancelAndStreamNoticeAndEngli
         };
         EXPECT_TRUE(hasText("装成系统服务？"));
         EXPECT_TRUE(hasText("装好以后，本机的设备代码会换成服务的设备代码。"));
+        EXPECT_TRUE(hasText("本机受控目录"));
+        EXPECT_TRUE(hasText("原账户副本保留"));
         EXPECT_FALSE(hasText("号码"));
     }
     control<QPushButton>(*installDlg, "cancelServiceInstall")->click();
     EXPECT_TRUE(installDlg->isHidden());
     EXPECT_EQ(runnerCalls, 0);
+    control<QComboBox>(window, "totp")->setCurrentIndex(0);
     window.offerService();
     EXPECT_TRUE(installDlg->isHidden());
 
@@ -9820,6 +9848,38 @@ TEST(DesktopService, GlassModalsOfferOnceAndRespectCancelAndStreamNoticeAndEngli
     EXPECT_TRUE(std::any_of(enLabels.begin(), enLabels.end(), [](const QLabel *l) {
         return l->text() == "Switch to this copy of AshDesk?";
     }));
+    EXPECT_TRUE(std::any_of(enLabels.begin(), enLabels.end(), [](const QLabel *l) {
+        return l->text().contains("machine-protected folder readable only by the system service and administrators");
+    }));
+
+    // 装好服务后同步凭据到服务目录 & ASHDESK_PROGRAMDATA 测试隔离
+    struct ScopedAshProgramData {
+        QByteArray prior = qgetenv("ASHDESK_PROGRAMDATA");
+        bool had = qEnvironmentVariableIsSet("ASHDESK_PROGRAMDATA");
+        explicit ScopedAshProgramData(const QString &dir) { qputenv("ASHDESK_PROGRAMDATA", dir.toUtf8()); }
+        ~ScopedAshProgramData() {
+            if (had) qputenv("ASHDESK_PROGRAMDATA", prior);
+            else qunsetenv("ASHDESK_PROGRAMDATA");
+        }
+    };
+    const ScopedAshProgramData scopedAshPd(temp.filePath("ashpd"));
+    int syncCalls = 0;
+    ashdesk::ElevatedCommand lastSyncCmd;
+    ashdesk::MainWindowTestAccess::setServiceTestHooks(enWindow, fakeInstall, [&](const QString &) { return enState; });
+    ashdesk::MainWindowTestAccess::setServiceSecretsSyncRunner(
+        enWindow, [&](const ashdesk::ElevatedCommand &cmd, const std::function<void(int)> &done) {
+            ++syncCalls;
+            lastSyncCmd = cmd;
+            if (done) done(0);
+            return true;
+        });
+    EXPECT_EQ(QDir::cleanPath(ashdesk::MainWindowTestAccess::serviceDataDirectory(enWindow)),
+              QDir::cleanPath(temp.filePath("ashpd/AshDesk")));
+    EXPECT_TRUE(ashdesk::MainWindowTestAccess::syncServiceSecretsIfInstalled(enWindow));
+    EXPECT_EQ(syncCalls, 1);
+    EXPECT_TRUE(lastSyncCmd.parameters.contains("--migrate-service-secrets"));
+    EXPECT_TRUE(lastSyncCmd.parameters.contains("--from-dir"));
+    EXPECT_TRUE(lastSyncCmd.parameters.contains("--data-dir"));
 }
 
 #ifdef Q_OS_WIN
@@ -17952,8 +18012,11 @@ TEST(DesktopProxy, ArgumentsAndServiceBoundary) {
             EXPECT_TRUE(args.contains(QStringLiteral("--proxy-pass-stored")));
         }
 
-        // Stored proxy secret cannot run under LocalSystem service; passwordless proxy works normally
-        EXPECT_FALSE(ashdesk::serviceHostArguments(opts, QStringLiteral("C:/ProgramData/AshDesk")).has_value());
+        // M5 (BUG-P0-6): Stored proxy secret works with service --data-dir migration store
+        const auto storedSvcArgs = ashdesk::serviceHostArguments(opts, QStringLiteral("C:/ProgramData/AshDesk"));
+        ASSERT_TRUE(storedSvcArgs.has_value());
+        EXPECT_TRUE(storedSvcArgs->contains(QStringLiteral("--proxy-pass-stored")));
+        EXPECT_TRUE(storedSvcArgs->contains(QStringLiteral("--data-dir")));
         opts.proxyPasswordSaved = false;
         const auto svcArgs = ashdesk::serviceHostArguments(opts, QStringLiteral("C:/ProgramData/AshDesk"));
         ASSERT_TRUE(svcArgs.has_value());
