@@ -136,6 +136,34 @@ int upd_url_allowed(const char *url) {
     return ascii_ieq(p, host_len, "127.0.0.1") || ascii_ieq(p, host_len, "localhost");
 }
 
+int upd_http_proxy_select(const wchar_t *override_proxy, upd_http_proxy_cfg *cfg) {
+    const wchar_t *p, *colon = NULL, *q;
+    size_t len, port_digits = 0u;
+    unsigned port = 0u;
+    if (!cfg) return 0;
+    memset(cfg, 0, sizeof *cfg);
+    if (!override_proxy || !override_proxy[0]) return 1;
+    len = wcslen(override_proxy);
+    if (len >= UPD_PROXY_MAX) return 0;
+    for (size_t i = 0u; i < len; ++i)
+        if (override_proxy[i] < 0x21u || override_proxy[i] > 0x7Eu) return 0;
+    p = override_proxy;
+    if (!wcsncmp(p, L"http=", 5u)) p += 5;
+    if (!*p) return 0;
+    for (q = p; *q; ++q)
+        if (*q == L':') colon = q;
+    if (!colon || colon == p || !colon[1]) return 0;
+    for (q = colon + 1; *q; ++q) {
+        if (*q < L'0' || *q > L'9' || port_digits >= 5u) return 0;
+        port = port * 10u + (unsigned)(*q - L'0');
+        ++port_digits;
+    }
+    if (!port_digits || !port || port > 65535u) return 0;
+    cfg->use_named_proxy = 1;
+    wmemcpy(cfg->proxy, override_proxy, len + 1u);
+    return 1;
+}
+
 static int key_of(const char *s, size_t n) {
     for (int k = 0; k < K_COUNT; ++k)
         if (strlen(KEYS[k]) == n && !memcmp(KEYS[k], s, n)) return k;

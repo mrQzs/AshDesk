@@ -595,8 +595,36 @@ static int crack_url(const wchar_t *url, URL_COMPONENTS *u, wchar_t host[256]) {
     if (u->nScheme == INTERNET_SCHEME_HTTPS ||
         (u->nScheme == INTERNET_SCHEME_HTTP && (!_wcsicmp(host, L"127.0.0.1") || !_wcsicmp(host, L"localhost"))))
         return 1;
+#ifdef UPD_USE_TEST_PUBKEY
+    /* WinHTTP 对 127.0.0.1/localhost 固定直连绕过代理；仅在测试构建且显式启用测试代理时放行 RFC 5737 测试地址 192.0.2.1 */
+    if (u->nScheme == INTERNET_SCHEME_HTTP && !_wcsicmp(host, L"192.0.2.1") &&
+        GetEnvironmentVariableW(L"ASHDESK_UPDATE_TEST_PROXY", NULL, 0) > 0u)
+        return 1;
+#endif
     logmsg("只接受 https 网址（http 只许 127.0.0.1 和 localhost）：%s", u8(url));
     return 0;
+}
+
+static HINTERNET open_http_session(void) {
+    upd_http_proxy_cfg pcfg;
+    const wchar_t *override_proxy = NULL;
+#ifdef UPD_USE_TEST_PUBKEY
+    wchar_t env_proxy[UPD_PROXY_MAX];
+    const DWORD n = GetEnvironmentVariableW(L"ASHDESK_UPDATE_TEST_PROXY", env_proxy, UPD_PROXY_MAX);
+    if (n >= UPD_PROXY_MAX) {
+        logmsg("测试代理配置过长");
+        return NULL;
+    }
+    if (n > 0u) override_proxy = env_proxy;
+#endif
+    if (!upd_http_proxy_select(override_proxy, &pcfg)) {
+        logmsg("测试代理配置无效");
+        return NULL;
+    }
+    return WinHttpOpen(L"AshDeskUpdate/" ASHDESK_VERSION_STRING,
+                       pcfg.use_named_proxy ? WINHTTP_ACCESS_TYPE_NAMED_PROXY : WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                       pcfg.use_named_proxy ? pcfg.proxy : WINHTTP_NO_PROXY_NAME,
+                       WINHTTP_NO_PROXY_BYPASS, 0);
 }
 
 /* GET，要 200；内容写进 buf，buf 为 NULL 时写进文件 out；超过 cap 字节就放弃。禁用回环 HTTP 重定向与 HTTPS→HTTP 降级重定向 */
@@ -611,8 +639,7 @@ static int http_get(const wchar_t *url, HANDLE out, uint8_t *buf, uint64_t cap, 
     if (!crack_url(url, &u, host)) return 0;
     redir = u.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP
                                              : WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
-    ok = (s = WinHttpOpen(L"AshDeskUpdate/" ASHDESK_VERSION_STRING, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
-                          WINHTTP_NO_PROXY_BYPASS, 0)) != NULL &&
+    ok = (s = open_http_session()) != NULL &&
          WinHttpSetTimeouts(s, 10000, 10000, 30000, 30000) && (c = WinHttpConnect(s, host, u.nPort, 0)) != NULL &&
          (r = WinHttpOpenRequest(c, L"GET", u.lpszUrlPath, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
                                  u.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0)) != NULL &&
