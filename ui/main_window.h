@@ -342,6 +342,8 @@ private:
     void showService();
     QString effectiveInstallDirectory() const;
     QString serviceDataDirectory() const;
+    void stageServiceSecretsForElevation() const;
+    void cleanStagedServiceSecrets() const;
     bool syncServiceSecretsIfInstalled();
     ServiceInspection inspectCurrentService() const;
     bool isServiceFromHere(const QString &commandLine) const;

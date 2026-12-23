@@ -8628,11 +8628,52 @@ QString MainWindow::serviceDataDirectory() const {
     return pd.isEmpty() ? QString() : QDir(pd).filePath(QStringLiteral("AshDesk"));
 }
 
+void MainWindow::stageServiceSecretsForElevation() const {
+    if (dataDirectory_.isEmpty()) return;
+    static constexpr std::array<const char *, 10> kUserSecretFiles = {
+        "psk.dpapi", "totp.dpapi", "proxy.dpapi", "devices.dpapi", "password.dpapi",
+        "wol.key", "known_peers.dpapi", "seen_tokens.dpapi", "number.txt.key", "number.txt.pw",
+    };
+    const QDir dir(dataDirectory_);
+    const bool hasAnySecret = std::any_of(kUserSecretFiles.begin(), kUserSecretFiles.end(), [&](const char *name) {
+        return QFileInfo::exists(dir.filePath(QString::fromLatin1(name)));
+    });
+    if (!hasAnySecret) return;
+
+    QString hostProg = coreProgram(true);
+    if (!QFileInfo(hostProg).isExecutable()) {
+        const QString installDir = effectiveInstallDirectory();
+        if (!installDir.isEmpty()) {
+            QString binName = QStringLiteral("bin/adrd_host");
+#ifdef Q_OS_WIN
+            binName += QLatin1String(".exe");
+#endif
+            hostProg = QDir(installDir).filePath(binName);
+        }
+    }
+    if (!QFileInfo(hostProg).isExecutable()) return;
+
+    QProcess stageProc;
+    stageProc.start(hostProg, {QStringLiteral("--stage-service-secrets"),
+                               QStringLiteral("--from-dir"),
+                               QDir::toNativeSeparators(dataDirectory_),
+                               QStringLiteral("--stage-dir"),
+                               QDir::toNativeSeparators(dir.filePath(QStringLiteral(".svc_stage")))});
+    stageProc.waitForFinished(5000);
+}
+
+void MainWindow::cleanStagedServiceSecrets() const {
+    if (dataDirectory_.isEmpty()) return;
+    QDir stageDir(QDir(dataDirectory_).filePath(QStringLiteral(".svc_stage")));
+    if (stageDir.exists()) stageDir.removeRecursively();
+}
+
 bool MainWindow::syncServiceSecretsIfInstalled() {
     if (!inspectCurrentService().installed) return false;
     const QString installDir = effectiveInstallDirectory();
     const QString svcDir = serviceDataDirectory();
     if (installDir.isEmpty() || svcDir.isEmpty() || dataDirectory_.isEmpty()) return false;
+    stageServiceSecretsForElevation();
     ElevatedCommand cmd;
     cmd.program = QDir::toNativeSeparators(QDir(installDir).filePath(QStringLiteral("bin/adrd_host.exe")));
     cmd.parameters = QStringLiteral("--migrate-service-secrets --from-dir %1 --data-dir %2")
@@ -8640,20 +8681,32 @@ bool MainWindow::syncServiceSecretsIfInstalled() {
                               quotedArgument(QDir::toNativeSeparators(QDir(svcDir).filePath(QStringLiteral("secrets")))));
     const QPointer<MainWindow> self(this);
     auto onDone = [self](int code) {
-        if (self && code != 0) {
-            self->message(tr("系统服务未同步新凭据；如需立即生效，请在系统服务页面重新安装。"));
+        if (self) {
+            self->cleanStagedServiceSecrets();
+            if (code != 0) {
+                self->message(tr("系统服务未同步新凭据；如需立即生效，请在系统服务页面重新安装。"));
+            }
         }
     };
 #ifdef ASHDESK_BUILD_TESTS
     if (serviceSecretsSyncRunner_) {
         const bool started = serviceSecretsSyncRunner_(cmd, std::move(onDone));
-        if (!started) message(tr("系统服务未同步新凭据；如需立即生效，请在系统服务页面重新安装。"));
+        if (!started) {
+            cleanStagedServiceSecrets();
+            message(tr("系统服务未同步新凭据；如需立即生效，请在系统服务页面重新安装。"));
+        }
         return started;
     }
-    if (serviceInspector_) return true;
+    if (serviceInspector_) {
+        cleanStagedServiceSecrets();
+        return true;
+    }
 #endif
     const bool started = runElevated(cmd, this, std::move(onDone));
-    if (!started) message(tr("系统服务未同步新凭据；如需立即生效，请在系统服务页面重新安装。"));
+    if (!started) {
+        cleanStagedServiceSecrets();
+        message(tr("系统服务未同步新凭据；如需立即生效，请在系统服务页面重新安装。"));
+    }
     return started;
 }
 
@@ -8726,12 +8779,14 @@ void MainWindow::launchServiceInstall() {
     portMapResent_ = false;
     ElevatedCommand cmd = serviceInstallCommand(effectiveInstallDirectory(), *arguments);
     if (!dataDirectory_.isEmpty()) {
+        stageServiceSecretsForElevation();
         cmd.parameters += QStringLiteral(" -MigrateSecretsFrom %1")
                               .arg(quotedArgument(QDir::toNativeSeparators(dataDirectory_)));
     }
     serviceBusy_ = runServiceElevated(cmd, true);
     message(serviceBusy_ ? tr("正在安装系统服务…") : tr("系统服务没有安装"));
     if (!serviceBusy_) {
+        cleanStagedServiceSecrets();
         goOnline();
     }
     showService();
@@ -8753,6 +8808,7 @@ void MainWindow::performServiceUninstall() {
 
 void MainWindow::serviceChanged(bool installing, int code) {
     serviceBusy_ = false;
+    if (installing) cleanStagedServiceSecrets();
     if (code != 0) {
         serviceError_ = (installing ? tr("系统服务安装失败（退出码 %1）。在管理员 PowerShell 里运行安装目录的 %2 可以看到原因。")
                                     : tr("系统服务卸载失败（退出码 %1）。在管理员 PowerShell 里运行安装目录的 %2 可以看到原因。"))
