@@ -17506,8 +17506,10 @@ TEST(DesktopPortMap, SwitchSendsLiveCommandFollowsHostReportsAndShowsState) {
         EXPECT_TRUE(toggle->isChecked()) << r.line;
         EXPECT_EQ(noteText->text(), QString::fromUtf8(r.text)) << r.line;
         EXPECT_EQ(note->isHidden(), !*r.text) << r.line;
-        if (*r.text) EXPECT_EQ(note->property("tone").toString(), QLatin1String(r.tone)) << r.line;
-        if (*r.text) snapshot(window, QStringLiteral("portmap-%1").arg(int(&r - reports)));
+        if (*r.text) {
+            EXPECT_EQ(note->property("tone").toString(), QLatin1String(r.tone)) << r.line;
+            snapshot(window, QStringLiteral("portmap-%1").arg(int(&r - reports)));
+        }
     }
     // 照报的状态摆开关时不回发命令
     QTest::qWait(50);
@@ -17918,7 +17920,9 @@ TEST(DesktopPortMap, NetdiagPortMapItemFollowsTheSwitchAndHostState) {
     EXPECT_EQ(icon(), ashdesk::DiagStatusIcon::State::Bad);
     // 诊断从来不带端口映射的参数：不会去动路由器
     for (const QString &call : cores.calls()) {
-        if (call.startsWith(QStringLiteral("--netdiag"))) EXPECT_FALSE(call.contains(QStringLiteral("--port-map"))) << call.toStdString();
+        if (call.startsWith(QStringLiteral("--netdiag"))) {
+            EXPECT_FALSE(call.contains(QStringLiteral("--port-map"))) << call.toStdString();
+        }
     }
     host->stop();
     ASSERT_TRUE(waitUntil([&] { return !host->busy(); }));
