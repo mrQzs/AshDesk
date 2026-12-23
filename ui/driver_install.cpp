@@ -134,6 +134,16 @@ ServiceInspection inspectService(const QString &name) {
             inspection.running = (status.dwCurrentState == SERVICE_RUNNING);
         }
         CloseServiceHandle(service);
+        const std::wstring subKey = QStringLiteral("SYSTEM\\CurrentControlSet\\Services\\%1\\Parameters").arg(name).toStdWString();
+        DWORD regBytes = 0;
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, subKey.c_str(), L"HostArgs", RRF_RT_REG_SZ, nullptr, nullptr, &regBytes) == ERROR_SUCCESS &&
+            regBytes >= sizeof( wchar_t )) {
+            std::vector<wchar_t> regBuf(regBytes / sizeof( wchar_t ) + 1, L'\0');
+            if (RegGetValueW(HKEY_LOCAL_MACHINE, subKey.c_str(), L"HostArgs", RRF_RT_REG_SZ, nullptr, regBuf.data(), &regBytes) ==
+                ERROR_SUCCESS) {
+                inspection.hostArgs = QString::fromWCharArray(regBuf.data());
+            }
+        }
     }
     CloseServiceHandle(manager);
     return inspection;

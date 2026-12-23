@@ -4425,6 +4425,82 @@ Log file: %3</translation>
         <source>已移除设备，网络恢复后完成云端加密密钥更新</source>
         <translation>Device removed. Cloud encryption key will finish updating once back online.</translation>
     </message>
+    <message>
+        <source>让路由器（UPnP / NAT-PMP / PCP）给这台电脑开一个外网端口，外面的设备更容易直接连进来；会改路由器上的设置，所以默认关</source>
+        <translation>Asks your router (UPnP / NAT-PMP / PCP) to open an external port for this computer, so devices outside can connect directly more easily. It changes your router&apos;s settings, so it is off by default</translation>
+    </message>
+    <message>
+        <source>端口映射</source>
+        <translation>Port mapping</translation>
+    </message>
+    <message>
+        <source>有人经服务器中转连进来，没能直连。打开「端口映射」后，外面的设备也许能直接连进来，画面更流畅</source>
+        <translation>Someone connected through the server relay and a direct connection didn&apos;t work out. With Port mapping on, devices outside may connect directly, for a smoother picture</translation>
+    </message>
+    <message>
+        <source>不用了</source>
+        <translation>No thanks</translation>
+    </message>
+    <message>
+        <source>打开端口映射</source>
+        <translation>Turn on port mapping</translation>
+    </message>
+    <message>
+        <source>已打开端口映射；在「高级设置 → 传输」里可以关掉</source>
+        <translation>Port mapping is on. You can turn it off in Advanced settings → Transport</translation>
+    </message>
+    <message>
+        <source>系统服务是旧版装的，管不了端口映射：在「高级设置 → 安全」里把系统服务卸载后重新安装才生效</source>
+        <translation>The system service was installed by an older version and can&apos;t manage port mapping. Uninstall and reinstall it in Advanced settings → Security for this to take effect</translation>
+    </message>
+    <message>
+        <source>已关闭端口映射，但设置没能保存，被控端重启后会恢复</source>
+        <translation>Port mapping is off, but the setting couldn&apos;t be saved and will reset when the host restarts</translation>
+    </message>
+    <message>
+        <source>已关闭端口映射，但被控端的设置没能保存，原因见被控端的日志</source>
+        <translation>Port mapping is off, but the host couldn&apos;t save the setting; see the host log for details</translation>
+    </message>
+    <message>
+        <source>端口映射开关没能保存，原因见被控端的日志</source>
+        <translation>Could not save the port mapping toggle; see the host log for details</translation>
+    </message>
+    <message>
+        <source>正在向路由器申请端口…</source>
+        <translation>Requesting a port from the router…</translation>
+    </message>
+    <message>
+        <source>路由器开了外网端口 %1:%2，外面的设备更容易直接连进来</source>
+        <translation>The router opened external port %1:%2, so devices outside can connect directly more easily</translation>
+    </message>
+    <message>
+        <source>路由器开了端口，但它外面还有一层 NAT（外网地址 %1），外面的设备多半还是连不进来；可以问问宽带运营商要公网 IP</source>
+        <translation>The router opened a port, but there is another NAT outside it (external address %1), so devices outside probably still can&apos;t connect. You could ask your ISP for a public IP</translation>
+    </message>
+    <message>
+        <source>路由器拒绝了映射。连接照常走中转或打洞，每分钟再试一次</source>
+        <translation>The router refused the mapping. Connections still use the relay or hole punching; retrying every minute</translation>
+    </message>
+    <message>
+        <source>路由器没有回应，可能没开 UPnP / NAT-PMP。连接照常走中转或打洞，每分钟再试一次</source>
+        <translation>The router didn&apos;t respond; UPnP / NAT-PMP may be off. Connections still use the relay or hole punching; retrying every minute</translation>
+    </message>
+    <message>
+        <source>现在的连接方式用不上：要打开「允许用设备代码连接」，并且没用 WebSocket、联网代理或禁用 UDP</source>
+        <translation>Not available with the current connection settings: turn on “Allow connecting by device code”, and don&apos;t use WebSocket, the network proxy, or Disable UDP</translation>
+    </message>
+    <message>
+        <source>对方打开端口映射后也许能直连</source>
+        <translation>Port mapping on their side may allow a direct connection</translation>
+    </message>
+    <message>
+        <source>没开（在「高级设置 → 传输」里可以打开）</source>
+        <translation>Off (turn it on in Advanced settings → Transport)</translation>
+    </message>
+    <message>
+        <source>开着，被控端还没报状态</source>
+        <translation>On; the host hasn&apos;t reported its state yet</translation>
+    </message>
 </context>
 <context>
     <name>ashdesk::PairingDialog</name>

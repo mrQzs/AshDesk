@@ -123,6 +123,9 @@ DesktopOptions DesktopOptions::load(const QSettings &settings) {
     options.whitelistOn = settings.value("security/whitelistOn", false).toBool();
     options.whitelist = settings.value("security/whitelist").toStringList();
     options.wakeOnLan = settings.value("network/wakeOnLan", true).toBool();
+    options.portMap = settings.value("network/portMap", false).toBool();
+    options.portMapAsked = settings.value("network/portMapAsked", false).toBool();
+    options.portMapPending = settings.value("network/portMapPending", false).toBool();
     auto loadShortcutGroup = [&](const char *group, ShortcutPlatform platform) {
         QMap<QString, QString> raw;
         auto &mutableSettings = const_cast<QSettings &>(settings);
@@ -212,6 +215,9 @@ void DesktopOptions::save(QSettings &settings) const {
     settings.setValue("security/whitelistOn", whitelistOn);
     settings.setValue("security/whitelist", whitelist);
     settings.setValue("network/wakeOnLan", wakeOnLan);
+    settings.setValue("network/portMap", portMap);
+    settings.setValue("network/portMapAsked", portMapAsked);
+    settings.setValue("network/portMapPending", portMapPending);
     auto saveShortcutGroup = [&](const char *group, const QMap<QString, QString> &map) {
         settings.beginGroup(QLatin1String(group));
         settings.remove(QString());
@@ -972,6 +978,8 @@ QStringList hostArguments(const DesktopOptions &options, Pairing pairing, const 
     if (!options.allowForceVirtual) arguments << "--no-force-vd";
     if (options.lockAfterSession) arguments << "--lock-on-end";
     if (!options.wakeOnLan) arguments << "--no-wol";
+    // 端口映射开不开由被控端自己存（portmap.opt），运行中发 port-map on|off 改：参数固定，拨开关不用重启主机、不用重装系统服务
+    arguments << "--port-map-saved";
     const QString hostHotkeys = serializeHotkeysArg(options.shortcutsWin, ShortcutPlatform::Windows, true);
     if (!hostHotkeys.isEmpty()) arguments << "--hotkeys" << hostHotkeys;
     appendProxyArguments(arguments, options);
