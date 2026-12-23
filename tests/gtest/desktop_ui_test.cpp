@@ -9881,6 +9881,39 @@ TEST(DesktopService, GlassModalsOfferOnceAndRespectCancelAndStreamNoticeAndEngli
     EXPECT_TRUE(lastSyncCmd.parameters.contains("--migrate-service-secrets"));
     EXPECT_TRUE(lastSyncCmd.parameters.contains("--from-dir"));
     EXPECT_TRUE(lastSyncCmd.parameters.contains("--data-dir"));
+
+    // Over-the-Shoulder UAC：用户目录含 DPAPI 凭据时，提权前先在当前用户态预暂存 .svc_stage，完成或取消提权后自动清理
+    const QString userPsk = temp.filePath("data/psk.dpapi");
+    ASSERT_TRUE(QDir().mkpath(temp.filePath("data")));
+    {
+        QFile f(userPsk);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        f.write("dummy-user-dpapi");
+    }
+    const QString stageMarker = temp.filePath("data/.svc_stage/staged");
+    bool sawStagedDuringSync = false;
+    state = {true, true, localSvc, {}};
+    ashdesk::MainWindowTestAccess::setServiceTestHooks(window, fakeInstall, [&](const QString &) { return state; });
+    ashdesk::MainWindowTestAccess::setServiceSecretsSyncRunner(
+        window, [&](const ashdesk::ElevatedCommand &, const std::function<void(int)> &done) {
+            sawStagedDuringSync = QFileInfo::exists(stageMarker);
+            if (done) done(0);
+            return true;
+        });
+    EXPECT_TRUE(ashdesk::MainWindowTestAccess::syncServiceSecretsIfInstalled(window));
+    EXPECT_TRUE(sawStagedDuringSync);
+    EXPECT_FALSE(QFileInfo::exists(temp.filePath("data/.svc_stage")));
+
+    // 取消 UAC（提权未启动返回 false）时，也必须立即清理 .svc_stage
+    bool sawStagedOnCancel = false;
+    ashdesk::MainWindowTestAccess::setServiceSecretsSyncRunner(
+        window, [&](const ashdesk::ElevatedCommand &, const std::function<void(int)> &) {
+            sawStagedOnCancel = QFileInfo::exists(stageMarker);
+            return false;
+        });
+    EXPECT_FALSE(ashdesk::MainWindowTestAccess::syncServiceSecretsIfInstalled(window));
+    EXPECT_TRUE(sawStagedOnCancel);
+    EXPECT_FALSE(QFileInfo::exists(temp.filePath("data/.svc_stage")));
 }
 
 #ifdef Q_OS_WIN

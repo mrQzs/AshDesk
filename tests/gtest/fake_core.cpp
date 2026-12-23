@@ -437,6 +437,24 @@ void recordCall(int argc, char **argv) {
 }
 
 int run(int argc, char **argv) {
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--stage-service-secrets") == 0) {
+            std::string fromDir, stageDir;
+            for (int j = 1; j + 1 < argc; ++j) {
+                if (std::strcmp(argv[j], "--from-dir") == 0) fromDir = argv[++j];
+                else if (std::strcmp(argv[j], "--stage-dir") == 0) stageDir = argv[++j];
+            }
+            if (stageDir.empty() && !fromDir.empty()) {
+                stageDir = (std::filesystem::path(fromDir) / ".svc_stage").string();
+            }
+            if (!stageDir.empty()) {
+                std::error_code ec;
+                std::filesystem::create_directories(stageDir, ec);
+                std::ofstream(std::filesystem::path(stageDir) / "staged") << "ok\n";
+            }
+            return 0;
+        }
+    }
     recordCall(argc, argv);
     if (argc >= 2 && std::strcmp(argv[1], "check") == 0) {
         std::ifstream input("update-check.txt");
