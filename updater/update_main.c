@@ -843,7 +843,13 @@ static int quiesce(const wchar_t *dir, const wchar_t *svc, int wait_children, sv
 
 /* 会话标记在：别的用户建的互斥量可能打不开（拒绝访问），但存在就算 */
 static int session_active(void) {
-    HANDLE mark = OpenMutexW(SYNCHRONIZE, FALSE, SESSION_MARK);
+    const wchar_t *name = SESSION_MARK;
+#ifdef UPD_USE_TEST_PUBKEY
+    wchar_t env_mark[128];
+    const DWORD n = GetEnvironmentVariableW(L"ASHDESK_UPDATE_TEST_SESSION_MARK", env_mark, ARRAYSIZE(env_mark));
+    if (n > 0u && n < ARRAYSIZE(env_mark)) name = env_mark;
+#endif
+    HANDLE mark = OpenMutexW(SYNCHRONIZE, FALSE, name);
     const DWORD e = GetLastError();
     if (mark) CloseHandle(mark);
     return mark || e != ERROR_FILE_NOT_FOUND;

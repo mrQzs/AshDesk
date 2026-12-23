@@ -683,13 +683,15 @@ static void test_updater_processes(const wchar_t *prod_upd, const wchar_t *test_
     local_http srv;
     wchar_t work[MAX_PATH], app[MAX_PATH], app_bin[MAX_PATH], app_host[MAX_PATH], ui_only[MAX_PATH], ui_bin[MAX_PATH], ui_exe[MAX_PATH];
     wchar_t stage_dir[MAX_PATH], stage_bad[MAX_PATH], stage_zip[MAX_PATH], stage_part[MAX_PATH], log_file[MAX_PATH];
-    wchar_t zip_good_p[MAX_PATH], zip_bad_p[MAX_PATH], args[2048];
+    wchar_t zip_good_p[MAX_PATH], zip_bad_p[MAX_PATH], test_mark[96], args[2048];
     uint8_t *zip_good = NULL, *zip_bad = NULL, sha_good[32], sha_bad[32], sig[64], bad_sig[64];
     size_t len_good = 0, len_bad = 0, mlen = 0;
     char man[1024], pkg_url[256], redir_url[256], out[8192];
     upd_version v = {{0, 0, 0}};
     DWORD code = 99;
 
+    swprintf(test_mark, ARRAYSIZE(test_mark), L"Local\\AshDeskSessionActiveTest_%lu", GetCurrentProcessId());
+    CHECK(SetEnvironmentVariableW(L"ASHDESK_UPDATE_TEST_SESSION_MARK", test_mark));
     CHECK(http_start(&srv));
     swprintf(work, MAX_PATH, L"test_upd_work_%lu", GetCurrentProcessId());
     rm_tree_w(work);
@@ -846,7 +848,14 @@ static void test_updater_processes(const wchar_t *prod_upd, const wchar_t *test_
              (unsigned)srv.port, stage_dir, app, log_file);
     CHECK(run_capture(test_upd, args, out, sizeof out, &code) && code == 0);
 
-    /* 5. 非服务进程在安装目录运行：不带 --wait-pid 拒绝升级（exit 1）；带 --wait-pid 等退出后升到 0.2.0，并支持 --relaunch */
+    /* 5. 会话互斥量存在时拒绝升级（exit 1）；非服务进程在安装目录运行：不带 --wait-pid 拒绝升级（exit 1）；带 --wait-pid 等退出后升到 0.2.0，并支持 --relaunch */
+    {
+        HANDLE hmark = CreateMutexW(NULL, FALSE, test_mark);
+        CHECK(hmark != NULL);
+        swprintf(args, ARRAYSIZE(args), L"apply --staged \"%ls\" --install-dir \"%ls\" --service AshDeskUpdTestNoSvc --log \"%ls\"", stage_dir, app, log_file);
+        CHECK(run_capture(test_upd, args, out, sizeof out, &code) && code == 1);
+        if (hmark) CloseHandle(hmark);
+    }
     {
         STARTUPINFOW si;
         PROCESS_INFORMATION pi;
@@ -971,6 +980,7 @@ static void test_updater_processes(const wchar_t *prod_upd, const wchar_t *test_
     }
 
     wait_dir_idle(app, 5000);
+    SetEnvironmentVariableW(L"ASHDESK_UPDATE_TEST_SESSION_MARK", NULL);
     free(zip_good);
     free(zip_bad);
     rm_tree_w(work);
