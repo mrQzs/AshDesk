@@ -2919,7 +2919,7 @@ QWidget *MainWindow::buildAdvancedSettings() {
     }
     support->addWidget(netdiagResults_);
 
-    auto *packNote = label(tr("日志里的密钥和 IP 地址已去掉；崩溃转储、主机名和设备名仍在，不要公开发布"), "muted");
+    auto *packNote = label(tr("日志里的密钥和 IP 地址已去掉；默认不包含崩溃转储，主机名和设备名仍在，不要公开发布"), "muted");
     packNote->setProperty("role", "subtitle");
     auto *pack = iconButton(tr("打包…"), "packDiagnostics", "", "archive");
     pack->setAccessibleDescription(packNote->text());
@@ -12204,16 +12204,23 @@ void MainWindow::removeUnpairedDevice(const QString &key, const QString &doneMes
 }
 
 void MainWindow::exportDiagnostics() {
-    if (accountPage_ && accountPage_->isSignedIn() &&
-        hasCrashDumps({coreDirectory_, dataDirectory_, QDir(dataDirectory_).filePath(QStringLiteral("logs"))})) {
+    if (hasCrashDumps({coreDirectory_, dataDirectory_, QDir(dataDirectory_).filePath(QStringLiteral("logs"))})) {
+        const bool signedIn = accountPage_ && accountPage_->isSignedIn();
+        if (diagDumpBody_) {
+            diagDumpBody_->setText(
+                signedIn
+                    ? tr("检测到崩溃转储（*-crash-*.dmp）。默认仅导出脱敏日志；崩溃转储可能包含内存快照或账号会话信息，建议仅在排查崩溃时显式包含。")
+                    : tr("检测到崩溃转储（*-crash-*.dmp）。默认仅导出脱敏日志；崩溃转储可能包含内存快照与进程状态，分享前请确认是否包含。"));
+        }
+        if (diagDumpLogout_) diagDumpLogout_->setVisible(signedIn);
         showSheet(diagnosticsDumpSheet_);
-        if (diagDumpCancel_) diagDumpCancel_->setFocus(Qt::OtherFocusReason);
+        if (diagDumpLogsOnly_) diagDumpLogsOnly_->setFocus(Qt::OtherFocusReason);
         return;
     }
-    pickAndExportDiagnostics();
+    pickAndExportDiagnostics(false);
 }
 
-void MainWindow::pickAndExportDiagnostics() {
+void MainWindow::pickAndExportDiagnostics(bool includeCrashDumps) {
     const QString stamp = QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss");
     const QString suggested = QDir(QStandardPaths::writableLocation(QStandardPaths::DesktopLocation))
                                   .filePath(QStringLiteral("AshDesk-diagnostics-%1.zip").arg(stamp));
@@ -12227,10 +12234,10 @@ void MainWindow::pickAndExportDiagnostics() {
         target = QFileDialog::getSaveFileName(this, tr("打包诊断"), suggested, tr("Zip 压缩包 (*.zip)"));
     }
     if (target.isEmpty()) return;
-    exportDiagnosticsTo(target);
+    exportDiagnosticsTo(target, includeCrashDumps);
 }
 
-QString MainWindow::exportDiagnosticsTo(const QString &target) {
+QString MainWindow::exportDiagnosticsTo(const QString &target, bool includeCrashDumps) {
     QString version = QStringLiteral("AshDesk %1 (%2)\nQt %3\n%4 %5 %6\n")
                           .arg(QStringLiteral(ASHDESK_VERSION_STRING), QString::fromLatin1(buildId()),
                                QString::fromLatin1(qVersion()), QSysInfo::prettyProductName(),
@@ -12246,16 +12253,27 @@ QString MainWindow::exportDiagnosticsTo(const QString &target) {
     for (const ClientSlot *slot : std::as_const(extraClients_)) {
         if (slot && !slot->logLines.isEmpty()) combinedClientLogs.append(slot->logLines);
     }
-    const QString error = packDiagnostics(
+    const DiagnosticPackResult result = packDiagnosticsEx(
         target,
         {{"core", coreDirectory_}, {"data", dataDirectory_}, {"logs", QDir(dataDirectory_).filePath("logs")}},
-        {{"version.txt", version}, {"ui/client.txt", combinedClientLogs.join(u'\n')}, {"ui/host.txt", hostLogLines_.join(u'\n')}});
+        {{"version.txt", version}, {"ui/client.txt", combinedClientLogs.join(u'\n')}, {"ui/host.txt", hostLogLines_.join(u'\n')}},
+        includeCrashDumps);
     QGuiApplication::restoreOverrideCursor();
-    // 日志脱敏了，崩溃转储没有（可能带着会话临时密钥），主机名、设备名也留着：保存时就说，免得直接贴到公开的地方
-    message(error.isEmpty() ? tr("诊断包已保存到 %1。崩溃转储原样放在里面，主机名、设备名也在，分享前先看一眼")
-                                  .arg(QDir::toNativeSeparators(target))
-                            : error);
-    return error;
+    if (!result.error.isEmpty()) {
+        message(result.error);
+    } else if (result.includedCrashDumps > 0) {
+        message(tr("诊断包已保存到 %1（包含 %2 份崩溃转储，主机名、设备名也在其中，分享前先看一眼）")
+                    .arg(QDir::toNativeSeparators(target))
+                    .arg(result.includedCrashDumps));
+    } else if (result.skippedCrashDumps > 0) {
+        message(tr("诊断包已保存到 %1（已默认排除 %2 份崩溃转储；主机名、设备名仍在，分享前先看一眼）")
+                    .arg(QDir::toNativeSeparators(target))
+                    .arg(result.skippedCrashDumps));
+    } else {
+        message(tr("诊断包已保存到 %1（仅包含脱敏日志；主机名、设备名仍在，分享前先看一眼）")
+                    .arg(QDir::toNativeSeparators(target)));
+    }
+    return result.error;
 }
 
 QString MainWindow::totpStorePath() const { return QDir(dataDirectory_).filePath(QStringLiteral("totp.dpapi")); }
@@ -12564,39 +12582,45 @@ void MainWindow::buildAccountSheets() {
         });
     }
 
-    diagnosticsDumpSheet_ = addSheet(modalOverlay_, "diagnosticsDumpSheet", 440);
+    diagnosticsDumpSheet_ = addSheet(modalOverlay_, "diagnosticsDumpSheet", 520);
     allSheets_.append(diagnosticsDumpSheet_);
     {
         auto *layout = sheetLayout(diagnosticsDumpSheet_);
-        auto *title = label(tr("诊断包包含崩溃转储"), "diagDumpTitle");
+        auto *title = label(tr("检测到崩溃转储文件"), "diagDumpTitle");
         title->setProperty("role", "sheetTitle");
         layout->addWidget(title);
 
-        auto *body = label(
-            tr("当前已登录账号，且存在崩溃转储（*-crash-*.dmp）。崩溃转储可能残留账号会话信息，建议先退出登录或谨慎分享。"),
+        diagDumpBody_ = label(
+            tr("检测到崩溃转储（*-crash-*.dmp）。默认仅导出脱敏日志；崩溃转储可能包含内存快照与进程状态，分享前请确认是否包含。"),
             "diagDumpBody");
-        body->setProperty("role", "sheetBody");
-        layout->addWidget(body);
+        diagDumpBody_->setProperty("role", "sheetBody");
+        layout->addWidget(diagDumpBody_);
 
         auto *actions = new QHBoxLayout;
         actions->setSpacing(8);
         actions->addStretch(1);
         diagDumpCancel_ = button(tr("取消"), "diagDumpCancel");
-        diagDumpLogout_ = button(tr("先退出登录并继续"), "diagDumpLogout");
-        diagDumpContinue_ = button(tr("仍然打包"), "diagDumpContinue", "primary");
+        diagDumpLogout_ = button(tr("退出登录并含转储"), "diagDumpLogout");
+        diagDumpContinue_ = button(tr("包含崩溃转储"), "diagDumpContinue", "danger");
+        diagDumpLogsOnly_ = button(tr("仅导出日志"), "diagDumpLogsOnly", "primary");
         actions->addWidget(diagDumpCancel_);
         actions->addWidget(diagDumpLogout_);
         actions->addWidget(diagDumpContinue_);
+        actions->addWidget(diagDumpLogsOnly_);
         layout->addLayout(actions);
 
         connect(diagDumpCancel_, &QPushButton::clicked, this, &MainWindow::closeOverlay);
+        connect(diagDumpLogsOnly_, &QPushButton::clicked, this, [this] {
+            closeOverlay();
+            pickAndExportDiagnostics(false);
+        });
         connect(diagDumpLogout_, &QPushButton::clicked, this, [this] {
             closeOverlay();
-            performAccountLogout(false, [this] { pickAndExportDiagnostics(); });
+            performAccountLogout(false, [this] { pickAndExportDiagnostics(true); });
         });
         connect(diagDumpContinue_, &QPushButton::clicked, this, [this] {
             closeOverlay();
-            pickAndExportDiagnostics();
+            pickAndExportDiagnostics(true);
         });
     }
 

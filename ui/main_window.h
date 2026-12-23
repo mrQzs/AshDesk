@@ -502,7 +502,7 @@ private:
         bool operator!=(const NetdiagInputs &other) const { return !(*this == other); }
     };
     NetdiagInputs currentNetdiagInputs() const;
-    QString exportDiagnosticsTo(const QString &target);
+    QString exportDiagnosticsTo(const QString &target, bool includeCrashDumps = false);
     void addDevice();
     QPushButton *iconButton(const QString &text, const QString &name, const char *role, const QString &symbol);
     void exportDiagnostics();
@@ -543,7 +543,7 @@ private:
     void applySyncedDesktopOptions(const DesktopOptions &next);
     void applyCfgKeyUpgrade(const QByteArray &newKCfg, const QByteArray &newEnvelope, uint32_t newEpoch);
     void startKeyRotationTransaction(const QString &removedDeviceName, int attempt = 0);
-    void pickAndExportDiagnostics();
+    void pickAndExportDiagnostics(bool includeCrashDumps = false);
 
     QSettings &settings_;
     DesktopOptions options_;
@@ -564,7 +564,9 @@ private:
     QPushButton *accountServerChangeConfirm_ = nullptr;
     QString pendingAccountServer_;
     GlassPanel *diagnosticsDumpSheet_ = nullptr;
+    QLabel *diagDumpBody_ = nullptr;
     QPushButton *diagDumpCancel_ = nullptr;
+    QPushButton *diagDumpLogsOnly_ = nullptr;
     QPushButton *diagDumpLogout_ = nullptr;
     QPushButton *diagDumpContinue_ = nullptr;
     GlassPanel *syncConflictSheet_ = nullptr;

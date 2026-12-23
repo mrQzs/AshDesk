@@ -2452,8 +2452,8 @@
         <translation>No connections yet</translation>
     </message>
     <message>
-        <source>日志里的密钥和 IP 地址已去掉；崩溃转储、主机名和设备名仍在，不要公开发布</source>
-        <translation>Keys and IP addresses are removed from logs; crash dumps, host names and device names remain — do not post publicly.</translation>
+        <source>日志里的密钥和 IP 地址已去掉；默认不包含崩溃转储，主机名和设备名仍在，不要公开发布</source>
+        <translation>Keys and IP addresses are removed from logs; crash dumps are excluded by default, while host and device names remain — do not post publicly.</translation>
     </message>
     <message>
         <source>通过中转连接</source>
@@ -3076,8 +3076,16 @@
         <translation>Zip archive (*.zip)</translation>
     </message>
     <message>
-        <source>诊断包已保存到 %1。崩溃转储原样放在里面，主机名、设备名也在，分享前先看一眼</source>
-        <translation>Diagnostics saved to %1. Crash dumps are included as they are, and so are host and device names; check before sharing.</translation>
+        <source>诊断包已保存到 %1（包含 %2 份崩溃转储，主机名、设备名也在其中，分享前先看一眼）</source>
+        <translation>Diagnostics saved to %1 (including %2 crash dump(s); host and device names are also included — check before sharing).</translation>
+    </message>
+    <message>
+        <source>诊断包已保存到 %1（已默认排除 %2 份崩溃转储；主机名、设备名仍在，分享前先看一眼）</source>
+        <translation>Diagnostics saved to %1 (%2 crash dump(s) excluded by default; host and device names remain — check before sharing).</translation>
+    </message>
+    <message>
+        <source>诊断包已保存到 %1（仅包含脱敏日志；主机名、设备名仍在，分享前先看一眼）</source>
+        <translation>Diagnostics saved to %1 (redacted logs only; host and device names remain — check before sharing).</translation>
     </message>
     <message>
         <source>二次验证密钥生成失败</source>
@@ -4358,20 +4366,28 @@ Log file: %3</translation>
         <translation>Sign out and change</translation>
     </message>
     <message>
-        <source>诊断包包含崩溃转储</source>
-        <translation>Diagnostics include crash dumps</translation>
+        <source>检测到崩溃转储文件</source>
+        <translation>Crash dumps found</translation>
     </message>
     <message>
-        <source>当前已登录账号，且存在崩溃转储（*-crash-*.dmp）。崩溃转储可能残留账号会话信息，建议先退出登录或谨慎分享。</source>
-        <translation>You are signed in and crash dumps (*-crash-*.dmp) exist. Crash dumps may contain account session data; sign out first or share carefully.</translation>
+        <source>检测到崩溃转储（*-crash-*.dmp）。默认仅导出脱敏日志；崩溃转储可能包含内存快照或账号会话信息，建议仅在排查崩溃时显式包含。</source>
+        <translation>Crash dumps (*-crash-*.dmp) were found. Only redacted logs are exported by default; crash dumps may contain memory snapshots or account session data — include them only when debugging a crash.</translation>
     </message>
     <message>
-        <source>先退出登录并继续</source>
-        <translation>Sign out and continue</translation>
+        <source>检测到崩溃转储（*-crash-*.dmp）。默认仅导出脱敏日志；崩溃转储可能包含内存快照与进程状态，分享前请确认是否包含。</source>
+        <translation>Crash dumps (*-crash-*.dmp) were found. Only redacted logs are exported by default; crash dumps may contain memory snapshots and process state — confirm before including them.</translation>
     </message>
     <message>
-        <source>仍然打包</source>
-        <translation>Export anyway</translation>
+        <source>退出登录并含转储</source>
+        <translation>Sign out &amp; include dumps</translation>
+    </message>
+    <message>
+        <source>包含崩溃转储</source>
+        <translation>Include crash dumps</translation>
+    </message>
+    <message>
+        <source>仅导出日志</source>
+        <translation>Logs only</translation>
     </message>
     <message>
         <source>已退出登录</source>

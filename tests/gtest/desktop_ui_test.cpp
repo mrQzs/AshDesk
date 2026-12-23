@@ -2664,15 +2664,32 @@ TEST(DesktopDiagnostics, ArchiveHoldsRecentDumpsLogsAndCapsWithoutSecrets) {
     // 这里核对时也换个 ASCII 的名字
     const QString copied = root.filePath(QStringLiteral("out/check.zip"));
     ASSERT_TRUE(QFile::copy(target, copied));
-    QStringList entries = tar({"-tf", copied}).split('\n', Qt::SkipEmptyParts);
+    QStringList defaultEntries = tar({"-tf", copied}).split('\n', Qt::SkipEmptyParts);
+    for (QString &entry : defaultEntries) entry = entry.trimmed();
+    defaultEntries.sort();
+    QStringList expectedLogs{"version.txt", "ui/host.txt", "core/host.log", "core/big.log", "core/net.log", "data/audit.log",
+                             "data/caps.json"};
+    expectedLogs.sort();
+    // 默认 3 参数打包必须排除 *-crash-*.dmp
+    EXPECT_EQ(defaultEntries, expectedLogs);
+
+    const QString targetWithDumps = root.filePath(QStringLiteral("out/with-dumps.zip"));
+    const ashdesk::DiagnosticPackResult exRes = ashdesk::packDiagnosticsEx(
+        targetWithDumps, {{"core", root.filePath("core")}, {"data", root.filePath("data")}},
+        {{"version.txt", "AshDesk test"},
+         {"ui/host.txt", "配对码：246 801\npeer=[2001:db8::7]:50000 name=Desk"}},
+        true);
+    ASSERT_EQ(exRes.error, QString());
+    EXPECT_EQ(exRes.includedCrashDumps, 5);
+    EXPECT_EQ(exRes.skippedCrashDumps, 0);
+    QStringList entries = tar({"-tf", targetWithDumps}).split('\n', Qt::SkipEmptyParts);
     for (QString &entry : entries) entry = entry.trimmed();
     entries.sort();
-    QStringList expected{"version.txt", "ui/host.txt", "core/host.log", "core/big.log", "core/net.log", "data/audit.log",
-                         "data/caps.json"};
+    QStringList expected = expectedLogs;
     for (int i = 2; i < 7; ++i) expected << QString("core/adrd_host-crash-2026010%1-000000.dmp").arg(i);
     expected.sort();
     EXPECT_EQ(entries, expected);
-    tar({"-xf", copied, "-C", root.filePath("out")});
+    tar({"-xf", targetWithDumps, "-C", root.filePath("out")});
     const auto read = [&root](const QString &name) {
         QFile file(root.filePath("out/" + name));
         EXPECT_TRUE(file.open(QIODevice::ReadOnly)) << name.toStdString();
@@ -3005,9 +3022,9 @@ TEST(DesktopDiagnostics, SettingsSayWhatThePackStillHoldsBeforePacking) {
         ~Chinese() { ashdesk::useLanguage(1); }
     } restore;
     for (const auto &[language, note] :
-         {std::pair{1, QStringLiteral("日志里的密钥和 IP 地址已去掉；崩溃转储、主机名和设备名仍在，不要公开发布")},
-          std::pair{2, QStringLiteral("Keys and IP addresses are removed from logs; crash dumps, host names and device names remain "
-                                      "— do not post publicly.")}}) {
+         {std::pair{1, QStringLiteral("日志里的密钥和 IP 地址已去掉；默认不包含崩溃转储，主机名和设备名仍在，不要公开发布")},
+          std::pair{2, QStringLiteral("Keys and IP addresses are removed from logs; crash dumps are excluded by default, "
+                                      "while host and device names remain — do not post publicly.")}}) {
         ashdesk::useLanguage(language);
         QTemporaryDir directory;
         QSettings settings(directory.filePath("desktop.ini"), QSettings::IniFormat);
@@ -3018,6 +3035,117 @@ TEST(DesktopDiagnostics, SettingsSayWhatThePackStillHoldsBeforePacking) {
             << language;
         EXPECT_EQ(control<QPushButton>(window, "packDiagnostics")->accessibleDescription(), note);
     }
+}
+
+TEST(DesktopDiagnostics, SignedOutExportPromptsForCrashDumpsWithSafeLogsOnlyDefault) {
+    const FakeCores cores;
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    const QDir dataDir(cores.directory.filePath("data"));
+    ASSERT_TRUE(dataDir.mkpath(QStringLiteral("logs")));
+    {
+        QFile dmp(dataDir.filePath(QStringLiteral("ashdesk-crash-20261208.dmp")));
+        ASSERT_TRUE(dmp.open(QIODevice::WriteOnly));
+        dmp.write("MINIDUMP");
+    }
+    {
+        QFile log(dataDir.filePath(QStringLiteral("logs/host.log")));
+        ASSERT_TRUE(log.open(QIODevice::WriteOnly));
+        log.write("host log line\n");
+    }
+
+    ashdesk::MainWindow window(settings, cores.directory.path(), dataDir.path());
+    window.show();
+    auto *ap = ashdesk::MainWindowTestAccess::accountPage(window);
+    ASSERT_NE(ap, nullptr);
+    EXPECT_FALSE(ap->isSignedIn());
+
+    const QString zipLogsOnly = cores.directory.filePath(QStringLiteral("diag-signedout-logs.zip"));
+    ashdesk::MainWindowTestAccess::setDiagnosticsFilePicker(window, [zipLogsOnly](const QString &) { return zipLogsOnly; });
+    ashdesk::MainWindowTestAccess::triggerExportDiagnostics(window);
+
+    auto *dumpSheet = control<QWidget>(window, "diagnosticsDumpSheet");
+    auto *logoutBtn = control<QPushButton>(window, "diagDumpLogout");
+    auto *logsOnlyBtn = control<QPushButton>(window, "diagDumpLogsOnly");
+    auto *continueBtn = control<QPushButton>(window, "diagDumpContinue");
+    EXPECT_FALSE(dumpSheet->isHidden());
+    EXPECT_TRUE(logoutBtn->isHidden());
+    EXPECT_FALSE(logsOnlyBtn->isHidden());
+    EXPECT_FALSE(continueBtn->isHidden());
+
+    logsOnlyBtn->click();
+    EXPECT_TRUE(dumpSheet->isHidden());
+    ASSERT_TRUE(QFileInfo::exists(zipLogsOnly));
+    {
+        QProcess unzip;
+        unzip.start(ashdesk::zipTool(), {QStringLiteral("-tf"), zipLogsOnly});
+        ASSERT_TRUE(unzip.waitForFinished(10000));
+        ASSERT_EQ(unzip.exitCode(), 0);
+        const QString listing = QString::fromUtf8(unzip.readAllStandardOutput());
+        EXPECT_FALSE(listing.contains(QStringLiteral("ashdesk-crash-20261208.dmp")));
+        EXPECT_TRUE(listing.contains(QStringLiteral("logs/host.log")));
+    }
+
+    const QString zipWithDumps = cores.directory.filePath(QStringLiteral("diag-signedout-with-dumps.zip"));
+    ashdesk::MainWindowTestAccess::setDiagnosticsFilePicker(window, [zipWithDumps](const QString &) { return zipWithDumps; });
+    ashdesk::MainWindowTestAccess::triggerExportDiagnostics(window);
+    EXPECT_FALSE(dumpSheet->isHidden());
+    continueBtn->click();
+    EXPECT_TRUE(dumpSheet->isHidden());
+    ASSERT_TRUE(QFileInfo::exists(zipWithDumps));
+    {
+        QProcess unzip;
+        unzip.start(ashdesk::zipTool(), {QStringLiteral("-tf"), zipWithDumps});
+        ASSERT_TRUE(unzip.waitForFinished(10000));
+        ASSERT_EQ(unzip.exitCode(), 0);
+        const QString listing = QString::fromUtf8(unzip.readAllStandardOutput());
+        EXPECT_TRUE(listing.contains(QStringLiteral("ashdesk-crash-20261208.dmp")));
+    }
+    window.close();
+}
+
+TEST(DesktopDiagnostics, UppercaseDmpIsExcludedByDefaultAndNotRedactedOrTruncatedOnOptIn) {
+    QTemporaryDir root;
+    ASSERT_TRUE(root.isValid());
+    ASSERT_TRUE(QDir(root.path()).mkpath(QStringLiteral("core")));
+    ASSERT_TRUE(QDir(root.path()).mkpath(QStringLiteral("out")));
+
+    // >2 MiB binary payload containing newline, 32-hex sequence, and path-like bytes
+    QByteArray rawDmp;
+    rawDmp.append("MDMP\x93\xA7\x00\x00\n0123456789abcdef0123456789abcdef\nC:\\Users\\Alice\\secret.txt\n");
+    rawDmp.append(QByteArray(2 * 1024 * 1024 + 512, 'Z'));
+    {
+        QFile f(root.filePath(QStringLiteral("core/ASHDESK-CRASH-1.DMP")));
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        ASSERT_EQ(f.write(rawDmp), rawDmp.size());
+    }
+
+    EXPECT_TRUE(ashdesk::hasCrashDumps({root.filePath(QStringLiteral("core"))}));
+
+    const QString zipDefault = root.filePath(QStringLiteral("out/default.zip"));
+    const ashdesk::DiagnosticPackResult defRes = ashdesk::packDiagnosticsEx(
+        zipDefault, {{QStringLiteral("core"), root.filePath(QStringLiteral("core"))}},
+        {{QStringLiteral("version.txt"), QStringLiteral("1.0")}}, false);
+    ASSERT_EQ(defRes.error, QString());
+    EXPECT_EQ(defRes.skippedCrashDumps, 1);
+    EXPECT_EQ(defRes.includedCrashDumps, 0);
+
+    const QString zipOptIn = root.filePath(QStringLiteral("out/optin.zip"));
+    const ashdesk::DiagnosticPackResult optRes = ashdesk::packDiagnosticsEx(
+        zipOptIn, {{QStringLiteral("core"), root.filePath(QStringLiteral("core"))}},
+        {{QStringLiteral("version.txt"), QStringLiteral("1.0")}}, true);
+    ASSERT_EQ(optRes.error, QString());
+    EXPECT_EQ(optRes.includedCrashDumps, 1);
+    EXPECT_EQ(optRes.skippedCrashDumps, 0);
+
+    QProcess unzip;
+    unzip.start(ashdesk::zipTool(),
+                {QStringLiteral("-xf"), zipOptIn, QStringLiteral("-C"), root.filePath(QStringLiteral("out")),
+                 QStringLiteral("core/ASHDESK-CRASH-1.DMP")});
+    ASSERT_TRUE(unzip.waitForFinished(10000));
+    ASSERT_EQ(unzip.exitCode(), 0);
+    QFile extracted(root.filePath(QStringLiteral("out/core/ASHDESK-CRASH-1.DMP")));
+    ASSERT_TRUE(extracted.open(QIODevice::ReadOnly));
+    EXPECT_EQ(extracted.readAll(), rawDmp);
 }
 
 TEST(DesktopLanguage, EnglishLeavesNoChineseOnScreenAndTheChoicePersists) {
@@ -19677,9 +19805,25 @@ TEST(DesktopAccountSession, PersistsSessionAndEnforcesFailClosedKeystoreAndUrlRu
     ASSERT_EQ(unzip.exitStatus(), QProcess::NormalExit);
     ASSERT_EQ(unzip.exitCode(), 0);
     const QString listing = QString::fromUtf8(unzip.readAllStandardOutput());
-    EXPECT_TRUE(listing.contains(QStringLiteral("ashdesk-crash-20261208.dmp")));
+    EXPECT_FALSE(listing.contains(QStringLiteral("ashdesk-crash-20261208.dmp")));
     EXPECT_FALSE(listing.contains(QStringLiteral("account_session.dpapi")));
     EXPECT_FALSE(listing.contains(QStringLiteral("account_device_id")));
+
+    const QString zipWithDumps = dir.filePath(QStringLiteral("diag-with-dumps.zip"));
+    const ashdesk::DiagnosticPackResult exRes =
+        ashdesk::packDiagnosticsEx(zipWithDumps, {{"data", dir.path()}}, {{"version.txt", "0.1.0"}}, true);
+    ASSERT_EQ(exRes.error, QString());
+    EXPECT_EQ(exRes.includedCrashDumps, 1);
+    EXPECT_EQ(exRes.skippedCrashDumps, 0);
+    QProcess unzip2;
+    unzip2.start(ashdesk::zipTool(), {QStringLiteral("-tf"), zipWithDumps});
+    ASSERT_TRUE(unzip2.waitForFinished(10000));
+    ASSERT_EQ(unzip2.exitStatus(), QProcess::NormalExit);
+    ASSERT_EQ(unzip2.exitCode(), 0);
+    const QString listing2 = QString::fromUtf8(unzip2.readAllStandardOutput());
+    EXPECT_TRUE(listing2.contains(QStringLiteral("ashdesk-crash-20261208.dmp")));
+    EXPECT_FALSE(listing2.contains(QStringLiteral("account_session.dpapi")));
+    EXPECT_FALSE(listing2.contains(QStringLiteral("account_device_id")));
 }
 
 TEST(DesktopAccountClient, InvalidProxyConfigNeverFallsBackToDirectAndAuthProxyGetsClearError) {
@@ -20585,7 +20729,7 @@ TEST(DesktopAccountUi, KeepSignedInPersistsCfgWrapKeyAndDisablesWhenKeystoreUnav
         EXPECT_EQ(ap->currentSession()->cfgWrapKey, savedWrapKey);
         EXPECT_EQ(ap->currentSession()->cfgKeyEnvelope, savedEnvelope);
 
-        // P-UI53-4=A crash dump prompt on exportDiagnostics while signed in
+        // P-UI53-4=A crash dump prompt on exportDiagnostics while signed in: logs-only default vs explicit opt-in
         const QDir dataDir(cores.directory.filePath("data"));
         ASSERT_TRUE(dataDir.mkpath(QStringLiteral(".")));
         {
@@ -20593,12 +20737,36 @@ TEST(DesktopAccountUi, KeepSignedInPersistsCfgWrapKeyAndDisablesWhenKeystoreUnav
             ASSERT_TRUE(dmp.open(QIODevice::WriteOnly));
             dmp.write("MINIDUMP");
         }
+        auto *dumpSheet = control<QWidget>(w2, "diagnosticsDumpSheet");
+        auto *logoutBtn = control<QPushButton>(w2, "diagDumpLogout");
+        auto *logsOnlyBtn = control<QPushButton>(w2, "diagDumpLogsOnly");
+        auto *continueBtn = control<QPushButton>(w2, "diagDumpContinue");
+
+        const QString zipLogsOnly = cores.directory.filePath(QStringLiteral("diag-ui53-logs.zip"));
+        ashdesk::MainWindowTestAccess::setDiagnosticsFilePicker(w2, [zipLogsOnly](const QString &) { return zipLogsOnly; });
+        ashdesk::MainWindowTestAccess::triggerExportDiagnostics(w2);
+        EXPECT_FALSE(dumpSheet->isHidden());
+        EXPECT_FALSE(logoutBtn->isHidden());
+        logsOnlyBtn->click();
+        EXPECT_TRUE(dumpSheet->isHidden());
+        ASSERT_TRUE(QFileInfo::exists(zipLogsOnly));
+        {
+            QProcess unzip;
+            unzip.start(ashdesk::zipTool(), {QStringLiteral("-tf"), zipLogsOnly});
+            ASSERT_TRUE(unzip.waitForFinished(10000));
+            ASSERT_EQ(unzip.exitStatus(), QProcess::NormalExit);
+            ASSERT_EQ(unzip.exitCode(), 0);
+            const QString listing = QString::fromUtf8(unzip.readAllStandardOutput());
+            EXPECT_FALSE(listing.contains(QStringLiteral("ashdesk-crash-20261208.dmp")));
+            EXPECT_FALSE(listing.contains(QStringLiteral("account_session.dpapi")));
+            EXPECT_FALSE(listing.contains(QStringLiteral("account_device_id")));
+        }
+
         const QString zipOut = cores.directory.filePath(QStringLiteral("diag-ui53.zip"));
         ashdesk::MainWindowTestAccess::setDiagnosticsFilePicker(w2, [zipOut](const QString &) { return zipOut; });
         ashdesk::MainWindowTestAccess::triggerExportDiagnostics(w2);
-        auto *dumpSheet = control<QWidget>(w2, "diagnosticsDumpSheet");
         EXPECT_FALSE(dumpSheet->isHidden());
-        control<QPushButton>(w2, "diagDumpContinue")->click();
+        continueBtn->click();
         EXPECT_TRUE(dumpSheet->isHidden());
         ASSERT_TRUE(QFileInfo::exists(zipOut));
         QProcess unzip;
@@ -20607,6 +20775,7 @@ TEST(DesktopAccountUi, KeepSignedInPersistsCfgWrapKeyAndDisablesWhenKeystoreUnav
         ASSERT_EQ(unzip.exitStatus(), QProcess::NormalExit);
         ASSERT_EQ(unzip.exitCode(), 0);
         const QString listing = QString::fromUtf8(unzip.readAllStandardOutput());
+        EXPECT_TRUE(listing.contains(QStringLiteral("ashdesk-crash-20261208.dmp")));
         EXPECT_FALSE(listing.contains(QStringLiteral("account_session.dpapi")));
         EXPECT_FALSE(listing.contains(QStringLiteral("account_device_id")));
 
