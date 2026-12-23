@@ -245,6 +245,19 @@ int serve(Passwords passwords = {false, true, false}, bool isHost = true) {
             line("@ui lock_on_end on=1");
         } else if (command == "lock-on-end off") {
             line("@ui lock_on_end on=0");
+        } else if (isHost && (command == "port-map on" || command == "port-map off")) {
+            // 真主机：没带 --port-map-saved 的报 error=unmanaged；portmap.opt 存不下时开不了、关照样关（先报 error=store 再报关了）；
+            // 开了先报 trying，关了报 off。portmap-mute.txt：收下不回，界面要靠测试塞进去的旧报告
+            const bool on = command == "port-map on";
+            if (std::ifstream("portmap-mute.txt").good()) {
+            } else if (std::ifstream("portmap-unmanaged.txt").good()) {
+                line("@ui portmap on=0 state=off error=unmanaged");
+            } else if (std::ifstream("portmap-store-fail.txt").good()) {
+                line("@ui portmap on=0 state=off error=store");
+                if (!on) line("@ui portmap on=0 state=off");
+            } else {
+                line(on ? "@ui portmap on=1 state=trying" : "@ui portmap on=0 state=off");
+            }
         } else if (command == "wol allow") {
             line("@ui wol-host on=1 pm_ok=" + std::string(std::ifstream("wol-pm-off.txt").good() ? "0" : "1"));
         } else if (command == "wol off") {

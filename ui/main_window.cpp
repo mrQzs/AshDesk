@@ -698,6 +698,12 @@ QPushButton[role=rowDelete]:hover { background: @hover; }
 QPushButton[role=rowDelete][focusVisible=true] { border: 2px solid @ring; min-width: 28px; max-width: 28px; min-height: 28px; max-height: 28px; }
 )qss"
 R"qss(QFrame#importFileBadge { background: @hover; border-radius: 10px; }
+QFrame#portMapNote, QFrame#portMapAsk { background: @accentSoft; border: 1px solid @infoLine; border-radius: 10px; }
+QFrame#portMapNote[tone=ok] { background: @goodSoft; border-color: @goodLine; }
+QFrame#portMapNote[tone=warn] { background: @warnNote; border-color: @warnLine; }
+QLabel#portMapNoteText, QLabel#portMapAskText { color: @accentText; font-size: 13px; font-weight: 500; }
+QLabel#portMapNoteText[tone=ok] { color: @goodText; }
+QLabel#portMapNoteText[tone=warn] { color: @warnText; }
 QLabel#importFileLabel { font-weight: 600; font-size: 13px; }
 QFrame#netdiagResults { background: @hover; border: 1px solid @line; border-radius: 12px; }
 QFrame#diagRow { border: 0; border-bottom: 1px solid @line; }
@@ -1461,6 +1467,45 @@ QWidget *MainWindow::buildHome() {
     trustDevice_->hide();
     sessionPermsBtn_->hide();
     pauseHostInputBtn_->hide();
+
+    // 经中转来的会话没打通直连、本机在 NAT 后面、端口映射关着（@ui punch，#13e）：问一次要不要开
+    portMapAsk_ = new QFrame;
+    portMapAsk_->setObjectName("portMapAsk");
+    {
+        auto *askLayout = new QVBoxLayout(portMapAsk_);
+        askLayout->setContentsMargins(12, 10, 12, 10);
+        askLayout->setSpacing(8);
+        auto *askTop = new QHBoxLayout;
+        askTop->setSpacing(8);
+        portMapAskIcon_ = new IconView(16);
+        auto *askText = label(tr("有人经服务器中转连进来，没能直连。打开「端口映射」后，外面的设备也许能直接连进来，画面更流畅"),
+                              "portMapAskText");
+        askText->setWordWrap(true);
+        askTop->addWidget(portMapAskIcon_, 0, Qt::AlignTop);
+        askTop->addWidget(askText, 1);
+        askLayout->addLayout(askTop);
+        auto *askButtons = new QHBoxLayout;
+        askButtons->setSpacing(8);
+        askButtons->addStretch(1);
+        auto *askNo = button(tr("不用了"), "portMapAskNo");
+        auto *askYes = button(tr("打开端口映射"), "portMapAskYes", "primary");
+        askButtons->addWidget(askNo);
+        askButtons->addWidget(askYes);
+        askLayout->addLayout(askButtons);
+        connect(askNo, &QPushButton::clicked, this, [this] {
+            portMapAsk_->hide();
+            options_.portMapAsked = true;
+            options_.save(settings_);              // 只记下问过了：不弹“设置已保存”
+        });
+        connect(askYes, &QPushButton::clicked, this, [this] {
+            portMapAsk_->hide();
+            options_.portMapAsked = true;
+            portMapSwitch_->setChecked(true);      // 发 toggled：和拨开关一样
+            message(tr("已打开端口映射；在「高级设置 → 传输」里可以关掉"));
+        });
+    }
+    portMapAsk_->hide();
+    card->addWidget(portMapAsk_);
 
     auto *state = new QHBoxLayout;
     state->setContentsMargins(0, 0, 0, 0);
@@ -2390,6 +2435,29 @@ QWidget *MainWindow::buildAdvancedSettings() {
     }
     tcpOnlyNote_->hide();
     connGroup->addWidget(tcpOnlyNote_);
+
+    // 端口映射（#13e）：改的是用户路由器上的映射表，不能自己开，所以是开关；默认关，说明写在副标题里
+    auto *portMapSub = label(tr("让路由器（UPnP / NAT-PMP / PCP）给这台电脑开一个外网端口，外面的设备更容易直接连进来；会改路由器上的设置，所以默认关"));
+    portMapSub->setProperty("role", "subtitle");
+    portMapSwitch_ = toggleSwitch("portMap", {}, options_.portMap);
+    portMapSwitch_->setAccessibleName(tr("端口映射"));
+    portMapSwitch_->setAccessibleDescription(portMapSub->text());
+    settingsSubRow(connGroup, tr("端口映射"), portMapSub, portMapSwitch_);
+    portMapNote_ = new QFrame;
+    portMapNote_->setObjectName("portMapNote");
+    {
+        auto *noteLayout = new QHBoxLayout(portMapNote_);
+        noteLayout->setContentsMargins(12, 8, 12, 8);
+        noteLayout->setSpacing(8);
+        portMapNoteIcon_ = new IconView(16);
+        portMapNoteText_ = label({}, "portMapNoteText");
+        portMapNoteText_->setWordWrap(true);
+        noteLayout->addWidget(portMapNoteIcon_, 0, Qt::AlignTop);
+        noteLayout->addWidget(portMapNoteText_, 1);
+    }
+    portMapNote_->hide();
+    connGroup->addWidget(portMapNote_);
+    connect(portMapSwitch_, &QCheckBox::toggled, this, &MainWindow::togglePortMap);
 
     insecureTlsSwitch_ = toggleSwitch("allowInsecureTls", {}, options_.allowInsecureTls);
     insecureTlsSwitch_->setAccessibleName(tr("允许回退到不安全的 TLS 连接"));
@@ -4645,6 +4713,9 @@ void MainWindow::applyTheme() {
     if (proxyDownIcon_) proxyDownIcon_->setIcon(alertIcon_);
     if (proxyAuthIcon_) proxyAuthIcon_->setIcon(alertIcon_);
     if (tcpOnlyNoteIcon_) tcpOnlyNoteIcon_->setIcon(infoIcon_);
+    if (portMapAskIcon_) portMapAskIcon_->setIcon(infoIcon_);
+    portMapOkIcon_ = lineIcon("check", goodText);
+    updatePortMapUi();
     if (insecureTlsNoteIcon_) insecureTlsNoteIcon_->setIcon(warnIcon_);
     updateScreenSourceUi();
     if (wakeFailedDialog_) wakeFailedDialog_->setColors(warnText, text, muted);
@@ -5282,8 +5353,7 @@ QString MainWindow::effectiveLocalNumber() const {
         return clean;
     }
     if (inspectCurrentService().installed) {
-        const QString programData = qEnvironmentVariable("ProgramData");
-        const QString serviceDir = programData.isEmpty() ? QString() : QDir(programData).filePath(QStringLiteral("AshDesk"));
+        const QString serviceDir = serviceDataDirectory();
         if (!serviceDir.isEmpty()) {
             const QString num = readValidNumberFile(QDir(serviceDir).filePath(QStringLiteral("number.txt")));
             if (!num.isEmpty()) return num;
@@ -6029,6 +6099,7 @@ void MainWindow::cancelConnecting() {
     // 状态栏不再停在取消前的那一步：核心退出以前说“正在停止”
     clientPhase_.clear();
     clientWs_ = false;
+    clientPortMapHint_ = false;
     client_.stopWithin(kCancelGrace);
 }
 
@@ -7706,7 +7777,11 @@ void MainWindow::startHost(Pairing pairing) {
     appliedHostArgs_ = arguments;
     hostWhitelistSynced_ = false;
     resetAcceptCapability();
-    if (!host_.start(coreProgram(true), QStringList(arguments) << "--log" << coreLog("host"))) {
+    // 端口映射按用户现在的选择起来（不放进 hostArguments：拨开关不该算参数变了、要重启主机）。本机主机的 portmap.opt
+    // 和系统服务那份是两个账户的，各存各的会对不上
+    const QStringList launch = QStringList(arguments) << "--port-map-init" << (options_.portMap ? "on" : "off") << "--log" << coreLog("host");
+    portMapUnmanaged_ = false;
+    if (!host_.start(coreProgram(true), launch)) {
         message(host_.status());
         return;
     }
@@ -7733,6 +7808,10 @@ bool MainWindow::attachHost() {
     resetAcceptCapability();
     // 服务的主机按安装时的设置运行，这里不知道是哪些；记下接上时的设置，之后改了被控端设置就提示要重装服务
     appliedHostArgs_ = hostArguments(options_, Pairing::None, hostStore());
+    // 旧版装的系统服务（主机参数里没有 --port-map-saved）管不了端口映射：接上就知道，不用等拨开关
+    const QString serviceArgs = inspectCurrentService().hostArgs;
+    portMapUnmanaged_ = !serviceArgs.isEmpty() && !serviceArgs.contains(QLatin1String("--port-map-saved"));
+    updatePortMapUi();
     if (isSecuritySectionVisible()) {
         queryHostWhitelist();
     }
@@ -7855,6 +7934,9 @@ void MainWindow::clientMessage(const CoreMessage &message) {
         // 每秒的统计在会话窗口里看，主窗口只跟着它报的线路
         clientPath_ = message.value("path");
         if (message.value("ws") == QLatin1String("1") || clientPath_ == QLatin1String("ws")) clientWs_ = true;
+    } else if (message.topic == "path-hint") {
+        // 这次走中转、没打通直连，对方说它开端口映射也许能直连（#13e）：会话窗口里提示过一次，状态栏跟着中转那一行说
+        clientPortMapHint_ = message.value("portmap") == QLatin1String("1");
     } else if (message.topic == "tls-fallback") {
         if (message.value("used") == QLatin1String("1")) {
             this->message(tr("证书校验未通过，本次连接已按设置回退"));
@@ -8193,6 +8275,13 @@ void MainWindow::hostMessage(const CoreMessage &message) {
         lockOnEndReported(message);
     } else if (message.topic == "wol-host") {
         wolHostReported(message);
+    } else if (message.topic == "portmap") {
+        portMapReported(message);
+    } else if (message.topic == "punch") {
+        // 有人经中转连进来、没打通直连，本机在 NAT 后面、端口映射关着：没问过、没开着就在主页问一次
+        if (message.value("ok") == QLatin1String("0") && message.value("portmap") == QLatin1String("off") && portMapAsk_ &&
+            !options_.portMapAsked && !options_.portMap)
+            portMapAsk_->show();
     } else if (message.topic == "server-key") {
         serverKeyWrong_ = (message.value("ok") == QLatin1String("0"));
         updateServerKeyState();
@@ -8533,13 +8622,47 @@ void MainWindow::driverInstalled(const QString &driver, int code) {
     }
 }
 
+QString MainWindow::serviceDataDirectory() const {
+    QString pd = qEnvironmentVariable("ASHDESK_PROGRAMDATA");
+    if (pd.isEmpty()) pd = qEnvironmentVariable("ProgramData");
+    return pd.isEmpty() ? QString() : QDir(pd).filePath(QStringLiteral("AshDesk"));
+}
+
+bool MainWindow::syncServiceSecretsIfInstalled() {
+    if (!inspectCurrentService().installed) return false;
+    const QString installDir = effectiveInstallDirectory();
+    const QString svcDir = serviceDataDirectory();
+    if (installDir.isEmpty() || svcDir.isEmpty() || dataDirectory_.isEmpty()) return false;
+    ElevatedCommand cmd;
+    cmd.program = QDir::toNativeSeparators(QDir(installDir).filePath(QStringLiteral("bin/adrd_host.exe")));
+    cmd.parameters = QStringLiteral("--migrate-service-secrets --from-dir %1 --data-dir %2")
+                         .arg(quotedArgument(QDir::toNativeSeparators(dataDirectory_)),
+                              quotedArgument(QDir::toNativeSeparators(QDir(svcDir).filePath(QStringLiteral("secrets")))));
+    const QPointer<MainWindow> self(this);
+    auto onDone = [self](int code) {
+        if (self && code != 0) {
+            self->message(tr("系统服务未同步新凭据；如需立即生效，请在系统服务页面重新安装。"));
+        }
+    };
+#ifdef ASHDESK_BUILD_TESTS
+    if (serviceSecretsSyncRunner_) {
+        const bool started = serviceSecretsSyncRunner_(cmd, std::move(onDone));
+        if (!started) message(tr("系统服务未同步新凭据；如需立即生效，请在系统服务页面重新安装。"));
+        return started;
+    }
+    if (serviceInspector_) return true;
+#endif
+    const bool started = runElevated(cmd, this, std::move(onDone));
+    if (!started) message(tr("系统服务未同步新凭据；如需立即生效，请在系统服务页面重新安装。"));
+    return started;
+}
+
 void MainWindow::offerService() {
     if (settings_.value("service/offered", false).toBool() || effectiveInstallDirectory().isEmpty() || inspectCurrentService().installed) {
         return;
     }
-    const QString programData = qEnvironmentVariable("ProgramData");
-    if (!serviceHostArguments(options_, programData.isEmpty() ? QString() : QDir(programData).filePath(QStringLiteral("AshDesk")))) {
-        qDebug("offerService: skipped prompt because serviceHostArguments is unavailable for current security settings");
+    if (!serviceHostArguments(options_, serviceDataDirectory(), hostStore().storedKey)) {
+        qDebug("offerService: skipped prompt because serviceHostArguments is unavailable for current environment");
         return;
     }
     settings_.setValue("service/offered", true);
@@ -8548,6 +8671,7 @@ void MainWindow::offerService() {
 
 void MainWindow::openServiceInstallSheet() {
     QString body = tr("锁屏、登录界面、重启后没人登录时，别人都能连进来。需要管理员授权一次。");
+    body += QStringLiteral(" ") + tr("还会把你账户里的共享密钥、二次验证密钥等凭据复制并迁移到仅系统服务与管理员可读的本机受控目录（原账户副本保留，取消或失败会回滚）。");
     if (host_.busy() && !host_.attached() && hostPhase_ == QLatin1String("stream")) {
         body += QStringLiteral(" ") + tr("安装会先结束当前的远程协助会话。");
     }
@@ -8558,11 +8682,10 @@ void MainWindow::openServiceInstallSheet() {
 }
 
 void MainWindow::installService() {
-    const QString programData = qEnvironmentVariable("ProgramData");
     const std::optional<QStringList> arguments =
-        serviceHostArguments(options_, programData.isEmpty() ? QString() : QDir(programData).filePath(QStringLiteral("AshDesk")));
+        serviceHostArguments(options_, serviceDataDirectory(), hostStore().storedKey);
     if (!arguments) {
-        serviceError_ = tr("系统服务读不到你账户里存的共享密钥和二次验证密钥，不能安装。改用设备代码连接或密钥文件，关掉二次验证后再装。");
+        serviceError_ = tr("找不到系统服务的数据目录，不能安装系统服务。");
         showService();
         return;
     }
@@ -8571,11 +8694,10 @@ void MainWindow::installService() {
 
 void MainWindow::performServiceInstall() {
     closeOverlay();
-    const QString programData = qEnvironmentVariable("ProgramData");
     const std::optional<QStringList> arguments =
-        serviceHostArguments(options_, programData.isEmpty() ? QString() : QDir(programData).filePath(QStringLiteral("AshDesk")));
+        serviceHostArguments(options_, serviceDataDirectory(), hostStore().storedKey);
     if (!arguments) {
-        serviceError_ = tr("系统服务读不到你账户里存的共享密钥和二次验证密钥，不能安装。改用设备代码连接或密钥文件，关掉二次验证后再装。");
+        serviceError_ = tr("找不到系统服务的数据目录，不能安装系统服务。");
         showService();
         return;
     }
@@ -8589,16 +8711,25 @@ void MainWindow::performServiceInstall() {
 }
 
 void MainWindow::launchServiceInstall() {
-    const QString programData = qEnvironmentVariable("ProgramData");
     const std::optional<QStringList> arguments =
-        serviceHostArguments(options_, programData.isEmpty() ? QString() : QDir(programData).filePath(QStringLiteral("AshDesk")));
+        serviceHostArguments(options_, serviceDataDirectory(), hostStore().storedKey);
     if (!arguments) {
-        serviceError_ = tr("系统服务读不到你账户里存的共享密钥和二次验证密钥，不能安装。改用设备代码连接或密钥文件，关掉二次验证后再装。");
+        serviceError_ = tr("找不到系统服务的数据目录，不能安装系统服务。");
         showService();
         return;
     }
     serviceError_.clear();
-    serviceBusy_ = runServiceElevated(serviceInstallCommand(effectiveInstallDirectory(), *arguments), true);
+    // 服务的主机读的是系统账户那份 portmap.opt。它一起来界面就可能接上（serviceTimer_），第一条报告会比安装进程退出还早：
+    // 现在就记下“还没对上”，报上来不一样就按用户的选择补发。装不成时本机主机带 --port-map-init 起来、报回同一个值，自己清掉
+    options_.portMapPending = true;
+    options_.save(settings_);
+    portMapResent_ = false;
+    ElevatedCommand cmd = serviceInstallCommand(effectiveInstallDirectory(), *arguments);
+    if (!dataDirectory_.isEmpty()) {
+        cmd.parameters += QStringLiteral(" -MigrateSecretsFrom %1")
+                              .arg(quotedArgument(QDir::toNativeSeparators(dataDirectory_)));
+    }
+    serviceBusy_ = runServiceElevated(cmd, true);
     message(serviceBusy_ ? tr("正在安装系统服务…") : tr("系统服务没有安装"));
     if (!serviceBusy_) {
         goOnline();
@@ -8649,16 +8780,16 @@ void MainWindow::serviceChanged(bool installing, int code) {
 
 // 服务装在别的目录（以前的绿色包）：装的命令同一条，install.ps1 先卸掉旧的再照这一份装
 void MainWindow::switchService(const QString &commandLine) {
-    const QString programData = qEnvironmentVariable("ProgramData");
     const std::optional<QStringList> arguments =
-        serviceHostArguments(options_, programData.isEmpty() ? QString() : QDir(programData).filePath(QStringLiteral("AshDesk")));
+        serviceHostArguments(options_, serviceDataDirectory(), hostStore().storedKey);
     if (!arguments) {
-        serviceError_ = tr("系统服务读不到你账户里存的共享密钥和二次验证密钥，不能安装。改用设备代码连接或密钥文件，关掉二次验证后再装。");
+        serviceError_ = tr("找不到系统服务的数据目录，不能安装系统服务。");
         showService();
         return;
     }
     const QString there = QDir::toNativeSeparators(serviceProgram(commandLine));
     QString body = tr("系统服务现在用的是另一份 AshDesk（%1）。需要管理员授权。").arg(there);
+    body += QStringLiteral(" ") + tr("还会把你账户里的共享密钥、二次验证密钥等凭据复制并迁移到仅系统服务与管理员可读的本机受控目录（原账户副本保留，取消或失败会回滚）。");
     if (host_.busy() && !host_.attached() && hostPhase_ == QLatin1String("stream")) {
         body += QStringLiteral(" ") + tr("安装会先结束当前的远程协助会话。");
     }
@@ -8996,6 +9127,106 @@ void MainWindow::wolHostReported(const CoreMessage &reply) {
     }
 }
 
+void MainWindow::togglePortMap(bool on) {
+    options_.portMap = on;
+    options_.portMapAsked = true;                  // 自己拨过开关，打洞没打通时就不用再问
+    options_.portMapPending = true;                // 等被控端照这个报回来；存着，界面重开、代理重启以后报上来时还会补发
+    saveOptions();
+    if (portMapAsk_) portMapAsk_->hide();
+    hostPortMap_ = {};                             // 上一回的状态不是这一下的结果：等被控端再报
+    portMapResent_ = sendPortMap();
+    updatePortMapUi();
+}
+
+// 被控端收得了命令才发：没在跑、正在起或停、系统服务的代理在重启时发了会丢，等它报上来时补发
+bool MainWindow::sendPortMap() {
+    if (!host_.ready() || (host_.attached() && serviceAgent_ == QLatin1String("0"))) return false;
+    host_.send(options_.portMap ? QStringLiteral("port-map on") : QStringLiteral("port-map off"));
+    return true;
+}
+
+void MainWindow::portMapReported(const CoreMessage &reply) {
+    const QString onValue = reply.value("on");
+    if (onValue != QLatin1String("0") && onValue != QLatin1String("1")) return;   // 乱的报告不当真
+    const bool on = onValue == QLatin1String("1");
+    const QString error = reply.value("error");
+    hostPortMap_ = {true, on, reply.value("state"), reply.value("ip"), reply.value("port"), reply.value("why")};
+    // 旧版装的系统服务：开关留着用户选的，重新安装以后的主机报上来时补发。别的报告说明这个主机管得了
+    portMapUnmanaged_ = error == QLatin1String("unmanaged");
+    if (portMapUnmanaged_) {
+        updatePortMapUi();
+        return;
+    }
+    if (error == QLatin1String("store")) {
+        // 同远程控制开关：打开存不下就没开；关掉照样关了。系统服务的主机重启后按它存的来，本机主机每次按界面的选择起来
+        if (on || options_.portMap) message(tr("端口映射开关没能保存，原因见被控端的日志"));
+        else if (host_.attached()) message(tr("已关闭端口映射，但设置没能保存，被控端重启后会恢复"));
+        else message(tr("已关闭端口映射，但被控端的设置没能保存，原因见被控端的日志"));
+    } else if (options_.portMapPending && on != options_.portMap) {
+        // 还没对上：拨开关之前就在路上的报告，或者命令丢了（主机刚起来、代理刚重启）。没发过就补发一次，等对上
+        if (!portMapResent_) portMapResent_ = sendPortMap();
+        updatePortMapUi();
+        return;
+    }
+    // 对上了、被控端回了“存不下”，或者没在等：照被控端的摆（别的界面拨的、设置文件坏了按关）
+    if (portMapSwitch_ && portMapSwitch_->isChecked() != on) {
+        const QSignalBlocker blocker(portMapSwitch_);
+        portMapSwitch_->setChecked(on);
+    }
+    if (options_.portMap != on || options_.portMapPending) {
+        options_.portMap = on;
+        options_.portMapPending = false;
+        options_.save(settings_);
+    }
+    if (on && portMapAsk_) portMapAsk_->hide();
+    updatePortMapUi();
+}
+
+// 被控端用得上端口映射的连接方式（同引擎的 pm_usable）：开着设备代码连接，没走 WebSocket、联网代理，没禁用 UDP
+static bool portMapUsable(const DesktopOptions &o) {
+    const bool proxy = !proxySchemeName(o.proxyType).isEmpty() && validProxyAddress(o.proxyAddress);
+    return o.numberHost && !o.useWebSocket && !o.disableUdp && !proxy;
+}
+
+// 开关下面那一条（网络诊断里那一项也用）：被控端报的状态，文字空 = 不显示
+std::pair<QString, const char *> MainWindow::portMapStatus() const {
+    const HostPortMap &pm = hostPortMap_;
+    if (portMapUnmanaged_ && host_.busy()) {
+        // 只在用户选了开时说：选的是关，这样的主机本来也不映射
+        if (!options_.portMap) return {QString(), "info"};
+        return {tr("系统服务是旧版装的，管不了端口映射：在「高级设置 → 安全」里把系统服务卸载后重新安装才生效"), "warn"};
+    }
+    // 没报过、还没对上（拨开关之前在路上的报告）、关着：不显示
+    if (!pm.known || pm.on != options_.portMap || !pm.on || pm.state == QLatin1String("off")) return {QString(), "info"};
+    if (pm.state == QLatin1String("trying")) return {tr("正在向路由器申请端口…"), "info"};
+    if (pm.state == QLatin1String("ok")) return {tr("路由器开了外网端口 %1:%2，外面的设备更容易直接连进来").arg(pm.ip, pm.port), "ok"};
+    if (pm.state == QLatin1String("nat2")) {
+        return {tr("路由器开了端口，但它外面还有一层 NAT（外网地址 %1），外面的设备多半还是连不进来；可以问问宽带运营商要公网 IP").arg(pm.ip),
+                "warn"};
+    }
+    if (pm.state == QLatin1String("fail")) {
+        return {pm.why == QLatin1String("refused") ? tr("路由器拒绝了映射。连接照常走中转或打洞，每分钟再试一次")
+                                                   : tr("路由器没有回应，可能没开 UPnP / NAT-PMP。连接照常走中转或打洞，每分钟再试一次"),
+                "warn"};
+    }
+    if (pm.state == QLatin1String("na")) {
+        return {tr("现在的连接方式用不上：要打开「允许用设备代码连接」，并且没用 WebSocket、联网代理或禁用 UDP"), "info"};
+    }
+    return {QString(), "info"};
+}
+
+void MainWindow::updatePortMapUi() {
+    if (!portMapNote_ || !portMapNoteText_) return;
+    const auto [text, tone] = portMapStatus();
+    portMapNoteText_->setText(text);
+    setStyleProperty(portMapNote_, "tone", QLatin1String(tone));
+    setStyleProperty(portMapNoteText_, "tone", QLatin1String(tone));
+    if (portMapNoteIcon_) {
+        portMapNoteIcon_->setIcon(qstrcmp(tone, "warn") == 0 ? warnIcon_ : qstrcmp(tone, "ok") == 0 ? portMapOkIcon_ : infoIcon_);
+    }
+    portMapNote_->setVisible(!text.isEmpty());
+}
+
 void MainWindow::updateServerKeyState() {
     if (!rendezvous_ || !serverKey_) return;
     const bool builtin = isBuiltInServer(rendezvous_->text());
@@ -9245,6 +9476,7 @@ void MainWindow::clientFinished(int code) {
         userCancelled_ = false;
         clientPhase_.clear();
         clientWs_ = false;
+        clientPortMapHint_ = false;
         launchClient(*nextLaunch);
         return;
     }
@@ -9259,6 +9491,7 @@ void MainWindow::clientFinished(int code) {
     wipe(pendingTotp_);
     clientPhase_.clear();
     clientWs_ = false;
+    clientPortMapHint_ = false;
     refreshDeviceViews();
     updatePresencePolling();
     // 自己点了「取消」、正在关窗口：核心怎么退出的都不算没连上。连上过的会话结束了也不算，
@@ -9606,6 +9839,9 @@ void MainWindow::clearHostSession() {
     hostDurationSec_ = 0;
     hostWolPmOk_ = true;
     if (wolPowerNote_) wolPowerNote_->hide();
+    hostPortMap_ = {};
+    portMapResent_ = false;
+    updatePortMapUi();
     hostSessionClock_.invalidate();
     hostPerms_.clear();
     hostGranted_.clear();
@@ -10311,8 +10547,17 @@ void MainWindow::runNetdiag() {
             if (diag.topic != "diag") return;
             const QString item = diag.value("item");
             if (item != "verdict") {
-                const bool ok = diag.value("ok") == "1";
-                const QString value = diag.value("value");
+                bool ok = diag.value("ok") == "1";
+                QString value = diag.value("value");
+                if (item == QLatin1String("portmap") && !ok) {
+                    // 诊断不去改路由器上的映射（会和被控端那条打架）：照开关和被控端报的状态说
+                    const auto [text, tone] = portMapStatus();
+                    ok = qstrcmp(tone, "ok") == 0;
+                    value = !portMapUsable(options_) ? tr("现在的连接方式用不上：要打开「允许用设备代码连接」，并且没用 WebSocket、联网代理或禁用 UDP")
+                            : !options_.portMap        ? tr("没开（在「高级设置 → 传输」里可以打开）")
+                            : text.isEmpty()           ? tr("开着，被控端还没报状态")
+                                                       : text;
+                }
                 showDiagItem(item, ok, value);
                 if (!netdiagReported_.contains(item)) netdiagReported_.append(item);
                 netdiagReportedOk_.insert(item, ok);
@@ -10399,7 +10644,10 @@ void MainWindow::showDiagItem(const QString &item, bool ok, const QString &value
 }
 
 void MainWindow::showStatus() {
-    const QString phase = clientPhaseText(clientPhase_, clientPath_, clientWs_);
+    QString phase = clientPhaseText(clientPhase_, clientPath_, clientWs_);
+    if (clientPortMapHint_ && clientPhase_ == QLatin1String("stream") && clientPath_ == QLatin1String("relay") && !clientWs_) {
+        phase += QStringLiteral(" · ") + tr("对方打开端口映射后也许能直连");
+    }
     const bool ended = clientErrorCode_ == kSessionEnded;
     // 没在连、上回也是好好退出的，这一行就空着。没带密码的试连那一会儿也空着：对方不认得这台设备的话，
     // 核心问一下信令服务（几十毫秒，信令服务不回话时一秒多）就退出、弹密码框，还不算在连
@@ -11434,7 +11682,10 @@ void MainWindow::commitProxyPassword(const QString &secret) {
                 }
             }
             if (clearing) self->message(tr("已清除代理密码"));
-            else self->message(tr("设置已保存"));
+            else {
+                self->syncServiceSecretsIfInstalled();
+                self->message(tr("设置已保存"));
+            }
         } else {
             self->message(*errState == QLatin1String("range") ? tr("代理密码过长") : tr("代理密码保存失败"));
         }
@@ -12104,6 +12355,7 @@ void MainWindow::finishTotpKey() {
     } else if (message_->text().isEmpty()) {
         message(tr("二次验证密钥已更新"));
     }
+    syncServiceSecretsIfInstalled();
 }
 
 void MainWindow::message(const QString &text) {
@@ -12892,6 +13144,7 @@ void MainWindow::applyCloudProxySecretToCore(const QByteArray &secretUtf8, bool 
         }
         self->updateProxyUiState();
         self->syncHostSettings();
+        if (**setState) self->syncServiceSecretsIfInstalled();
     });
     if (!tool->start(clientProg, {QStringLiteral("--proxy-secret-set"), QDir::toNativeSeparators(dataDirectory_),
                                   QStringLiteral("--ui-control")})) {
@@ -12903,10 +13156,14 @@ void MainWindow::applyCloudPskToCore(const QByteArray &pskRaw) {
     if (pskRaw.isEmpty()) return;
     const QString clientProg = coreProgram(false);
     if (!QFileInfo(clientProg).isExecutable()) return;
+    const QPointer<MainWindow> self(this);
     auto *tool = new CoreProcess(this);
     const QString pskHex = QString::fromLatin1(pskRaw.toHex());
     connect(tool, &CoreProcess::launched, tool, [tool, pskHex] { tool->send(pskHex); });
-    connect(tool, &CoreProcess::finished, tool, &QObject::deleteLater);
+    connect(tool, &CoreProcess::finished, this, [self, tool](int code) {
+        tool->deleteLater();
+        if (self && code == 0) self->syncServiceSecretsIfInstalled();
+    });
     if (!tool->start(clientProg, {QStringLiteral("--psk-import"), QDir::toNativeSeparators(dataDirectory_),
                                   QStringLiteral("-"), QStringLiteral("--ui-control")})) {
         tool->deleteLater();

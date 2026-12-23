@@ -156,6 +156,13 @@ struct DesktopOptions {
     QStringList whitelist;
     // 允许网络唤醒本机（--no-wol 反向控制，默认开启；同局域网在线节点可代发）
     bool wakeOnLan = true;
+    // 端口映射（落地清单 #13e）：让路由器给这台电脑开一个外网端口。会改路由器上的映射表，默认关。
+    // 真正的开关在被控端那边（portmap.opt，主机带 --port-map-saved），这里记用户上回的选择，主机报上来的为准；
+    // portMapAsked：经中转没打通直连时问过一次要不要开了（点了「打开」或「不用了」，或自己拨过开关）
+    bool portMap = false;
+    bool portMapAsked = false;
+    // 拨了开关、被控端还没照这个报回来（命令没处发、发了丢了）：存着，界面重开、系统服务的代理重启后报上来时补发
+    bool portMapPending = false;
     // 自定义快捷键：Windows 与 macOS 分组独立存盘，仅存非默认项（"-" 表示已清空）
     QMap<QString, QString> shortcutsWin;
     QMap<QString, QString> shortcutsMac;
@@ -274,9 +281,9 @@ struct HostStore {
 // 允许转发到不合规（手改过配置文件）时不带 --forward-allow：带了主机起不来，不带就是一个都不允许
 QStringList hostArguments(const DesktopOptions &options, Pairing pairing = Pairing::None, const HostStore &store = {});
 // 装成系统服务时服务里那个主机的参数：同 hostArguments，号码文件和日志放在 directory（SYSTEM 用的 ProgramData\AshDesk），
-// --ui-control 由服务自己加。服务里的主机是 SYSTEM，读不到这个账户加密存的共享密钥和二次验证密钥：
-// 设置要用它们（不开号码连接又用存着的共享密钥、开了二次验证）时没法装，返回 nullopt
-std::optional<QStringList> serviceHostArguments(const DesktopOptions &options, const QString &directory);
+// 加密凭据统一放在 <directory>\secrets（由 --data-dir 指定）；--ui-control 由服务自己加
+std::optional<QStringList> serviceHostArguments(const DesktopOptions &options, const QString &directory,
+                                                bool storedKey = false);
 
 // ---------------- 号码连接（号码连接设计 N3） ----------------
 // 设置里填的信令服务器；没填就是内置的那一台

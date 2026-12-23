@@ -46,3 +46,14 @@ void upd_version_str(const upd_version *v, char out[UPD_VERSION_STR]);
 int upd_signature_ok(const uint8_t pub[32], const void *msg, size_t len, const uint8_t sig[UPD_SIG_LEN]);
 /* 仅接受 https://（非空主机名、无 userinfo），或测试用 http://127.0.0.1 / http://localhost */
 int upd_url_allowed(const char *url);
+
+#define UPD_PROXY_MAX 256u
+
+typedef struct {
+    int use_named_proxy;                /* 0 = WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY，1 = WINHTTP_ACCESS_TYPE_NAMED_PROXY */
+    wchar_t proxy[UPD_PROXY_MAX];       /* 仅当 use_named_proxy=1 时非空，传给 WinHttpOpen */
+} upd_http_proxy_cfg;
+
+/* 根据显式代理覆盖串（仅测试态传入）选择 WinHTTP 代理模式：
+ * override_proxy 为 NULL 或空串时走系统自动代理；否则须为合法 host:port（支持 http=host:port），非法返回 0 */
+int upd_http_proxy_select(const wchar_t *override_proxy, upd_http_proxy_cfg *cfg);

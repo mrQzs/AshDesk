@@ -37,6 +37,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <utility>
 
 class QAbstractButton;
 class QAction;
@@ -340,6 +341,8 @@ private:
     void serviceChanged(bool installing, int code);
     void showService();
     QString effectiveInstallDirectory() const;
+    QString serviceDataDirectory() const;
+    bool syncServiceSecretsIfInstalled();
     ServiceInspection inspectCurrentService() const;
     bool isServiceFromHere(const QString &commandLine) const;
     bool runServiceElevated(const ElevatedCommand &command, bool installing);
@@ -359,6 +362,12 @@ private:
     void lockOnEndReported(const CoreMessage &reply);
     void toggleAllowWakeOnLan(bool on);
     void wolHostReported(const CoreMessage &reply);
+    // 端口映射（#13e）：开关走实时管道（port-map on|off），被控端存、报回 @ui portmap，开关照它摆
+    void togglePortMap(bool on);
+    bool sendPortMap();
+    void portMapReported(const CoreMessage &reply);
+    void updatePortMapUi();
+    std::pair<QString, const char *> portMapStatus() const;
     void updateServerKeyState();
     void startWakeForKey(const QString &key);
     void openWakeFailedDialog(const QString &key);
@@ -677,6 +686,18 @@ private:
     ProbeController probeController_;
     WakeController wakeController_;
     bool hostWolPmOk_ = true;
+    // 被控端最近一次报的端口映射（@ui portmap）；known = 这个主机报过。主机停了就清掉
+    struct HostPortMap {
+        bool known = false;
+        bool on = false;
+        QString state, ip, port, why;
+    } hostPortMap_;
+    // 用户的选择还没对上（options_.portMapPending）时，对这个被控端已经发过一次命令：在路上的旧报告不再招来补发
+    bool portMapResent_ = false;
+    // 接着的是旧版装的系统服务（主机参数里没有 --port-map-saved，或报了 error=unmanaged）：开关管不了它
+    bool portMapUnmanaged_ = false;
+    // 这次连接走中转，对方说开端口映射也许能直连（客户端 @ui path-hint）
+    bool clientPortMapHint_ = false;
     QString connectingRecordKey_;
     bool windowFocused_ = true;
     bool pairedLoading_ = false;
@@ -759,6 +780,7 @@ private:
     QString serviceInstallDirOverride_;
     std::function<ServiceInspection(const QString &)> serviceInspector_;
     std::function<bool(const ElevatedCommand &, bool, const std::function<void(int)> &)> serviceElevatedRunner_;
+    std::function<bool(const ElevatedCommand &, const std::function<void(int)> &)> serviceSecretsSyncRunner_;
     std::function<void(const QUrl &)> externalUrlOpener_;
     std::function<bool(const QString &, const QStringList &, bool)> updateApplyLauncher_;
 #endif
@@ -1002,6 +1024,13 @@ private:
     QCheckBox *allowWakeOnLan_ = nullptr;
     QFrame *wolPowerNote_ = nullptr;
     IconView *wolPowerNoteIcon_ = nullptr;
+    QCheckBox *portMapSwitch_ = nullptr;
+    QFrame *portMapNote_ = nullptr;
+    IconView *portMapNoteIcon_ = nullptr;
+    QIcon portMapOkIcon_;
+    QLabel *portMapNoteText_ = nullptr;
+    QFrame *portMapAsk_ = nullptr;
+    IconView *portMapAskIcon_ = nullptr;
     QCheckBox *numberHost_ = nullptr;
     QCheckBox *tempPassword_ = nullptr;
     QComboBox *tempLength_ = nullptr;

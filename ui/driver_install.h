@@ -38,6 +38,8 @@ struct ServiceInspection {
     bool installed = false;
     bool running = false;
     QString commandLine;
+    // adrd_svc install 把主机参数存在 HKLM\SYSTEM\CurrentControlSet\Services\<名字>\Parameters 的 HostArgs，不在 binPath 里；读不到是空的
+    QString hostArgs;
 };
 ServiceInspection inspectService(const QString &name);
 // binPath 里的程序路径：adrd_svc install 写的是 "<目录>\adrd_svc.exe" service；没加引号的就到第一个空格为止

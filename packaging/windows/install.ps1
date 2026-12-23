@@ -35,6 +35,8 @@ param(
     # console session (before logon, on the lock screen and on UAC prompts) and restarts it when it exits.
     [switch]$Service,
     [string]$ServiceHostArgs = '--inject --control-indicator --pair-perm all',
+    # Optional user data folder whose protected secrets are copied & re-encrypted into the machine store before installing the service.
+    [string]$MigrateSecretsFrom = '',
     # Pre-seed server configuration (ashcfg1_..., "host=...,key=...", or path to a .ashcfg/.json/.ini file <= 64 KiB).
     [string]$Config = '',
     # Let the service press Ctrl+Alt+Del for the client (sets the SoftwareSASGeneration policy).
@@ -94,7 +96,7 @@ function Invoke-Main {
     }
     if (-not $SkipOpenH264) { Install-OpenH264 $bin }
     if ($parsedConfig) { Write-AshPresetConfig $parsedConfig.CanonicalAshcfg }
-    if ($Service) { Install-AshService $bin $effectiveHostArgs $AllowSas $ServiceVirtualDisplay }
+    if ($Service) { Install-AshService $bin $effectiveHostArgs $AllowSas $ServiceVirtualDisplay $MigrateSecretsFrom }
     elseif ($resume) { Invoke-Native sc.exe @('start', $ServiceName) }
     if ($UpdateManifest) { Register-AshUpdateTask $bin $UpdateManifest }
     if (-not $WhatIfPreference) {
@@ -225,11 +227,20 @@ function Register-AshUninstall {
 
 function Install-AshService {
     [CmdletBinding(SupportsShouldProcess = $true)]
-    param([string]$Bin, [string]$HostArgs, [bool]$Sas, [string]$VirtualDisplay)
+    param([string]$Bin, [string]$HostArgs, [bool]$Sas, [string]$VirtualDisplay, [string]$MigrateSecretsFrom = '')
     $svc = Join-Path $Bin 'adrd_svc.exe'
     if (-not $WhatIfPreference -and -not (Test-Path $svc)) {
         Write-Warning "Service skipped: $svc is not in this package."
         return
+    }
+    if ($MigrateSecretsFrom) {
+        $hostExe = Join-Path $Bin 'adrd_host.exe'
+        if (-not $WhatIfPreference -and -not (Test-Path $hostExe)) {
+            throw "Secret migration failed: $hostExe is not in this package."
+        }
+        $pd = if ($env:ASHDESK_PROGRAMDATA) { $env:ASHDESK_PROGRAMDATA } else { $env:ProgramData }
+        $svcSecrets = Join-Path $pd 'AshDesk\secrets'
+        Invoke-Native $hostExe @('--migrate-service-secrets', '--from-dir', $MigrateSecretsFrom, '--data-dir', $svcSecrets)
     }
     # A second run replaces the service, so its host arguments can be changed by installing again.
     if (Get-Service $ServiceName -ErrorAction SilentlyContinue) { Invoke-Native $svc @('uninstall') }
