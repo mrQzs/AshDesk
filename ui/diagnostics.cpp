@@ -52,11 +52,31 @@ QRegularExpression ownHome() {
 #endif
 }
 
+bool isDmpFile(const QFileInfo &info) {
+    return info.suffix().compare(QLatin1String("dmp"), Qt::CaseInsensitive) == 0;
+}
+
+bool isCrashDumpName(const QString &fileName) {
+    static const QRegularExpression rx(QStringLiteral("^.*-crash-.*\\.dmp$"),
+                                       QRegularExpression::CaseInsensitiveOption);
+    return rx.match(fileName).hasMatch();
+}
+
+QFileInfoList listCrashDumps(const QDir &folder, QDir::SortFlags sort = QDir::NoSort) {
+    if (!folder.exists()) return {};
+    const QFileInfoList allFiles = folder.entryInfoList(QDir::Files | QDir::NoSymLinks, sort);
+    QFileInfoList dumps;
+    for (const QFileInfo &info : allFiles) {
+        if (isCrashDumpName(info.fileName())) dumps.append(info);
+    }
+    return dumps;
+}
+
 // dump 是二进制，原样带上；文本日志只取末尾。打不开时返回 std::nullopt
 std::optional<QByteArray> readEntry(const QFileInfo &info) {
     QFile file(info.filePath());
     if (!file.open(QIODevice::ReadOnly)) return std::nullopt;
-    if (info.suffix() == QLatin1String("dmp") || file.size() <= kDiagnosticLogTail) return file.readAll();
+    if (isDmpFile(info) || file.size() <= kDiagnosticLogTail) return file.readAll();
     file.seek(file.size() - kDiagnosticLogTail);
     const QByteArray tail = file.readAll();
     // 从下一整行开始，不切开 UTF-8 字符。整段只有一行时（坏文件、二进制起了 .log 的名字）不能整份丢掉，从第一个完整的字符开始
@@ -239,9 +259,7 @@ QString zipTool() {
 bool hasCrashDumps(const QStringList &folders) {
     for (const QString &path : folders) {
         if (path.trimmed().isEmpty()) continue;
-        const QDir folder(path);
-        if (!folder.exists()) continue;
-        if (!folder.entryInfoList({QStringLiteral("*-crash-*.dmp")}, QDir::Files | QDir::NoSymLinks).isEmpty()) {
+        if (!listCrashDumps(QDir(path)).isEmpty()) {
             return true;
         }
     }
@@ -249,9 +267,17 @@ bool hasCrashDumps(const QStringList &folders) {
 }
 
 QString packDiagnostics(const QString &target, const DiagnosticEntries &folders, const DiagnosticEntries &texts) {
+    return packDiagnosticsEx(target, folders, texts, false).error;
+}
+
+DiagnosticPackResult packDiagnosticsEx(const QString &target, const DiagnosticEntries &folders,
+                                       const DiagnosticEntries &texts, bool includeCrashDumps) {
+    DiagnosticPackResult result;
     const QTemporaryDir stage;
-    if (!stage.isValid())
-        return QCoreApplication::translate("ashdesk", "无法创建临时目录：%1").arg(stage.errorString());
+    if (!stage.isValid()) {
+        result.error = QCoreApplication::translate("ashdesk", "无法创建临时目录：%1").arg(stage.errorString());
+        return result;
+    }
     const QDir root(stage.path());
     QStringList entries;
     bool written = true;
@@ -268,27 +294,54 @@ QString packDiagnostics(const QString &target, const DiagnosticEntries &folders,
     const QString leaked = QCoreApplication::translate("ashdesk", "脱敏校验未通过，已取消打包");
     for (const auto &[name, text] : texts) {
         const std::optional<QByteArray> data = redacted(text);
-        if (!data) return leaked;
+        if (!data) {
+            result.error = leaked;
+            return result;
+        }
         add(name, *data);
     }
-    const QStringList patterns{QStringLiteral("*-crash-*.dmp"), QStringLiteral("*.log"), QStringLiteral("caps.json")};
+    const QStringList patterns{QStringLiteral("*.log"), QStringLiteral("caps.json")};
     for (const auto &[prefix, path] : folders) {
         const QDir folder(path);
+        const QFileInfoList crashDumps = listCrashDumps(folder, QDir::Time);
+        if (!includeCrashDumps) {
+            result.skippedCrashDumps += int(crashDumps.size());
+        } else {
+            for (const QFileInfo &file : crashDumps.mid(0, kDiagnosticFiles)) {
+                std::optional<QByteArray> data = readEntry(file);
+                if (!data) {
+                    result.error =
+                        QCoreApplication::translate("ashdesk", "无法读取 %1").arg(QDir::toNativeSeparators(file.filePath()));
+                    return result;
+                }
+                ++result.includedCrashDumps;
+                add(prefix + QLatin1Char('/') + file.fileName(), *data);
+            }
+        }
         for (const QString &pattern : patterns) {
             // 不跟符号链接：日志目录里放一个链接就能把目录外的文件带进包里
             const QFileInfoList newest = folder.entryInfoList({pattern}, QDir::Files | QDir::NoSymLinks, QDir::Time);
             for (const QFileInfo &file : newest.mid(0, kDiagnosticFiles)) {
                 std::optional<QByteArray> data = readEntry(file);
-                if (!data)
-                    return QCoreApplication::translate("ashdesk", "无法读取 %1").arg(QDir::toNativeSeparators(file.filePath()));
-                if (file.suffix() != QLatin1String("dmp")) data = redacted(QString::fromUtf8(*data));
-                if (!data) return leaked;
+                if (!data) {
+                    result.error =
+                        QCoreApplication::translate("ashdesk", "无法读取 %1").arg(QDir::toNativeSeparators(file.filePath()));
+                    return result;
+                }
+                data = redacted(QString::fromUtf8(*data));
+                if (!data) {
+                    result.error = leaked;
+                    return result;
+                }
                 add(prefix + QLatin1Char('/') + file.fileName(), *data);
             }
         }
     }
-    if (!written)
-        return QCoreApplication::translate("ashdesk", "无法写入临时目录 %1").arg(QDir::toNativeSeparators(root.path()));
+    if (!written) {
+        result.error =
+            QCoreApplication::translate("ashdesk", "无法写入临时目录 %1").arg(QDir::toNativeSeparators(root.path()));
+        return result;
+    }
     // 不指定 hdrcharset 时中文文件名会被转成 CP437 问号
     QProcess tar;
     tar.setProcessChannelMode(QProcess::MergedChannels);
@@ -305,14 +358,16 @@ QString packDiagnostics(const QString &target, const DiagnosticEntries &folders,
             tar.kill();
             tar.waitForFinished(3000);
         }
-        return QCoreApplication::translate("ashdesk", "打包失败：%1").arg(reason);
+        result.error = QCoreApplication::translate("ashdesk", "打包失败：%1").arg(reason);
+        return result;
     }
     QFile::remove(target);
     if (!QFile::copy(root.filePath(QStringLiteral("pack.zip")), target)) {
         QFile::remove(target); // 复制到一半失败时不留半个包
-        return QCoreApplication::translate("ashdesk", "无法写入 %1").arg(QDir::toNativeSeparators(target));
+        result.error = QCoreApplication::translate("ashdesk", "无法写入 %1").arg(QDir::toNativeSeparators(target));
+        return result;
     }
-    return {};
+    return result;
 }
 
 } // namespace ashdesk

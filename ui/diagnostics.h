@@ -41,9 +41,17 @@ QString coreLogFile(const QString &directory, const QString &name);
 // 写 zip 用的 bsdtar：Windows 10 1803 起自带的那个（PATH 里 Git 带的 GNU tar 写不了 zip，所以写全路径），macOS 自带的 tar 本身就是 bsdtar
 QString zipTool();
 bool hasCrashDumps(const QStringList &folders);
-// folders 是“条目前缀 → 目录”，从中收最新的崩溃 dump、*.log 和 caps.json（符号链接不跟）；texts 是“条目名 → 文本”。
+struct DiagnosticPackResult {
+    QString error;
+    int includedCrashDumps = 0;
+    int skippedCrashDumps = 0;
+};
+// folders 是“条目前缀 → 目录”，从中收最新的 *.log 和 caps.json（符号链接不跟）；texts 是“条目名 → 文本”。
+// 崩溃转储（*-crash-*.dmp）默认不收，需经用户二次确认后调用 packDiagnosticsEx(..., true) 显式包含。
 // 设备表、密钥等 *.dpapi 一律不收。文本都脱敏；有文件读不出来、脱敏后复查还有秘密时整个不打。
 // 成功返回空串，否则返回给用户看的原因。
 QString packDiagnostics(const QString &target, const DiagnosticEntries &folders, const DiagnosticEntries &texts);
+DiagnosticPackResult packDiagnosticsEx(const QString &target, const DiagnosticEntries &folders,
+                                       const DiagnosticEntries &texts, bool includeCrashDumps);
 
 } // namespace ashdesk
