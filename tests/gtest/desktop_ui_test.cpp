@@ -9917,7 +9917,7 @@ TEST(DesktopService, GlassModalsOfferOnceAndRespectCancelAndStreamNoticeAndEngli
     EXPECT_TRUE(uninstallDlg->isHidden());
     EXPECT_EQ(runnerCalls, 2);
     EXPECT_FALSE(lastInstalling);
-    EXPECT_EQ(lastCommand.parameters, "uninstall");
+    EXPECT_EQ(lastCommand.parameters, "uninstall --name AshDeskTestSvc");
     state = {false, false, {}, {}};
     lastDone(0);
 
@@ -23848,7 +23848,7 @@ TEST(DesktopService, UninstallingServiceAndClosingExitsCleanlyWithoutSpawningLoc
     ASSERT_FALSE(uninstallDlg->isHidden());
     control<QPushButton>(*uninstallDlg, "confirmServiceUninstall")->click();
     EXPECT_EQ(runnerCalls, 1);
-    EXPECT_EQ(lastCommand.parameters, QStringLiteral("uninstall"));
+    EXPECT_EQ(lastCommand.parameters, QStringLiteral("uninstall --name ") + service);
     ASSERT_TRUE(static_cast<bool>(lastDone));
 
     server.close();
@@ -23864,27 +23864,45 @@ TEST(DesktopService, UninstallingServiceAndClosingExitsCleanlyWithoutSpawningLoc
     EXPECT_FALSE(host->busy());
     EXPECT_TRUE(cores.calls().isEmpty());
 
-    // 竞态验证：卸载提权命令尚未返回时用户先关窗，回调晚到也不得拉起 adrd_host
+    // 竞态验证：真的连着服务管道（托盘可见）时点了卸载，提权命令尚未返回前用户马上点右上角关窗，必须直接关窗退出，
+    // 不能先藏进托盘等管道断开再弹回桌面，且提权回调晚到也不得拉起本机 adrd_host
+    const QString service2 = QStringLiteral("AshDeskSvcUninstallRace%1").arg(QCoreApplication::applicationPid());
+    QLocalServer server2;
+    ASSERT_TRUE(server2.listen(service2 + QStringLiteral(".ui")));
     QSettings settings2(cores.directory.filePath(QStringLiteral("desktop2.ini")), QSettings::IniFormat);
+    settings2.setValue(QStringLiteral("serviceName"), service2);
     ashdesk::MainWindow window2(settings2, cores.directory.path(), cores.directory.filePath(QStringLiteral("data2")));
     state = {true, true, localSvc, {}};
     lastDone = nullptr;
     ashdesk::MainWindowTestAccess::setServiceTestHooks(
         window2, fakeInstall, [&](const QString &) { return state; },
-        [&](const ashdesk::ElevatedCommand &, bool, const std::function<void(int)> &done) {
+        [&](const ashdesk::ElevatedCommand &cmd, bool, const std::function<void(int)> &done) {
+            lastCommand = cmd;
             lastDone = done;
             return true;
         });
     window2.show();
+    ASSERT_TRUE(waitUntil([&] { return server2.hasPendingConnections(); }));
+    QLocalSocket *pipe2 = server2.nextPendingConnection();
+    auto *host2 = control<ashdesk::CoreProcess>(window2, "hostCore");
+    ASSERT_TRUE(waitUntil([&] { return host2->attached(); }));
+    pipe2->write("@ui service agent=5252\n@ui phase=listening\n");
+    ASSERT_TRUE(waitUntil([&] { return control<ashdesk::RailStatus>(window2, "railStatus")->text() == QStringLiteral("服务运行"); }));
     control<QPushButton>(window2, "nav3")->click();
     control<QPushButton>(window2, "serviceUninstall")->click();
     control<QPushButton>(*control<QWidget>(window2, "serviceUninstallConfirm"), "confirmServiceUninstall")->click();
     ASSERT_TRUE(static_cast<bool>(lastDone));
+    EXPECT_EQ(lastCommand.parameters, QStringLiteral("uninstall --name ") + service2);
     EXPECT_TRUE(window2.close());
+    EXPECT_FALSE(window2.isVisible());
+    EXPECT_FALSE(host2->attached());
+    server2.close();
+    pipe2->disconnectFromServer();
     state = {false, false, {}, {}};
     lastDone(0);
     QCoreApplication::processEvents();
-    EXPECT_FALSE(control<ashdesk::CoreProcess>(window2, "hostCore")->busy());
+    EXPECT_FALSE(window2.isVisible());
+    EXPECT_FALSE(host2->busy());
     EXPECT_TRUE(cores.calls().isEmpty());
 #endif
 }
