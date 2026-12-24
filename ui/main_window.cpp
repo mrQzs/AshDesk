@@ -8804,7 +8804,7 @@ void MainWindow::performServiceUninstall() {
     serviceError_.clear();
     onlineAfterService_ = false;
     serviceUninstalling_ = true;
-    serviceBusy_ = runServiceElevated(serviceUninstallCommand(effectiveInstallDirectory()), false);
+    serviceBusy_ = runServiceElevated(serviceUninstallCommand(effectiveInstallDirectory(), serviceName_), false);
     if (!serviceBusy_) serviceUninstalling_ = false;
     message(serviceBusy_ ? tr("正在卸载系统服务…") : tr("系统服务没有卸载"));
     showService();
@@ -12445,7 +12445,8 @@ void MainWindow::message(const QString &text) {
 }
 
 void MainWindow::closeEvent(QCloseEvent *event) {
-    if (tray_ && tray_->isVisible() && host_.busy() && !exiting_ && !closing_) {
+    const bool hostActive = host_.busy() && !host_.stopping() && !(serviceUninstalling_ && host_.attached());
+    if (tray_ && tray_->isVisible() && hostActive && !exiting_ && !closing_) {
         event->ignore();
         settings_.setValue("window/geometry", saveGeometry());
         inTray_ = true;
@@ -12454,7 +12455,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         updatePresencePolling();
         return;
     }
-    if (activeClientCount() > 0 || (host_.busy() && !host_.attached())) {
+    if (activeClientCount() > 0 || (host_.busy() && !host_.stopping() && !host_.attached())) {
         event->ignore();
         if (!closing_ && confirm(this, tr("退出 AshDesk"), tr("停止本窗口启动的核心进程并退出？"))) {
             closing_ = true;

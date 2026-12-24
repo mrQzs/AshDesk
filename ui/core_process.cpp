@@ -291,6 +291,7 @@ void CoreProcess::consume(const QByteArray &bytes) {
 
 bool CoreProcess::busy() const { return attached_ || process_.state() != QProcess::NotRunning; }
 bool CoreProcess::ready() const { return attached_ || (process_.state() == QProcess::Running && !stopping_); }
+bool CoreProcess::stopping() const { return !attached_ && stopping_; }
 QString CoreProcess::status() const { return status_; }
 
 void CoreProcess::allowForeground() const {
