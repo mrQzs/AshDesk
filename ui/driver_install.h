@@ -29,7 +29,7 @@ QString driverCertificate(const QString &directory, const QString &driver);
 // 把界面所在的这份装成系统服务：同一个 install.ps1 原地装（-InPlace），服务里的主机带 hostArguments（一项一个参数）
 ElevatedCommand serviceInstallCommand(const QString &directory, const QStringList &hostArguments);
 // 只卸服务（bin\adrd_svc.exe uninstall），程序、驱动、防火墙规则都留着：整套不要了跑安装目录里的 uninstall.ps1
-ElevatedCommand serviceUninstallCommand(const QString &directory);
+ElevatedCommand serviceUninstallCommand(const QString &directory, const QString &name = QStringLiteral("AshDeskSvc"));
 bool serviceInstalled(const QString &name);
 // 服务登记的命令行（服务管理器里的 binPath）；没装或查不到返回空串
 QString serviceCommandLine(const QString &name);

@@ -990,7 +990,7 @@ MainWindow::MainWindow(QSettings &settings, const QString &coreDirectory, const 
     // 装着真服务的机器上，测试里的窗口不能接到它——接上了，测试点的吊销、设固定密码就发给真的主机了
     serviceName_ = settings_.value("serviceName", qEnvironmentVariable("ASHDESK_SERVICE_NAME", QStringLiteral("AshDeskSvc"))).toString();
     const auto attachService = [this] {
-        if (!host_.busy() && !closing_) attachHost();
+        if (!host_.busy() && !closing_ && !exiting_ && !serviceUninstalling_) attachHost();
     };
     serviceTimer_.setInterval(kServiceRetryMs);
     connect(&serviceTimer_, &QTimer::timeout, this, attachService);
@@ -7756,6 +7756,7 @@ void MainWindow::showLocal() {
 }
 
 void MainWindow::startHost(Pairing pairing) {
+    if (closing_ || exiting_) return;
     if (!authenticationReady() || !totpReady()) return;
     if (pairing == Pairing::Device && permanentPairedCount_ >= kMaxTrustedDevices) {
         if (pairingDialog_) pairingDialog_->onShowFullLimit(kMaxTrustedDevices);
@@ -7793,7 +7794,7 @@ void MainWindow::startHost(Pairing pairing) {
 }
 
 void MainWindow::goOnline() {
-    if (!options_.numberHost || host_.busy()) {
+    if (closing_ || exiting_ || serviceUninstalling_ || !options_.numberHost || host_.busy()) {
         return;
     }
     // 先看主机是不是归系统服务管：是的话接上它，再起一个只会抢同一个端口
@@ -8801,13 +8802,17 @@ void MainWindow::uninstallService() {
 void MainWindow::performServiceUninstall() {
     closeOverlay();
     serviceError_.clear();
+    onlineAfterService_ = false;
+    serviceUninstalling_ = true;
     serviceBusy_ = runServiceElevated(serviceUninstallCommand(effectiveInstallDirectory()), false);
+    if (!serviceBusy_) serviceUninstalling_ = false;
     message(serviceBusy_ ? tr("正在卸载系统服务…") : tr("系统服务没有卸载"));
     showService();
 }
 
 void MainWindow::serviceChanged(bool installing, int code) {
     serviceBusy_ = false;
+    serviceUninstalling_ = false;
     if (installing) cleanStagedServiceSecrets();
     if (code != 0) {
         serviceError_ = (installing ? tr("系统服务安装失败（退出码 %1）。在管理员 PowerShell 里运行安装目录的 %2 可以看到原因。")
@@ -8816,7 +8821,7 @@ void MainWindow::serviceChanged(bool installing, int code) {
                             .arg(installing ? QStringLiteral("install.ps1 -InPlace -Service") : QStringLiteral("bin\\adrd_svc.exe uninstall"));
         showService();
         message(serviceError_);
-        if (installing) {
+        if (installing && !closing_ && !exiting_) {
             goOnline();
         }
         return;
@@ -8824,13 +8829,14 @@ void MainWindow::serviceChanged(bool installing, int code) {
     serviceError_.clear();
     showService();
     message(installing ? tr("已装成系统服务") : tr("系统服务已卸载"));
-    // 装好：服务的主机起来以后 serviceTimer_ 接上它。卸掉：服务的主机断开以后本机照常上线
+    // 装好：服务的主机起来以后 serviceTimer_ 接上它。卸掉：只断开服务管道（或停掉空闲的本机主机），不悄悄另拉一个本机 adrd_host
     if (installing) {
-        attachHost();
-    } else if (host_.busy()) {
-        onlineAfterService_ = true;
+        if (!closing_ && !exiting_) attachHost();
     } else {
-        goOnline();
+        onlineAfterService_ = false;
+        if (host_.attached() || (host_.busy() && hostPhase_ != QLatin1String("stream"))) {
+            host_.stop();
+        }
     }
 }
 
@@ -12452,22 +12458,35 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         event->ignore();
         if (!closing_ && confirm(this, tr("退出 AshDesk"), tr("停止本窗口启动的核心进程并退出？"))) {
             closing_ = true;
+            serviceTimer_.stop();
+            onlineAfterService_ = false;
+            serviceAfterStop_ = false;
+            hostRestart_.reset();
+            importAfterHostStop_ = false;
             lanDiscovery_.stopImmediately();
             pendingClientLaunch_.reset();
             pendingClientTargetKey_.clear();
             wipe(pendingClientPassword_);
             wipe(pendingClientTotp_);
-            client_.stop();
+            constexpr auto kStopGrace = std::chrono::seconds(5);
+            client_.stopWithin(kStopGrace);
             for (ClientSlot *slot : std::as_const(extraClients_)) {
-                if (slot && slot->process && slot->process->busy()) slot->process->stop();
+                if (slot && slot->process && slot->process->busy()) slot->process->stopWithin(kStopGrace);
             }
-            host_.stop();
+            host_.stopWithin(kStopGrace);
+            for (CoreProcess *tool : findChildren<CoreProcess *>(Qt::FindDirectChildrenOnly)) {
+                if (tool && tool != &client_ && tool != &host_ && tool->busy()) tool->stopWithin(kStopGrace);
+            }
             message(tr("等待核心正常清理；不会强制终止进程。"));
         }
         return;
     }
     const bool wasHidden = isHidden();
     closing_ = true;
+    onlineAfterService_ = false;
+    serviceAfterStop_ = false;
+    hostRestart_.reset();
+    importAfterHostStop_ = false;
     inTray_ = false;
     QGuiApplication::setQuitOnLastWindowClosed(true);
     if (tray_) tray_->hide();
@@ -12489,6 +12508,11 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     persistLastSeenIfNeeded(true);
     lanDiscovery_.stopImmediately();
     host_.stop();
+    for (CoreProcess *tool : findChildren<CoreProcess *>(Qt::FindDirectChildrenOnly)) {
+        if (tool && tool != &client_ && tool != &host_ && tool->busy()) {
+            tool->stopWithin(std::chrono::seconds(2));
+        }
+    }
     if (!wasHidden) {
         settings_.setValue("window/geometry", saveGeometry());
     }
