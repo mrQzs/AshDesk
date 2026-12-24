@@ -66,6 +66,11 @@ signals:
 private:
     void setStatus(const QString &status);
     void detach(const QString &status, int code);
+#ifdef Q_OS_WIN
+    void bindJob();
+    void closeJob();
+    void *job_ = nullptr;
+#endif
     QProcess process_;
     QLocalSocket service_;
     bool attached_ = false;

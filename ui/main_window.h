@@ -760,9 +760,8 @@ private:
     // serviceAgent_ 是服务报的代理进程号，"0" = 服务正在（重新）拉起它
     QString serviceName_, serviceAgent_;
     QTimer serviceTimer_;
-    // 装卸系统服务的提权脚本正在跑；装之前先停自己起的主机（占着端口和号码），停下后接着装；
-    // 卸掉以后要等服务那个主机断开再让本机上线
-    bool serviceBusy_ = false, serviceAfterStop_ = false, onlineAfterService_ = false;
+    // 装卸系统服务的提权脚本正在跑；装之前先停自己起的主机（占着端口和号码），停下后接着装
+    bool serviceBusy_ = false, serviceUninstalling_ = false, serviceAfterStop_ = false, onlineAfterService_ = false;
     bool pendingHostTotpReset_ = false;
     QString serviceError_;
     QLabel *serviceChip_ = nullptr;

@@ -76,6 +76,7 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QThread>
 #include <QTimeZone>
 #include <QTimer>
 #include <QToolTip>
@@ -23727,6 +23728,25 @@ int main(int argc, char **argv) {
         std::fputs("fixture failed\n", stderr);
         return 23;
     }
+    if (argc > 1 && std::strcmp(argv[1], "--process-grandchild") == 0) {
+        QThread::sleep(30);
+        return 0;
+    }
+    if (argc > 1 && std::strcmp(argv[1], "--process-hang-with-child") == 0) {
+        QCoreApplication coreApp(argc, argv);
+        QProcess grandchild;
+        grandchild.setProgram(QCoreApplication::applicationFilePath());
+        grandchild.setArguments({QStringLiteral("--process-grandchild")});
+        grandchild.start();
+        if (!grandchild.waitForStarted(3000)) return 31;
+        std::printf("pids=%lld,%lld\n",
+                    static_cast<long long>(QCoreApplication::applicationPid()),
+                    static_cast<long long>(grandchild.processId()));
+        std::fflush(stdout);
+        // 故意不读 stdin、不理 "stop\n"，模拟退不掉的主机及其子进程
+        QThread::sleep(30);
+        return 0;
+    }
     ::testing::InitGoogleTest(&argc, argv);
     if (::testing::GTEST_FLAG(list_tests)) return RUN_ALL_TESTS();
     // 开发机上装着真的系统服务 AshDeskSvc：不改名的话，测试里的窗口一转事件循环就接到它的界面管道上，
@@ -23774,4 +23794,144 @@ TEST(DesktopAccountClient, MainWindowFeedsTheSavedProxyPasswordFromTheVaultToAcc
     ashdesk::MainWindowTestAccess::credentialVault(window)->upsertEntry(entry, false);
     EXPECT_TRUE(fetch().status.ok);
     window.close();
+}
+
+TEST(DesktopService, UninstallingServiceAndClosingExitsCleanlyWithoutSpawningLocalHost) {
+#ifndef Q_OS_WIN
+    GTEST_SKIP() << "The system service exists only on Windows";
+#else
+    EXPECT_EQ(ashdesk::serviceUninstallCommand(QStringLiteral("D:/AshDesk")).parameters, QStringLiteral("uninstall"));
+    EXPECT_EQ(ashdesk::serviceUninstallCommand(QStringLiteral("D:/AshDesk"), QStringLiteral("AshDeskSvc")).parameters,
+              QStringLiteral("uninstall"));
+    EXPECT_EQ(ashdesk::serviceUninstallCommand(QStringLiteral("D:/AshDesk"), QStringLiteral("AshDesk Custom")).parameters,
+              QStringLiteral("uninstall --name \"AshDesk Custom\""));
+
+    const FakeCores cores;
+    const QString fakeInstall = cores.directory.filePath(QStringLiteral("pkg"));
+    QDir().mkpath(fakeInstall + QStringLiteral("/bin"));
+    QSettings settings(cores.directory.filePath(QStringLiteral("desktop.ini")), QSettings::IniFormat);
+    const QString service = QStringLiteral("AshDeskSvcUninstall%1").arg(QCoreApplication::applicationPid());
+    settings.setValue(QStringLiteral("serviceName"), service);
+
+    QLocalServer server;
+    ASSERT_TRUE(server.listen(service + QStringLiteral(".ui")));
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath(QStringLiteral("data")));
+    const QString localSvc =
+        QStringLiteral("\"") + QDir::toNativeSeparators(fakeInstall + QStringLiteral("/bin/adrd_svc.exe")) + QStringLiteral("\" service");
+    ashdesk::ServiceInspection state{true, true, localSvc, QStringLiteral("--number --port-map-saved")};
+    ashdesk::ElevatedCommand lastCommand;
+    std::function<void(int)> lastDone;
+    int runnerCalls = 0;
+    ashdesk::MainWindowTestAccess::setServiceTestHooks(
+        window, fakeInstall, [&](const QString &) { return state; },
+        [&](const ashdesk::ElevatedCommand &cmd, bool installing, const std::function<void(int)> &done) {
+            EXPECT_FALSE(installing);
+            ++runnerCalls;
+            lastCommand = cmd;
+            lastDone = done;
+            return true;
+        });
+
+    window.show();
+    ASSERT_TRUE(waitUntil([&] { return server.hasPendingConnections(); }));
+    QLocalSocket *pipe = server.nextPendingConnection();
+    auto *host = control<ashdesk::CoreProcess>(window, "hostCore");
+    ASSERT_TRUE(waitUntil([&] { return host->attached(); }));
+    pipe->write("@ui service agent=4242\n@ui phase=listening\n");
+    ASSERT_TRUE(waitUntil([&] { return control<ashdesk::RailStatus>(window, "railStatus")->text() == QStringLiteral("服务运行"); }));
+    EXPECT_TRUE(cores.calls().isEmpty());
+
+    // 导航到系统服务所在的高级设置页并点击“卸载系统服务”
+    control<QPushButton>(window, "nav3")->click();
+    control<QPushButton>(window, "serviceUninstall")->click();
+    auto *uninstallDlg = control<QWidget>(window, "serviceUninstallConfirm");
+    ASSERT_FALSE(uninstallDlg->isHidden());
+    control<QPushButton>(*uninstallDlg, "confirmServiceUninstall")->click();
+    EXPECT_EQ(runnerCalls, 1);
+    EXPECT_EQ(lastCommand.parameters, QStringLiteral("uninstall"));
+    ASSERT_TRUE(static_cast<bool>(lastDone));
+
+    server.close();
+    state = {false, false, {}, {}};
+    lastDone(0);
+    pipe->disconnectFromServer();
+
+    // 卸载完成后必须断开服务且绝不悄悄拉起本机 adrd_host；此时点关闭窗口直接退出而非藏进托盘
+    ASSERT_TRUE(waitUntil([&] { return !host->attached() && !host->busy(); }));
+    EXPECT_TRUE(cores.calls().isEmpty());
+    EXPECT_TRUE(window.close());
+    EXPECT_FALSE(window.isVisible());
+    EXPECT_FALSE(host->busy());
+    EXPECT_TRUE(cores.calls().isEmpty());
+
+    // 竞态验证：卸载提权命令尚未返回时用户先关窗，回调晚到也不得拉起 adrd_host
+    QSettings settings2(cores.directory.filePath(QStringLiteral("desktop2.ini")), QSettings::IniFormat);
+    ashdesk::MainWindow window2(settings2, cores.directory.path(), cores.directory.filePath(QStringLiteral("data2")));
+    state = {true, true, localSvc, {}};
+    lastDone = nullptr;
+    ashdesk::MainWindowTestAccess::setServiceTestHooks(
+        window2, fakeInstall, [&](const QString &) { return state; },
+        [&](const ashdesk::ElevatedCommand &, bool, const std::function<void(int)> &done) {
+            lastDone = done;
+            return true;
+        });
+    window2.show();
+    control<QPushButton>(window2, "nav3")->click();
+    control<QPushButton>(window2, "serviceUninstall")->click();
+    control<QPushButton>(*control<QWidget>(window2, "serviceUninstallConfirm"), "confirmServiceUninstall")->click();
+    ASSERT_TRUE(static_cast<bool>(lastDone));
+    EXPECT_TRUE(window2.close());
+    state = {false, false, {}, {}};
+    lastDone(0);
+    QCoreApplication::processEvents();
+    EXPECT_FALSE(control<ashdesk::CoreProcess>(window2, "hostCore")->busy());
+    EXPECT_TRUE(cores.calls().isEmpty());
+#endif
+}
+
+TEST(CoreProcess, DestructorAndStopWithinTerminateHungHostAndGrandchildViaJobObject) {
+#ifndef Q_OS_WIN
+    GTEST_SKIP() << "Windows Job Object cleanup test";
+#else
+    const auto runCase = [](bool destroyDirectly) {
+        qint64 childPid = 0;
+        qint64 grandchildPid = 0;
+        HANDLE childHandle = nullptr;
+        HANDLE grandchildHandle = nullptr;
+        {
+            ashdesk::CoreProcess proc;
+            QString out;
+            QObject::connect(&proc, &ashdesk::CoreProcess::output, &proc, [&](const QString &chunk) {
+                out += chunk;
+                const qsizetype pos = out.indexOf(QStringLiteral("pids="));
+                const qsizetype nl = pos >= 0 ? out.indexOf(u'\n', pos) : -1;
+                if (pos >= 0 && nl > pos && childPid == 0) {
+                    const QStringList parts = out.mid(pos + 5, nl - (pos + 5)).trimmed().split(u',');
+                    if (parts.size() == 2) {
+                        childPid = parts[0].toLongLong();
+                        grandchildPid = parts[1].toLongLong();
+                    }
+                }
+            });
+            ASSERT_TRUE(proc.start(QCoreApplication::applicationFilePath(), {QStringLiteral("--process-hang-with-child")}));
+            ASSERT_TRUE(waitUntil([&] { return childPid > 0 && grandchildPid > 0; }));
+            childHandle = OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE, FALSE, DWORD(childPid));
+            grandchildHandle = OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE, FALSE, DWORD(grandchildPid));
+            ASSERT_NE(childHandle, nullptr);
+            ASSERT_NE(grandchildHandle, nullptr);
+            if (!destroyDirectly) {
+                proc.stopWithin(std::chrono::milliseconds(150));
+                ASSERT_TRUE(waitUntil([&] { return !proc.busy(); }));
+            }
+        }
+        EXPECT_EQ(WaitForSingleObject(childHandle, 3000), WAIT_OBJECT_0);
+        EXPECT_EQ(WaitForSingleObject(grandchildHandle, 3000), WAIT_OBJECT_0);
+        if (WaitForSingleObject(childHandle, 0) != WAIT_OBJECT_0) TerminateProcess(childHandle, 1);
+        if (WaitForSingleObject(grandchildHandle, 0) != WAIT_OBJECT_0) TerminateProcess(grandchildHandle, 1);
+        CloseHandle(childHandle);
+        CloseHandle(grandchildHandle);
+    };
+    runCase(false);
+    runCase(true);
+#endif
 }

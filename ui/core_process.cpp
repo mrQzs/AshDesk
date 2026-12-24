@@ -46,8 +46,16 @@ CoreProcess::CoreProcess(QObject *parent) : QObject(parent), status_(tr("未启�
     process_.setProcessChannelMode(QProcess::MergedChannels);
     // stopWithin 的强行终止。进程一结束（没能启动、退出了）就停掉，不然会杀到接着起的下一个
     killTimer_.setSingleShot(true);
-    connect(&killTimer_, &QTimer::timeout, this, [this] { process_.kill(); });
+    connect(&killTimer_, &QTimer::timeout, this, [this] {
+        process_.kill();
+#ifdef Q_OS_WIN
+        closeJob();
+#endif
+    });
     connect(&process_, &QProcess::started, this, [this] {
+#ifdef Q_OS_WIN
+        bindJob();
+#endif
         if (stopping_) stop();
         else {
             setStatus(tr("核心进程运行中"));
@@ -58,11 +66,17 @@ CoreProcess::CoreProcess(QObject *parent) : QObject(parent), status_(tr("未启�
     connect(&process_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart) return;
         killTimer_.stop();
+#ifdef Q_OS_WIN
+        closeJob();
+#endif
         setStatus(tr("无法启动：") + process_.errorString());
         emit finished(-1);
     });
     connect(&process_, &QProcess::finished, this, [this](int code, QProcess::ExitStatus exitStatus) {
         killTimer_.stop();
+#ifdef Q_OS_WIN
+        closeJob();
+#endif
         consume(process_.readAllStandardOutput());
         if (!pending_.isEmpty()) emit output(std::exchange(pending_, {}));
         const bool normal = exitStatus == QProcess::NormalExit;
@@ -74,13 +88,56 @@ CoreProcess::CoreProcess(QObject *parent) : QObject(parent), status_(tr("未启�
     connect(&service_, &QLocalSocket::disconnected, this, [this] { detach(tr("系统服务断开了"), -1); });
 }
 
-// 核心还在跑、还接着服务就被销毁（关窗口时「最近」的探测还没回来；窗口没经过 closeEvent 就没了）：QProcess 析构时
-// 杀掉核心、等它退出，还会发 finished；QLocalSocket 析构时断开管道，还会发 disconnected。那时这里别的成员已经析构了，
-// 槽里碰不得：先断开
+// 核心还在跑、还接着服务就被销毁（关窗口时「最近」的探测还没回来；窗口没经过 closeEvent 就没了）：先断开信号，
+// 再给本窗口拉起的核心发 "stop\n" 等它体面清理，超时再强行终止并关掉作业对象，保证退出后绝不残留 adrd_host 等子进程
 CoreProcess::~CoreProcess() {
+    killTimer_.stop();
     process_.disconnect(this);
     service_.disconnect(this);
+    if (process_.state() != QProcess::NotRunning) {
+        if (process_.state() == QProcess::Running && !stopping_) {
+            process_.write("stop\n");
+            process_.closeWriteChannel();
+        }
+        if (!process_.waitForFinished(2000)) {
+            process_.kill();
+            process_.waitForFinished(500);
+        }
+    }
+#ifdef Q_OS_WIN
+    closeJob();
+#endif
 }
+
+#ifdef Q_OS_WIN
+void CoreProcess::bindJob() {
+    closeJob();
+    const qint64 pid = process_.processId();
+    if (pid <= 0) return;
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    if (job == nullptr) return;
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
+    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+    bool ok = SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info, DWORD(sizeof info)) != FALSE;
+    if (ok) {
+        HANDLE proc = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, FALSE, DWORD(pid));
+        ok = proc != nullptr && AssignProcessToJobObject(job, proc) != FALSE;
+        if (proc != nullptr) CloseHandle(proc);
+    }
+    if (ok) {
+        job_ = job;
+    } else {
+        CloseHandle(job);
+    }
+}
+
+void CoreProcess::closeJob() {
+    if (job_ != nullptr) {
+        CloseHandle(static_cast<HANDLE>(job_));
+        job_ = nullptr;
+    }
+}
+#endif
 
 bool CoreProcess::attach(const QString &serviceName) {
 #ifdef Q_OS_WIN

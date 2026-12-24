@@ -58,8 +58,12 @@ ElevatedCommand serviceInstallCommand(const QString &directory, const QStringLis
                 .arg(windowsPath(directory), quotedArgument(line.join(u' ')))};
 }
 
-ElevatedCommand serviceUninstallCommand(const QString &directory) {
-    return {windowsPath(directory) + QStringLiteral("\\bin\\adrd_svc.exe"), QStringLiteral("uninstall")};
+ElevatedCommand serviceUninstallCommand(const QString &directory, const QString &name) {
+    QString params = QStringLiteral("uninstall");
+    if (!name.isEmpty() && name != QStringLiteral("AshDeskSvc")) {
+        params += QStringLiteral(" --name ") + quotedArgument(name);
+    }
+    return {windowsPath(directory) + QStringLiteral("\\bin\\adrd_svc.exe"), params};
 }
 
 bool serviceInstalled(const QString &name) {
