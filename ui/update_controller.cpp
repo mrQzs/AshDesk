@@ -249,6 +249,7 @@ void UpdateController::markApplying(bool applying) {
 
 void UpdateController::resetAfterVerifyDismiss() {
     cleanStageDirectory();
+    progressPercent_ = 0;
     if (state_ == State::VerifyFailed) {
         setState(State::Idle);
     }
@@ -318,6 +319,7 @@ void UpdateController::runCheck(bool manual) {
         }
         if (exitCode == 3) {
             cleanStageDirectory();
+            progressPercent_ = 0;
             setCheckNote(QString(), QString());
             setState(State::VerifyFailed);
             emit verifyFailed(tr("下载的更新清单签名不对，可能被改过。"));
@@ -336,7 +338,9 @@ void UpdateController::startStage() {
     abortActiveProcess();
     retryTimer_.stop();
     stagedAck_ = false;
-    progressPercent_ = 0;
+    if (state_ != State::DownloadError) {
+        progressPercent_ = 0;
+    }
     errorDetail_.clear();
     stdoutBuffer_.clear();
     if (!stageDir_.isEmpty()) QDir().mkpath(stageDir_);
@@ -370,6 +374,7 @@ void UpdateController::startStage() {
 
         if (status == QProcess::NormalExit && exitCode == 3) {
             cleanStageDirectory();
+            progressPercent_ = 0;
             setState(State::VerifyFailed);
             emit verifyFailed(tr("下载的安装包签名不对，可能被改过，已经删掉。"));
             return;

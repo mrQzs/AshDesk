@@ -79,8 +79,12 @@ static int fetch_manifest_raw(const wchar_t *url, upd_manifest *m, uint8_t raw_t
                               uint8_t raw_sig[UPD_SIG_LEN]);
 static int load_staged_manifest(const wchar_t *stage_dir, upd_manifest *m, wchar_t stage_zip[MAX_PATH]);
 static int download(const upd_manifest *m, const wchar_t *zip);
+static int download_resumable(const upd_manifest *m, const wchar_t *final_zip, const wchar_t *part_path,
+                              const wchar_t *meta_path, progress_ctx *prog);
 static int copy_to_protected(const wchar_t *src, const wchar_t *dst);
-static int http_get(const wchar_t *url, HANDLE out, uint8_t *buf, uint64_t cap, uint64_t *got, progress_ctx *prog);
+static int crack_url(const wchar_t *url, URL_COMPONENTS *u, wchar_t host[256]);
+static HINTERNET open_http_session(void);
+static int http_get(const wchar_t *url, uint8_t *buf, uint64_t cap, uint64_t *got);
 static int extract(const paths *p);
 static int carry_over(const wchar_t *from, const wchar_t *to);
 static int swap_in(const paths *p, const wchar_t *svc, int wait_children);
@@ -175,7 +179,9 @@ static int cmd_check(const options *o, const paths *p) {
     return RC_OK;
 }
 
-static void stage_clean(const wchar_t *man, const wchar_t *sig, const wchar_t *zip, const wchar_t *part) {
+static void stage_clean(const wchar_t *man, const wchar_t *sig, const wchar_t *zip, const wchar_t *part,
+                        const wchar_t *meta) {
+    DeleteFileW(meta);
     DeleteFileW(part);
     DeleteFileW(zip);
     DeleteFileW(sig);
@@ -198,20 +204,19 @@ static int stage_cache_hit(const wchar_t *stage_man, const wchar_t *stage_sig, c
 static int cmd_stage(const options *o, const paths *p) {
     static uint8_t raw_text[UPD_MANIFEST_MAX], raw_sig[UPD_SIG_LEN];
     size_t raw_len = 0;
-    wchar_t out_dir[MAX_PATH], stage_man[MAX_PATH], stage_sig[MAX_PATH], stage_zip[MAX_PATH], stage_part[MAX_PATH], url[UPD_URL_MAX];
+    wchar_t out_dir[MAX_PATH], stage_man[MAX_PATH], stage_sig[MAX_PATH], stage_zip[MAX_PATH], stage_part[MAX_PATH],
+        stage_meta[MAX_PATH];
     upd_version have;
     upd_manifest m;
     char now[UPD_VERSION_STR], next[UPD_VERSION_STR];
     const char *err;
-    HANDLE f;
     progress_ctx prog;
-    uint64_t got = 0;
     DWORD n;
-    int rc, dl_ok;
+    int rc;
 
     n = GetFullPathNameW(o->out_dir, MAX_PATH, out_dir, NULL);
     while (n && n < MAX_PATH && out_dir[n - 1] == L'\\') out_dir[--n] = 0;
-    if (!n || n >= MAX_PATH - 24) {
+    if (!n || n >= MAX_PATH - 28) {
         logmsg("暂存目录路径不对或过长");
         return RC_ERR;
     }
@@ -219,11 +224,12 @@ static int cmd_stage(const options *o, const paths *p) {
     swprintf(stage_sig, MAX_PATH, L"%ls\\manifest.json.sig", out_dir);
     swprintf(stage_zip, MAX_PATH, L"%ls\\package.zip", out_dir);
     swprintf(stage_part, MAX_PATH, L"%ls\\package.zip.part", out_dir);
+    swprintf(stage_meta, MAX_PATH, L"%ls\\package.zip.part.meta", out_dir);
 
     if (!exe_version(p->dir, &have)) return RC_ERR;
     rc = fetch_manifest_raw(o->manifest, &m, raw_text, &raw_len, raw_sig);
     if (rc == RC_VERIFY) {
-        stage_clean(stage_man, stage_sig, stage_zip, stage_part);
+        stage_clean(stage_man, stage_sig, stage_zip, stage_part, stage_meta);
         return RC_VERIFY;
     }
     if (rc != RC_OK) return rc;
@@ -237,43 +243,37 @@ static int cmd_stage(const options *o, const paths *p) {
     if (!ensure_dir_tree(out_dir)) return RC_ERR;
 
     if (stage_cache_hit(stage_man, stage_sig, stage_zip, &m)) {
+        DeleteFileW(stage_part);
+        DeleteFileW(stage_meta);
         logmsg("命中已暂存的 %s 安装包，跳过重复下载", next);
         printf("progress 100 %llu %llu\nstaged %s\n", (unsigned long long)m.size, (unsigned long long)m.size, next);
         fflush(stdout);
         return RC_OK;
     }
 
-    DeleteFileW(stage_part);
     DeleteFileW(stage_zip);
-    f = CreateFileW(stage_part, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (f == INVALID_HANDLE_VALUE) { fail("创建", stage_part); return RC_ERR; }
-    MultiByteToWideChar(CP_UTF8, 0, m.url, -1, url, (int)UPD_URL_MAX);
     prog.total = m.size;
     prog.last_pct = 0;
     prog.last_tick = GetTickCount64();
-    printf("progress 0 0 %llu\n", (unsigned long long)m.size);
-    fflush(stdout);
-    dl_ok = http_get(url, f, NULL, m.size, &got, &prog);
-    CloseHandle(f);
-    if (!dl_ok) {
-        DeleteFileW(stage_part);
-        return RC_ERR;
-    }
-    if ((err = upd_package_ok(stage_part, &m)) != NULL) {
-        logmsg("暂存的安装包不对：%s", err);
-        stage_clean(stage_man, stage_sig, stage_zip, stage_part);
+    rc = download_resumable(&m, stage_zip, stage_part, stage_meta, &prog);
+    if (rc == RC_VERIFY) {
+        stage_clean(stage_man, stage_sig, stage_zip, stage_part, stage_meta);
         return RC_VERIFY;
     }
+    if (rc != RC_OK) return rc;
+
     if (!write_exact_file(stage_man, raw_text, raw_len) || !write_exact_file(stage_sig, raw_sig, UPD_SIG_LEN) ||
         !MoveFileExW(stage_part, stage_zip, MOVEFILE_REPLACE_EXISTING)) {
         fail("写入暂存文件", stage_zip);
         DeleteFileW(stage_part);
+        DeleteFileW(stage_meta);
         return RC_ERR;
     }
-    if (prog.last_pct < 100) printf("progress 100 %llu %llu\n", (unsigned long long)got, (unsigned long long)m.size);
+    DeleteFileW(stage_meta);
+    if (prog.last_pct < 100) printf("progress 100 %llu %llu\n", (unsigned long long)m.size, (unsigned long long)m.size);
     printf("staged %s\n", next);
     fflush(stdout);
-    logmsg("已暂存 %s（%llu 字节）到 %s", next, (unsigned long long)got, u8(out_dir));
+    logmsg("已暂存 %s（%llu 字节）到 %s", next, (unsigned long long)m.size, u8(out_dir));
     return RC_OK;
 }
 
@@ -490,8 +490,8 @@ static int fetch_manifest_raw(const wchar_t *url, upd_manifest *m, uint8_t raw_t
         return RC_ERR;
     }
     swprintf(sig_url, UPD_URL_MAX + 8, L"%ls.sig", url);
-    if (!http_get(url, NULL, raw_text, UPD_MANIFEST_MAX, &n, NULL) ||
-        !http_get(sig_url, NULL, raw_sig, UPD_SIG_LEN, &ns, NULL))
+    if (!http_get(url, raw_text, UPD_MANIFEST_MAX, &n) ||
+        !http_get(sig_url, raw_sig, UPD_SIG_LEN, &ns))
         return RC_ERR;
     *raw_len = (size_t)n;
     if (ns != UPD_SIG_LEN || !upd_signature_ok(active_pubkey(), raw_text, (size_t)n, raw_sig)) {
@@ -556,26 +556,417 @@ static int copy_to_protected(const wchar_t *src, const wchar_t *dst) {
     return ok;
 }
 
-static int download(const upd_manifest *m, const wchar_t *zip) {
+static int query_http_header_ascii(HINTERNET r, DWORD info_level, char *out, size_t cap) {
+    wchar_t wbuf[512];
+    DWORD wbytes = sizeof wbuf;
+    int len;
+    const wchar_t *start, *end;
+    if (!out || !cap) return 0;
+    out[0] = 0;
+    if (!WinHttpQueryHeaders(r, info_level, WINHTTP_HEADER_NAME_BY_INDEX, wbuf, &wbytes, WINHTTP_NO_HEADER_INDEX)) return 0;
+    wbytes /= (DWORD)sizeof(wchar_t);
+    if (wbytes >= ARRAYSIZE(wbuf)) return 0;
+    wbuf[wbytes] = 0;
+    start = wbuf;
+    while (*start == L' ' || *start == L'\t') ++start;
+    end = start + wcslen(start);
+    while (end > start && (end[-1] == L' ' || end[-1] == L'\t')) --end;
+    if (end == start) return 0;
+    len = WideCharToMultiByte(CP_UTF8, 0, start, (int)(end - start), out, (int)cap - 1, NULL, NULL);
+    if (len <= 0 || (size_t)len >= cap) {
+        out[0] = 0;
+        return 0;
+    }
+    out[len] = 0;
+    return 1;
+}
+
+static int parse_content_length_hdr(const char *s, uint64_t *out) {
+    uint64_t v = 0;
+    size_t n = 0;
+    if (!s || s[0] < '0' || s[0] > '9') return 0;
+    while (s[n] >= '0' && s[n] <= '9') {
+        const uint64_t d = (uint64_t)(s[n] - '0');
+        if (v > (UINT64_MAX - d) / 10ull) return 0;
+        v = v * 10ull + d;
+        ++n;
+    }
+    if (s[n] != '\0') return 0;
+    *out = v;
+    return 1;
+}
+
+static void emit_progress_val(progress_ctx *prog, uint64_t got, int force) {
+    int pct;
+    ULONGLONG now_t;
+    if (!prog) return;
+    pct = prog->total ? (int)((got * 100ull) / prog->total) : 100;
+    if (pct > 100) pct = 100;
+    now_t = GetTickCount64();
+    if (force || pct > prog->last_pct || now_t - prog->last_tick >= 100) {
+        prog->last_pct = pct;
+        prog->last_tick = now_t;
+        printf("progress %d %llu %llu\n", pct, (unsigned long long)got, (unsigned long long)prog->total);
+        fflush(stdout);
+    }
+}
+
+static int download_resumable(const upd_manifest *m, const wchar_t *final_zip, const wchar_t *part_path,
+                              const wchar_t *meta_path, progress_ctx *prog) {
+    enum { MAX_STALLS = 4, MAX_CHUNKS = 256 };
+    static const DWORD BACKOFF_MS[MAX_STALLS] = {200, 500, 1000, 1000};
+    static uint8_t chunk[1 << 16];
     wchar_t url[UPD_URL_MAX];
-    uint64_t got = 0;
+    URL_COMPONENTS u;
+    wchar_t host[256];
+    upd_part_meta meta;
+    uint64_t offset;
+    int stalls = 0, chunks = 0, did_416_reset = 0, restarts = 0;
     const char *err;
-    int dl_ok;
-    HANDLE f = CreateFileW(zip, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (f == INVALID_HANDLE_VALUE) { fail("创建", zip); return RC_ERR; }
+
     MultiByteToWideChar(CP_UTF8, 0, m->url, -1, url, (int)UPD_URL_MAX);
-    dl_ok = http_get(url, f, NULL, m->size, &got, NULL);
-    CloseHandle(f);
-    if (!dl_ok) {
-        DeleteFileW(zip);
+    if (!crack_url(url, &u, host)) return RC_ERR;
+
+    offset = upd_part_resume_offset(part_path, meta_path, m, &meta);
+    if (offset == m->size) {
+        if ((err = upd_package_ok(part_path, m)) != NULL) {
+            logmsg("已暂存的分片包校验失败：%s", err);
+            DeleteFileW(part_path);
+            DeleteFileW(meta_path);
+            DeleteFileW(final_zip);
+            return RC_VERIFY;
+        }
+        emit_progress_val(prog, m->size, 1);
+        return RC_OK;
+    }
+
+    if (prog) {
+        emit_progress_val(prog, offset, 1);
+    }
+
+    while (offset < m->size && chunks < MAX_CHUNKS) {
+        HINTERNET s = NULL, c = NULL, r = NULL;
+        DWORD status = 0, slen = sizeof status, redir;
+        wchar_t req_hdrs[UPD_ETAG_MAX + 96];
+        DWORD req_hdr_len = 0;
+        int ok;
+
+        ++chunks;
+        redir = u.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP
+                                                 : WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+        req_hdrs[0] = 0;
+        if (offset > 0) {
+            int hl = swprintf(req_hdrs, ARRAYSIZE(req_hdrs), L"Range: bytes=%llu-\r\n", (unsigned long long)offset);
+            if (hl > 0 && (size_t)hl < ARRAYSIZE(req_hdrs)) {
+                const char *if_range = NULL;
+                if (meta.etag[0] && !((meta.etag[0] == 'W' || meta.etag[0] == 'w') && meta.etag[1] == '/'))
+                    if_range = meta.etag;
+                else if (meta.last_modified[0])
+                    if_range = meta.last_modified;
+                if (if_range) {
+                    wchar_t wval[UPD_ETAG_MAX];
+                    if (MultiByteToWideChar(CP_UTF8, 0, if_range, -1, wval, (int)ARRAYSIZE(wval)) > 0) {
+                        int hl2 = swprintf(req_hdrs + hl, ARRAYSIZE(req_hdrs) - (size_t)hl, L"If-Range: %ls\r\n", wval);
+                        if (hl2 > 0) hl += hl2;
+                    }
+                }
+                req_hdr_len = (DWORD)hl;
+            }
+        }
+
+        ok = (s = open_http_session()) != NULL &&
+             WinHttpSetTimeouts(s, 10000, 10000, 30000, 30000) &&
+             (c = WinHttpConnect(s, host, u.nPort, 0)) != NULL &&
+             (r = WinHttpOpenRequest(c, L"GET", u.lpszUrlPath, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                     u.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0)) != NULL &&
+             WinHttpSetOption(r, WINHTTP_OPTION_REDIRECT_POLICY, &redir, sizeof redir) &&
+             WinHttpSendRequest(r, req_hdr_len ? req_hdrs : WINHTTP_NO_ADDITIONAL_HEADERS, req_hdr_len,
+                                WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+             WinHttpReceiveResponse(r, NULL) &&
+             WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
+                                 &status, &slen, WINHTTP_NO_HEADER_INDEX);
+
+        if (!ok) {
+            fail("下载", url);
+            if (r) WinHttpCloseHandle(r);
+            if (c) WinHttpCloseHandle(c);
+            if (s) WinHttpCloseHandle(s);
+            if (offset == 0) {
+                DeleteFileW(part_path);
+                DeleteFileW(meta_path);
+            }
+            if (stalls >= MAX_STALLS) return RC_ERR;
+            Sleep(BACKOFF_MS[stalls++]);
+            continue;
+        }
+
+        if (status == 206) {
+            char cr_hdr[128], etag_hdr[UPD_ETAG_MAX], lastmod_hdr[UPD_LASTMOD_MAX], cl_hdr[64];
+            int has_cr, has_etag, has_lastmod, has_cl, compat = 1;
+            uint64_t range_end = 0, cl_val = 0, expected_span = 0, chunk_got = 0, got = offset;
+            HANDLE f = INVALID_HANDLE_VALUE;
+            LARGE_INTEGER li;
+            int read_err = 0;
+
+            if (offset == 0) {
+                logmsg("下载 %s 失败：未请求 Range 却收到 HTTP 206", u8(url));
+                WinHttpCloseHandle(r);
+                WinHttpCloseHandle(c);
+                WinHttpCloseHandle(s);
+                DeleteFileW(part_path);
+                DeleteFileW(meta_path);
+                return RC_ERR;
+            }
+
+            has_cr = query_http_header_ascii(r, WINHTTP_QUERY_CONTENT_RANGE, cr_hdr, sizeof cr_hdr);
+            has_etag = query_http_header_ascii(r, WINHTTP_QUERY_ETAG, etag_hdr, sizeof etag_hdr);
+            has_lastmod = query_http_header_ascii(r, WINHTTP_QUERY_LAST_MODIFIED, lastmod_hdr, sizeof lastmod_hdr);
+            has_cl = query_http_header_ascii(r, WINHTTP_QUERY_CONTENT_LENGTH, cl_hdr, sizeof cl_hdr);
+
+            if (!has_cr || !upd_parse_content_range(cr_hdr, offset, m->size, &range_end)) compat = 0;
+            if (compat && !upd_etag_compatible(meta.etag, has_etag ? etag_hdr : "")) compat = 0;
+            if (compat && !meta.etag[0] && meta.last_modified[0] &&
+                (!has_lastmod || strcmp(meta.last_modified, lastmod_hdr) != 0))
+                compat = 0;
+            if (compat && has_cl && (!parse_content_length_hdr(cl_hdr, &cl_val) || cl_val != (range_end - offset + 1ull)))
+                compat = 0;
+
+            if (!compat) {
+                logmsg("断点续传响应校验不兼容（HTTP 206），从头重新下载");
+                WinHttpCloseHandle(r);
+                WinHttpCloseHandle(c);
+                WinHttpCloseHandle(s);
+                DeleteFileW(part_path);
+                DeleteFileW(meta_path);
+                memset(&meta, 0, sizeof meta);
+                offset = 0;
+                if (prog) prog->last_pct = 0;
+                if (++restarts > MAX_STALLS) return RC_ERR;
+                continue;
+            }
+
+            f = CreateFileW(part_path, GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+            li.QuadPart = (LONGLONG)offset;
+            if (f == INVALID_HANDLE_VALUE || !SetFilePointerEx(f, li, NULL, FILE_BEGIN) || !SetEndOfFile(f)) {
+                if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+                WinHttpCloseHandle(r);
+                WinHttpCloseHandle(c);
+                WinHttpCloseHandle(s);
+                DeleteFileW(part_path);
+                DeleteFileW(meta_path);
+                memset(&meta, 0, sizeof meta);
+                offset = 0;
+                if (prog) prog->last_pct = 0;
+                if (++restarts > MAX_STALLS) return RC_ERR;
+                continue;
+            }
+
+            expected_span = range_end - offset + 1ull;
+            while (1) {
+                DWORD n = 0, written = 0;
+                if (!WinHttpReadData(r, chunk, sizeof chunk, &n)) {
+                    (void)fail("接收", url);
+                    read_err = 1;
+                    break;
+                }
+                if (!n) break;
+                if ((uint64_t)n > expected_span - chunk_got || (uint64_t)n > m->size - got) {
+                    logmsg("%s 返回了超出范围的字节数", u8(url));
+                    FlushFileBuffers(f);
+                    CloseHandle(f);
+                    WinHttpCloseHandle(r);
+                    WinHttpCloseHandle(c);
+                    WinHttpCloseHandle(s);
+                    DeleteFileW(part_path);
+                    DeleteFileW(meta_path);
+                    return RC_ERR;
+                }
+                if (!WriteFile(f, chunk, n, &written, NULL) || written != n) {
+                    (void)fail("保存", url);
+                    read_err = 1;
+                    break;
+                }
+                chunk_got += n;
+                got += n;
+                emit_progress_val(prog, got, 0);
+            }
+            FlushFileBuffers(f);
+            CloseHandle(f);
+            WinHttpCloseHandle(r);
+            WinHttpCloseHandle(c);
+            WinHttpCloseHandle(s);
+
+            if (got > offset) {
+                offset = got;
+                stalls = 0;
+            } else if (read_err || chunk_got < expected_span) {
+                if (stalls >= MAX_STALLS) return RC_ERR;
+                Sleep(BACKOFF_MS[stalls++]);
+            }
+            continue;
+        }
+
+        if (status == 200) {
+            char cl_hdr[64], etag_hdr[UPD_ETAG_MAX], lastmod_hdr[UPD_LASTMOD_MAX];
+            int has_cl, has_etag, has_lastmod, read_err = 0;
+            uint64_t cl_val = 0, got = 0;
+            const uint64_t prev_offset = offset;
+            upd_part_meta new_meta;
+            HANDLE f;
+
+            has_cl = query_http_header_ascii(r, WINHTTP_QUERY_CONTENT_LENGTH, cl_hdr, sizeof cl_hdr);
+            if (has_cl && (!parse_content_length_hdr(cl_hdr, &cl_val) || cl_val != m->size)) {
+                logmsg("%s 响应大小 %s 与清单 %llu 不符", u8(url), cl_hdr, (unsigned long long)m->size);
+                WinHttpCloseHandle(r);
+                WinHttpCloseHandle(c);
+                WinHttpCloseHandle(s);
+                DeleteFileW(part_path);
+                DeleteFileW(meta_path);
+                return RC_ERR;
+            }
+
+            has_etag = query_http_header_ascii(r, WINHTTP_QUERY_ETAG, etag_hdr, sizeof etag_hdr);
+            has_lastmod = query_http_header_ascii(r, WINHTTP_QUERY_LAST_MODIFIED, lastmod_hdr, sizeof lastmod_hdr);
+            memset(&new_meta, 0, sizeof new_meta);
+            snprintf(new_meta.url, sizeof new_meta.url, "%s", m->url);
+            new_meta.size = m->size;
+            memcpy(new_meta.sha256, m->sha256, sizeof new_meta.sha256);
+            if (has_etag) snprintf(new_meta.etag, sizeof new_meta.etag, "%s", etag_hdr);
+            if (has_lastmod) snprintf(new_meta.last_modified, sizeof new_meta.last_modified, "%s", lastmod_hdr);
+
+            f = CreateFileW(part_path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+            if (f == INVALID_HANDLE_VALUE) {
+                (void)fail("创建", part_path);
+                WinHttpCloseHandle(r);
+                WinHttpCloseHandle(c);
+                WinHttpCloseHandle(s);
+                return RC_ERR;
+            }
+            (void)upd_part_meta_save(meta_path, &new_meta);
+            meta = new_meta;
+            offset = 0;
+            if (prog && prev_offset > 0) prog->last_pct = 0;
+
+            while (1) {
+                DWORD n = 0, written = 0;
+                if (!WinHttpReadData(r, chunk, sizeof chunk, &n)) {
+                    (void)fail("接收", url);
+                    read_err = 1;
+                    break;
+                }
+                if (!n) break;
+                if ((uint64_t)n > m->size - got) {
+                    logmsg("%s 超过了预期的 %llu 字节", u8(url), (unsigned long long)m->size);
+                    FlushFileBuffers(f);
+                    CloseHandle(f);
+                    WinHttpCloseHandle(r);
+                    WinHttpCloseHandle(c);
+                    WinHttpCloseHandle(s);
+                    DeleteFileW(part_path);
+                    DeleteFileW(meta_path);
+                    return RC_ERR;
+                }
+                if (!WriteFile(f, chunk, n, &written, NULL) || written != n) {
+                    (void)fail("保存", url);
+                    read_err = 1;
+                    break;
+                }
+                got += n;
+                emit_progress_val(prog, got, 0);
+            }
+            FlushFileBuffers(f);
+            CloseHandle(f);
+            WinHttpCloseHandle(r);
+            WinHttpCloseHandle(c);
+            WinHttpCloseHandle(s);
+
+            if (got == 0) {
+                DeleteFileW(part_path);
+                DeleteFileW(meta_path);
+                memset(&meta, 0, sizeof meta);
+                offset = 0;
+                if (stalls >= MAX_STALLS) return RC_ERR;
+                Sleep(BACKOFF_MS[stalls++]);
+                continue;
+            }
+            offset = got;
+            if (offset == m->size && !read_err) break;
+            if (offset > prev_offset) {
+                stalls = 0;
+            } else {
+                if (stalls >= MAX_STALLS) return RC_ERR;
+                Sleep(BACKOFF_MS[stalls++]);
+            }
+            continue;
+        }
+
+        WinHttpCloseHandle(r);
+        WinHttpCloseHandle(c);
+        WinHttpCloseHandle(s);
+
+        if (status == 416) {
+            if (offset > 0 && !did_416_reset) {
+                did_416_reset = 1;
+                DeleteFileW(part_path);
+                DeleteFileW(meta_path);
+                memset(&meta, 0, sizeof meta);
+                offset = 0;
+                if (prog) prog->last_pct = 0;
+                continue;
+            }
+            logmsg("下载 %s 失败：HTTP 416", u8(url));
+            DeleteFileW(part_path);
+            DeleteFileW(meta_path);
+            return RC_ERR;
+        }
+
+        logmsg("下载 %s 失败：HTTP %lu", u8(url), status);
+        if (offset == 0) {
+            DeleteFileW(part_path);
+            DeleteFileW(meta_path);
+        }
+        if (status >= 500 && status <= 599) {
+            if (stalls >= MAX_STALLS) return RC_ERR;
+            Sleep(BACKOFF_MS[stalls++]);
+            continue;
+        }
         return RC_ERR;
     }
-    if ((err = upd_package_ok(zip, m)) != NULL) {
+
+    if (offset != m->size) {
+        if (offset == 0) {
+            DeleteFileW(part_path);
+            DeleteFileW(meta_path);
+        }
+        return RC_ERR;
+    }
+    if ((err = upd_package_ok(part_path, m)) != NULL) {
         logmsg("下载的安装包不对：%s", err);
-        DeleteFileW(zip);
+        DeleteFileW(part_path);
+        DeleteFileW(meta_path);
+        DeleteFileW(final_zip);
         return RC_VERIFY;
     }
-    logmsg("已下载并核对安装包（%llu 字节）", (unsigned long long)got);
+    return RC_OK;
+}
+
+static int download(const upd_manifest *m, const wchar_t *zip) {
+    wchar_t zip_part[MAX_PATH], zip_meta[MAX_PATH];
+    int rc;
+    if (swprintf(zip_part, MAX_PATH, L"%ls.part", zip) < 0 || swprintf(zip_meta, MAX_PATH, L"%ls.part.meta", zip) < 0) {
+        logmsg("安装包临时路径过长");
+        return RC_ERR;
+    }
+    rc = download_resumable(m, zip, zip_part, zip_meta, NULL);
+    if (rc != RC_OK) return rc;
+    if (!MoveFileExW(zip_part, zip, MOVEFILE_REPLACE_EXISTING)) {
+        fail("写入安装包", zip);
+        DeleteFileW(zip_part);
+        DeleteFileW(zip_meta);
+        return RC_ERR;
+    }
+    DeleteFileW(zip_meta);
+    logmsg("已下载并核对安装包（%llu 字节）", (unsigned long long)m->size);
     return RC_OK;
 }
 
@@ -627,13 +1018,13 @@ static HINTERNET open_http_session(void) {
                        WINHTTP_NO_PROXY_BYPASS, 0);
 }
 
-/* GET，要 200；内容写进 buf，buf 为 NULL 时写进文件 out；超过 cap 字节就放弃。禁用回环 HTTP 重定向与 HTTPS→HTTP 降级重定向 */
-static int http_get(const wchar_t *url, HANDLE out, uint8_t *buf, uint64_t cap, uint64_t *got, progress_ctx *prog) {
+/* GET，要 200；内容写进 buf；超过 cap 字节就放弃。禁用回环 HTTP 重定向与 HTTPS→HTTP 降级重定向 */
+static int http_get(const wchar_t *url, uint8_t *buf, uint64_t cap, uint64_t *got) {
     static uint8_t chunk[1 << 16];
     URL_COMPONENTS u;
     wchar_t host[256];
     HINTERNET s = NULL, c = NULL, r = NULL;
-    DWORD status = 0, len = sizeof status, n = 0, written = 0, redir;
+    DWORD status = 0, len = sizeof status, n = 0, redir;
     int ok;
     *got = 0;
     if (!crack_url(url, &u, host)) return 0;
@@ -661,23 +1052,9 @@ static int http_get(const wchar_t *url, HANDLE out, uint8_t *buf, uint64_t cap, 
         } else if (n > cap - *got) {
             logmsg("%s 超过了预期的 %llu 字节", u8(url), (unsigned long long)cap);
             ok = 0;
-        } else if (buf) {
+        } else {
             memcpy(buf + (size_t)*got, chunk, n);
             *got += n;
-        } else if (WriteFile(out, chunk, n, &written, NULL) && written == n) {
-            *got += n;
-            if (prog) {
-                const int pct = prog->total ? (int)((*got * 100ull) / prog->total) : 100;
-                const ULONGLONG now_t = GetTickCount64();
-                if (pct > prog->last_pct || now_t - prog->last_tick >= 100) {
-                    prog->last_pct = pct > 100 ? 100 : pct;
-                    prog->last_tick = now_t;
-                    printf("progress %d %llu %llu\n", prog->last_pct, (unsigned long long)*got, (unsigned long long)prog->total);
-                    fflush(stdout);
-                }
-            }
-        } else {
-            ok = fail("保存", url);
         }
     }
     if (r) WinHttpCloseHandle(r);
@@ -1130,7 +1507,7 @@ static int read_file_cap(const wchar_t *path, void *buf, size_t cap, size_t *got
     return ok;
 }
 
-/* 上次留下的 DIR.old、DIR.new、DIR.new.zip */
+/* 上次留下的 DIR.old、DIR.new、DIR.new.zip（保留 .part / .meta 供断点续传） */
 static int remove_leftovers(const paths *p) {
     if (!DeleteFileW(p->zip) && GetLastError() != ERROR_FILE_NOT_FOUND) return fail("删除", p->zip);
     if (!remove_tree(p->old)) return fail("删除", p->old);

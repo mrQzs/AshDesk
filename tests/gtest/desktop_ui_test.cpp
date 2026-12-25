@@ -13473,6 +13473,60 @@ TEST(DesktopUpdate, SignatureMismatchDeletesPackageAndShowsAlertModal) {
     window.close();
 }
 
+TEST(DesktopUpdate, RetryPreservesPartialProgressWhileVerifyFailureCleansAndResets) {
+    const FakeCores cores;
+    cores.write("update-check.txt", "available 1.5.0 0.1.0\n");
+    cores.write("update-stage.txt", "progress 42 420 1000\n");
+    cores.write("update-stage-exit.txt", "1");
+    ASSERT_TRUE(QDir(cores.directory.path()).mkpath("data/updates"));
+    cores.write("data/updates/package.zip.part", "partial-42-percent");
+    cores.write("data/updates/package.zip.part.meta", "url=https://example.com/a.zip\nsize=1000\n");
+
+    QSettings settings(cores.directory.filePath("desktop.ini"), QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath("data"));
+    window.show();
+    control<QPushButton>(window, "nav2")->click();
+    control<QPushButton>(window, "basicNav4")->click();
+
+    auto &ctrl = ashdesk::MainWindowTestAccess::updateController(window);
+    auto *pill = control<QPushButton>(window, "updatePill");
+
+    control<QPushButton>(window, "checkUpdateBtn")->click();
+    ASSERT_TRUE(waitUntil([&] { return pill->isVisible() && pill->text() == QStringLiteral("新版本下载失败 · 重试"); }));
+    EXPECT_EQ(ctrl.progressPercent(), 42);
+    EXPECT_TRUE(QFileInfo::exists(cores.directory.filePath("data/updates/package.zip.part")));
+    EXPECT_TRUE(QFileInfo::exists(cores.directory.filePath("data/updates/package.zip.part.meta")));
+
+    // 从 DownloadError 重试时保留 42% 进度，不闪回 0%
+    cores.write("update-stage.txt", "");
+    cores.write("update-stage.hold", "1");
+    cores.remove("update-stage-exit.txt");
+    pill->click();
+    ASSERT_TRUE(waitUntil([&] { return ctrl.state() == ashdesk::UpdateController::State::Downloading; }));
+    EXPECT_EQ(ctrl.progressPercent(), 42);
+    EXPECT_EQ(pill->text(), QStringLiteral("正在下载新版本 42%"));
+
+    cores.remove("update-stage.hold");
+    ASSERT_TRUE(waitUntil([&] { return pill->text() == QStringLiteral("有新版本 · 重启并更新"); }));
+    EXPECT_EQ(ctrl.progressPercent(), 100);
+
+    // VerifyFailed 时清理暂存目录并将进度重置为 0
+    cores.write("update-stage.txt", "progress 55 550 1000\n");
+    cores.write("update-stage-exit.txt", "3");
+    cores.write("data/updates/package.zip.part", "corrupt-tail");
+    cores.write("data/updates/package.zip.part.meta", "url=https://example.com/a.zip\nsize=1000\n");
+    control<QPushButton>(window, "checkUpdateBtn")->click();
+    auto *verifyDlg = control<QWidget>(window, "updateVerifyDialog");
+    ASSERT_TRUE(waitUntil([&] { return !verifyDlg->isHidden(); }));
+    EXPECT_EQ(ctrl.state(), ashdesk::UpdateController::State::VerifyFailed);
+    EXPECT_EQ(ctrl.progressPercent(), 0);
+    EXPECT_FALSE(QFileInfo::exists(cores.directory.filePath("data/updates/package.zip.part")));
+    EXPECT_FALSE(QFileInfo::exists(cores.directory.filePath("data/updates/package.zip.part.meta")));
+    control<QPushButton>(*verifyDlg, "closeVerifyFailedBtn")->click();
+    EXPECT_EQ(ctrl.progressPercent(), 0);
+    window.close();
+}
+
 TEST(DesktopUpdate, ActiveSessionsPromptListsBothDirectionsAndDefersUntilEnd) {
     const FakeCores cores;
     cores.storeKey();

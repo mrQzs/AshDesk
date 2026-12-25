@@ -242,6 +242,163 @@ static void test_proxy_config_policy(void) {
     CHECK(!upd_http_proxy_select(L"127.0.0.1:80\n", &cfg));
 }
 
+static void test_range_helpers(void) {
+    uint64_t end = 0;
+    CHECK(upd_parse_content_range("bytes 0-99/100", 0, 100, &end) && end == 99);
+    CHECK(upd_parse_content_range("bytes 0-0/1", 0, 1, &end) && end == 0);
+    CHECK(upd_parse_content_range("BYTES 10-19/100", 10, 100, &end) && end == 19);
+    CHECK(upd_parse_content_range("bytes 0-9/*", 0, 100, &end) && end == 9);
+    CHECK(upd_parse_content_range("bytes 10-19/*", 10, 100, &end) && end == 19);
+    CHECK(upd_parse_content_range("bytes 99-99/100", 99, 100, &end) && end == 99);
+    CHECK(upd_parse_content_range("bytes 0-18446744073709551614/18446744073709551615", 0, UINT64_MAX, &end) &&
+          end == UINT64_MAX - 1ull);
+    CHECK(!upd_parse_content_range(NULL, 0, 100, &end));
+    CHECK(!upd_parse_content_range("", 0, 100, &end));
+    CHECK(!upd_parse_content_range("items 0-9/100", 0, 100, &end));
+    CHECK(!upd_parse_content_range("bytes0-9/100", 0, 100, &end));
+    CHECK(!upd_parse_content_range(" bytes 0-9/100", 0, 100, &end));
+    CHECK(!upd_parse_content_range("bytes  0-9/100", 0, 100, &end));
+    CHECK(!upd_parse_content_range("bytes 0-9/100 ", 0, 100, &end));
+    CHECK(!upd_parse_content_range("bytes 0-9/100 extra", 0, 100, &end));
+    CHECK(!upd_parse_content_range("bytes 01-9/100", 1, 100, &end));
+    CHECK(!upd_parse_content_range("bytes 0-09/100", 0, 100, &end));
+    CHECK(!upd_parse_content_range("bytes 0-9/0100", 0, 100, &end));
+    CHECK(!upd_parse_content_range("bytes -1-9/100", 0, 100, &end));
+    CHECK(!upd_parse_content_range("bytes +0-9/100", 0, 100, &end));
+    CHECK(!upd_parse_content_range("bytes 0--9/100", 0, 100, &end));
+    CHECK(!upd_parse_content_range("bytes 0-9/-100", 0, 100, &end));
+    CHECK(!upd_parse_content_range("bytes 5-4/100", 5, 100, &end));
+    CHECK(!upd_parse_content_range("bytes 0-100/100", 0, 100, &end));
+    CHECK(!upd_parse_content_range("bytes 1-99/100", 0, 100, &end));
+    CHECK(!upd_parse_content_range("bytes 0-99/101", 0, 100, &end));
+    CHECK(!upd_parse_content_range("bytes 0-0/0", 0, 0, &end));
+    CHECK(!upd_parse_content_range("bytes 0-18446744073709551615/18446744073709551615", 0, UINT64_MAX, &end));
+    CHECK(!upd_parse_content_range("bytes 0-18446744073709551615/*", 0, 100, &end));
+    CHECK(!upd_parse_content_range("bytes 0-18446744073709551616/100", 0, 100, &end));
+    CHECK(!upd_parse_content_range("bytes 0-999999999999999999999/100", 0, 100, &end));
+
+    CHECK(upd_etag_compatible("\"abc\"", "\"abc\""));
+    CHECK(!upd_etag_compatible("\"abc\"", "\"def\""));
+    CHECK(!upd_etag_compatible("\"abc\"", ""));
+    CHECK(!upd_etag_compatible("\"abc\"", NULL));
+    CHECK(!upd_etag_compatible("W/\"abc\"", "W/\"abc\""));
+    CHECK(!upd_etag_compatible("\"abc\"", "W/\"abc\""));
+    CHECK(!upd_etag_compatible("", "W/\"abc\""));
+    CHECK(!upd_etag_compatible(NULL, "W/\"abc\""));
+    CHECK(!upd_etag_compatible("w/\"abc\"", "\"abc\""));
+    CHECK(!upd_etag_compatible(NULL, "w/\"abc\""));
+    CHECK(upd_etag_compatible("", "\"abc\""));
+    CHECK(upd_etag_compatible(NULL, "\"abc\""));
+    CHECK(upd_etag_compatible("", ""));
+    CHECK(upd_etag_compatible(NULL, NULL));
+
+    {
+        upd_manifest m, m2, m_query;
+        upd_part_meta meta, loaded;
+        static const wchar_t p_part[] = L"test_range_part.bin";
+        static const wchar_t p_meta[] = L"test_range_part.bin.meta";
+        CHECK(upd_manifest_parse(SAMPLE, strlen(SAMPLE), &m) == NULL);
+        CHECK(upd_manifest_parse(V "url=http://127.0.0.1:44395/a.zip?x=1&y=2\n" S H,
+                                 strlen(V "url=http://127.0.0.1:44395/a.zip?x=1&y=2\n" S H), &m_query) == NULL);
+        memset(&meta, 0, sizeof meta);
+        snprintf(meta.url, sizeof meta.url, "%s", m.url);
+        meta.size = m.size;
+        memcpy(meta.sha256, m.sha256, 32);
+        snprintf(meta.etag, sizeof meta.etag, "\"v1\"");
+        snprintf(meta.last_modified, sizeof meta.last_modified, "Wed, 21 Oct 2015 07:28:00 GMT");
+
+        CHECK(upd_part_meta_save(p_meta, &meta));
+        CHECK(upd_part_meta_load(p_meta, &m, &loaded));
+        CHECK(loaded.size == m.size && !strcmp(loaded.url, m.url) && !strcmp(loaded.etag, "\"v1\"") &&
+              !strcmp(loaded.last_modified, "Wed, 21 Oct 2015 07:28:00 GMT"));
+
+        /* 清单 URL / size / sha256 不匹配时拒绝 */
+        m2 = m;
+        m2.size = 4;
+        CHECK(!upd_part_meta_load(p_meta, &m2, &loaded));
+        m2 = m;
+        m2.sha256[0] ^= 1;
+        CHECK(!upd_part_meta_load(p_meta, &m2, &loaded));
+        m2 = m;
+        m2.url[8] = 'z';
+        CHECK(!upd_part_meta_load(p_meta, &m2, &loaded));
+
+        /* 含 '=' 与 '&' 的 URL 且省略可选 etag/last_modified：合法 */
+        write_file(p_meta, "url=http://127.0.0.1:44395/a.zip?x=1&y=2\nsize=3\n" H);
+        CHECK(upd_part_meta_load(p_meta, &m_query, &loaded));
+        CHECK(!strcmp(loaded.url, m_query.url) && loaded.etag[0] == 0 && loaded.last_modified[0] == 0);
+
+        /* CRLF、缺少必填字段、超长(>2048)、无结尾换行、尾部垃圾行、重复键、含 NUL：均拒绝 */
+        write_file(p_meta, "url=https://example.com/AshDesk-1.2.3-win64.zip\r\nsize=3\r\n"
+                           "sha256=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\r\n");
+        CHECK(!upd_part_meta_load(p_meta, &m, &loaded));
+        write_file(p_meta, "url=https://example.com/AshDesk-1.2.3-win64.zip\nsize=3\n");
+        CHECK(!upd_part_meta_load(p_meta, &m, &loaded));
+        write_file(p_meta, "url=https://example.com/AshDesk-1.2.3-win64.zip\n" H);
+        CHECK(!upd_part_meta_load(p_meta, &m, &loaded));
+        write_file(p_meta, "size=3\n" H);
+        CHECK(!upd_part_meta_load(p_meta, &m, &loaded));
+        write_file(p_meta, "url=https://example.com/AshDesk-1.2.3-win64.zip\nsize=3\n"
+                           "sha256=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        CHECK(!upd_part_meta_load(p_meta, &m, &loaded));
+        write_file(p_meta, "url=https://example.com/AshDesk-1.2.3-win64.zip\nsize=3\n" H "trailing_garbage\n");
+        CHECK(!upd_part_meta_load(p_meta, &m, &loaded));
+        write_file(p_meta, "url=https://example.com/AshDesk-1.2.3-win64.zip\nsize=3\nsize=3\n" H);
+        CHECK(!upd_part_meta_load(p_meta, &m, &loaded));
+        {
+            char big[UPD_META_MAX + 32];
+            int head_n = snprintf(big, sizeof big, "url=%s\nsize=3\n%setag=", m.url, H);
+            CHECK(head_n > 0);
+            memset(big + head_n, 'a', sizeof big - (size_t)head_n - 1u);
+            big[sizeof big - 1u] = '\n';
+            FILE *bf = _wfopen(p_meta, L"wb");
+            CHECK(bf != NULL);
+            if (bf) {
+                fwrite(big, 1, sizeof big, bf);
+                fclose(bf);
+            }
+            CHECK(!upd_part_meta_load(p_meta, &m, &loaded));
+        }
+        {
+            static const char nul_meta[] = "url=https://example.com/AshDesk-1.2.3-win64.zip\nsize=3\n" H "etag=a\0b\n";
+            FILE *nf = _wfopen(p_meta, L"wb");
+            CHECK(nf != NULL);
+            if (nf) {
+                fwrite(nul_meta, 1, sizeof nul_meta - 1u, nf);
+                fclose(nf);
+            }
+            CHECK(!upd_part_meta_load(p_meta, &m, &loaded));
+        }
+
+        CHECK(upd_part_meta_save(p_meta, &meta));
+
+        /* 合法分片 2 字节（<= 3）可续传；0 字节、超长（4 字节）、缺 meta 均清理并归零 */
+        write_file(p_part, "ab");
+        CHECK(upd_part_resume_offset(p_part, p_meta, &m, &loaded) == 2);
+        write_file(p_part, "abc");
+        CHECK(upd_part_resume_offset(p_part, p_meta, &m, &loaded) == 3);
+        write_file(p_part, "abcd");
+        CHECK(upd_part_resume_offset(p_part, p_meta, &m, &loaded) == 0);
+        CHECK(GetFileAttributesW(p_part) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW(p_meta) == INVALID_FILE_ATTRIBUTES);
+
+        write_file(p_part, "");
+        CHECK(upd_part_meta_save(p_meta, &meta));
+        CHECK(upd_part_resume_offset(p_part, p_meta, &m, &loaded) == 0);
+        CHECK(GetFileAttributesW(p_part) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW(p_meta) == INVALID_FILE_ATTRIBUTES);
+
+        write_file(p_part, "ab");
+        CHECK(upd_part_resume_offset(p_part, p_meta, &m, &loaded) == 0);
+        CHECK(GetFileAttributesW(p_part) == INVALID_FILE_ATTRIBUTES);
+
+        /* 损坏 .meta 格式拒绝 */
+        write_file(p_part, "ab");
+        write_file(p_meta, "url=https://example.com/AshDesk-1.2.3-win64.zip\nsize=3\nunknown=1\n");
+        CHECK(!upd_part_meta_load(p_meta, &m, &loaded));
+        CHECK(upd_part_resume_offset(p_part, p_meta, &m, &loaded) == 0);
+        CHECK(GetFileAttributesW(p_part) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW(p_meta) == INVALID_FILE_ATTRIBUTES);
+    }
+}
+
 typedef struct {
     char path[128];
     int status;
@@ -249,6 +406,30 @@ typedef struct {
     const uint8_t *body;
     size_t len;
     int hits;
+    int support_range;
+    char etag[128];
+    char last_modified[128];
+    int ignore_range_200;
+    int force_416_once;
+    int bad_cr_mode;
+    int bad_cl_delta;
+    int omit_etag_on_206;
+    int omit_lastmod_on_206;
+    int omit_cr_on_206_once;
+    int force_206_without_range;
+    int bad_200_cl_delta;
+    int omit_cl_on_206;
+    size_t extra_206_bytes;
+    size_t drop_206_after_once;
+    char etag_on_206[128];
+    char lastmod_on_206[128];
+    size_t drop_on_hit1;
+    int drop_all_range_hits;
+    size_t max_chunk_206;
+    int corrupt_206_byte;
+    int saw_range_req;
+    size_t last_range_start;
+    char last_if_range[128];
 } http_route;
 
 typedef struct {
@@ -256,26 +437,28 @@ typedef struct {
     uint16_t port;
     volatile LONG stop;
     CRITICAL_SECTION lock;
-    http_route routes[8];
+    http_route routes[64];
     int nroutes;
     HANDLE th;
 } local_http;
 
+static http_route *http_find_or_add(local_http *srv, const char *path) {
+    for (int i = 0; i < srv->nroutes; ++i) {
+        if (!strcmp(srv->routes[i].path, path)) return &srv->routes[i];
+    }
+    if (srv->nroutes < (int)ARRAYSIZE(srv->routes)) {
+        http_route *r = &srv->routes[srv->nroutes++];
+        memset(r, 0, sizeof *r);
+        snprintf(r->path, sizeof r->path, "%s", path);
+        return r;
+    }
+    return NULL;
+}
+
 static void http_set_route(local_http *srv, const char *path, int status, const char *loc, const void *body, size_t len) {
     EnterCriticalSection(&srv->lock);
-    for (int i = 0; i < srv->nroutes; ++i) {
-        if (!strcmp(srv->routes[i].path, path)) {
-            srv->routes[i].status = status;
-            snprintf(srv->routes[i].location, sizeof srv->routes[i].location, "%s", loc ? loc : "");
-            srv->routes[i].body = (const uint8_t *)body;
-            srv->routes[i].len = len;
-            srv->routes[i].hits = 0;
-            LeaveCriticalSection(&srv->lock);
-            return;
-        }
-    }
-    if (srv->nroutes < 8) {
-        http_route *r = &srv->routes[srv->nroutes++];
+    http_route *r = http_find_or_add(srv, path);
+    if (r) {
         memset(r, 0, sizeof *r);
         snprintf(r->path, sizeof r->path, "%s", path);
         r->status = status;
@@ -286,6 +469,19 @@ static void http_set_route(local_http *srv, const char *path, int status, const 
     LeaveCriticalSection(&srv->lock);
 }
 
+static http_route *http_route_cfg(local_http *srv, const char *path, const void *body, size_t len) {
+    http_route *r = http_find_or_add(srv, path);
+    if (r) {
+        memset(r, 0, sizeof *r);
+        snprintf(r->path, sizeof r->path, "%s", path);
+        r->status = 200;
+        r->body = (const uint8_t *)body;
+        r->len = len;
+        r->support_range = 1;
+    }
+    return r;
+}
+
 static int http_route_hits(local_http *srv, const char *path) {
     int h = -1;
     EnterCriticalSection(&srv->lock);
@@ -293,6 +489,28 @@ static int http_route_hits(local_http *srv, const char *path) {
         if (!strcmp(srv->routes[i].path, path)) { h = srv->routes[i].hits; break; }
     LeaveCriticalSection(&srv->lock);
     return h;
+}
+
+static int find_header_value(const char *req, const char *name, char *out, size_t cap) {
+    size_t nlen = strlen(name);
+    const char *p = req;
+    out[0] = 0;
+    while ((p = strstr(p, "\r\n")) != NULL) {
+        p += 2;
+        if (!*p || (*p == '\r' && p[1] == '\n')) break;
+        if (!_strnicmp(p, name, nlen) && p[nlen] == ':') {
+            const char *v = p + nlen + 1;
+            const char *eol = strstr(v, "\r\n");
+            while (*v == ' ' || *v == '\t') ++v;
+            size_t len = eol ? (size_t)(eol - v) : strlen(v);
+            while (len && (v[len - 1] == ' ' || v[len - 1] == '\t')) --len;
+            if (len >= cap) len = cap - 1;
+            memcpy(out, v, len);
+            out[len] = 0;
+            return 1;
+        }
+    }
+    return 0;
 }
 
 static DWORD WINAPI http_thread(LPVOID arg) {
@@ -305,44 +523,127 @@ static DWORD WINAPI http_thread(LPVOID arg) {
         if (select(0, &rfds, NULL, NULL, &tv) <= 0) continue;
         SOCKET cs = accept(srv->lsock, NULL, NULL);
         if (cs == INVALID_SOCKET) continue;
-        char req[2048];
+        char req[4096];
         int nr = recv(cs, req, (int)sizeof req - 1, 0);
         if (nr > 0) {
             req[nr] = 0;
             char *sp1 = strchr(req, ' '), *sp2 = sp1 ? strchr(sp1 + 1, ' ') : NULL;
-            char path[256] = "/";
+            char path[256] = "/", range_hdr[128], if_range_hdr[128];
+            int has_range = 0;
+            uint64_t range_start = 0;
             if (sp1 && sp2 && (size_t)(sp2 - (sp1 + 1)) < sizeof path) {
                 memcpy(path, sp1 + 1, (size_t)(sp2 - (sp1 + 1)));
                 path[sp2 - (sp1 + 1)] = 0;
             }
-            int status = 404;
-            char loc[256] = "";
-            const uint8_t *body = NULL;
-            size_t blen = 0;
+            if (find_header_value(req, "Range", range_hdr, sizeof range_hdr) && !strncmp(range_hdr, "bytes=", 6)) {
+                char *dash = strchr(range_hdr + 6, '-');
+                if (dash) {
+                    range_start = _strtoui64(range_hdr + 6, NULL, 10);
+                    has_range = 1;
+                }
+            }
+            find_header_value(req, "If-Range", if_range_hdr, sizeof if_range_hdr);
+
+            http_route snap;
+            int found = 0;
             EnterCriticalSection(&srv->lock);
             for (int i = 0; i < srv->nroutes; ++i) {
                 if (!strcmp(srv->routes[i].path, path)) {
-                    srv->routes[i].hits++;
-                    status = srv->routes[i].status;
-                    snprintf(loc, sizeof loc, "%s", srv->routes[i].location);
-                    body = srv->routes[i].body;
-                    blen = srv->routes[i].len;
+                    http_route *r = &srv->routes[i];
+                    r->hits++;
+                    if (has_range) {
+                        r->saw_range_req++;
+                        r->last_range_start = (size_t)range_start;
+                    }
+                    if (if_range_hdr[0]) snprintf(r->last_if_range, sizeof r->last_if_range, "%s", if_range_hdr);
+                    snap = *r;
+                    if (has_range && r->force_416_once) r->force_416_once = 0;
+                    if (has_range && r->omit_cr_on_206_once) r->omit_cr_on_206_once = 0;
+                    if (has_range && r->drop_206_after_once) r->drop_206_after_once = 0;
+                    found = 1;
                     break;
                 }
             }
             LeaveCriticalSection(&srv->lock);
-            char hdr[1024];
-            int hl = loc[0]
-                ? snprintf(hdr, sizeof hdr, "HTTP/1.1 %d Found\r\nLocation: %s\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n",
-                           status, loc, blen)
-                : snprintf(hdr, sizeof hdr, "HTTP/1.1 %d %s\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n",
-                           status, status == 200 ? "OK" : "Not Found", blen);
-            if (hl > 0) send(cs, hdr, hl, 0);
-            for (size_t off = 0; off < blen;) {
-                const int chunk = (int)(blen - off > 32768u ? 32768u : blen - off);
-                const int sent = send(cs, (const char *)(body + off), chunk, 0);
-                if (sent <= 0) break;
-                off += (size_t)sent;
+
+            if (!found) {
+                static const char r404[] = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                send(cs, r404, (int)(sizeof r404 - 1u), 0);
+            } else if (snap.location[0]) {
+                char hdr[1024];
+                int hl = snprintf(hdr, sizeof hdr, "HTTP/1.1 %d Found\r\nLocation: %s\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n",
+                                  snap.status, snap.location, snap.len);
+                if (hl > 0) send(cs, hdr, hl, 0);
+            } else if (snap.status != 200) {
+                char hdr[256];
+                int hl = snprintf(hdr, sizeof hdr, "HTTP/1.1 %d Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", snap.status);
+                if (hl > 0) send(cs, hdr, hl, 0);
+            } else if (has_range && snap.force_416_once) {
+                char hdr[256];
+                int hl = snprintf(hdr, sizeof hdr,
+                                  "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */%zu\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                                  snap.len);
+                if (hl > 0) send(cs, hdr, hl, 0);
+            } else if ((has_range && snap.support_range && !snap.ignore_range_200 && range_start < snap.len) ||
+                       (!has_range && snap.force_206_without_range)) {
+                size_t start = has_range ? (size_t)range_start : 0u;
+                size_t end = snap.len - 1u;
+                if (snap.max_chunk_206 && start + snap.max_chunk_206 - 1u < end) end = start + snap.max_chunk_206 - 1u;
+                size_t span = end - start + 1u;
+                size_t cl = (size_t)((int)span + snap.bad_cl_delta);
+                size_t cr_start = snap.bad_cr_mode == 1 ? 0u : start;
+                size_t cr_total = snap.bad_cr_mode == 2 ? (snap.len + 99u) : snap.len;
+                const char *etag = snap.omit_etag_on_206 ? "" : (snap.etag_on_206[0] ? snap.etag_on_206 : snap.etag);
+                const char *lm = snap.omit_lastmod_on_206 ? "" : (snap.lastmod_on_206[0] ? snap.lastmod_on_206 : snap.last_modified);
+                char cr_line[128] = "", cl_line[128] = "", hdr[1024];
+                if (!snap.omit_cr_on_206_once)
+                    snprintf(cr_line, sizeof cr_line, "Content-Range: bytes %zu-%zu/%zu\r\n", cr_start, end, cr_total);
+                if (!snap.omit_cl_on_206)
+                    snprintf(cl_line, sizeof cl_line, "Content-Length: %zu\r\n", cl);
+                int hl = snprintf(hdr, sizeof hdr,
+                                  "HTTP/1.1 206 Partial Content\r\n%s%s%s%s%s%s%s%sConnection: close\r\n\r\n",
+                                  cr_line, cl_line,
+                                  etag[0] ? "ETag: " : "", etag[0] ? etag : "", etag[0] ? "\r\n" : "",
+                                  lm[0] ? "Last-Modified: " : "", lm[0] ? lm : "", lm[0] ? "\r\n" : "");
+                if (hl > 0) send(cs, hdr, hl, 0);
+                if (!snap.drop_all_range_hits) {
+                    size_t to_send = span;
+                    if (snap.drop_206_after_once && snap.drop_206_after_once < to_send) to_send = snap.drop_206_after_once;
+                    for (size_t off = 0; off < to_send;) {
+                        uint8_t tmp[32768];
+                        size_t n = to_send - off > sizeof tmp ? sizeof tmp : to_send - off;
+                        memcpy(tmp, snap.body + start + off, n);
+                        if (off == 0 && snap.corrupt_206_byte) tmp[0] ^= 1;
+                        const int sent = send(cs, (const char *)tmp, (int)n, 0);
+                        if (sent <= 0) break;
+                        off += (size_t)sent;
+                    }
+                    for (size_t extra = 0; extra < snap.extra_206_bytes;) {
+                        uint8_t pad[64];
+                        size_t n = snap.extra_206_bytes - extra > sizeof pad ? sizeof pad : snap.extra_206_bytes - extra;
+                        memset(pad, 'X', n);
+                        const int sent = send(cs, (const char *)pad, (int)n, 0);
+                        if (sent <= 0) break;
+                        extra += (size_t)sent;
+                    }
+                }
+            } else {
+                size_t cl200 = (size_t)((int)snap.len + snap.bad_200_cl_delta);
+                char hdr[1024];
+                int hl = snprintf(hdr, sizeof hdr,
+                                  "HTTP/1.1 200 OK\r\nContent-Length: %zu\r\n%s%s%s%s%s%sConnection: close\r\n\r\n",
+                                  cl200,
+                                  snap.etag[0] ? "ETag: " : "", snap.etag[0] ? snap.etag : "", snap.etag[0] ? "\r\n" : "",
+                                  snap.last_modified[0] ? "Last-Modified: " : "", snap.last_modified[0] ? snap.last_modified : "",
+                                  snap.last_modified[0] ? "\r\n" : "");
+                if (hl > 0) send(cs, hdr, hl, 0);
+                size_t limit = (snap.hits == 1 && snap.drop_on_hit1 && snap.drop_on_hit1 < snap.len) ? snap.drop_on_hit1 : snap.len;
+                for (size_t off = 0; off < limit;) {
+                    const int chunk = (int)(limit - off > 32768u ? 32768u : limit - off);
+                    const int sent = send(cs, (const char *)(snap.body + off), chunk, 0);
+                    if (sent <= 0) break;
+                    off += (size_t)sent;
+                }
             }
         }
         shutdown(cs, SD_SEND);
@@ -959,6 +1260,13 @@ static void test_updater_processes(const wchar_t *prod_upd, const wchar_t *test_
         swprintf(px_stage_zip, MAX_PATH, L"%ls\\package.zip", px_stage);
         CHECK(GetFileAttributesW(px_stage_zip) == INVALID_FILE_ATTRIBUTES);
         {
+            wchar_t px_part[MAX_PATH], px_meta[MAX_PATH];
+            swprintf(px_part, MAX_PATH, L"%ls\\package.zip.part", px_stage);
+            swprintf(px_meta, MAX_PATH, L"%ls\\package.zip.part.meta", px_stage);
+            CHECK(GetFileAttributesW(px_part) == INVALID_FILE_ATTRIBUTES &&
+                  GetFileAttributesW(px_meta) == INVALID_FILE_ATTRIBUTES);
+        }
+        {
             FILE *lf = _wfopen(px_log, L"rb");
             size_t ln = lf ? fread(log_txt, 1, sizeof log_txt - 1u, lf) : 0u;
             if (lf) fclose(lf);
@@ -977,6 +1285,529 @@ static void test_updater_processes(const wchar_t *prod_upd, const wchar_t *test_
 
         SetEnvironmentVariableW(L"ASHDESK_UPDATE_TEST_PROXY", NULL);
         proxy_stop(&px);
+    }
+
+    /* 8. HTTP Range 断点续传全矩阵：进程内重试、跨进程续传、200 忽略 Range、416、Content-Range/ETag/Last-Modified/Content-Length 失配、
+     * 尾片损坏验签失败 (exit 3)、版本切换丢弃旧分片、apply --manifest 断点续传、多分片 206 (>4 chunks)、offset==0 404/302 无 0 字节残留 */
+    {
+        const size_t part40 = (len_good * 2u) / 5u;
+        wchar_t r_stage[MAX_PATH], r_zip[MAX_PATH], r_part[MAX_PATH], r_meta[MAX_PATH];
+        char r_url[256], r_out[16384];
+        upd_manifest m_check;
+        uint8_t sha_check[32];
+        http_route *rt;
+
+        /* 8a. 进程内 40% 断连 → 自动发 Range + If-Range 206 续传完成并清理 .part/.meta */
+        snprintf(r_url, sizeof r_url, "http://127.0.0.1:%u/pkg_r_inproc.zip", (unsigned)srv.port);
+        build_manifest_and_sig("0.2.0", NULL, r_url, len_good, sha_good, man, sizeof man, &mlen, sig);
+        http_set_route(&srv, "/manifest.json", 200, NULL, man, mlen);
+        http_set_route(&srv, "/manifest.json.sig", 200, NULL, sig, 64);
+        EnterCriticalSection(&srv.lock);
+        rt = http_route_cfg(&srv, "/pkg_r_inproc.zip", zip_good, len_good);
+        CHECK(rt != NULL);
+        if (rt) {
+            snprintf(rt->etag, sizeof rt->etag, "\"v020\"");
+            rt->drop_on_hit1 = part40;
+        }
+        LeaveCriticalSection(&srv.lock);
+
+        swprintf(r_stage, MAX_PATH, L"%ls\\r_inproc", work);
+        swprintf(r_zip, MAX_PATH, L"%ls\\package.zip", r_stage);
+        swprintf(r_part, MAX_PATH, L"%ls\\package.zip.part", r_stage);
+        swprintf(r_meta, MAX_PATH, L"%ls\\package.zip.part.meta", r_stage);
+        swprintf(args, ARRAYSIZE(args), L"stage --manifest http://127.0.0.1:%u/manifest.json --out-dir \"%ls\" --install-dir \"%ls\" --log \"%ls\"",
+                 (unsigned)srv.port, r_stage, app, log_file);
+        CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 0 && strstr(r_out, "staged 0.2.0\n") != NULL);
+        CHECK(upd_manifest_parse(man, mlen, &m_check) == NULL && upd_package_ok(r_zip, &m_check) == NULL);
+        CHECK(GetFileAttributesW(r_part) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW(r_meta) == INVALID_FILE_ATTRIBUTES);
+        EnterCriticalSection(&srv.lock);
+        rt = http_find_or_add(&srv, "/pkg_r_inproc.zip");
+        CHECK(rt && rt->hits == 2 && rt->saw_range_req == 1 && rt->last_range_start == part40 &&
+              !strcmp(rt->last_if_range, "\"v020\""));
+        LeaveCriticalSection(&srv.lock);
+
+        /* 8b. 耗尽进程内重试 → 退出 1 且保留 .part/.meta；二次 stage 从已落盘进度发出 Range 续传完成且首条进度 >= 40% */
+        snprintf(r_url, sizeof r_url, "http://127.0.0.1:%u/pkg_r_xproc.zip", (unsigned)srv.port);
+        build_manifest_and_sig("0.2.0", NULL, r_url, len_good, sha_good, man, sizeof man, &mlen, sig);
+        http_set_route(&srv, "/manifest.json", 200, NULL, man, mlen);
+        http_set_route(&srv, "/manifest.json.sig", 200, NULL, sig, 64);
+        EnterCriticalSection(&srv.lock);
+        rt = http_route_cfg(&srv, "/pkg_r_xproc.zip", zip_good, len_good);
+        if (rt) {
+            snprintf(rt->etag, sizeof rt->etag, "\"v020x\"");
+            rt->drop_on_hit1 = part40;
+            rt->drop_all_range_hits = 1;
+        }
+        LeaveCriticalSection(&srv.lock);
+        swprintf(r_stage, MAX_PATH, L"%ls\\r_xproc", work);
+        swprintf(r_zip, MAX_PATH, L"%ls\\package.zip", r_stage);
+        swprintf(r_part, MAX_PATH, L"%ls\\package.zip.part", r_stage);
+        swprintf(r_meta, MAX_PATH, L"%ls\\package.zip.part.meta", r_stage);
+        swprintf(args, ARRAYSIZE(args), L"stage --manifest http://127.0.0.1:%u/manifest.json --out-dir \"%ls\" --install-dir \"%ls\" --log \"%ls\"",
+                 (unsigned)srv.port, r_stage, app, log_file);
+        CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 1);
+        {
+            WIN32_FILE_ATTRIBUTE_DATA fad;
+            CHECK(GetFileAttributesExW(r_part, GetFileExInfoStandard, &fad) && fad.nFileSizeLow == part40);
+            CHECK(GetFileAttributesW(r_meta) != INVALID_FILE_ATTRIBUTES);
+        }
+        EnterCriticalSection(&srv.lock);
+        rt = http_find_or_add(&srv, "/pkg_r_xproc.zip");
+        if (rt) {
+            rt->drop_on_hit1 = 0;
+            rt->drop_all_range_hits = 0;
+            rt->saw_range_req = 0;
+        }
+        LeaveCriticalSection(&srv.lock);
+        CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 0 && strstr(r_out, "staged 0.2.0\n") != NULL);
+        {
+            const char *p_line = strstr(r_out, "progress ");
+            CHECK(p_line != NULL && atoi(p_line + 9) >= 39);
+        }
+        CHECK(GetFileAttributesW(r_part) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW(r_meta) == INVALID_FILE_ATTRIBUTES);
+        EnterCriticalSection(&srv.lock);
+        rt = http_find_or_add(&srv, "/pkg_r_xproc.zip");
+        CHECK(rt && rt->saw_range_req == 1 && rt->last_range_start == part40);
+        LeaveCriticalSection(&srv.lock);
+
+        /* 8c. 服务端忽略 Range 返回 200 全量：截断 .part 从头覆盖，绝不拼接出超长文件 */
+        EnterCriticalSection(&srv.lock);
+        rt = http_route_cfg(&srv, "/pkg_r_200.zip", zip_good, len_good);
+        if (rt) { rt->drop_on_hit1 = part40; rt->drop_all_range_hits = 1; }
+        LeaveCriticalSection(&srv.lock);
+        snprintf(r_url, sizeof r_url, "http://127.0.0.1:%u/pkg_r_200.zip", (unsigned)srv.port);
+        build_manifest_and_sig("0.2.0", NULL, r_url, len_good, sha_good, man, sizeof man, &mlen, sig);
+        http_set_route(&srv, "/manifest.json", 200, NULL, man, mlen);
+        http_set_route(&srv, "/manifest.json.sig", 200, NULL, sig, 64);
+        swprintf(r_stage, MAX_PATH, L"%ls\\r_200", work);
+        swprintf(r_zip, MAX_PATH, L"%ls\\package.zip", r_stage);
+        swprintf(args, ARRAYSIZE(args), L"stage --manifest http://127.0.0.1:%u/manifest.json --out-dir \"%ls\" --install-dir \"%ls\" --log \"%ls\"",
+                 (unsigned)srv.port, r_stage, app, log_file);
+        CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 1);
+        EnterCriticalSection(&srv.lock);
+        rt = http_find_or_add(&srv, "/pkg_r_200.zip");
+        if (rt) { rt->drop_on_hit1 = 0; rt->drop_all_range_hits = 0; rt->ignore_range_200 = 1; }
+        LeaveCriticalSection(&srv.lock);
+        CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 0 && strstr(r_out, "staged 0.2.0\n") != NULL);
+        CHECK(upd_manifest_parse(man, mlen, &m_check) == NULL && upd_package_ok(r_zip, &m_check) == NULL);
+
+        /* 8d. 服务端返回 416 Range Not Satisfiable：清掉旧 .part/.meta 后回退 0 字节重试成功 */
+        EnterCriticalSection(&srv.lock);
+        rt = http_route_cfg(&srv, "/pkg_r_416.zip", zip_good, len_good);
+        if (rt) { rt->drop_on_hit1 = part40; rt->drop_all_range_hits = 1; }
+        LeaveCriticalSection(&srv.lock);
+        snprintf(r_url, sizeof r_url, "http://127.0.0.1:%u/pkg_r_416.zip", (unsigned)srv.port);
+        build_manifest_and_sig("0.2.0", NULL, r_url, len_good, sha_good, man, sizeof man, &mlen, sig);
+        http_set_route(&srv, "/manifest.json", 200, NULL, man, mlen);
+        http_set_route(&srv, "/manifest.json.sig", 200, NULL, sig, 64);
+        swprintf(r_stage, MAX_PATH, L"%ls\\r_416", work);
+        swprintf(r_zip, MAX_PATH, L"%ls\\package.zip", r_stage);
+        swprintf(args, ARRAYSIZE(args), L"stage --manifest http://127.0.0.1:%u/manifest.json --out-dir \"%ls\" --install-dir \"%ls\" --log \"%ls\"",
+                 (unsigned)srv.port, r_stage, app, log_file);
+        CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 1);
+        EnterCriticalSection(&srv.lock);
+        rt = http_find_or_add(&srv, "/pkg_r_416.zip");
+        if (rt) { rt->drop_on_hit1 = 0; rt->drop_all_range_hits = 0; rt->force_416_once = 1; }
+        LeaveCriticalSection(&srv.lock);
+        CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 0 && strstr(r_out, "staged 0.2.0\n") != NULL);
+        CHECK(upd_manifest_parse(man, mlen, &m_check) == NULL && upd_package_ok(r_zip, &m_check) == NULL);
+
+        /* 8e. Content-Range 失配、ETag 变更/缺失、Last-Modified 变更、Content-Length 跨度不符：拒绝拼接并重下成功 */
+        for (int mode = 0; mode < 5; ++mode) {
+            char ep[64];
+            snprintf(ep, sizeof ep, "/pkg_r_mismatch_%d.zip", mode);
+            snprintf(r_url, sizeof r_url, "http://127.0.0.1:%u%s", (unsigned)srv.port, ep);
+            build_manifest_and_sig("0.2.0", NULL, r_url, len_good, sha_good, man, sizeof man, &mlen, sig);
+            http_set_route(&srv, "/manifest.json", 200, NULL, man, mlen);
+            http_set_route(&srv, "/manifest.json.sig", 200, NULL, sig, 64);
+            EnterCriticalSection(&srv.lock);
+            rt = http_route_cfg(&srv, ep, zip_good, len_good);
+            if (rt) {
+                if (mode == 3) snprintf(rt->last_modified, sizeof rt->last_modified, "Wed, 21 Oct 2015 07:28:00 GMT");
+                else snprintf(rt->etag, sizeof rt->etag, "\"v1\"");
+                rt->drop_on_hit1 = part40;
+                rt->drop_all_range_hits = 1;
+            }
+            LeaveCriticalSection(&srv.lock);
+            swprintf(r_stage, MAX_PATH, L"%ls\\r_mm_%d", work, mode);
+            swprintf(r_zip, MAX_PATH, L"%ls\\package.zip", r_stage);
+            swprintf(args, ARRAYSIZE(args), L"stage --manifest http://127.0.0.1:%u/manifest.json --out-dir \"%ls\" --install-dir \"%ls\" --log \"%ls\"",
+                     (unsigned)srv.port, r_stage, app, log_file);
+            CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 1);
+            EnterCriticalSection(&srv.lock);
+            rt = http_find_or_add(&srv, ep);
+            if (rt) {
+                rt->drop_on_hit1 = 0;
+                rt->drop_all_range_hits = 0;
+                if (mode == 0) rt->bad_cr_mode = 1;
+                else if (mode == 1) snprintf(rt->etag_on_206, sizeof rt->etag_on_206, "\"v2\"");
+                else if (mode == 2) rt->omit_etag_on_206 = 1;
+                else if (mode == 3) snprintf(rt->lastmod_on_206, sizeof rt->lastmod_on_206, "Thu, 22 Oct 2015 07:28:00 GMT");
+                else rt->bad_cl_delta = 5;
+            }
+            LeaveCriticalSection(&srv.lock);
+            CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 0 && strstr(r_out, "staged 0.2.0\n") != NULL);
+            CHECK(upd_manifest_parse(man, mlen, &m_check) == NULL && upd_package_ok(r_zip, &m_check) == NULL);
+        }
+
+        /* 8f. 续传尾片损坏 1 字节：upd_package_ok 失败返回 3 并彻底删除 .part/.meta/package.zip */
+        EnterCriticalSection(&srv.lock);
+        rt = http_route_cfg(&srv, "/pkg_r_corrupt.zip", zip_good, len_good);
+        if (rt) { rt->drop_on_hit1 = part40; rt->drop_all_range_hits = 1; }
+        LeaveCriticalSection(&srv.lock);
+        snprintf(r_url, sizeof r_url, "http://127.0.0.1:%u/pkg_r_corrupt.zip", (unsigned)srv.port);
+        build_manifest_and_sig("0.2.0", NULL, r_url, len_good, sha_good, man, sizeof man, &mlen, sig);
+        http_set_route(&srv, "/manifest.json", 200, NULL, man, mlen);
+        http_set_route(&srv, "/manifest.json.sig", 200, NULL, sig, 64);
+        swprintf(r_stage, MAX_PATH, L"%ls\\r_corrupt", work);
+        swprintf(r_zip, MAX_PATH, L"%ls\\package.zip", r_stage);
+        swprintf(r_part, MAX_PATH, L"%ls\\package.zip.part", r_stage);
+        swprintf(r_meta, MAX_PATH, L"%ls\\package.zip.part.meta", r_stage);
+        swprintf(args, ARRAYSIZE(args), L"stage --manifest http://127.0.0.1:%u/manifest.json --out-dir \"%ls\" --install-dir \"%ls\" --log \"%ls\"",
+                 (unsigned)srv.port, r_stage, app, log_file);
+        CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 1);
+        EnterCriticalSection(&srv.lock);
+        rt = http_find_or_add(&srv, "/pkg_r_corrupt.zip");
+        if (rt) { rt->drop_on_hit1 = 0; rt->drop_all_range_hits = 0; rt->corrupt_206_byte = 1; }
+        LeaveCriticalSection(&srv.lock);
+        CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 3);
+        CHECK(GetFileAttributesW(r_zip) == INVALID_FILE_ATTRIBUTES &&
+              GetFileAttributesW(r_part) == INVALID_FILE_ATTRIBUTES &&
+              GetFileAttributesW(r_meta) == INVALID_FILE_ATTRIBUTES);
+
+        /* 8g. 清单切到 0.2.1：.meta 失配，丢弃 0.2.0.part 并从 0 字节完整下载 0.2.1（不发 Range） */
+        EnterCriticalSection(&srv.lock);
+        rt = http_route_cfg(&srv, "/pkg_r_v20.zip", zip_good, len_good);
+        if (rt) { rt->drop_on_hit1 = part40; rt->drop_all_range_hits = 1; }
+        LeaveCriticalSection(&srv.lock);
+        snprintf(r_url, sizeof r_url, "http://127.0.0.1:%u/pkg_r_v20.zip", (unsigned)srv.port);
+        build_manifest_and_sig("0.2.0", NULL, r_url, len_good, sha_good, man, sizeof man, &mlen, sig);
+        http_set_route(&srv, "/manifest.json", 200, NULL, man, mlen);
+        http_set_route(&srv, "/manifest.json.sig", 200, NULL, sig, 64);
+        swprintf(r_stage, MAX_PATH, L"%ls\\r_ver", work);
+        swprintf(args, ARRAYSIZE(args), L"stage --manifest http://127.0.0.1:%u/manifest.json --out-dir \"%ls\" --install-dir \"%ls\" --log \"%ls\"",
+                 (unsigned)srv.port, r_stage, app, log_file);
+        CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 1);
+
+        {
+            uint8_t *zip_v21 = (uint8_t *)malloc(len_good);
+            CHECK(zip_v21 != NULL);
+            if (zip_v21) {
+                memcpy(zip_v21, zip_good, len_good);
+                /* 改 ZIP 末尾注释字节不破坏压缩结构或用同一包改 url：这里只换路由 URL 且包相同也足够触发 .meta url 失配，
+                 * 再另算一次 SHA-256（zip_good 本身无末尾注释则保持内容不变仅换 version=0.2.1 + url） */
+                memcpy(sha_check, sha_good, 32);
+                EnterCriticalSection(&srv.lock);
+                rt = http_route_cfg(&srv, "/pkg_r_v21.zip", zip_v21, len_good);
+                LeaveCriticalSection(&srv.lock);
+                snprintf(r_url, sizeof r_url, "http://127.0.0.1:%u/pkg_r_v21.zip", (unsigned)srv.port);
+                build_manifest_and_sig("0.2.1", NULL, r_url, len_good, sha_check, man, sizeof man, &mlen, sig);
+                http_set_route(&srv, "/manifest.json", 200, NULL, man, mlen);
+                http_set_route(&srv, "/manifest.json.sig", 200, NULL, sig, 64);
+                CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 0 && strstr(r_out, "staged 0.2.1\n") != NULL);
+                EnterCriticalSection(&srv.lock);
+                rt = http_find_or_add(&srv, "/pkg_r_v21.zip");
+                CHECK(rt && rt->saw_range_req == 0);
+                LeaveCriticalSection(&srv.lock);
+                free(zip_v21);
+            }
+        }
+
+        /* 8h. 有界多分片 206（>4 chunks，验证 max_stalls 不误杀多片 206） */
+        EnterCriticalSection(&srv.lock);
+        rt = http_route_cfg(&srv, "/pkg_r_chunks.zip", zip_good, len_good);
+        if (rt) {
+            rt->drop_on_hit1 = len_good / 7u;
+            rt->max_chunk_206 = len_good / 7u;
+        }
+        LeaveCriticalSection(&srv.lock);
+        snprintf(r_url, sizeof r_url, "http://127.0.0.1:%u/pkg_r_chunks.zip", (unsigned)srv.port);
+        build_manifest_and_sig("0.2.0", NULL, r_url, len_good, sha_good, man, sizeof man, &mlen, sig);
+        http_set_route(&srv, "/manifest.json", 200, NULL, man, mlen);
+        http_set_route(&srv, "/manifest.json.sig", 200, NULL, sig, 64);
+        swprintf(r_stage, MAX_PATH, L"%ls\\r_chunks", work);
+        swprintf(args, ARRAYSIZE(args), L"stage --manifest http://127.0.0.1:%u/manifest.json --out-dir \"%ls\" --install-dir \"%ls\" --log \"%ls\"",
+                 (unsigned)srv.port, r_stage, app, log_file);
+        CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 0 && strstr(r_out, "staged 0.2.0\n") != NULL);
+        EnterCriticalSection(&srv.lock);
+        rt = http_find_or_add(&srv, "/pkg_r_chunks.zip");
+        CHECK(rt && rt->saw_range_req >= 6);
+        LeaveCriticalSection(&srv.lock);
+
+        /* 8i. offset == 0 遇到 HTTP 404 / 302：不留 0 字节 .part 或孤立 .meta */
+        snprintf(r_url, sizeof r_url, "http://127.0.0.1:%u/pkg_missing_404.zip", (unsigned)srv.port);
+        build_manifest_and_sig("0.2.0", NULL, r_url, len_good, sha_good, man, sizeof man, &mlen, sig);
+        http_set_route(&srv, "/manifest.json", 200, NULL, man, mlen);
+        http_set_route(&srv, "/manifest.json.sig", 200, NULL, sig, 64);
+        swprintf(r_stage, MAX_PATH, L"%ls\\r_404", work);
+        swprintf(r_part, MAX_PATH, L"%ls\\package.zip.part", r_stage);
+        swprintf(r_meta, MAX_PATH, L"%ls\\package.zip.part.meta", r_stage);
+        swprintf(args, ARRAYSIZE(args), L"stage --manifest http://127.0.0.1:%u/manifest.json --out-dir \"%ls\" --install-dir \"%ls\" --log \"%ls\"",
+                 (unsigned)srv.port, r_stage, app, log_file);
+        CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 1);
+        CHECK(GetFileAttributesW(r_part) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW(r_meta) == INVALID_FILE_ATTRIBUTES);
+
+        http_set_route(&srv, "/pkg_redir_302.zip", 302, "http://192.168.1.5/evil.zip", "", 0);
+        snprintf(r_url, sizeof r_url, "http://127.0.0.1:%u/pkg_redir_302.zip", (unsigned)srv.port);
+        build_manifest_and_sig("0.2.0", NULL, r_url, len_good, sha_good, man, sizeof man, &mlen, sig);
+        http_set_route(&srv, "/manifest.json", 200, NULL, man, mlen);
+        http_set_route(&srv, "/manifest.json.sig", 200, NULL, sig, 64);
+        swprintf(r_stage, MAX_PATH, L"%ls\\r_302", work);
+        swprintf(r_part, MAX_PATH, L"%ls\\package.zip.part", r_stage);
+        swprintf(r_meta, MAX_PATH, L"%ls\\package.zip.part.meta", r_stage);
+        swprintf(args, ARRAYSIZE(args), L"stage --manifest http://127.0.0.1:%u/manifest.json --out-dir \"%ls\" --install-dir \"%ls\" --log \"%ls\"",
+                 (unsigned)srv.port, r_stage, app, log_file);
+        CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 1);
+        CHECK(GetFileAttributesW(r_part) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW(r_meta) == INVALID_FILE_ATTRIBUTES);
+
+        /* 8i-2. 已落盘完整 .part + .meta：合法直接转正跳过 HTTP，损坏直接返回 3 并清理 */
+        {
+            upd_part_meta pre_meta;
+            EnterCriticalSection(&srv.lock);
+            rt = http_route_cfg(&srv, "/pkg_r_fullpart.zip", zip_good, len_good);
+            LeaveCriticalSection(&srv.lock);
+            snprintf(r_url, sizeof r_url, "http://127.0.0.1:%u/pkg_r_fullpart.zip", (unsigned)srv.port);
+            build_manifest_and_sig("0.2.0", NULL, r_url, len_good, sha_good, man, sizeof man, &mlen, sig);
+            http_set_route(&srv, "/manifest.json", 200, NULL, man, mlen);
+            http_set_route(&srv, "/manifest.json.sig", 200, NULL, sig, 64);
+            swprintf(r_stage, MAX_PATH, L"%ls\\r_fullpart", work);
+            CreateDirectoryW(r_stage, NULL);
+            swprintf(r_zip, MAX_PATH, L"%ls\\package.zip", r_stage);
+            swprintf(r_part, MAX_PATH, L"%ls\\package.zip.part", r_stage);
+            swprintf(r_meta, MAX_PATH, L"%ls\\package.zip.part.meta", r_stage);
+            memset(&pre_meta, 0, sizeof pre_meta);
+            snprintf(pre_meta.url, sizeof pre_meta.url, "%s", r_url);
+            pre_meta.size = len_good;
+            memcpy(pre_meta.sha256, sha_good, 32);
+            CHECK(CopyFileW(zip_good_p, r_part, FALSE) && upd_part_meta_save(r_meta, &pre_meta));
+            swprintf(args, ARRAYSIZE(args), L"stage --manifest http://127.0.0.1:%u/manifest.json --out-dir \"%ls\" --install-dir \"%ls\" --log \"%ls\"",
+                     (unsigned)srv.port, r_stage, app, log_file);
+            CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 0 && strstr(r_out, "staged 0.2.0\n") != NULL);
+            CHECK(http_route_hits(&srv, "/pkg_r_fullpart.zip") == 0);
+            CHECK(GetFileAttributesW(r_part) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW(r_meta) == INVALID_FILE_ATTRIBUTES);
+
+            DeleteFileW(r_zip);
+            CHECK(CopyFileW(zip_good_p, r_part, FALSE) && upd_part_meta_save(r_meta, &pre_meta));
+            {
+                HANDLE pf = CreateFileW(r_part, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+                uint8_t b0 = 0;
+                DWORD nrw = 0;
+                CHECK(pf != INVALID_HANDLE_VALUE && ReadFile(pf, &b0, 1, &nrw, NULL) && nrw == 1);
+                b0 ^= 1;
+                SetFilePointer(pf, 0, NULL, FILE_BEGIN);
+                CHECK(WriteFile(pf, &b0, 1, &nrw, NULL) && nrw == 1);
+                CloseHandle(pf);
+            }
+            CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 3);
+            CHECK(http_route_hits(&srv, "/pkg_r_fullpart.zip") == 0);
+            CHECK(GetFileAttributesW(r_part) == INVALID_FILE_ATTRIBUTES &&
+                  GetFileAttributesW(r_meta) == INVALID_FILE_ATTRIBUTES &&
+                  GetFileAttributesW(r_zip) == INVALID_FILE_ATTRIBUTES);
+        }
+
+        /* 8j. apply --manifest 断点续传（remove_leftovers 保留 app.new.zip.part/.meta，二次 apply 续传升级到 0.2.0 再 rollback 回 0.1.0） */
+        EnterCriticalSection(&srv.lock);
+        rt = http_route_cfg(&srv, "/pkg_r_apply.zip", zip_good, len_good);
+        if (rt) {
+            snprintf(rt->etag, sizeof rt->etag, "\"apply020\"");
+            rt->drop_on_hit1 = part40;
+            rt->drop_all_range_hits = 1;
+        }
+        LeaveCriticalSection(&srv.lock);
+        snprintf(r_url, sizeof r_url, "http://127.0.0.1:%u/pkg_r_apply.zip", (unsigned)srv.port);
+        build_manifest_and_sig("0.2.0", NULL, r_url, len_good, sha_good, man, sizeof man, &mlen, sig);
+        http_set_route(&srv, "/manifest.json", 200, NULL, man, mlen);
+        http_set_route(&srv, "/manifest.json.sig", 200, NULL, sig, 64);
+        swprintf(args, ARRAYSIZE(args), L"apply --manifest http://127.0.0.1:%u/manifest.json --install-dir \"%ls\" --service AshDeskUpdTestNoSvc --log \"%ls\"",
+                 (unsigned)srv.port, app, log_file);
+        CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 1);
+        swprintf(r_part, MAX_PATH, L"%ls.new.zip.part", app);
+        swprintf(r_meta, MAX_PATH, L"%ls.new.zip.part.meta", app);
+        CHECK(GetFileAttributesW(r_part) != INVALID_FILE_ATTRIBUTES && GetFileAttributesW(r_meta) != INVALID_FILE_ATTRIBUTES);
+
+        EnterCriticalSection(&srv.lock);
+        rt = http_find_or_add(&srv, "/pkg_r_apply.zip");
+        if (rt) { rt->drop_on_hit1 = 0; rt->drop_all_range_hits = 0; rt->saw_range_req = 0; }
+        LeaveCriticalSection(&srv.lock);
+        CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 0);
+        CHECK(read_pe_ver(app_host, &v) && v.part[0] == 0 && v.part[1] == 2 && v.part[2] == 0);
+        CHECK(GetFileAttributesW(r_part) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW(r_meta) == INVALID_FILE_ATTRIBUTES);
+        EnterCriticalSection(&srv.lock);
+        rt = http_find_or_add(&srv, "/pkg_r_apply.zip");
+        CHECK(rt && rt->saw_range_req == 1 && rt->last_range_start == part40);
+        LeaveCriticalSection(&srv.lock);
+        wait_dir_idle(app, 5000);
+        swprintf(args, ARRAYSIZE(args), L"rollback --install-dir \"%ls\" --service AshDeskUpdTestNoSvc --log \"%ls\"", app, log_file);
+        CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 0);
+        CHECK(read_pe_ver(app_host, &v) && v.part[0] == 0 && v.part[1] == 1 && v.part[2] == 0);
+
+        /* 8k. 206 缺少 Content-Range 头：拒绝合并并回退 0 字节重下成功 */
+        EnterCriticalSection(&srv.lock);
+        rt = http_route_cfg(&srv, "/pkg_r_nocr.zip", zip_good, len_good);
+        if (rt) { rt->drop_on_hit1 = part40; rt->drop_all_range_hits = 1; }
+        LeaveCriticalSection(&srv.lock);
+        snprintf(r_url, sizeof r_url, "http://127.0.0.1:%u/pkg_r_nocr.zip", (unsigned)srv.port);
+        build_manifest_and_sig("0.2.0", NULL, r_url, len_good, sha_good, man, sizeof man, &mlen, sig);
+        http_set_route(&srv, "/manifest.json", 200, NULL, man, mlen);
+        http_set_route(&srv, "/manifest.json.sig", 200, NULL, sig, 64);
+        swprintf(r_stage, MAX_PATH, L"%ls\\r_nocr", work);
+        swprintf(r_zip, MAX_PATH, L"%ls\\package.zip", r_stage);
+        swprintf(args, ARRAYSIZE(args), L"stage --manifest http://127.0.0.1:%u/manifest.json --out-dir \"%ls\" --install-dir \"%ls\" --log \"%ls\"",
+                 (unsigned)srv.port, r_stage, app, log_file);
+        CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 1);
+        EnterCriticalSection(&srv.lock);
+        rt = http_find_or_add(&srv, "/pkg_r_nocr.zip");
+        if (rt) { rt->drop_on_hit1 = 0; rt->drop_all_range_hits = 0; rt->omit_cr_on_206_once = 1; }
+        LeaveCriticalSection(&srv.lock);
+        CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 0 && strstr(r_out, "staged 0.2.0\n") != NULL);
+        CHECK(upd_manifest_parse(man, mlen, &m_check) == NULL && upd_package_ok(r_zip, &m_check) == NULL);
+
+        /* 8l. offset == 0 时服务端意外返回 206：直接失败(exit 1)且不留 .part/.meta */
+        EnterCriticalSection(&srv.lock);
+        rt = http_route_cfg(&srv, "/pkg_r_unsolicited206.zip", zip_good, len_good);
+        if (rt) rt->force_206_without_range = 1;
+        LeaveCriticalSection(&srv.lock);
+        snprintf(r_url, sizeof r_url, "http://127.0.0.1:%u/pkg_r_unsolicited206.zip", (unsigned)srv.port);
+        build_manifest_and_sig("0.2.0", NULL, r_url, len_good, sha_good, man, sizeof man, &mlen, sig);
+        http_set_route(&srv, "/manifest.json", 200, NULL, man, mlen);
+        http_set_route(&srv, "/manifest.json.sig", 200, NULL, sig, 64);
+        swprintf(r_stage, MAX_PATH, L"%ls\\r_u206", work);
+        swprintf(r_part, MAX_PATH, L"%ls\\package.zip.part", r_stage);
+        swprintf(r_meta, MAX_PATH, L"%ls\\package.zip.part.meta", r_stage);
+        swprintf(args, ARRAYSIZE(args), L"stage --manifest http://127.0.0.1:%u/manifest.json --out-dir \"%ls\" --install-dir \"%ls\" --log \"%ls\"",
+                 (unsigned)srv.port, r_stage, app, log_file);
+        CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 1);
+        CHECK(GetFileAttributesW(r_part) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW(r_meta) == INVALID_FILE_ATTRIBUTES);
+
+        /* 8m. 200 Content-Length 与清单不符（含 offset==0 与从 offset>0 回退 200 两种情况）：均失败并清理 .part/.meta */
+        EnterCriticalSection(&srv.lock);
+        rt = http_route_cfg(&srv, "/pkg_r_bad200cl.zip", zip_good, len_good);
+        if (rt) rt->bad_200_cl_delta = 10;
+        LeaveCriticalSection(&srv.lock);
+        snprintf(r_url, sizeof r_url, "http://127.0.0.1:%u/pkg_r_bad200cl.zip", (unsigned)srv.port);
+        build_manifest_and_sig("0.2.0", NULL, r_url, len_good, sha_good, man, sizeof man, &mlen, sig);
+        http_set_route(&srv, "/manifest.json", 200, NULL, man, mlen);
+        http_set_route(&srv, "/manifest.json.sig", 200, NULL, sig, 64);
+        swprintf(r_stage, MAX_PATH, L"%ls\\r_bad200cl", work);
+        swprintf(r_part, MAX_PATH, L"%ls\\package.zip.part", r_stage);
+        swprintf(r_meta, MAX_PATH, L"%ls\\package.zip.part.meta", r_stage);
+        swprintf(args, ARRAYSIZE(args), L"stage --manifest http://127.0.0.1:%u/manifest.json --out-dir \"%ls\" --install-dir \"%ls\" --log \"%ls\"",
+                 (unsigned)srv.port, r_stage, app, log_file);
+        CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 1);
+        CHECK(GetFileAttributesW(r_part) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW(r_meta) == INVALID_FILE_ATTRIBUTES);
+
+        EnterCriticalSection(&srv.lock);
+        rt = http_route_cfg(&srv, "/pkg_r_bad200cl_fb.zip", zip_good, len_good);
+        if (rt) { rt->drop_on_hit1 = part40; rt->drop_all_range_hits = 1; }
+        LeaveCriticalSection(&srv.lock);
+        snprintf(r_url, sizeof r_url, "http://127.0.0.1:%u/pkg_r_bad200cl_fb.zip", (unsigned)srv.port);
+        build_manifest_and_sig("0.2.0", NULL, r_url, len_good, sha_good, man, sizeof man, &mlen, sig);
+        http_set_route(&srv, "/manifest.json", 200, NULL, man, mlen);
+        http_set_route(&srv, "/manifest.json.sig", 200, NULL, sig, 64);
+        swprintf(r_stage, MAX_PATH, L"%ls\\r_bad200cl_fb", work);
+        swprintf(r_part, MAX_PATH, L"%ls\\package.zip.part", r_stage);
+        swprintf(r_meta, MAX_PATH, L"%ls\\package.zip.part.meta", r_stage);
+        swprintf(args, ARRAYSIZE(args), L"stage --manifest http://127.0.0.1:%u/manifest.json --out-dir \"%ls\" --install-dir \"%ls\" --log \"%ls\"",
+                 (unsigned)srv.port, r_stage, app, log_file);
+        CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 1);
+        EnterCriticalSection(&srv.lock);
+        rt = http_find_or_add(&srv, "/pkg_r_bad200cl_fb.zip");
+        if (rt) { rt->drop_on_hit1 = 0; rt->drop_all_range_hits = 0; rt->ignore_range_200 = 1; rt->bad_200_cl_delta = -10; }
+        LeaveCriticalSection(&srv.lock);
+        CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 1);
+        CHECK(GetFileAttributesW(r_part) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW(r_meta) == INVALID_FILE_ATTRIBUTES);
+
+        /* 8n. 206 省略 Content-Length 且响应体超出 expected_span：拒收超长数据并清理 .part/.meta */
+        EnterCriticalSection(&srv.lock);
+        rt = http_route_cfg(&srv, "/pkg_r_oversize206.zip", zip_good, len_good);
+        if (rt) { rt->drop_on_hit1 = part40; rt->drop_all_range_hits = 1; }
+        LeaveCriticalSection(&srv.lock);
+        snprintf(r_url, sizeof r_url, "http://127.0.0.1:%u/pkg_r_oversize206.zip", (unsigned)srv.port);
+        build_manifest_and_sig("0.2.0", NULL, r_url, len_good, sha_good, man, sizeof man, &mlen, sig);
+        http_set_route(&srv, "/manifest.json", 200, NULL, man, mlen);
+        http_set_route(&srv, "/manifest.json.sig", 200, NULL, sig, 64);
+        swprintf(r_stage, MAX_PATH, L"%ls\\r_oversize206", work);
+        swprintf(r_part, MAX_PATH, L"%ls\\package.zip.part", r_stage);
+        swprintf(r_meta, MAX_PATH, L"%ls\\package.zip.part.meta", r_stage);
+        swprintf(args, ARRAYSIZE(args), L"stage --manifest http://127.0.0.1:%u/manifest.json --out-dir \"%ls\" --install-dir \"%ls\" --log \"%ls\"",
+                 (unsigned)srv.port, r_stage, app, log_file);
+        CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 1);
+        EnterCriticalSection(&srv.lock);
+        rt = http_find_or_add(&srv, "/pkg_r_oversize206.zip");
+        if (rt) { rt->drop_on_hit1 = 0; rt->drop_all_range_hits = 0; rt->omit_cl_on_206 = 1; rt->extra_206_bytes = 64u; }
+        LeaveCriticalSection(&srv.lock);
+        CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 1);
+        CHECK(GetFileAttributesW(r_part) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW(r_meta) == INVALID_FILE_ATTRIBUTES);
+
+        /* 8o. 206 半途写部分字节后断流：保留已推进偏移并紧接着发下一个 Range 续传完成 */
+        {
+            const size_t part20 = len_good / 5u;
+            EnterCriticalSection(&srv.lock);
+            rt = http_route_cfg(&srv, "/pkg_r_206_mid_drop.zip", zip_good, len_good);
+            if (rt) { rt->drop_on_hit1 = part40; rt->drop_all_range_hits = 1; }
+            LeaveCriticalSection(&srv.lock);
+            snprintf(r_url, sizeof r_url, "http://127.0.0.1:%u/pkg_r_206_mid_drop.zip", (unsigned)srv.port);
+            build_manifest_and_sig("0.2.0", NULL, r_url, len_good, sha_good, man, sizeof man, &mlen, sig);
+            http_set_route(&srv, "/manifest.json", 200, NULL, man, mlen);
+            http_set_route(&srv, "/manifest.json.sig", 200, NULL, sig, 64);
+            swprintf(r_stage, MAX_PATH, L"%ls\\r_206_middrop", work);
+            swprintf(r_zip, MAX_PATH, L"%ls\\package.zip", r_stage);
+            swprintf(args, ARRAYSIZE(args), L"stage --manifest http://127.0.0.1:%u/manifest.json --out-dir \"%ls\" --install-dir \"%ls\" --log \"%ls\"",
+                     (unsigned)srv.port, r_stage, app, log_file);
+            CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 1);
+            EnterCriticalSection(&srv.lock);
+            rt = http_find_or_add(&srv, "/pkg_r_206_mid_drop.zip");
+            if (rt) {
+                rt->drop_on_hit1 = 0;
+                rt->drop_all_range_hits = 0;
+                rt->saw_range_req = 0;
+                rt->drop_206_after_once = part20;
+            }
+            LeaveCriticalSection(&srv.lock);
+            CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 0 && strstr(r_out, "staged 0.2.0\n") != NULL);
+            CHECK(upd_manifest_parse(man, mlen, &m_check) == NULL && upd_package_ok(r_zip, &m_check) == NULL);
+            EnterCriticalSection(&srv.lock);
+            rt = http_find_or_add(&srv, "/pkg_r_206_mid_drop.zip");
+            CHECK(rt && rt->saw_range_req == 2 && rt->last_range_start == part40 + part20);
+            LeaveCriticalSection(&srv.lock);
+        }
+
+        /* 8p. 预置大于清单大小的 .part：stage 清理超长残留并从 0 字节完整重下（不发 Range） */
+        {
+            upd_part_meta over_meta;
+            EnterCriticalSection(&srv.lock);
+            rt = http_route_cfg(&srv, "/pkg_r_oversize_pre.zip", zip_good, len_good);
+            LeaveCriticalSection(&srv.lock);
+            snprintf(r_url, sizeof r_url, "http://127.0.0.1:%u/pkg_r_oversize_pre.zip", (unsigned)srv.port);
+            build_manifest_and_sig("0.2.0", NULL, r_url, len_good, sha_good, man, sizeof man, &mlen, sig);
+            http_set_route(&srv, "/manifest.json", 200, NULL, man, mlen);
+            http_set_route(&srv, "/manifest.json.sig", 200, NULL, sig, 64);
+            swprintf(r_stage, MAX_PATH, L"%ls\\r_oversize_pre", work);
+            CreateDirectoryW(r_stage, NULL);
+            swprintf(r_zip, MAX_PATH, L"%ls\\package.zip", r_stage);
+            swprintf(r_part, MAX_PATH, L"%ls\\package.zip.part", r_stage);
+            swprintf(r_meta, MAX_PATH, L"%ls\\package.zip.part.meta", r_stage);
+            memset(&over_meta, 0, sizeof over_meta);
+            snprintf(over_meta.url, sizeof over_meta.url, "%s", r_url);
+            over_meta.size = len_good;
+            memcpy(over_meta.sha256, sha_good, 32);
+            CHECK(CopyFileW(zip_good_p, r_part, FALSE) && upd_part_meta_save(r_meta, &over_meta));
+            {
+                HANDLE pf = CreateFileW(r_part, FILE_APPEND_DATA, 0, NULL, OPEN_EXISTING, 0, NULL);
+                DWORD nw = 0;
+                const char extra[32] = "oversize-trailing-bytes-0123456";
+                CHECK(pf != INVALID_HANDLE_VALUE && WriteFile(pf, extra, sizeof extra, &nw, NULL) && nw == sizeof extra);
+                if (pf != INVALID_HANDLE_VALUE) CloseHandle(pf);
+            }
+            swprintf(args, ARRAYSIZE(args), L"stage --manifest http://127.0.0.1:%u/manifest.json --out-dir \"%ls\" --install-dir \"%ls\" --log \"%ls\"",
+                     (unsigned)srv.port, r_stage, app, log_file);
+            CHECK(run_capture(test_upd, args, r_out, sizeof r_out, &code) && code == 0 && strstr(r_out, "staged 0.2.0\n") != NULL);
+            CHECK(upd_manifest_parse(man, mlen, &m_check) == NULL && upd_package_ok(r_zip, &m_check) == NULL);
+            EnterCriticalSection(&srv.lock);
+            rt = http_find_or_add(&srv, "/pkg_r_oversize_pre.zip");
+            CHECK(rt && rt->saw_range_req == 0);
+            LeaveCriticalSection(&srv.lock);
+        }
     }
 
     wait_dir_idle(app, 5000);
@@ -1019,6 +1850,7 @@ int main(void) {
     test_pubkey_header();
     test_url_policy();
     test_proxy_config_policy();
+    test_range_helpers();
     CHECK(prod_upd && test_upd && host_v1 && host_v2);
     if (prod_upd && test_upd && host_v1 && host_v2) test_updater_processes(prod_upd, test_upd, host_v1, host_v2);
     if (argv) LocalFree(argv);

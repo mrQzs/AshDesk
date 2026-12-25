@@ -57,3 +57,31 @@ typedef struct {
 /* 根据显式代理覆盖串（仅测试态传入）选择 WinHTTP 代理模式：
  * override_proxy 为 NULL 或空串时走系统自动代理；否则须为合法 host:port（支持 http=host:port），非法返回 0 */
 int upd_http_proxy_select(const wchar_t *override_proxy, upd_http_proxy_cfg *cfg);
+
+#define UPD_META_MAX 2048u
+#define UPD_ETAG_MAX 256u
+#define UPD_LASTMOD_MAX 128u
+
+typedef struct {
+    char url[UPD_URL_MAX];
+    uint64_t size;
+    uint8_t sha256[32];
+    char etag[UPD_ETAG_MAX];
+    char last_modified[UPD_LASTMOD_MAX];
+} upd_part_meta;
+
+/* 从 meta_path 加载断点续传元数据，并与清单 m 的 url/size/sha256 逐字节比对；匹配返回 1，否则返回 0 */
+int upd_part_meta_load(const wchar_t *meta_path, const upd_manifest *m, upd_part_meta *out);
+/* 原子写出断点续传元数据到 meta_path；成功返回 1，失败返回 0 */
+int upd_part_meta_save(const wchar_t *meta_path, const upd_part_meta *meta);
+/* 检查 part_path 与 meta_path 是否可续传：有效且 0 < part_size <= m->size 时返回 part_size，
+ * 否则清理无效/过期/超长残留并返回 0 */
+uint64_t upd_part_resume_offset(const wchar_t *part_path, const wchar_t *meta_path, const upd_manifest *m,
+                                upd_part_meta *meta_out);
+
+/* 解析 HTTP Content-Range: bytes <start>-<end>/<total_or_*>：
+ * 校验 start == expected_start、start <= end < expected_total，以及若 total != * 则 total == expected_total；合法返回 1 */
+int upd_parse_content_range(const char *hdr, uint64_t expected_start, uint64_t expected_total, uint64_t *out_end);
+/* 判断 206 响应的 ETag 是否与已存强 ETag 兼容（拒绝弱 ETag W/... 以及已存 ETag 在 206 中缺失或变更） */
+int upd_etag_compatible(const char *saved_etag, const char *resp_etag);
+
