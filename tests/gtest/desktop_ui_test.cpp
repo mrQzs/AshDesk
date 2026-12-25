@@ -24088,6 +24088,14 @@ TEST(DesktopAccountUi, BuiltInAccountServerDefaultOverridesAndSignalingSeparatio
         ASSERT_NE(summary, nullptr);
         EXPECT_EQ(summary->text(), QStringLiteral("服务器：默认"));
 
+        // Switching between empty ("默认") and explicit https://ashdesk.com updates summary while keeping same baseUrl
+        acctEdit->setText(QStringLiteral("https://ashdesk.com"));
+        EXPECT_EQ(ashdesk::MainWindowTestAccess::accountClient(window).baseUrl(), QStringLiteral("https://ashdesk.com"));
+        EXPECT_EQ(summary->text(), QStringLiteral("服务器：https://ashdesk.com"));
+        acctEdit->clear();
+        EXPECT_EQ(ashdesk::MainWindowTestAccess::accountClient(window).baseUrl(), QStringLiteral("https://ashdesk.com"));
+        EXPECT_EQ(summary->text(), QStringLiteral("服务器：默认"));
+
         // Trigger a benign settings save and verify desktop.ini never hardcodes https://ashdesk.com
         control<QComboBox>(window, "theme")->setCurrentIndex(1);
         window.close();
@@ -24112,6 +24120,11 @@ TEST(DesktopAccountUi, LegalLinksResolveSingleSlashPathsAgainstBaseUrlAndRejectU
     EXPECT_TRUE(ashdesk::AccountPage::isAllowedExternalLink(queryFragUrl));
     EXPECT_EQ(queryFragUrl.toString(), QStringLiteral("https://ashdesk.com/terms?lang=zh-CN#sec2"));
 
+    const QUrl subpathRel = ashdesk::AccountPage::resolveLegalLink(
+        QStringLiteral("/terms"), QStringLiteral("https://corp.example.com/ashdesk/"), false);
+    EXPECT_TRUE(ashdesk::AccountPage::isAllowedExternalLink(subpathRel));
+    EXPECT_EQ(subpathRel.toString(), QStringLiteral("https://corp.example.com/ashdesk/terms"));
+
     const QUrl emptyTermsFallback = ashdesk::AccountPage::resolveLegalLink(QString(), prodBase, false);
     EXPECT_TRUE(ashdesk::AccountPage::isAllowedExternalLink(emptyTermsFallback));
     EXPECT_EQ(emptyTermsFallback.toString(), QStringLiteral("https://ashdesk.com/terms"));
@@ -24124,6 +24137,11 @@ TEST(DesktopAccountUi, LegalLinksResolveSingleSlashPathsAgainstBaseUrlAndRejectU
         ashdesk::AccountPage::resolveLegalLink(QStringLiteral("/privacy"), QStringLiteral("http://127.0.0.1:18389"), true);
     EXPECT_TRUE(ashdesk::AccountPage::isAllowedExternalLink(loopbackRel));
     EXPECT_EQ(loopbackRel.toString(), QStringLiteral("http://127.0.0.1:18389/privacy"));
+
+    const QUrl ipv6LoopbackRel =
+        ashdesk::AccountPage::resolveLegalLink(QStringLiteral("/terms"), QStringLiteral("http://[::1]:18389"), false);
+    EXPECT_TRUE(ashdesk::AccountPage::isAllowedExternalLink(ipv6LoopbackRel));
+    EXPECT_EQ(ipv6LoopbackRel.toString(), QStringLiteral("http://[::1]:18389/terms"));
 
     const QUrl absHttps =
         ashdesk::AccountPage::resolveLegalLink(QStringLiteral("https://legal.ashdesk.com/terms"), prodBase, false);
@@ -24148,15 +24166,26 @@ TEST(DesktopAccountUi, LegalLinksResolveSingleSlashPathsAgainstBaseUrlAndRejectU
                                      QStringLiteral("../terms"),
                                      QStringLiteral("/terms with space"),
                                      QStringLiteral("/terms\r\nInjected:1"),
+                                     QStringLiteral("/%GG"),
                                      QStringLiteral("://malformed")}) {
         const QUrl candidate = ashdesk::AccountPage::resolveLegalLink(unsafeRaw, prodBase, false);
         EXPECT_FALSE(ashdesk::AccountPage::isAllowedExternalLink(candidate)) << unsafeRaw.toStdString();
     }
 
-    EXPECT_FALSE(ashdesk::AccountPage::isAllowedExternalLink(
-        ashdesk::AccountPage::resolveLegalLink(QStringLiteral("/terms"), QString(), false)));
-    EXPECT_FALSE(ashdesk::AccountPage::isAllowedExternalLink(
-        ashdesk::AccountPage::resolveLegalLink(QStringLiteral("/terms"), QStringLiteral("http://evil.example"), false)));
+    for (const QString &unsafeBase : {QString(),
+                                      QStringLiteral("https://"),
+                                      QStringLiteral("http://evil.example"),
+                                      QStringLiteral("https://user:pass@ashdesk.com"),
+                                      QStringLiteral("https://evil.example\\@ashdesk.com"),
+                                      QStringLiteral("https://ashdesk.com?x=1"),
+                                      QStringLiteral("https://ashdesk.com#frag")}) {
+        EXPECT_FALSE(ashdesk::AccountPage::isAllowedExternalLink(
+            ashdesk::AccountPage::resolveLegalLink(QStringLiteral("/terms"), unsafeBase, false)))
+            << unsafeBase.toStdString();
+        EXPECT_FALSE(ashdesk::AccountPage::isAllowedExternalLink(
+            ashdesk::AccountPage::resolveLegalLink(QString(), unsafeBase, false)))
+            << unsafeBase.toStdString();
+    }
 
     // 2. End-to-end UI click test against local mock /api/v1/account/meta servers
     auto attachMetaServer = [](QTcpServer &srv, const QByteArray &bodyJson, int *hitsOut) {

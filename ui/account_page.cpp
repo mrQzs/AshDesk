@@ -1781,22 +1781,26 @@ bool AccountPage::isAllowedExternalLink(const QUrl &url) {
 }
 
 QUrl AccountPage::resolveLegalLink(const QString &rawUrl, const QString &baseUrl, bool privacy) {
+    auto hasUnsafeChars = [](const QString &s) {
+        for (const QChar ch : s) {
+            if (ch.unicode() <= 0x20 || ch.unicode() == 0x7F || ch == u'\\') return true;
+        }
+        return false;
+    };
+
     QString base = baseUrl.trimmed();
     while (base.endsWith(u'/')) base.chop(1);
 
     const QString trimmed = rawUrl.trimmed();
-    if (trimmed.isEmpty()) {
-        if (base.isEmpty()) return {};
-        return QUrl(base + (privacy ? QStringLiteral("/privacy") : QStringLiteral("/terms")), QUrl::StrictMode);
-    }
-    for (const QChar ch : trimmed) {
-        if (ch.unicode() <= 0x20 || ch.unicode() == 0x7F || ch == u'\\') return {};
-    }
-    if (trimmed.startsWith(u'/')) {
-        if (trimmed.startsWith(QLatin1String("//")) || base.isEmpty()) return {};
+    const QString effective =
+        trimmed.isEmpty() ? (privacy ? QStringLiteral("/privacy") : QStringLiteral("/terms")) : trimmed;
+    if (hasUnsafeChars(effective)) return {};
+
+    if (effective.startsWith(u'/')) {
+        if (effective.startsWith(QLatin1String("//")) || base.isEmpty() || hasUnsafeChars(base)) return {};
         const QUrl baseParsed(base, QUrl::StrictMode);
-        if (!isAllowedExternalLink(baseParsed)) return {};
-        const QUrl resolved(base + trimmed, QUrl::StrictMode);
+        if (!isAllowedExternalLink(baseParsed) || baseParsed.hasQuery() || baseParsed.hasFragment()) return {};
+        const QUrl resolved(base + effective, QUrl::StrictMode);
         if (!resolved.isValid() || !resolved.userInfo().isEmpty() ||
             resolved.scheme().compare(baseParsed.scheme(), Qt::CaseInsensitive) != 0 ||
             resolved.host().compare(baseParsed.host(), Qt::CaseInsensitive) != 0 ||
@@ -1805,7 +1809,7 @@ QUrl AccountPage::resolveLegalLink(const QString &rawUrl, const QString &baseUrl
         }
         return resolved;
     }
-    return QUrl(trimmed, QUrl::StrictMode);
+    return QUrl(effective, QUrl::StrictMode);
 }
 
 // ==================== AccountChangePasswordDialog ====================

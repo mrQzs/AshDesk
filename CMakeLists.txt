@@ -218,6 +218,7 @@ if(_ashdesk_existing_cache AND NOT DEFINED CACHE{ASHDESK_BUILTIN_ACCOUNT_URL_DEF
 else()
   set(ASHDESK_BUILTIN_ACCOUNT_URL "https://ashdesk.com" CACHE STRING "Built-in AshDesk account service base URL (https://...)")
 endif()
+unset(_ashdesk_existing_cache)
 set(ASHDESK_BUILTIN_ACCOUNT_URL_DEFAULT_V1 ON CACHE INTERNAL "")
 
 add_library(ashdesk_widgets STATIC ui/account_client.cpp ui/account_page.cpp ui/account_session_store.cpp ui/audio_devices.cpp ui/config_import_dialog.cpp ui/connection_history.cpp ui/credential_vault.cpp ui/desktop_options.cpp ui/core_process.cpp
@@ -229,9 +230,7 @@ target_compile_features(ashdesk_widgets PUBLIC cxx_std_17)
 target_include_directories(ashdesk_widgets PUBLIC ui PRIVATE ${PROJECT_BINARY_DIR}/version)
 add_dependencies(ashdesk_widgets ashdesk_build_id)   # ui/build_id.cpp 要生成的 ashdesk_build.h
 target_link_libraries(ashdesk_widgets PUBLIC Qt6::Widgets Qt6::Network ashdesk_glass PRIVATE Qt6::Svg ashdesk_qrcodegen ashdesk_crypto)
-if(ASHDESK_BUILTIN_ACCOUNT_URL)
-  target_compile_definitions(ashdesk_widgets PRIVATE "ASHDESK_BUILTIN_ACCOUNT_URL=\"${ASHDESK_BUILTIN_ACCOUNT_URL}\"")
-endif()
+target_compile_definitions(ashdesk_widgets PRIVATE "ASHDESK_BUILTIN_ACCOUNT_URL=\"${ASHDESK_BUILTIN_ACCOUNT_URL}\"")
 if(WIN32)
   # ui/firewall.cpp 用系统防火墙的 COM 接口（INetFwPolicy2）查规则；ui/driver_install.cpp 用 ShellExecuteEx 提权跑安装脚本；ui/audio_devices.cpp 用 WASAPI COM 枚举；ui/account_session_store.cpp 用 DPAPI (crypt32)
   target_link_libraries(ashdesk_widgets PRIVATE ole32 oleaut32 shell32 crypt32 msi)
