@@ -1612,10 +1612,113 @@
     </message>
 </context>
 <context>
+    <name>ashdesk::InstallDialog</name>
+    <message>
+        <source>安装 AshDesk 到本机</source>
+        <translation>Install AshDesk to this computer</translation>
+    </message>
+    <message>
+        <source>安装目录</source>
+        <translation>Install folder</translation>
+    </message>
+    <message>
+        <source>浏览…</source>
+        <translation>Browse...</translation>
+    </message>
+    <message>
+        <source>安装系统服务（开机自启与锁屏/UAC 画面支持）</source>
+        <translation>Install system service (starts automatically and supports lock screen &amp; UAC)</translation>
+    </message>
+    <message>
+        <source>安装虚拟屏驱动</source>
+        <translation>Install virtual display driver</translation>
+    </message>
+    <message>
+        <source>安装虚拟声卡驱动</source>
+        <translation>Install virtual audio driver</translation>
+    </message>
+    <message>
+        <source>下载 OpenH264 视频解码组件</source>
+        <translation>Download OpenH264 video decoder</translation>
+    </message>
+    <message>
+        <source>预置服务器配置（可选）</source>
+        <translation>Preset server configuration (optional)</translation>
+    </message>
+    <message>
+        <source>ashcfg1_... 或 host=...,key=...</source>
+        <translation>ashcfg1_... or host=...,key=...</translation>
+    </message>
+    <message>
+        <source>取消</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>立即安装</source>
+        <translation>Install now</translation>
+    </message>
+    <message>
+        <source>启动已安装版本</source>
+        <translation>Launch installed copy</translation>
+    </message>
+    <message>
+        <source>服务器配置格式无效，请检查后重试</source>
+        <translation>Invalid server configuration format. Check it and try again.</translation>
+    </message>
+    <message>
+        <source>选择安装目录</source>
+        <translation>Choose install folder</translation>
+    </message>
+    <message>
+        <source>正在安装，请在弹出的授权窗口中确认…</source>
+        <translation>Installing. Confirm the prompt if Windows asks for permission...</translation>
+    </message>
+    <message>
+        <source>未获得管理员授权，安装已取消</source>
+        <translation>Administrator permission was not granted. Installation canceled.</translation>
+    </message>
+    <message>
+        <source>完成</source>
+        <translation>Done</translation>
+    </message>
+    <message>
+        <source>安装完成</source>
+        <translation>Installation complete</translation>
+    </message>
+    <message>
+        <source>安装失败（退出码 %1），请检查权限或目录后重试</source>
+        <translation>Installation failed (exit code %1). Check permissions or the folder and try again.</translation>
+    </message>
+    <message>
+        <source>启动参数里的服务器配置无效，未导入</source>
+        <translation>Invalid server configuration in launch arguments; ignored.</translation>
+    </message>
+    <message>
+        <source>安装 AshDesk</source>
+        <translation>Install AshDesk</translation>
+    </message>
+    <message>
+        <source>启动参数里的服务器配置无效，无法继续安装。</source>
+        <translation>Invalid server configuration in launch arguments. Cannot continue installation.</translation>
+    </message>
+</context>
+<context>
     <name>ashdesk::MainWindow</name>
     <message>
         <source>AshDesk · 极帧</source>
         <translation>AshDesk</translation>
+    </message>
+    <message>
+        <source>安装到本机…</source>
+        <translation>Install...</translation>
+    </message>
+    <message>
+        <source>安装 AshDesk 服务与驱动到本机</source>
+        <translation>Install AshDesk service and drivers to this computer</translation>
+    </message>
+    <message>
+        <source>安装 AshDesk 到本机</source>
+        <translation>Install AshDesk to this computer</translation>
     </message>
     <message>
         <source>AshDesk 极帧</source>

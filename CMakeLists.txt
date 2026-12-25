@@ -153,6 +153,45 @@ if(WIN32)
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OPENSSL_BIN_DIR}/libcrypto-3-x64.dll" $<TARGET_FILE_DIR:test_update>)
   add_test(NAME test_update COMMAND test_update
     $<TARGET_FILE:ashdesk_update> $<TARGET_FILE:ashdesk_update_test> $<TARGET_FILE:test_upd_host_v1> $<TARGET_FILE:test_upd_host_v2>)
+
+  # ---------------- Windows 单文件二合一包与企业 GPO MSI 工具（/MT 零外部运行库依赖） ----------------
+  add_executable(ashdesk_bundle_stub WIN32 packaging/windows/ashdesk_bundle_stub.cpp packaging/windows/ashdesk_bundle_stub.manifest)
+  ashdesk_add_rc(ashdesk_bundle_stub "AshDesk Bundle Launcher")
+  set_property(TARGET ashdesk_bundle_stub PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_link_libraries(ashdesk_bundle_stub PRIVATE cabinet bcrypt shell32 ole32 advapi32)
+  target_compile_definitions(ashdesk_bundle_stub PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00 UNICODE _UNICODE)
+  target_compile_options(ashdesk_bundle_stub PRIVATE ${ASHDESK_WARN})
+
+  add_executable(ashdesk_pack packaging/windows/ashdesk_pack.cpp)
+  target_link_libraries(ashdesk_pack PRIVATE cabinet bcrypt)
+  target_compile_definitions(ashdesk_pack PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00 UNICODE _UNICODE)
+  target_compile_options(ashdesk_pack PRIVATE ${ASHDESK_WARN})
+
+  add_library(ashdesk_msica SHARED packaging/windows/ashdesk_msica.cpp packaging/windows/ashdesk_msica.def)
+  set_property(TARGET ashdesk_msica PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_link_libraries(ashdesk_msica PRIVATE msi bcrypt advapi32)
+  target_compile_definitions(ashdesk_msica PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00 UNICODE _UNICODE)
+  target_compile_options(ashdesk_msica PRIVATE ${ASHDESK_WARN})
+
+  add_executable(ashdesk_mkmsi packaging/windows/ashdesk_mkmsi.cpp)
+  target_link_libraries(ashdesk_mkmsi PRIVATE msi cabinet bcrypt)
+  target_compile_definitions(ashdesk_mkmsi PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00 UNICODE _UNICODE)
+  target_compile_options(ashdesk_mkmsi PRIVATE ${ASHDESK_WARN})
+
+  add_executable(test_installer_payload tests/test_installer_payload.c)
+  set_property(TARGET test_installer_payload PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_compile_definitions(test_installer_payload PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00 UNICODE _UNICODE)
+  target_compile_options(test_installer_payload PRIVATE ${ASHDESK_WARN})
+
+  add_executable(test_installer tests/test_installer.cpp)
+  add_dependencies(test_installer ashdesk_bundle_stub ashdesk_pack ashdesk_msica ashdesk_mkmsi test_installer_payload)
+  target_link_libraries(test_installer PRIVATE msi cabinet bcrypt)
+  target_compile_definitions(test_installer PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00 UNICODE _UNICODE)
+  target_compile_options(test_installer PRIVATE ${ASHDESK_WARN})
+  add_test(NAME test_installer COMMAND test_installer
+    $<TARGET_FILE:ashdesk_bundle_stub> $<TARGET_FILE:ashdesk_pack> $<TARGET_FILE:ashdesk_msica>
+    $<TARGET_FILE:ashdesk_mkmsi> $<TARGET_FILE:test_installer_payload>
+    ${CMAKE_SOURCE_DIR}/packaging/windows ${CMAKE_SOURCE_DIR}/LICENSE)
 endif()
 
 # ---------------- Qt 界面 ----------------
@@ -174,7 +213,7 @@ set(ASHDESK_BUILTIN_ACCOUNT_URL "" CACHE STRING "Optional built-in AshDesk accou
 add_library(ashdesk_widgets STATIC ui/account_client.cpp ui/account_page.cpp ui/account_session_store.cpp ui/audio_devices.cpp ui/config_import_dialog.cpp ui/connection_history.cpp ui/credential_vault.cpp ui/desktop_options.cpp ui/core_process.cpp
   ui/device_book.cpp ui/device_collection_view.cpp ui/device_dialogs.cpp ui/device_sync.cpp ui/e2ee_crypto.cpp ui/lan_discovery_controller.cpp
   ui/manage_groups_dialog.cpp ui/liquid_glass.cpp ui/controls.cpp ui/pairing_dialog.cpp ui/secrets_passphrase_dialogs.cpp ui/secrets_sync.cpp ui/security_dialogs.cpp ui/settings_sync.cpp ui/settings_sync_codec.cpp
-  ui/probe_controller.cpp ui/single_instance.cpp ui/sync_conflict_dialog.cpp ui/update_controller.cpp ui/wake_controller.cpp ui/main_window.cpp ui/diagnostics.cpp ui/firewall.cpp ui/driver_install.cpp ui/build_id.cpp)
+  ui/probe_controller.cpp ui/single_instance.cpp ui/sync_conflict_dialog.cpp ui/update_controller.cpp ui/wake_controller.cpp ui/main_window.cpp ui/diagnostics.cpp ui/firewall.cpp ui/driver_install.cpp ui/install_dialog.cpp ui/build_id.cpp)
 set_target_properties(ashdesk_widgets PROPERTIES AUTOMOC ON)
 target_compile_features(ashdesk_widgets PUBLIC cxx_std_17)
 target_include_directories(ashdesk_widgets PUBLIC ui PRIVATE ${PROJECT_BINARY_DIR}/version)
@@ -185,7 +224,7 @@ if(ASHDESK_BUILTIN_ACCOUNT_URL)
 endif()
 if(WIN32)
   # ui/firewall.cpp 用系统防火墙的 COM 接口（INetFwPolicy2）查规则；ui/driver_install.cpp 用 ShellExecuteEx 提权跑安装脚本；ui/audio_devices.cpp 用 WASAPI COM 枚举；ui/account_session_store.cpp 用 DPAPI (crypt32)
-  target_link_libraries(ashdesk_widgets PRIVATE ole32 oleaut32 shell32 crypt32)
+  target_link_libraries(ashdesk_widgets PRIVATE ole32 oleaut32 shell32 crypt32 msi)
 elseif(APPLE)
   target_link_libraries(ashdesk_widgets PRIVATE "-framework CoreAudio" "-framework Security" "-framework CoreFoundation")
 endif()
@@ -272,7 +311,7 @@ if(ASHDESK_HAVE_GTEST)
   target_compile_definitions(ashdesk_widgets PUBLIC ASHDESK_BUILD_TESTS)
   include(GoogleTest)
   find_package(Qt6 REQUIRED COMPONENTS Test)
-  add_executable(ashdesk_ui_tests tests/gtest/desktop_ui_test.cpp tests/gtest/glass_benchmark_test.cpp)
+  add_executable(ashdesk_ui_tests tests/gtest/desktop_ui_test.cpp tests/gtest/installer_ui_test.cpp tests/gtest/glass_benchmark_test.cpp)
   target_include_directories(ashdesk_ui_tests PRIVATE ${PROJECT_BINARY_DIR}/version)
   target_compile_definitions(ashdesk_ui_tests PRIVATE "ASHCFG_GOLDEN_PATH=\"${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/ashcfg1.golden\"")
   # 诊断包的用例运行时读生成的构建号头文件对照（不 #include：换一次提交就要重编这个大文件）

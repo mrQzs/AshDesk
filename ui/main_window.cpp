@@ -1516,6 +1516,9 @@ QWidget *MainWindow::buildHome() {
     hostModeChip_->hide();
     startHost_ = button(tr("重新启动"), "startHost");
     startHost_->setProperty("role", "");
+    installToMachineBtn_ = button(tr("安装到本机…"), "installToMachine");
+    installToMachineBtn_->setToolTip(tr("安装 AshDesk 服务与驱动到本机"));
+    installToMachineBtn_->hide();
     hostCardLink_ = button(tr("被控设置"), "hostSettings", "link");
     hostCardLink_->setCursor(Qt::PointingHandCursor);
     state->addWidget(hostStatusDot_, 0, Qt::AlignVCenter);
@@ -1523,6 +1526,7 @@ QWidget *MainWindow::buildHome() {
     state->addWidget(hostModeChip_, 0, Qt::AlignVCenter);
     state->addWidget(startHost_, 0, Qt::AlignVCenter);
     state->addStretch(1);
+    state->addWidget(installToMachineBtn_, 0, Qt::AlignVCenter);
     state->addWidget(hostCardLink_, 0, Qt::AlignVCenter);
     card->addLayout(state);
     // 被控中下面一行一项，和状态字左对齐。对方的设备名最长 47 字节，不带空格时折不了行：横向不占宽，超出的截掉，不撑宽窗口
@@ -1534,6 +1538,7 @@ QWidget *MainWindow::buildHome() {
     card->addWidget(hostPeerLines_);
 
     connect(startHost_, &QPushButton::clicked, this, [this] { startHost(Pairing::None); });
+    connect(installToMachineBtn_, &QPushButton::clicked, this, &MainWindow::openInstallDialog);
     connect(trustDevice_, &QPushButton::clicked, this, &MainWindow::trustPeer);
     connect(sessionPermsBtn_, &QPushButton::clicked, this, &MainWindow::openSessionPermissionsDialog);
     connect(pauseHostInputBtn_, &QPushButton::clicked, this, [this] { host_.send(QStringLiteral("pause toggle")); });
@@ -4722,6 +4727,9 @@ void MainWindow::applyTheme() {
     if (pairingDialog_) {
         pairingDialog_->applyTheme(line, accent, text, text, muted, warnText, dangerText, goodText);
     }
+    if (installDialog_) {
+        installDialog_->setColors(dangerText, goodText, muted, accentText);
+    }
     if (updateToastIcon_) updateToastIcon_->setIcon(lineIcon("check", goodText));
     if (updateToastClose_) updateToastClose_->setIcon(lineIcon("close", muted, text));
     if (lanToastIcon_) lanToastIcon_->setIcon(lineIcon("check", goodText));
@@ -5010,6 +5018,10 @@ void MainWindow::keyPressEvent(QKeyEvent *event) {
             }
             activeConflictSource_ = ConflictDialogSource::None;
             closeOverlay();
+        } else if (installSheet_ && !installSheet_->isHidden()) {
+            if (!installDialog_ || !installDialog_->isInstalling()) {
+                closeOverlay();
+            }
         } else if (secretsPskConflictSheet_ && !secretsPskConflictSheet_->isHidden()) {
             closeOverlay();
         } else if (secretsUnlockSheet_ && !secretsUnlockSheet_->isHidden()) {
@@ -6631,6 +6643,22 @@ void MainWindow::buildSecuritySheets() {
         layout->addLayout(actions);
         connect(cancelServiceSwitch_, &QPushButton::clicked, this, &MainWindow::closeOverlay);
         connect(confirmBtn, &QPushButton::clicked, this, &MainWindow::performServiceInstall);
+    }
+
+    installSheet_ = addSheet(modalOverlay_, "installDialogSheet", 480);
+    allSheets_.append(installSheet_);
+    {
+        auto *layout = sheetLayout(installSheet_);
+        installDialog_ = new InstallDialog;
+        layout->addWidget(installDialog_);
+        connect(installDialog_, &InstallDialog::canceled, this, &MainWindow::closeOverlay);
+        connect(installDialog_, &InstallDialog::installCompleted, this, [this](const QString &) { showService(); });
+        connect(installDialog_, &InstallDialog::launchRequested, this, [this](const QString &exePath) {
+            if (QFileInfo::exists(exePath)) {
+                QProcess::startDetached(exePath, {});
+            }
+            closeOverlay();
+        });
     }
 
     // 10. 信任期限管理弹窗（DS-14）
@@ -8712,7 +8740,9 @@ bool MainWindow::syncServiceSecretsIfInstalled() {
 }
 
 void MainWindow::offerService() {
-    if (settings_.value("service/offered", false).toBool() || effectiveInstallDirectory().isEmpty() || inspectCurrentService().installed) {
+    const QString directory = effectiveInstallDirectory();
+    if (settings_.value("service/offered", false).toBool() || directory.isEmpty() || isPortableBundleMode(directory) ||
+        inspectCurrentService().installed) {
         return;
     }
     if (!serviceHostArguments(options_, serviceDataDirectory(), hostStore().storedKey)) {
@@ -8866,6 +8896,9 @@ void MainWindow::showService() {
         return;
     }
     const QString directory = effectiveInstallDirectory();
+    if (installToMachineBtn_) {
+        installToMachineBtn_->setVisible(!directory.isEmpty() && !isInstalledAtCurrentDir(directory));
+    }
     if (directory.isEmpty()) {
         serviceSection_->hide();
         return;
@@ -8932,6 +8965,39 @@ QString MainWindow::effectiveInstallDirectory() const {
     if (!serviceInstallDirOverride_.isEmpty()) return serviceInstallDirOverride_;
 #endif
     return installDirectory();
+}
+
+bool MainWindow::isInstalledAtCurrentDir(const QString &directory) const {
+#ifdef ASHDESK_BUILD_TESTS
+    if (installedChecker_) return installedChecker_(directory);
+#endif
+    return isInstalledAtDirectory(directory);
+}
+
+void MainWindow::openInstallDialog() {
+    if (closing_ || !installSheet_ || !installDialog_) return;
+    const QString sourceDir = effectiveInstallDirectory();
+    if (sourceDir.isEmpty()) return;
+    installDialog_->setSourceDirectory(sourceDir);
+    if (const std::optional<QStringList> args =
+            serviceHostArguments(options_, serviceDataDirectory(), hostStore().storedKey)) {
+        installDialog_->setServiceHostArguments(*args);
+    }
+    const QString bundleCfg = qEnvironmentVariable("ASHDESK_BUNDLE_CONFIG").trimmed();
+    if (!bundleCfg.isEmpty()) {
+        installDialog_->setInitialConfigSpec(bundleCfg);
+    } else if (!options_.rendezvous.trimmed().isEmpty() || !options_.relayServer.trimmed().isEmpty() ||
+               !effectiveServerKey(options_).isEmpty() || !options_.accountServer.trimmed().isEmpty()) {
+        installDialog_->setInitialConfigSpec(encodeConfigString(options_));
+    } else {
+        installDialog_->setInitialConfigSpec({});
+    }
+    installDialog_->resetForOpen();
+    installSheet_->setAccessibleName(tr("安装 AshDesk 到本机"));
+    showSheet(installSheet_);
+    if (QWidget *focus = installDialog_->defaultFocusWidget()) {
+        focus->setFocus(Qt::OtherFocusReason);
+    }
 }
 
 ServiceInspection MainWindow::inspectCurrentService() const {

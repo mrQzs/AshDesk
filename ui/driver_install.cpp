@@ -9,7 +9,9 @@
 #include <vector>
 #include <windows.h>
 
+#include <msi.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <winsvc.h>
 #endif
 
@@ -56,6 +58,125 @@ ElevatedCommand serviceInstallCommand(const QString &directory, const QStringLis
             QStringLiteral("-NoProfile -ExecutionPolicy Bypass -File \"%1\\install.ps1\" -InPlace -Service -AllowSas -SkipOpenH264 "
                            "-ServiceHostArgs %2")
                 .arg(windowsPath(directory), quotedArgument(line.join(u' ')))};
+}
+
+ElevatedCommand fullInstallCommand(const QString &sourceDir, const InstallRequest &request) {
+    QString parameters = QStringLiteral("-NoProfile -ExecutionPolicy Bypass -File %1")
+                             .arg(quotedArgument(windowsPath(sourceDir) + QStringLiteral("\\install.ps1")));
+    const QString dest = request.destination.trimmed();
+    if (!dest.isEmpty()) {
+        parameters += QStringLiteral(" -Destination ") + quotedArgument(windowsPath(dest));
+    }
+    QStringList drivers;
+    if (request.installVDisplay) drivers << QStringLiteral("vdisplay");
+    if (request.installVAudio) drivers << QStringLiteral("vaudio");
+    if (!drivers.isEmpty()) {
+        parameters += QStringLiteral(" -Drivers ") + drivers.join(u',');
+        for (const QString &drv : std::as_const(drivers)) {
+            const QString cert = driverCertificate(sourceDir, drv);
+            if (!cert.isEmpty()) {
+                parameters += QStringLiteral(" -TestCertificate ") + quotedArgument(windowsPath(cert));
+                break;
+            }
+        }
+    }
+    if (request.installService) {
+        parameters += QStringLiteral(" -Service");
+        if (request.allowSas) {
+            parameters += QStringLiteral(" -AllowSas");
+        }
+        if (!request.serviceHostArgs.isEmpty()) {
+            QStringList line;
+            for (const QString &arg : request.serviceHostArgs) {
+                line << quotedArgument(arg);
+            }
+            parameters += QStringLiteral(" -ServiceHostArgs ") + quotedArgument(line.join(u' '));
+        }
+    }
+    if (!request.installOpenH264) {
+        parameters += QStringLiteral(" -SkipOpenH264");
+    }
+    const QString cfg = request.configSpec.trimmed();
+    if (!cfg.isEmpty()) {
+        parameters += QStringLiteral(" -Config ") + quotedArgument(cfg);
+    }
+    return {QStringLiteral("powershell.exe"), parameters};
+}
+
+bool isInstalledAtDirectory(const QString &directory) {
+    if (directory.trimmed().isEmpty()) {
+        return false;
+    }
+#ifdef Q_OS_WIN
+    const QString cleanDir = QDir::cleanPath(QDir::fromNativeSeparators(directory.trimmed()));
+    auto matchesCleanDir = [&cleanDir](const QString &candidate) {
+        const QString trimmed = candidate.trimmed();
+        if (trimmed.isEmpty()) return false;
+        return QDir::cleanPath(QDir::fromNativeSeparators(trimmed)).compare(cleanDir, Qt::CaseInsensitive) == 0;
+    };
+
+    DWORD regBytes = 0;
+    const wchar_t *arpKey = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\AshDesk";
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, arpKey, L"InstallLocation", RRF_RT_REG_SZ, nullptr, nullptr, &regBytes) ==
+            ERROR_SUCCESS &&
+        regBytes >= sizeof(wchar_t)) {
+        std::vector<wchar_t> buf(regBytes / sizeof(wchar_t) + 1, L'\0');
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, arpKey, L"InstallLocation", RRF_RT_REG_SZ, nullptr, buf.data(), &regBytes) ==
+            ERROR_SUCCESS) {
+            if (matchesCleanDir(QString::fromWCharArray(buf.data()))) return true;
+        }
+    }
+
+    // Also check MSI-owned installations (UpgradeCode {7A3E4C91-5F2B-4E18-9D0A-8B6C1E4F2001})
+    wchar_t productCode[39]{};
+    for (DWORD idx = 0;
+         MsiEnumRelatedProductsW(L"{7A3E4C91-5F2B-4E18-9D0A-8B6C1E4F2001}", 0, idx, productCode) == ERROR_SUCCESS;
+         ++idx) {
+        DWORD len = 0;
+        if (MsiGetProductInfoW(productCode, INSTALLPROPERTY_INSTALLLOCATION, nullptr, &len) == ERROR_MORE_DATA ||
+            len > 0) {
+            std::wstring loc(static_cast<size_t>(len) + 1, L'\0');
+            DWORD bufLen = len + 1;
+            if (MsiGetProductInfoW(productCode, INSTALLPROPERTY_INSTALLLOCATION, loc.data(), &bufLen) == ERROR_SUCCESS) {
+                loc.resize(bufLen);
+                if (matchesCleanDir(QString::fromStdWString(loc))) return true;
+            }
+        }
+    }
+#else
+    Q_UNUSED(directory);
+#endif
+    return false;
+}
+
+bool isPortableBundleMode(const QString &installDirectoryPath) {
+    if (!qEnvironmentVariableIsEmpty("ASHDESK_BUNDLE_EXE")) {
+        return true;
+    }
+    const QString cleanInstall = QDir::cleanPath(QDir::fromNativeSeparators(installDirectoryPath.trimmed()));
+    if (cleanInstall.isEmpty()) {
+        return false;
+    }
+    const QString portableOverride = qEnvironmentVariable("ASHDESK_PORTABLE_DIR").trimmed();
+    if (!portableOverride.isEmpty()) {
+        const QString cleanOverride = QDir::cleanPath(QDir::fromNativeSeparators(portableOverride));
+        if (cleanInstall.compare(cleanOverride, Qt::CaseInsensitive) == 0 ||
+            cleanInstall.startsWith(cleanOverride + u'/', Qt::CaseInsensitive)) {
+            return true;
+        }
+    }
+#ifdef Q_OS_WIN
+    const QString localAppData = qEnvironmentVariable("LOCALAPPDATA").trimmed();
+    if (!localAppData.isEmpty()) {
+        const QString portableRoot =
+            QDir::cleanPath(QDir::fromNativeSeparators(localAppData) + QStringLiteral("/AshDesk/Portable"));
+        if (cleanInstall.startsWith(portableRoot + u'/', Qt::CaseInsensitive) ||
+            cleanInstall.compare(portableRoot, Qt::CaseInsensitive) == 0) {
+            return true;
+        }
+    }
+#endif
+    return false;
 }
 
 ElevatedCommand serviceUninstallCommand(const QString &directory, const QString &name) {
