@@ -17,6 +17,21 @@ struct ElevatedCommand {
     QString parameters;
 };
 
+struct InstallRequest {
+    QString destination;
+    bool installService = false;
+    bool allowSas = true;
+    bool installVDisplay = false;
+    bool installVAudio = false;
+    bool installOpenH264 = true;
+    QString configSpec;
+    QStringList serviceHostArgs;
+};
+
+ElevatedCommand fullInstallCommand(const QString &sourceDir, const InstallRequest &request);
+bool isInstalledAtDirectory(const QString &directory);
+bool isPortableBundleMode(const QString &installDirectoryPath);
+
 // 核心报 "@ui need driver=X" 后补装驱动 X（vdisplay / vaudio）要跑的命令：安装目录里的 install.ps1
 // （packaging/windows/install.ps1）。-InPlace 不能省：脚本默认装到 %ProgramFiles%\AshDesk，装在别处的不带它
 // 会被整个再拷一份过去；绿色包也不该因此多出开始菜单和卸载登记

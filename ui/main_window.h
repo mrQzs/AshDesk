@@ -15,6 +15,7 @@
 #include "device_dialogs.h"
 #include "device_sync.h"
 #include "driver_install.h"
+#include "install_dialog.h"
 #include "lan_discovery_controller.h"
 #include "manage_groups_dialog.h"
 #include "probe_controller.h"
@@ -65,6 +66,7 @@ class GlassPanel;
 class GlassSurface;
 class PairingDialog;
 class QrCodeWidget;
+struct InstallerUiTestAccess;
 struct MainWindowTestAccess;
 
 // 「取消」以后等客户端核心自己退出多久，过了就强行终止（fail-closed：不能界面上取消了，核心还在后台接着连）。
@@ -74,6 +76,7 @@ constexpr std::chrono::milliseconds kCancelGrace{3000};
 
 class MainWindow final : public QMainWindow {
     Q_OBJECT
+    friend struct InstallerUiTestAccess;
     friend struct MainWindowTestAccess;
 public:
     // dataDirectory：核心的数据目录（设备表、二次验证密钥；界面在它的 logs 子目录里放核心日志），默认和核心的 adp_store_path 一致
@@ -341,6 +344,8 @@ private:
     void serviceChanged(bool installing, int code);
     void showService();
     QString effectiveInstallDirectory() const;
+    bool isInstalledAtCurrentDir(const QString &directory) const;
+    void openInstallDialog();
     QString serviceDataDirectory() const;
     void stageServiceSecretsForElevation() const;
     void cleanStagedServiceSecrets() const;
@@ -770,6 +775,9 @@ private:
     QFrame *serviceNote_ = nullptr;
     IconView *serviceNoteIcon_ = nullptr;
     QLabel *serviceNoteText_ = nullptr;
+    QPushButton *installToMachineBtn_ = nullptr;
+    GlassPanel *installSheet_ = nullptr;
+    InstallDialog *installDialog_ = nullptr;
     GlassPanel *serviceInstallSheet_ = nullptr;
     QLabel *serviceInstallBody_ = nullptr;
     IconView *serviceInstallInfoIcon_ = nullptr;
@@ -781,6 +789,7 @@ private:
     QPushButton *cancelServiceSwitch_ = nullptr;
 #ifdef ASHDESK_BUILD_TESTS
     QString serviceInstallDirOverride_;
+    std::function<bool(const QString &)> installedChecker_;
     std::function<ServiceInspection(const QString &)> serviceInspector_;
     std::function<bool(const ElevatedCommand &, bool, const std::function<void(int)> &)> serviceElevatedRunner_;
     std::function<bool(const ElevatedCommand &, const std::function<void(int)> &)> serviceSecretsSyncRunner_;

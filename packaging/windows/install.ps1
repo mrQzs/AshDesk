@@ -19,7 +19,6 @@
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\install.ps1 -Drivers vdisplay -Service -ServiceHostArgs "--psk-file C:\ProgramData\AshDesk\psk.txt --inject"
 #>
-#Requires -RunAsAdministrator
 #Requires -PSEdition Desktop
 [CmdletBinding()]
 param(
@@ -48,6 +47,8 @@ param(
     # The updater only takes packages signed with the key built into it and waits while a session is active.
     [string]$UpdateManifest,
     [switch]$SkipOpenH264,
+    # Skip writing HKLM\...\Uninstall\AshDesk (used when MSI owns Add/Remove Programs).
+    [switch]$SkipUninstallReg,
     # Optional path for driver install transcript log (created only when -Drivers is non-empty and not -DryRun).
     [string]$LogFile = (Join-Path $env:ProgramData 'AshDesk\logs\driver-install.log'),
     # Only Invoke-Main gets -WhatIf: under "powershell -File" the script scope is the global scope,
@@ -92,7 +93,9 @@ function Invoke-Main {
         if (Test-Path (Join-Path $package 'bin\ashdesk.exe')) {
             New-AshShortcut (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'AshDesk.lnk') (Join-Path $bin 'ashdesk.exe')
         }
-        Register-AshUninstall $Destination
+        if (-not $SkipUninstallReg) {
+            Register-AshUninstall $Destination
+        }
     }
     if (-not $SkipOpenH264) { Install-OpenH264 $bin }
     if ($parsedConfig) { Write-AshPresetConfig $parsedConfig.CanonicalAshcfg }
@@ -503,8 +506,16 @@ function Register-AshUpdateTask {
     Register-ScheduledTask -TaskName $UpdateTask -Action $action -Trigger $trigger -Principal $principal -Force | Out-Null
 }
 
+function Test-IsAdministrator {
+    $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
 # Dot-sourcing (". .\install.ps1") only defines the functions, for testing single steps.
 if ($MyInvocation.InvocationName -ne '.') {
+    if (-not $DryRun -and -not (Test-IsAdministrator)) {
+        throw 'install.ps1 requires Administrator privileges (run from an elevated PowerShell or pass -DryRun).'
+    }
     $wantedDrivers = Get-DriverNames $Drivers
     $logActive = ($wantedDrivers.Count -gt 0) -and (-not $DryRun) -and (-not [string]::IsNullOrWhiteSpace($LogFile))
     if ($logActive) {
