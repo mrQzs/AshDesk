@@ -164,6 +164,205 @@ int upd_http_proxy_select(const wchar_t *override_proxy, upd_http_proxy_cfg *cfg
     return 1;
 }
 
+static int is_weak_etag(const char *etag) {
+    return etag && (etag[0] == 'W' || etag[0] == 'w') && etag[1] == '/';
+}
+
+static int parse_u64_strict(const char *s, const char **end_out, uint64_t *out) {
+    uint64_t v = 0;
+    size_t n = 0;
+    if (!s || s[0] < '0' || s[0] > '9') return 0;
+    if (s[0] == '0' && s[1] >= '0' && s[1] <= '9') return 0;
+    while (s[n] >= '0' && s[n] <= '9') {
+        const uint64_t d = (uint64_t)(s[n] - '0');
+        if (v > (UINT64_MAX - d) / 10ull) return 0;
+        v = v * 10ull + d;
+        ++n;
+    }
+    *end_out = s + n;
+    *out = v;
+    return 1;
+}
+
+int upd_parse_content_range(const char *hdr, uint64_t expected_start, uint64_t expected_total, uint64_t *out_end) {
+    const char *p = hdr;
+    uint64_t start = 0, end = 0, total = 0;
+    int has_total = 0;
+    if (!hdr || !expected_total) return 0;
+    if (!ascii_ieq(p, 5u, "bytes") || p[5] != ' ') return 0;
+    p += 6;
+    if (!parse_u64_strict(p, &p, &start) || *p != '-') return 0;
+    ++p;
+    if (!parse_u64_strict(p, &p, &end) || *p != '/') return 0;
+    ++p;
+    if (*p == '*') {
+        ++p;
+        has_total = 0;
+    } else {
+        if (!parse_u64_strict(p, &p, &total)) return 0;
+        has_total = 1;
+    }
+    if (*p != '\0') return 0;
+    if (start != expected_start || end < start || end >= expected_total) return 0;
+    if (has_total && total != expected_total) return 0;
+    if (out_end) *out_end = end;
+    return 1;
+}
+
+int upd_etag_compatible(const char *saved_etag, const char *resp_etag) {
+    if (saved_etag && saved_etag[0]) {
+        if (is_weak_etag(saved_etag)) return 0;
+        if (!resp_etag || !resp_etag[0] || is_weak_etag(resp_etag)) return 0;
+        return strcmp(saved_etag, resp_etag) == 0;
+    }
+    if (resp_etag && resp_etag[0] && is_weak_etag(resp_etag)) return 0;
+    return 1;
+}
+
+static int valid_header_ascii(const char *s, size_t n, size_t cap) {
+    if (n >= cap) return 0;
+    for (size_t i = 0; i < n; ++i) {
+        const unsigned char c = (unsigned char)s[i];
+        if (c < 0x20u || c > 0x7Eu) return 0;
+    }
+    return 1;
+}
+
+int upd_part_meta_load(const wchar_t *meta_path, const upd_manifest *m, upd_part_meta *out) {
+    enum { MK_URL, MK_SIZE, MK_SHA256, MK_ETAG, MK_LASTMOD, MK_COUNT };
+    static const char *const MKEYS[MK_COUNT] = {"url", "size", "sha256", "etag", "last_modified"};
+    char buf[UPD_META_MAX];
+    upd_part_meta parsed;
+    HANDLE f;
+    LARGE_INTEGER sz;
+    DWORD nr = 0;
+    unsigned seen = 0;
+    const unsigned req = (1u << MK_URL) | (1u << MK_SIZE) | (1u << MK_SHA256);
+
+    if (!meta_path || !m) return 0;
+    memset(&parsed, 0, sizeof parsed);
+    f = CreateFileW(meta_path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    if (!GetFileSizeEx(f, &sz) || sz.QuadPart <= 0 || (uint64_t)sz.QuadPart > UPD_META_MAX ||
+        !ReadFile(f, buf, (DWORD)sz.QuadPart, &nr, NULL) || nr != (DWORD)sz.QuadPart) {
+        CloseHandle(f);
+        return 0;
+    }
+    CloseHandle(f);
+    if (!nr || buf[nr - 1] != '\n') return 0;
+
+    for (size_t at = 0; at < (size_t)nr;) {
+        const char *line = buf + at;
+        const char *nl = (const char *)memchr(line, '\n', (size_t)nr - at);
+        const size_t n = nl ? (size_t)(nl - line) : 0u;
+        const char *eq = nl ? (const char *)memchr(line, '=', n) : NULL;
+        int key = -1;
+        if (!nl || !eq) return 0;
+        for (int k = 0; k < MK_COUNT; ++k) {
+            if (strlen(MKEYS[k]) == (size_t)(eq - line) && !memcmp(MKEYS[k], line, (size_t)(eq - line))) {
+                key = k;
+                break;
+            }
+        }
+        if (key < 0 || (seen & (1u << key))) return 0;
+        seen |= 1u << key;
+        const char *v = eq + 1;
+        const size_t vn = n - (size_t)(eq - line) - 1u;
+        if (key == MK_URL) {
+            if (!vn || vn >= UPD_URL_MAX || !valid_header_ascii(v, vn, UPD_URL_MAX)) return 0;
+            for (size_t i = 0; i < vn; ++i)
+                if (v[i] == ' ') return 0;
+            memcpy(parsed.url, v, vn);
+            parsed.url[vn] = 0;
+        } else if (key == MK_SIZE) {
+            if (!vn || parse_size(v, vn, &parsed.size) != NULL) return 0;
+        } else if (key == MK_SHA256) {
+            if (!vn || parse_hex(v, vn, parsed.sha256) != NULL) return 0;
+        } else if (key == MK_ETAG) {
+            if (!valid_header_ascii(v, vn, UPD_ETAG_MAX)) return 0;
+            memcpy(parsed.etag, v, vn);
+            parsed.etag[vn] = 0;
+        } else {
+            if (!valid_header_ascii(v, vn, UPD_LASTMOD_MAX)) return 0;
+            memcpy(parsed.last_modified, v, vn);
+            parsed.last_modified[vn] = 0;
+        }
+        at += n + 1u;
+    }
+
+    if ((seen & req) != req) return 0;
+    if (parsed.size != m->size || memcmp(parsed.sha256, m->sha256, sizeof parsed.sha256) != 0 ||
+        strcmp(parsed.url, m->url) != 0)
+        return 0;
+    if (out) *out = parsed;
+    return 1;
+}
+
+int upd_part_meta_save(const wchar_t *meta_path, const upd_part_meta *meta) {
+    char buf[UPD_META_MAX];
+    char hex[65];
+    wchar_t tmp[MAX_PATH];
+    HANDLE f;
+    DWORD nw = 0;
+    int len;
+    size_t path_len;
+    if (!meta_path || !meta || !meta->url[0] || !meta->size || meta->size > UPD_PACKAGE_MAX) return 0;
+    if (!valid_header_ascii(meta->url, strlen(meta->url), UPD_URL_MAX)) return 0;
+    if (!valid_header_ascii(meta->etag, strlen(meta->etag), UPD_ETAG_MAX)) return 0;
+    if (!valid_header_ascii(meta->last_modified, strlen(meta->last_modified), UPD_LASTMOD_MAX)) return 0;
+    for (int i = 0; i < 32; ++i) snprintf(hex + 2 * i, 3u, "%02x", meta->sha256[i]);
+    len = snprintf(buf, sizeof buf, "url=%s\nsize=%llu\nsha256=%s\netag=%s\nlast_modified=%s\n",
+                   meta->url, (unsigned long long)meta->size, hex, meta->etag, meta->last_modified);
+    if (len <= 0 || (size_t)len >= sizeof buf) return 0;
+
+    path_len = wcslen(meta_path);
+    if (path_len + 5u <= MAX_PATH) {
+        swprintf(tmp, MAX_PATH, L"%ls.tmp", meta_path);
+        f = CreateFileW(tmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (f == INVALID_HANDLE_VALUE) return 0;
+        const int ok = WriteFile(f, buf, (DWORD)len, &nw, NULL) && nw == (DWORD)len && FlushFileBuffers(f);
+        CloseHandle(f);
+        if (!ok || !MoveFileExW(tmp, meta_path, MOVEFILE_REPLACE_EXISTING)) {
+            DeleteFileW(tmp);
+            return 0;
+        }
+        return 1;
+    }
+
+    f = CreateFileW(meta_path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    const int ok = WriteFile(f, buf, (DWORD)len, &nw, NULL) && nw == (DWORD)len && FlushFileBuffers(f);
+    CloseHandle(f);
+    return ok;
+}
+
+uint64_t upd_part_resume_offset(const wchar_t *part_path, const wchar_t *meta_path, const upd_manifest *m,
+                                upd_part_meta *meta_out) {
+    upd_part_meta loaded;
+    HANDLE f;
+    LARGE_INTEGER sz = {0};
+    int size_ok = 0;
+    if (meta_out) memset(meta_out, 0, sizeof *meta_out);
+    if (!part_path || !meta_path || !m) return 0;
+    if (!upd_part_meta_load(meta_path, m, &loaded)) {
+        DeleteFileW(part_path);
+        DeleteFileW(meta_path);
+        return 0;
+    }
+    f = CreateFileW(part_path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f != INVALID_HANDLE_VALUE) {
+        size_ok = GetFileSizeEx(f, &sz) && sz.QuadPart > 0 && (uint64_t)sz.QuadPart <= m->size;
+        CloseHandle(f);
+    }
+    if (!size_ok) {
+        DeleteFileW(part_path);
+        DeleteFileW(meta_path);
+        return 0;
+    }
+    if (meta_out) *meta_out = loaded;
+    return (uint64_t)sz.QuadPart;
+}
+
 static int key_of(const char *s, size_t n) {
     for (int k = 0; k < K_COUNT; ++k)
         if (strlen(KEYS[k]) == n && !memcmp(KEYS[k], s, n)) return k;
