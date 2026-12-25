@@ -856,6 +856,7 @@ void AccountPage::setOptions(const DesktopOptions &options) {
     if (options_.accountServer.trimmed() != options.accountServer.trimmed()) {
         metaFetched_ = false;
         cachedMeta_ = {};
+        cachedMetaBaseUrl_.clear();
     }
     options_ = options;
     {
@@ -1130,15 +1131,10 @@ void AccountPage::updateForgotCooldownText() {
 }
 
 void AccountPage::openLegalLink(bool privacy) {
-    auto openResolved = [this, privacy](const AccountMetaResult &meta) {
+    const QString currentBase = client_.baseUrl().trimmed();
+    auto openResolved = [this, privacy, currentBase](const AccountMetaResult &meta) {
         const QString raw = privacy ? meta.privacyUrl : meta.termsUrl;
-        QUrl url(raw.trimmed());
-        if (!url.isValid() || raw.trimmed().isEmpty()) {
-            const QString base = client_.baseUrl().trimmed();
-            if (!base.isEmpty()) {
-                url = QUrl(base + (privacy ? QStringLiteral("/privacy") : QStringLiteral("/terms")));
-            }
-        }
+        const QUrl url = resolveLegalLink(raw, currentBase, privacy);
         if (isAllowedExternalLink(url)) {
             emit openExternalLinkRequested(url);
         } else {
@@ -1146,15 +1142,16 @@ void AccountPage::openLegalLink(bool privacy) {
         }
     };
 
-    if (metaFetched_) {
+    if (metaFetched_ && cachedMetaBaseUrl_ == currentBase) {
         openResolved(cachedMeta_);
         return;
     }
     QPointer<AccountPage> self(this);
-    client_.fetchMeta([this, self, openResolved](const AccountMetaResult &meta) {
-        if (!self) return;
+    client_.fetchMeta([this, self, currentBase, openResolved](const AccountMetaResult &meta) {
+        if (!self || client_.baseUrl().trimmed() != currentBase) return;
         if (meta.status.ok) {
             cachedMeta_ = meta;
+            cachedMetaBaseUrl_ = currentBase;
             metaFetched_ = true;
         }
         openResolved(meta);
@@ -1774,11 +1771,41 @@ bool AccountPage::isValidEmail(const QString &email) {
 }
 
 bool AccountPage::isAllowedExternalLink(const QUrl &url) {
-    if (!url.isValid() || url.isRelative() || url.host().trimmed().isEmpty()) return false;
+    if (!url.isValid() || url.isRelative() || url.host().trimmed().isEmpty() || !url.userInfo().isEmpty()) {
+        return false;
+    }
     const QString scheme = url.scheme().toLower();
     if (scheme == QLatin1String("https")) return true;
     if (scheme == QLatin1String("http")) return isLoopbackHost(url.host());
     return false;
+}
+
+QUrl AccountPage::resolveLegalLink(const QString &rawUrl, const QString &baseUrl, bool privacy) {
+    QString base = baseUrl.trimmed();
+    while (base.endsWith(u'/')) base.chop(1);
+
+    const QString trimmed = rawUrl.trimmed();
+    if (trimmed.isEmpty()) {
+        if (base.isEmpty()) return {};
+        return QUrl(base + (privacy ? QStringLiteral("/privacy") : QStringLiteral("/terms")), QUrl::StrictMode);
+    }
+    for (const QChar ch : trimmed) {
+        if (ch.unicode() <= 0x20 || ch.unicode() == 0x7F || ch == u'\\') return {};
+    }
+    if (trimmed.startsWith(u'/')) {
+        if (trimmed.startsWith(QLatin1String("//")) || base.isEmpty()) return {};
+        const QUrl baseParsed(base, QUrl::StrictMode);
+        if (!isAllowedExternalLink(baseParsed)) return {};
+        const QUrl resolved(base + trimmed, QUrl::StrictMode);
+        if (!resolved.isValid() || !resolved.userInfo().isEmpty() ||
+            resolved.scheme().compare(baseParsed.scheme(), Qt::CaseInsensitive) != 0 ||
+            resolved.host().compare(baseParsed.host(), Qt::CaseInsensitive) != 0 ||
+            resolved.port() != baseParsed.port()) {
+            return {};
+        }
+        return resolved;
+    }
+    return QUrl(trimmed, QUrl::StrictMode);
 }
 
 // ==================== AccountChangePasswordDialog ====================

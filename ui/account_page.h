@@ -70,6 +70,7 @@ public:
     static QString displayNameFromEmail(const QString &email);
     static bool isValidEmail(const QString &email);
     static bool isAllowedExternalLink(const QUrl &url);
+    static QUrl resolveLegalLink(const QString &rawUrl, const QString &baseUrl, bool privacy);
 
 signals:
     void sessionEstablished(const AccountSessionData &session, bool keepSignedIn);
@@ -120,6 +121,7 @@ private:
     QString lastRemovedDeviceName_;
     std::optional<AccountSessionData> session_;
     AccountMetaResult cachedMeta_;
+    QString cachedMetaBaseUrl_;
     bool metaFetched_ = false;
     bool narrowMode_ = false;
     bool authBusy_ = false;

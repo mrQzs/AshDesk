@@ -2,6 +2,9 @@ cmake_minimum_required(VERSION 3.24)
 # AshDesk 桌面程序：Qt 界面、液态玻璃内核、自动更新器、安装与卸载脚本。
 # 远程桌面的引擎（主机、客户端、系统服务）不在这个仓库里：界面只经命令行和控制管道和它打交道（docs/核心接口.md），
 # 正式安装包由引擎仓库的发布脚本把引擎、本仓库和驱动拼在一起。不带引擎也能编、能跑界面测试（假核心）。
+if(DEFINED CACHE{CMAKE_PROJECT_NAME})
+  set(_ashdesk_existing_cache TRUE)
+endif()
 project(AshDesk VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 17)
@@ -208,7 +211,14 @@ target_include_directories(ashdesk_qrcodegen SYSTEM PUBLIC third_party/qrcodegen
 add_library(ashdesk_crypto STATIC third_party/monocypher/monocypher.c)
 target_include_directories(ashdesk_crypto SYSTEM PUBLIC third_party/monocypher)
 
-set(ASHDESK_BUILTIN_ACCOUNT_URL "" CACHE STRING "Optional built-in AshDesk account service base URL (https://...)")
+# 已有构建目录若缓存了上线前的空串默认值，首次升级时迁移为 https://ashdesk.com
+if(_ashdesk_existing_cache AND NOT DEFINED CACHE{ASHDESK_BUILTIN_ACCOUNT_URL_DEFAULT_V1}
+   AND "$CACHE{ASHDESK_BUILTIN_ACCOUNT_URL}" STREQUAL "")
+  set(ASHDESK_BUILTIN_ACCOUNT_URL "https://ashdesk.com" CACHE STRING "Built-in AshDesk account service base URL (https://...)" FORCE)
+else()
+  set(ASHDESK_BUILTIN_ACCOUNT_URL "https://ashdesk.com" CACHE STRING "Built-in AshDesk account service base URL (https://...)")
+endif()
+set(ASHDESK_BUILTIN_ACCOUNT_URL_DEFAULT_V1 ON CACHE INTERNAL "")
 
 add_library(ashdesk_widgets STATIC ui/account_client.cpp ui/account_page.cpp ui/account_session_store.cpp ui/audio_devices.cpp ui/config_import_dialog.cpp ui/connection_history.cpp ui/credential_vault.cpp ui/desktop_options.cpp ui/core_process.cpp
   ui/device_book.cpp ui/device_collection_view.cpp ui/device_dialogs.cpp ui/device_sync.cpp ui/e2ee_crypto.cpp ui/lan_discovery_controller.cpp

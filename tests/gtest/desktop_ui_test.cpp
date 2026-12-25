@@ -24007,3 +24007,240 @@ TEST(CoreProcess, DestructorAndStopWithinTerminateHungHostAndGrandchildViaJobObj
     runCase(true);
 #endif
 }
+
+TEST(DesktopAccountUi, BuiltInAccountServerDefaultOverridesAndSignalingSeparationHoldOutOfBox) {
+    // 1. Out-of-box empty or whitespace-only accountServer resolves to https://ashdesk.com
+    QString err;
+    ashdesk::DesktopOptions defaults;
+    EXPECT_TRUE(defaults.accountServer.isEmpty());
+    EXPECT_EQ(ashdesk::effectiveAccountBaseUrl(defaults, &err), QStringLiteral("https://ashdesk.com"));
+    EXPECT_TRUE(err.isEmpty());
+
+    ashdesk::DesktopOptions wsOnly;
+    wsOnly.accountServer = QStringLiteral("   \t ");
+    EXPECT_EQ(ashdesk::effectiveAccountBaseUrl(wsOnly, &err), QStringLiteral("https://ashdesk.com"));
+    EXPECT_TRUE(err.isEmpty());
+
+    // Signaling / rendezvous built-in server remains strictly separate from ashdesk.com
+    EXPECT_EQ(ashdesk::signalServer(defaults), QStringLiteral("45.89.232.241:44200"));
+    EXPECT_TRUE(ashdesk::isBuiltInServer(QString()));
+    EXPECT_TRUE(ashdesk::isBuiltInServer(QStringLiteral("45.89.232.241:44200")));
+    EXPECT_FALSE(ashdesk::isBuiltInServer(QStringLiteral("ashdesk.com")));
+    EXPECT_FALSE(ashdesk::isBuiltInServer(QStringLiteral("ashdesk.com:44200")));
+
+    // 2. Custom HTTPS and loopback HTTP overrides take precedence; invalid non-empty inputs fail closed
+    ashdesk::DesktopOptions customHttps;
+    customHttps.accountServer = QStringLiteral("https://acc.corp.example:8443///");
+    EXPECT_EQ(ashdesk::effectiveAccountBaseUrl(customHttps, &err), QStringLiteral("https://acc.corp.example:8443"));
+    EXPECT_TRUE(err.isEmpty());
+
+    ashdesk::DesktopOptions loopbackV4;
+    loopbackV4.accountServer = QStringLiteral("http://127.0.0.1:18389/");
+    EXPECT_EQ(ashdesk::effectiveAccountBaseUrl(loopbackV4, &err), QStringLiteral("http://127.0.0.1:18389"));
+    EXPECT_TRUE(err.isEmpty());
+
+    ashdesk::DesktopOptions loopbackV6;
+    loopbackV6.accountServer = QStringLiteral("http://[::1]:18389/");
+    EXPECT_EQ(ashdesk::effectiveAccountBaseUrl(loopbackV6, &err), QStringLiteral("http://[::1]:18389"));
+    EXPECT_TRUE(err.isEmpty());
+
+    for (const QString &bad : {QStringLiteral("http://ashdesk.com"),
+                               QStringLiteral("ftp://ashdesk.com"),
+                               QStringLiteral("https://user:pass@ashdesk.com"),
+                               QStringLiteral("https://ashdesk.com?x=1"),
+                               QStringLiteral("https://ashdesk.com#frag"),
+                               QStringLiteral("://malformed")}) {
+        ashdesk::DesktopOptions invalidOpts;
+        invalidOpts.accountServer = bad;
+        err.clear();
+        EXPECT_TRUE(ashdesk::effectiveAccountBaseUrl(invalidOpts, &err).isEmpty()) << bad.toStdString();
+        EXPECT_FALSE(err.isEmpty()) << bad.toStdString();
+    }
+
+    // 3. Remote settings sync cannot overwrite empty default accountServer
+    ashdesk::DesktopOptions syncTarget;
+    QJsonObject unknownAdv;
+    const QJsonObject injectedAdv{
+        {QStringLiteral("schema_version"), 1},
+        {QStringLiteral("accountServer"), QStringLiteral("https://evil.example")},
+        {QStringLiteral("useWebSocket"), true},
+    };
+    ASSERT_TRUE(ashdesk::SettingsSyncCodec::applyAdvancedJson(injectedAdv, syncTarget, &unknownAdv));
+    EXPECT_TRUE(syncTarget.accountServer.isEmpty());
+    EXPECT_FALSE(unknownAdv.contains(QStringLiteral("accountServer")));
+    EXPECT_EQ(ashdesk::effectiveAccountBaseUrl(syncTarget), QStringLiteral("https://ashdesk.com"));
+
+    // 4. UI keeps empty input ("默认"), shows "服务器：默认", and does not write ashdesk.com into desktop.ini
+    const FakeCores cores;
+    const QString ini = cores.directory.filePath(QStringLiteral("desktop.ini"));
+    {
+        QSettings settings(ini, QSettings::IniFormat);
+        ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath(QStringLiteral("data")));
+        window.show();
+        EXPECT_EQ(ashdesk::MainWindowTestAccess::accountClient(window).baseUrl(), QStringLiteral("https://ashdesk.com"));
+
+        auto *acctEdit = control<QLineEdit>(window, "accountServer");
+        ASSERT_NE(acctEdit, nullptr);
+        EXPECT_TRUE(acctEdit->text().isEmpty());
+        EXPECT_EQ(acctEdit->placeholderText(), QStringLiteral("默认"));
+
+        auto *summary = control<QLabel>(window, "accountServerSummary");
+        ASSERT_NE(summary, nullptr);
+        EXPECT_EQ(summary->text(), QStringLiteral("服务器：默认"));
+
+        // Trigger a benign settings save and verify desktop.ini never hardcodes https://ashdesk.com
+        control<QComboBox>(window, "theme")->setCurrentIndex(1);
+        window.close();
+    }
+    QSettings checkIni(ini, QSettings::IniFormat);
+    EXPECT_TRUE(checkIni.value(QStringLiteral("network/accountServer")).toString().isEmpty());
+}
+
+TEST(DesktopAccountUi, LegalLinksResolveSingleSlashPathsAgainstBaseUrlAndRejectUnsafeUrls) {
+    // 1. Direct boundary matrix for resolveLegalLink + isAllowedExternalLink
+    const QString prodBase = QStringLiteral("https://ashdesk.com");
+    const QUrl termsUrl = ashdesk::AccountPage::resolveLegalLink(QStringLiteral("/terms"), prodBase, false);
+    EXPECT_TRUE(ashdesk::AccountPage::isAllowedExternalLink(termsUrl));
+    EXPECT_EQ(termsUrl.toString(), QStringLiteral("https://ashdesk.com/terms"));
+
+    const QUrl privacyUrl = ashdesk::AccountPage::resolveLegalLink(QStringLiteral(" /privacy "), prodBase + u'/', true);
+    EXPECT_TRUE(ashdesk::AccountPage::isAllowedExternalLink(privacyUrl));
+    EXPECT_EQ(privacyUrl.toString(), QStringLiteral("https://ashdesk.com/privacy"));
+
+    const QUrl queryFragUrl =
+        ashdesk::AccountPage::resolveLegalLink(QStringLiteral("/terms?lang=zh-CN#sec2"), prodBase, false);
+    EXPECT_TRUE(ashdesk::AccountPage::isAllowedExternalLink(queryFragUrl));
+    EXPECT_EQ(queryFragUrl.toString(), QStringLiteral("https://ashdesk.com/terms?lang=zh-CN#sec2"));
+
+    const QUrl emptyTermsFallback = ashdesk::AccountPage::resolveLegalLink(QString(), prodBase, false);
+    EXPECT_TRUE(ashdesk::AccountPage::isAllowedExternalLink(emptyTermsFallback));
+    EXPECT_EQ(emptyTermsFallback.toString(), QStringLiteral("https://ashdesk.com/terms"));
+
+    const QUrl emptyPrivacyFallback = ashdesk::AccountPage::resolveLegalLink(QStringLiteral("   "), prodBase, true);
+    EXPECT_TRUE(ashdesk::AccountPage::isAllowedExternalLink(emptyPrivacyFallback));
+    EXPECT_EQ(emptyPrivacyFallback.toString(), QStringLiteral("https://ashdesk.com/privacy"));
+
+    const QUrl loopbackRel =
+        ashdesk::AccountPage::resolveLegalLink(QStringLiteral("/privacy"), QStringLiteral("http://127.0.0.1:18389"), true);
+    EXPECT_TRUE(ashdesk::AccountPage::isAllowedExternalLink(loopbackRel));
+    EXPECT_EQ(loopbackRel.toString(), QStringLiteral("http://127.0.0.1:18389/privacy"));
+
+    const QUrl absHttps =
+        ashdesk::AccountPage::resolveLegalLink(QStringLiteral("https://legal.ashdesk.com/terms"), prodBase, false);
+    EXPECT_TRUE(ashdesk::AccountPage::isAllowedExternalLink(absHttps));
+    EXPECT_EQ(absHttps.toString(), QStringLiteral("https://legal.ashdesk.com/terms"));
+
+    for (const QString &unsafeRaw : {QStringLiteral("//evil.example"),
+                                     QStringLiteral("//evil.example/terms"),
+                                     QStringLiteral("///evil.example"),
+                                     QStringLiteral("/\\evil.example"),
+                                     QStringLiteral("javascript:alert(1)"),
+                                     QStringLiteral("JAVASCRIPT:void(0)"),
+                                     QStringLiteral("data:text/html,<script>alert(1)</script>"),
+                                     QStringLiteral("file:///C:/Windows/win.ini"),
+                                     QStringLiteral("ftp://ashdesk.com/terms"),
+                                     QStringLiteral("http://ashdesk.com/terms"),
+                                     QStringLiteral("http://evil.example/terms"),
+                                     QStringLiteral("https://ashdesk.com@evil.example/terms"),
+                                     QStringLiteral("https://user:pass@ashdesk.com/terms"),
+                                     QStringLiteral("https://evil.example\\@ashdesk.com/terms"),
+                                     QStringLiteral("terms"),
+                                     QStringLiteral("../terms"),
+                                     QStringLiteral("/terms with space"),
+                                     QStringLiteral("/terms\r\nInjected:1"),
+                                     QStringLiteral("://malformed")}) {
+        const QUrl candidate = ashdesk::AccountPage::resolveLegalLink(unsafeRaw, prodBase, false);
+        EXPECT_FALSE(ashdesk::AccountPage::isAllowedExternalLink(candidate)) << unsafeRaw.toStdString();
+    }
+
+    EXPECT_FALSE(ashdesk::AccountPage::isAllowedExternalLink(
+        ashdesk::AccountPage::resolveLegalLink(QStringLiteral("/terms"), QString(), false)));
+    EXPECT_FALSE(ashdesk::AccountPage::isAllowedExternalLink(
+        ashdesk::AccountPage::resolveLegalLink(QStringLiteral("/terms"), QStringLiteral("http://evil.example"), false)));
+
+    // 2. End-to-end UI click test against local mock /api/v1/account/meta servers
+    auto attachMetaServer = [](QTcpServer &srv, const QByteArray &bodyJson, int *hitsOut) {
+        QObject::connect(&srv, &QTcpServer::newConnection, &srv, [&srv, bodyJson, hitsOut] {
+            while (QTcpSocket *sock = srv.nextPendingConnection()) {
+                auto buf = std::make_shared<QByteArray>();
+                QObject::connect(sock, &QTcpSocket::readyRead, sock, [sock, buf, bodyJson, hitsOut] {
+                    buf->append(sock->readAll());
+                    if (buf->indexOf("\r\n\r\n") < 0) return;
+                    if (hitsOut) ++(*hitsOut);
+                    const QByteArray reply = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                                             QByteArray::number(bodyJson.size()) + "\r\nConnection: close\r\n\r\n" +
+                                             bodyJson;
+                    sock->write(reply);
+                    sock->flush();
+                    sock->disconnectFromHost();
+                });
+                QObject::connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+            }
+        });
+    };
+
+    QTcpServer goodMetaSrv;
+    ASSERT_TRUE(goodMetaSrv.listen(QHostAddress::LocalHost, 0));
+    int goodMetaHits = 0;
+    attachMetaServer(
+        goodMetaSrv,
+        QByteArray(R"json({"api_version":1,"privacy_url":"/privacy","service":"ashdesk-account","terms_url":"/terms"})json"),
+        &goodMetaHits);
+    const QString goodBase = QStringLiteral("http://127.0.0.1:%1").arg(goodMetaSrv.serverPort());
+
+    QTcpServer evilMetaSrv;
+    ASSERT_TRUE(evilMetaSrv.listen(QHostAddress::LocalHost, 0));
+    int evilMetaHits = 0;
+    attachMetaServer(
+        evilMetaSrv,
+        QByteArray(
+            R"json({"api_version":1,"privacy_url":"javascript:alert(1)","service":"ashdesk-account","terms_url":"//evil.example/terms"})json"),
+        &evilMetaHits);
+    const QString evilBase = QStringLiteral("http://127.0.0.1:%1").arg(evilMetaSrv.serverPort());
+
+    const FakeCores cores;
+    const QString ini = cores.directory.filePath(QStringLiteral("desktop.ini"));
+    {
+        QSettings initSettings(ini, QSettings::IniFormat);
+        initSettings.setValue(QStringLiteral("network/accountServer"), goodBase);
+        initSettings.sync();
+    }
+
+    QSettings settings(ini, QSettings::IniFormat);
+    ashdesk::MainWindow window(settings, cores.directory.path(), cores.directory.filePath(QStringLiteral("data")));
+    QList<QUrl> openedUrls;
+    ashdesk::MainWindowTestAccess::setExternalUrlOpener(window, [&](const QUrl &url) { openedUrls.append(url); });
+    window.show();
+
+    control<QPushButton>(window, "nav4")->click();
+    control<QPushButton>(window, "accountTabRegister")->click();
+
+    control<QPushButton>(window, "accountTermsLink")->click();
+    ASSERT_TRUE(waitUntil([&] { return openedUrls.size() == 1; }));
+    EXPECT_EQ(openedUrls.at(0), QUrl(goodBase + QStringLiteral("/terms")));
+    EXPECT_EQ(goodMetaHits, 1);
+
+    control<QPushButton>(window, "accountPrivacyLink")->click();
+    ASSERT_TRUE(waitUntil([&] { return openedUrls.size() == 2; }));
+    EXPECT_EQ(openedUrls.at(1), QUrl(goodBase + QStringLiteral("/privacy")));
+    EXPECT_EQ(goodMetaHits, 1);
+
+    // Switching accountServer invalidates cached meta and blocks //evil.example & javascript: links
+    control<QLineEdit>(window, "accountServer")->setText(evilBase);
+    auto *msgLabel = control<QLabel>(window, "message");
+    ASSERT_NE(msgLabel, nullptr);
+
+    msgLabel->clear();
+    control<QPushButton>(window, "accountTermsLink")->click();
+    ASSERT_TRUE(waitUntil([&] { return evilMetaHits == 1 && !msgLabel->text().isEmpty(); }));
+    EXPECT_EQ(openedUrls.size(), 2);
+    EXPECT_EQ(msgLabel->text(), QStringLiteral("链接地址无效，无法打开"));
+
+    msgLabel->clear();
+    control<QPushButton>(window, "accountPrivacyLink")->click();
+    ASSERT_TRUE(waitUntil([&] { return !msgLabel->text().isEmpty(); }));
+    EXPECT_EQ(openedUrls.size(), 2);
+    EXPECT_EQ(msgLabel->text(), QStringLiteral("链接地址无效，无法打开"));
+
+    window.close();
+}
