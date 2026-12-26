@@ -2338,6 +2338,10 @@ QString proxySchemeName(int proxyType) {
     }
 }
 
+#ifndef ASHDESK_BUILTIN_ACCOUNT_URL
+#define ASHDESK_BUILTIN_ACCOUNT_URL "https://ashdesk.com"
+#endif
+
 QString effectiveAccountBaseUrl(const DesktopOptions &options, QString *error) {
     auto fail = [&](const QString &msg) -> QString {
         if (error) *error = msg;
@@ -2345,9 +2349,7 @@ QString effectiveAccountBaseUrl(const DesktopOptions &options, QString *error) {
     };
     QString raw = options.accountServer.trimmed();
     if (raw.isEmpty()) {
-#ifdef ASHDESK_BUILTIN_ACCOUNT_URL
         raw = QStringLiteral(ASHDESK_BUILTIN_ACCOUNT_URL).trimmed();
-#endif
     }
     if (raw.isEmpty()) {
         if (error) error->clear();
